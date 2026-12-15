@@ -270,9 +270,14 @@ class ConversationFeed extends Feed {
       _updatesAt = currentTime();
       // Not what the list waits for: a backend that cannot say leaves the last answer as it was.
       // …and is asked again in a minute.
-      try { updates = await client.updates(); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
+      (Updates?,)? said;
+      try { said = (await client.updates(),); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
+      if (!isCurrent(generation)) return;
+      if (said != null) updates = said.$1;
       if (loaded) notifyListeners();
     }
+    // Stopped while those were asked: no list request from this step.
+    if (!isCurrent(generation)) return;
     final limit = _limit;
     final changes = await client.conversationChanges(_etag, wait: loaded && !pending ? wait : Duration.zero, limit: limit);
     // An answer to a question no longer asked (the page grew, or the poll was stopped or started again) is dropped.

@@ -10,7 +10,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 // headless Chromium, against a stand-in for the preload bridge: another client starts the open conversation and another
 // one, asks for an approval, then both finish. The list follows the backend's summary (`turn`) without leaving the chat
 // or refreshing by hand: 今天 → 在跑 (blue dot) → 等你回 (amber dot) → 今天. The same trail as the phone's
-// mobile/test/list_live_test.dart. The App's 5 s list poll is shortened to 0.5 s here. Needs a Chromium (see
+// mobile/test/list_live_test.dart. The App's own 5 s list poll, unchanged. Needs a Chromium (see
 // activity-settings-browser.test.mjs); skipped without one. CF_SCREENSHOTS=<dir> saves what it saw.
 
 const index = fileURLToPath(new URL('../ui/index.html', import.meta.url));
@@ -33,8 +33,6 @@ const binary = chrome();
 
 /** Runs in the page before the App's scripts: the preload bridge, answering from data the test changes as it goes. */
 function bridge() {
-  const interval = window.setInterval;
-  window.setInterval = (fn, ms, ...rest) => interval(fn, ms >= 5000 ? ms / 10 : ms, ...rest);
   const at = new Date().toISOString();
   const conversation = (id, name) => ({ id, projectId: 'p', name, account: 'a', status: 'done', turn: '', says: '', updatedAt: at, turns: 1 });
   window.trail = { conversations: [conversation('c1', '核实启动机制'), conversation('c2', '另一个对话')] };
@@ -102,7 +100,7 @@ async function devtools(browserUrl) {
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('beside an open chat the list follows the backend: 在跑 with a blue dot, 等你回, back to 今天', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+test('beside an open chat the list follows the backend: 在跑 with a blue dot, 等你回, back to 今天', { skip: !binary && 'no Chromium found', timeout: 90000 }, async () => {
   const profile = mkdtempSync(join(tmpdir(), 'cf-list-live-'));
   const shots = process.env.CF_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
@@ -115,7 +113,7 @@ test('beside an open chat the list follows the backend: 在跑 with a blue dot, 
     });
     const { page, evaluate, close } = await devtools(browserUrl);
     const until = async (expression, what) => {
-      for (let tries = 0; !(await evaluate(expression)); tries++) { assert.ok(tries < 60, what); await pause(100); }
+      for (let tries = 0; !(await evaluate(expression)); tries++) { assert.ok(tries < 80, what); await pause(100); }
     };
     const shot = async name => {
       if (!shots) return;

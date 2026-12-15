@@ -367,6 +367,150 @@ void main() {
     feed.dispose();
     await Future<void>.delayed(const Duration(seconds: 1));
   });
+
+  // ── The second review (of 4fc419fb): what shows the list is what is on screen, not which route is in front. ──
+
+  /// Opens the search (the rail's 搜索对话 on a tablet: a dialog over the workspace).
+  Future<void> openSearch(WidgetTester tester) async {
+    await tester.tap(find.descendant(of: find.byType(WorkspaceRail), matching: find.byTooltip('搜索对话')));
+    await settle(tester, 3);
+    expect(find.byType(Dialog), findsOneWidget);
+  }
+  Finder inDialog(String text) => find.descendant(of: find.byType(Dialog), matching: find.textContaining(text));
+
+  testWidgets('iPad landscape: with the search open over a chat, its recent ones and the list behind it stay live', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester);
+    await openSearch(tester);
+    expect(inDialog('等你'), findsNothing);
+    say(fake, mine, 'you', says: '批准');
+    await settle(tester);
+    expect(inDialog('等你：批准'), findsOneWidget, reason: 'the recent ones in the search follow the backend');
+    expect(sectionOf(tester, '核实启动机制'), '等你回', reason: 'the docked list behind the dialog still shows');
+    await shot(tester, 'ipad-landscape-search-open');
+    await teardown(tester);
+  });
+
+  testWidgets('iPad portrait: the search alone shows the list (no slide-over open) and keeps it live', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester);
+    await openSearch(tester);
+    say(fake, mine, 'ai', says: '正在处理');
+    await settle(tester);
+    expect(inDialog('正在处理'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('iPad landscape: the project picker over the docked list leaves the list live', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester);
+    await tester.tap(find.text('全部项目').first);
+    await settle(tester, 3);
+    expect(find.byType(Dialog), findsOneWidget);
+    say(fake, mine, 'ai');
+    await settle(tester);
+    expect(sectionOf(tester, '核实启动机制'), '在跑');
+    await shot(tester, 'ipad-landscape-project-picker-open');
+    await teardown(tester);
+  });
+
+  testWidgets('iPad landscape with no chat chosen: the collapsed list stops asking; shown again it catches up', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    expect(find.text('核实启动机制'), findsOneWidget); // the docked list only, no chat open
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await settle(tester, 3);
+    final quiet = polls(fake);
+    say(fake, mine, 'ai');
+    await settle(tester, 10);
+    expect(polls(fake), quiet, reason: 'nothing shows the list');
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 2);
+    expect(sectionOf(tester, '核实启动机制'), '在跑');
+    await teardown(tester);
+  });
+
+  testWidgets('the list keeps its scroll place between docked (landscape) and slid over (portrait)', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    for (var index = 0; index < 25; index++) {
+      fake.conversation('coderfleet', '旧对话 $index', updatedAt: DateTime.now().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
+    }
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester);
+    ScrollPosition place() => tester.state<ScrollableState>(find.descendant(
+        of: find.byKey(const PageStorageKey<String>('conversation-context-list')), matching: find.byType(Scrollable)).first).position;
+    place().jumpTo(350);
+    await settle(tester, 2);
+    say(fake, mine, 'ai');
+    await settle(tester);
+    expect(place().pixels, 350);
+    tester.view.physicalSize = const Size(744, 1133);
+    await settle(tester, 3);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 3);
+    expect(place().pixels, 350, reason: 'the slide-over opens where the docked list was');
+    place().jumpTo(200);
+    await settle(tester, 2);
+    tester.view.physicalSize = const Size(1133, 744);
+    await settle(tester, 3);
+    expect(place().pixels, 200, reason: 'and back');
+    await teardown(tester);
+  });
+
+  test('a step stopped while it waited for /updates asks nothing more and changes nothing', () async {
+    final updates = Completer<void>();
+    final asked = <String>[];
+    http.Response json(Object value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
+    final mock = MockClient((request) async {
+      final path = request.url.path;
+      asked.add(path);
+      if (path.endsWith('/health')) return json({'service': 'coderfleet-node', 'version': 1});
+      if (path.endsWith('/projects')) return json([]);
+      if (path.endsWith('/time-zone')) return json({'zone': 'UTC', 'system': 'UTC', 'chosen': ''});
+      if (path.endsWith('/updates')) {
+        await updates.future;
+        return json({'error': 'Not found'}, 404);
+      }
+      return json({'etag': '1', 'total': 0, 'conversations': []});
+    });
+    final client = BackendClient(Profile(id: 'p1', name: '本机', token: 't', addresses: [profile.address]), client: mock);
+    final feed = ConversationFeed(client)..start();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(asked.last, endsWith('/updates'));
+    feed.stop();
+    updates.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(asked.where((path) => path.endsWith('/conversations/changes')), isEmpty);
+    expect(feed.loaded, isFalse);
+    feed.dispose();
+  });
 }
 
 class _Notifier implements Notifier {
