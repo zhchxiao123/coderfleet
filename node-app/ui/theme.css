@@ -32,6 +32,16 @@
   --radius-lg: 16px;
   --radius: 12px;
   --radius-sm: 8px;
+  /* 柔卡, the look of 领航's pages: grey blocks without borders, larger corners, and ember kept for what waits for the user
+     or did not pass (--ember-ink where it is text). */
+  --soft-block: #f3f3f7;
+  --soft-raised: #ffffff;
+  --soft-r-sheet: 24px;
+  --soft-r-block: 18px;
+  --soft-r-row: 14px;
+  --ember: #ee5d1c;
+  --ember-ink: #c2410c;
+  --ember-soft: rgba(238, 93, 28, 0.1);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
 }
@@ -66,6 +76,11 @@
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
     --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 10px 30px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+    --soft-block: #262a33;
+    --soft-raised: #454b58;
+    --ember: #ff8a50;
+    --ember-ink: #ff9a6a;
+    --ember-soft: rgba(255, 138, 80, 0.16);
   }
 }
 
@@ -1375,7 +1390,6 @@ input[type=time], input[type=number] {
 /* 领航: its row in the sidebar, its thread, and its marks in a conversation. */
 .lead-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: var(--text-3); margin-left: 6px; }
 .lead-tag.live { color: var(--accent); }
-.lead-pill { padding: 1px 8px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12px; }
 .lead-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
 .lead-chat .transcript-inner { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .lead-hello { text-align: center; padding: 12vh 0 0; color: var(--text-2); }
@@ -1383,12 +1397,12 @@ input[type=time], input[type=number] {
 .lead-hello h2 { margin: 0 0 6px; font-size: 20px; color: var(--text); }
 .lead-hello p { max-width: 440px; margin: 0 auto; line-height: 1.7; }
 .lead-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
-.lead-example { border: 0; height: 32px; padding: 0 13px; border-radius: 10px; background: var(--fill); color: var(--text-2); font-size: 13px; }
-.lead-example:hover:not(:disabled) { color: var(--text); }
+.lead-example { border: 0; height: 32px; padding: 0 14px; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 13px; }
+.lead-example:hover:not(:disabled) { background: var(--active); color: var(--text); }
 .lead-example:disabled { color: var(--text-3); }
 .lead-link { border: 0; background: none; padding: 0; margin-left: 10px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
 .lead-link:hover { color: var(--accent); }
-.lead-more { margin: 6px 0 4px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.lead-more { margin: 6px 0 4px; padding: 10px 14px; border-radius: var(--soft-r-row); background: var(--soft-block); font-size: 13px; color: var(--text-2); }
 .lead-more dt { color: var(--text-3); font-size: 12px; margin-top: 8px; }
 .lead-more dt:first-child { margin-top: 0; }
 .lead-more dd { margin: 1px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1396,15 +1410,15 @@ input[type=time], input[type=number] {
 .lead-more code::before { content: '$ '; color: var(--text-3); }
 .lead-more pre { margin: 2px 0 6px; font: 12px/1.5 var(--mono); color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .lead-pd { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
-.lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; max-width: 100%; }
-.lead-ref:hover { background: var(--hover); }
-.lead-ref.none, .lead-ref.none:hover { background: var(--surface-2); cursor: default; }
+.lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 9px; border-radius: 999px; background: var(--fill); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; max-width: 100%; }
+.lead-ref:hover { background: var(--active); }
+.lead-ref.none, .lead-ref.none:hover { background: var(--fill); cursor: default; }
 .lead-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; margin: 0; color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
 .lead-flow { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; max-width: 100%; font-size: 12.5px; color: var(--text-3); line-height: 18px; }
 .lead-flow .end { display: inline-flex; align-items: center; flex: none; white-space: nowrap; font-weight: 560; color: var(--text-2); }
 .lead-flow .arr { flex: none; }
 /* What brought a line 领航 said unasked: 简报, 巡查, 闹钟. */
-.lead-flow .lead-own { flex: none; margin-left: 2px; padding: 0 7px; border-radius: 9px; background: var(--fill); color: var(--text-3); font-size: 11.5px; }
+.lead-flow .lead-own { flex: none; margin-left: 2px; padding: 0 8px; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 11.5px; font-weight: 600; }
 /* Only a conversation's end shrinks: its name is cut with …, never the 领航 / 你 beside it. */
 .lead-flow .end.conv { flex: 0 1 auto; min-width: 0; }
 .lead-flow .lead-ref { min-width: 0; max-width: 100%; }
@@ -1430,8 +1444,8 @@ input[type=time], input[type=number] {
 .lead-own-files .thumb { width: 96px; height: 64px; }
 /* Under a one-line row: what the AI sent back, a small chip each (opens its preview), starting under the conversation's name. */
 .lead-sent-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 3px 26px; }
-.lead-sent-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; border: 0; padding: 2px 9px 2px 7px; border-radius: 7px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 12.5px; line-height: 18px; }
-.lead-sent-chip:hover { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+.lead-sent-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; border: 0; padding: 2px 10px 2px 8px; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 12.5px; line-height: 18px; }
+.lead-sent-chip:hover { background: var(--active); color: var(--text); }
 .lead-sent-chip svg { flex: none; color: var(--text-3); }
 .lead-sent-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What a run did, step by step: folded under the line it wrote. */
@@ -1441,10 +1455,12 @@ input[type=time], input[type=number] {
 .lead-why-toggle .lead-why-stat { color: var(--text-3); }
 .lead-why-toggle .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
 .lead-why-toggle.open .chev { transform: rotate(90deg); }
-.lead-process { margin-top: 6px; padding: 6px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.lead-process { margin-top: 6px; padding: 8px 14px; border-radius: var(--soft-r-row); background: var(--soft-block); font-size: 13px; color: var(--text-2); }
 .lead-process .lead-step-summary { font-size: 13px; line-height: 1.55; }
-/* A run going on for an event: what it is about, the step it is on, and its own 停止. */
-.lead-going { display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; font-size: 13px; color: var(--text-2); }
+/* A run going on for an event: what it is about, the step it is on, and its own 停止. A row in the colour of what is being done. */
+.lead-going { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; padding: 6px 14px; border-radius: var(--soft-r-row); background: var(--accent-soft); font-size: 13px; color: var(--text-2); }
+.lead-going .lead-ref { background: var(--soft-raised); }
+.lead-going .stop { margin-left: auto; }
 .lead-going .spinner { flex: none; }
 .lead-going .end { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-going .what { flex: none; color: var(--text-3); }
@@ -1467,8 +1483,9 @@ input[type=time], input[type=number] {
 .lead-reply-foot > .msg-copy { width: 22px; height: 22px; opacity: 0.55; flex: none; }
 .lead-reply-foot > .msg-copy:hover { opacity: 1; }
 /* Subordinated action attachment inside a 领航 → 你 turn (relayed answer or newly opened conversation). */
-.lead-attach { padding: 8px 12px; border-left: 2.5px solid var(--line-strong); background: var(--surface-2); border-radius: 2px 10px 10px 2px; display: grid; gap: 4px; font-size: 13px; }
-.lead-attach.start { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface-2)); padding: 7px 12px; }
+.lead-attach { padding: 10px 14px; background: var(--soft-block); border-radius: var(--soft-r-row); display: grid; gap: 4px; font-size: 13px; }
+.lead-attach.start { background: var(--accent-soft); }
+.lead-attach .lead-ref { background: var(--soft-raised); }
 /* 已开新对话 in one line: the conversation cut with … when narrow, and what can be done at the end, 撤回 last and apart. */
 .lead-start-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 .lead-start-line .lead-ref { min-width: 0; }
@@ -1489,32 +1506,40 @@ input[type=time], input[type=number] {
 .lead-attach-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .lead-attach-foot .lead-link { margin-left: 0; }
 .lead-said { margin: 0; line-height: 1.6; font-size: 14.5px; overflow-wrap: anywhere; }
-.lead-wait-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 11.5px; font-weight: 650; line-height: 18px; flex: none; white-space: nowrap; }
-.lead-wait-tag.bad { background: var(--red-soft); color: var(--red); }
-/* Pending card in the thread: clear static affordance, amber/red stripe, inline quick actions + detail drawer. */
-.lead-pending-card { border-radius: 13px; background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 34%, transparent), inset 3.5px 0 0 var(--amber), var(--shadow-card); padding: 12px 15px 12px 16px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
-.lead-pending-card.bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 34%, transparent), inset 3.5px 0 0 var(--red), var(--shadow-card); }
-.lead-pending-card.dismissed { box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface-2); }
+/* ⚑ 要你定 / ! 失败了: said in words, in ember (red when a turn failed), on the row or card that waits. */
+.lead-wait-tag { display: inline-flex; align-items: center; gap: 4px; color: var(--ember-ink); font-size: 11.5px; font-weight: 650; line-height: 18px; flex: none; white-space: nowrap; }
+.lead-wait-tag.bad { color: var(--red); }
+/* Pending card in the thread: a block in ember (red when a turn failed), inline quick actions + detail drawer. */
+.lead-pending-card { border-radius: var(--soft-r-block); background: var(--ember-soft); padding: 14px 16px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.lead-pending-card.bad { background: var(--red-soft); }
+.lead-pending-card.dismissed { background: var(--soft-block); }
+.lead-pending-card .lead-ref { background: var(--soft-raised); }
 .lead-pending-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .lead-pending-head .lead-ref { min-width: 0; }
-.lead-pending-lean { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--text-2); background: var(--surface-2); padding: 6px 10px; border-radius: 8px; line-height: 1.5; }
+.lead-pending-lean { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--text-2); background: var(--soft-raised); padding: 7px 11px; border-radius: 10px; line-height: 1.5; }
 .lead-pending-lean b { color: var(--accent); font-weight: 600; flex: none; }
-/* One-line rows of what is over (a card the user settled, what 领航 settled or saw, a folded run): flat, no border and no fill, so 领航's
-   words and what was decided are what is seen first. Their dot and their time stand on the thread's own left and right edge: a row
-   reaches 10px past each (its padding), which is where its hover fill shows. Rows that follow one another stand close, as one log. */
+/* One-line rows of what is over or waits. A card is a filled row: ember while it waits for the user (red when a turn failed), grey
+   once it is settled. What 领航 settled or saw, and a folded run of such lines, stay flat, so 领航's words and the cards are what is
+   seen first. A row reaches 10px past the thread's left and right edge (where a flat row's hover fill shows, and a flat row's dot
+   and time stand on the edge itself). Rows that follow one another stand close, as one log. */
 .lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-left: -10px; margin-right: -10px; }
 .lead-chat .transcript-inner > .lead-resolved-row { width: auto; }
 .lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) + :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-top: -14px; }
 /* A resolved card: which conversation, what was asked (at most two fifths, cut first), who settled it and with what (keeps the rest), when. */
 .lead-resolved-wrap { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
-.lead-resolved-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 5px 10px; border-radius: 9px; background: none; color: var(--text-2); font-size: 13px; text-align: left; transition: background .12s; }
-.lead-resolved-row:hover { background: var(--fill); }
+.lead-resolved-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 9px 14px; border-radius: var(--soft-r-row); background: var(--soft-block); color: var(--text-2); font-size: 13px; text-align: left; transition: background .12s; }
+.lead-resolved-row:hover { background: var(--active); }
 .lead-resolved-row .r-conv { font-weight: 560; color: var(--text); flex: 0 1 auto; min-width: 0; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-resolved-row .r-sum { flex: 0 4 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
 .lead-resolved-row .r-how { flex: 0 1 auto; min-width: 120px; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--text); }
-.lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fill); color: var(--text-2); }
+.lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 7px; border-radius: 999px; background: var(--soft-raised); color: var(--text-2); }
 .lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
+.lead-resolved-row.waits { padding: 12px 14px; background: var(--ember-soft); }
+.lead-resolved-row.waits:hover { background: color-mix(in srgb, var(--ember) 16%, transparent); }
+.lead-resolved-row.waits:has(.lead-wait-tag.bad) { background: var(--red-soft); }
+.lead-resolved-row.waits:has(.lead-wait-tag.bad):hover { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.lead-resolved-row.waits .r-conv { font-weight: 650; }
 .lead-resolved-row.waits .r-sum { flex: 0 1 auto; max-width: none; min-width: 0; color: var(--text); }
 .lead-resolved-row.waits.archived .r-sum { color: var(--text-2); }
 /* A narrow thread (a small window, or the sidebar and a side pane both open) has no room for all of that on one line: the row becomes
@@ -1532,7 +1557,7 @@ input[type=time], input[type=number] {
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-folded.one { gap: 2px; }
-.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 5px 10px; border-radius: 9px; background: none; color: var(--text-3); font-size: 13px; text-align: left; transition: background .12s, color .12s; }
+.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 5px 10px; border-radius: 10px; background: none; color: var(--text-3); font-size: 13px; text-align: left; transition: background .12s, color .12s; }
 .lead-folded-head:hover { background: var(--fill); color: var(--text-2); }
 .lead-folded-head .line-dot { width: 8px; height: 8px; border-radius: 3px; background: var(--line-strong); flex: none; }
 .lead-folded-head .q-conv { flex: 0 0 auto; max-width: 32%; font-weight: 560; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1546,16 +1571,16 @@ input[type=time], input[type=number] {
 .lead-folded-body .lead-files .send-card { margin: 2px 0; }
 /* Single-conversation filter banner inside the thread. */
 .lead-earlier { display: flex; justify-content: center; padding: 4px 0 8px; }
-.lead-filter-banner { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; }
-.lead-filter-banner button { margin-left: auto; background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-card); }
-.lead-reason { margin: -2px 0 0; font-size: 12.5px; color: var(--amber); overflow-wrap: anywhere; }
+.lead-filter-banner { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: var(--soft-r-row); background: var(--accent-soft); color: var(--accent); font-size: 12.5px; }
+.lead-filter-banner button { margin-left: auto; background: var(--soft-raised); color: var(--text-2); }
+.lead-reason { margin: -2px 0 0; font-size: 12.5px; color: var(--ember-ink); overflow-wrap: anywhere; }
 .lead-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* Unified right drawer: handles both 等你 N pending queue and resolved card history details. */
 .lead-mask { position: absolute; inset: 0; z-index: 20; background: rgba(20, 28, 45, 0.14); }
 .lead-mask[hidden], .lead-drawer[hidden] { display: none; }
 .lead-review { display: grid; gap: 4px; margin-top: 6px; }
 .lead-review > b { font-size: 12.5px; color: var(--text-2); }
-.lead-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 21; width: min(480px, 92%); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--surface); box-shadow: var(--shadow-lg); animation: lead-drawer-in .18s ease-out; }
+.lead-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 21; width: min(480px, 92%); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border-radius: var(--soft-r-sheet) 0 0 var(--soft-r-sheet); background: var(--surface); box-shadow: var(--shadow-lg); animation: lead-drawer-in .18s ease-out; }
 @keyframes lead-drawer-in { from { transform: translateX(20px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .lead-drawer { animation: none; } }
 .lead-drawer:focus { outline: none; }
@@ -1566,14 +1591,14 @@ input[type=time], input[type=number] {
 .lead-drawer .tags .lead-ref { min-width: 0; }
 .lead-drawer-title { font-size: 14px; font-weight: 650; color: var(--text); }
 .lead-drawer-title b { font-weight: 650; color: var(--text-3); }
-.lead-drawer-title b.amber { color: var(--amber); }
+.lead-drawer-title b.amber { color: var(--ember-ink); }
 .lead-drawer-queue { display: grid; gap: 3px; max-height: 150px; overflow-y: auto; }
-.lead-dq-row { display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%; border: 0; background: none; text-align: left; padding: 6px 9px; border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
+.lead-dq-row { display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%; border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 10px; font-size: 12.5px; color: var(--text-2); }
 .lead-dq-row:hover { background: var(--hover); color: var(--text); }
-.lead-dq-row.on { background: var(--amber-soft); color: var(--text); font-weight: 600; }
+.lead-dq-row.on { background: var(--ember-soft); color: var(--text); font-weight: 600; }
 .lead-dq-row .q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-dq-row .q b { font-weight: 600; }
-.lead-dq-row .kind, .lead-panel-card .head .kind { flex: none; font-size: 11px; color: var(--text-3); background: var(--fill); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.lead-dq-row .kind, .lead-panel-card .head .kind { flex: none; font-size: 11px; color: var(--text-2); background: var(--fill); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
 .lead-dq-row .when, .lead-panel-card .head .when { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .lead-drawer .headline { font-size: 15px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
 .lead-drawer .headline .assistant { font-size: 14.5px; font-weight: 400; margin-top: 4px; }
@@ -1586,8 +1611,8 @@ input[type=time], input[type=number] {
 .lead-drawer .df { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; }
 .lead-drawer .df .answered { color: var(--text-2); font-size: 13px; }
 .lead-drawer .lead-why { margin-top: 0; }
-.lead-tag-k { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; white-space: nowrap; }
-.lead-tag-k.wait { color: var(--amber); background: var(--amber-soft); }
+.lead-tag-k { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.lead-tag-k.wait { color: var(--ember-ink); background: var(--ember-soft); }
 .lead-tag-k.done { color: var(--text-2); background: var(--fill); }
 .lead-questions { display: grid; gap: 14px; }
 .lead-questions .question { padding: 0; }
@@ -1598,17 +1623,17 @@ input[type=time], input[type=number] {
 .lead-q-mine { margin-left: 6px; font-size: 11px; opacity: .7; }
 .lead-q-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-3); }
 /* 等你 N: the topbar button (opens unified right drawer in pending mode). */
-.lead-wait { border: 0; height: 26px; padding: 0 11px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.lead-wait { border: 0; height: 26px; padding: 0 11px; border-radius: 999px; background: var(--ember-soft); color: var(--ember-ink); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .lead-wait::before { content: '●'; font-size: 8px; vertical-align: 2px; margin-right: 6px; }
 .lead-wait.mini { height: 22px; padding: 0 8px; font-size: 11.5px; }
 .lead-wait.mini::before { content: none; }
 .lead-wait.zero { background: var(--fill); color: var(--text-3); font-weight: 500; }
 .lead-wait.zero::before { content: none; }
 .lead-panel-empty { padding: 22px; text-align: center; color: var(--text-3); font-size: 13px; }
-.lead-panel-card { border-radius: 12px; background: var(--surface-2); min-width: 0; }
-.lead-panel-card .body { padding: 12px 13px 10px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.lead-panel-card { border-radius: var(--soft-r-block); background: var(--soft-block); min-width: 0; }
+.lead-panel-card .body { padding: 14px 15px 12px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .lead-panel-card .head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.lead-panel-card .head .lead-ref { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface); }
+.lead-panel-card .head .lead-ref { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--soft-raised); }
 .lead-panel-card .head .when { margin-left: auto; }
 .lead-panel-card .headline { font-size: 14.5px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
 .lead-panel-card .headline .assistant { font-size: 14px; font-weight: 500; line-height: 1.6; }
@@ -1617,30 +1642,31 @@ input[type=time], input[type=number] {
 .lead-panel-card .why b { color: var(--text); font-weight: 600; }
 .lead-panel-card .lead-questions { gap: 10px; }
 .lead-panel-card .lead-questions p { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
-.lead-panel-card .option { background: var(--surface); }
-.lead-panel-card .option.on { background: var(--accent); }
+.lead-panel-card .option { background: var(--soft-raised); box-shadow: none; }
+.lead-panel-card .option:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.lead-panel-card .option.on, .lead-panel-card .option.on:hover { background: var(--ink); color: var(--ink-text); box-shadow: none; }
 .lead-panel-card .quote { padding: 2px 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 12.5px; line-height: 1.6; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
-.lead-panel-card .lead-more { margin: 0; background: var(--surface); }
+.lead-panel-card .lead-more { margin: 0; background: var(--soft-raised); }
 .lead-panel-card .lead-why { margin-top: 0; }
 /* Card details and the daily ledger. */
-.lead-ledger { border: 0; height: 26px; padding: 0 11px; border-radius: 999px; background: var(--green-soft); color: var(--green); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-.lead-ledger b { font-weight: 700; }
-.lead-ledger:hover { filter: brightness(.96); }
+.lead-ledger { border: 0; height: 28px; padding: 0 13px; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.lead-ledger b { font-weight: 700; color: var(--text); }
+.lead-ledger:hover { background: var(--active); }
 .lead-dock-rule { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
 .lead-dock-rule input { flex: none; margin: 0; position: relative; top: 2px; }
 .lead-dock-rule b { font-weight: 600; color: var(--text); }
 .lead-dock-rule small { display: block; margin-top: 1px; font-size: 12px; color: var(--text-3); }
 /* 这 N 件都按建议办, under the queue of what waits. */
 .lead-follow-all { align-self: flex-start; margin-top: 8px; }
-.lead-dock-raw { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font: 12px/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
+.lead-dock-raw { margin: 0; padding: 8px 11px; border-radius: 10px; background: var(--soft-raised); font: 12px/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
 .lead-folded-text b { color: var(--text-2); font-weight: 650; }
 .lead-ledger-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.lead-ledger-nums div { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
+.lead-ledger-nums div { background: var(--soft-block); border-radius: var(--soft-r-row); padding: 11px 14px; }
 .lead-ledger-nums b { display: block; font-size: 22px; line-height: 1.25; }
 .lead-ledger-nums span { font-size: 12px; color: var(--text-3); }
 .lead-ledger-list { display: grid; gap: 2px; }
 .lead-ledger-group { display: grid; gap: 2px; min-width: 0; }
-.lead-ledger-kind { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; background: none; text-align: left; padding: 7px 6px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
+.lead-ledger-kind { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; background: none; text-align: left; padding: 8px 8px; border-radius: 10px; font-size: 13.5px; color: var(--text); }
 .lead-ledger-kind:hover { background: var(--hover); }
 .lead-ledger-kind .chev { flex: none; width: 10px; color: var(--text-3); transition: transform 0.12s; }
 .lead-ledger-group.open > .lead-ledger-kind .chev { transform: rotate(90deg); }
@@ -1650,14 +1676,13 @@ input[type=time], input[type=number] {
 .lead-panel-fold .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
 .lead-panel-fold.open .chev { transform: rotate(90deg); }
 /* The answers stay in reach however long the card is. */
-.lead-panel-card .foot { position: sticky; bottom: -12px; z-index: 1; display: grid; gap: 7px; padding: 8px 13px 10px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; background: var(--surface-2); }
+.lead-panel-card .foot { position: sticky; bottom: -12px; z-index: 1; display: grid; gap: 7px; padding: 10px 15px 12px; border-top: 1px solid var(--surface); border-radius: 0 0 var(--soft-r-block) var(--soft-r-block); background: var(--soft-block); }
 .lead-panel-card .foot .jump { justify-self: start; }
-.lead-panel-card .foot .btn:not(.primary):not(.ghost) { background: var(--surface); }
 /* Answering a card from the box: the box says which, until the answer is sent or let go. */
-.composer.replying { box-shadow: 0 0 0 1.5px var(--amber), var(--shadow-float); }
+.composer.replying { box-shadow: 0 0 0 1.5px var(--ember), var(--shadow-float); }
 .lead-replying { display: flex; align-items: center; gap: 6px; min-width: 0; margin: -2px 0 8px -6px; }
 .lead-replying[hidden] { display: none; }
-.lead-replying .to { display: flex; align-items: center; gap: 6px; min-width: 0; border: 0; border-radius: 9px; padding: 3px 9px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-replying .to { display: flex; align-items: center; gap: 6px; min-width: 0; border: 0; border-radius: 999px; padding: 3px 11px; background: var(--ember-soft); color: var(--ember-ink); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-replying .to b { font-weight: 600; }
 .lead-replying .to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .lead-replying .x { flex: none; border: 0; background: none; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); font-size: 12px; }
@@ -1672,23 +1697,23 @@ input[type=time], input[type=number] {
 /* .lead-body's 8px gap less 6px: 2px under the bubble, with its time at bottom-left and the 回复… line shrinking when narrow. */
 .lead-msg .lead-relayed + .lead-reply-foot { margin-top: -6px; min-height: 0; flex-wrap: nowrap; }
 .lead-reply-foot > .lead-reply-to { flex: 0 1 auto; max-width: 100%; }
-.lead-relayed { margin-top: 6px; padding: 8px 13px; border-left: 3px solid var(--line); background: var(--fill); border-radius: 4px 12px 12px 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
-.lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
-@keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }
+.lead-relayed { margin-top: 6px; padding: 9px 14px; background: var(--soft-block); border-radius: var(--soft-r-row); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
+.lead-flash { animation: lead-flash 1.4s; border-radius: var(--soft-r-row); }
+@keyframes lead-flash { 0%, 40% { background: var(--ember-soft); } }
 .lead-watch-host:empty { display: none; }
 .lead-overview .filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 6px; }
 .lead-overview section { padding: 6px 0 10px; }
 .lead-overview h4 { margin: 4px 0 2px; font-size: 14px; font-weight: 650; color: var(--text); }
 .lead-overview h4 b { font-weight: 650; color: var(--text-3); }
-.lead-overview h4 b.amber { color: var(--amber); }
+.lead-overview h4 b.amber { color: var(--ember-ink); }
 .lead-overview .sub { margin: 0 0 8px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
 .lead-overview .lead-follow-all { margin: 0 0 8px; }
 .lead-overview .rest { padding: 6px 4px; }
-.lead-quick { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
-.lead-quick.bad { box-shadow: inset 3px 0 0 var(--red); }
+.lead-quick { margin: 0 0 8px; padding: 12px 14px; border-radius: var(--soft-r-block); background: var(--soft-block); }
+.lead-quick.bad { background: var(--red-soft); }
 .lead-quick .head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .lead-quick .head .conv { font-weight: 600; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.lead-quick .head .kind { color: var(--amber); white-space: nowrap; }
+.lead-quick .head .kind { color: var(--ember-ink); white-space: nowrap; }
 .lead-quick.bad .head .kind { color: var(--red); }
 .lead-quick .head .when { margin-left: auto; color: var(--text-3); white-space: nowrap; }
 .lead-quick .said { margin-top: 4px; font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--text); }
@@ -1698,7 +1723,7 @@ input[type=time], input[type=number] {
 .lead-quick .acts .lead-actions { display: contents; }
 .lead-other { margin-left: auto; color: var(--text-2); }
 .lead-look { margin-left: auto; color: var(--text-2); }
-.lead-shelved { display: block; width: 100%; margin-top: 2px; padding: 8px 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
+.lead-shelved { display: block; width: 100%; margin-top: 2px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
 .lead-shelved:hover { background: var(--hover); }
 .lead-shelved b { color: var(--text-2); font-weight: 600; }
 .lead-back { margin-right: 6px; color: var(--text-2); }
@@ -1707,34 +1732,34 @@ input[type=time], input[type=number] {
 .lead-known .known { flex: none; }
 /* 等你 · 在跑 in the bar: two words, no button shape; only 等你's dot and number are amber. */
 .lead-segs { display: inline-flex; align-items: center; gap: 2px; }
-.lead-seg.lead-wait, .lead-seg { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.lead-seg.lead-wait, .lead-seg { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .lead-seg.lead-wait::before { content: none; }
 .lead-seg:hover { background: var(--hover); }
-.lead-seg b { font-weight: 650; color: var(--amber); }
-.lead-seg .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.lead-seg b { font-weight: 650; color: var(--ember-ink); }
+.lead-seg .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ember); }
 .lead-seg.zero, .lead-seg.lead-wait.zero { background: none; color: var(--text-3); font-weight: 500; }
 .lead-seg.zero b { color: var(--text-3); font-weight: 500; }
 .lead-seg.lead-running { color: var(--text-2); font-weight: 500; }
 .lead-seg .spinner { width: 10px; height: 10px; }
 .lead-filter { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; border-radius: 999px; padding: 4px 10px; background: none; color: var(--text-2); font-size: 12.5px; }
 .lead-filter:hover { background: var(--hover); }
-.lead-filter.on { background: var(--surface-2); color: var(--text); font-weight: 560; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.lead-filter.on { background: var(--soft-block); color: var(--text); font-weight: 600; }
 .lead-filter.conv-only { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 600; }
 .lead-filter.conv-only .x { opacity: 0.7; margin-left: 2px; }
-.lead-filter b { font-weight: 600; color: var(--amber); }
-.lead-overview .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px 7px 18px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 13.5px; text-align: left; }
+.lead-filter b { font-weight: 600; color: var(--ember-ink); }
+.lead-overview .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px 8px 18px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 13.5px; text-align: left; }
 .lead-overview .item:hover { background: var(--hover); }
 .lead-overview .item .mark { width: 14px; display: flex; justify-content: center; flex: none; }
 .lead-overview .item .name { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lead-overview .item .state { margin-left: auto; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
-.lead-overview .item .state.waiting { color: var(--amber); font-weight: 560; }
+.lead-overview .item .state.waiting { color: var(--ember-ink); font-weight: 560; }
 .lead-overview .item .state.failed { color: var(--red); font-weight: 560; }
 .lead-overview .item .when { width: 62px; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
-.lead-watch-row { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
+.lead-watch-row { display: flex; align-items: center; gap: 4px; border-radius: 10px; }
 .lead-watch-row.filtering { background: var(--accent-soft); }
 .lead-watch-row > .item { flex: 1; min-width: 0; }
-.lead-ack { flex: none; margin-right: 6px; padding: 3px 9px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font-size: 12px; white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); }
-.lead-ack:hover { background: var(--hover); color: var(--text); }
+.lead-ack { flex: none; margin-right: 6px; padding: 4px 11px; border: 0; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.lead-ack:hover { background: var(--active); color: var(--text); }
 .lead-ack.lead-only-btn.on { background: var(--accent); color: #fff; box-shadow: none; }
 .lead-ack:disabled { opacity: .6; cursor: default; }
 .lead-overview .rest { padding: 6px 12px 4px 18px; color: var(--text-3); font-size: 12px; }
@@ -1743,7 +1768,7 @@ input[type=time], input[type=number] {
 .lead-rules li::before { content: '·'; position: absolute; left: 4px; color: var(--text-3); }
 .lead-rules li.limit .lead-ack { margin: 0 0 0 8px; }
 /* 记住？: a judgment it offers to keep; settled, one quiet line. */
-.lead-remember { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); max-width: 720px; }
+.lead-remember { margin: 8px 0; padding: 12px 14px; border-radius: var(--soft-r-block); background: var(--accent-soft); max-width: 720px; }
 .lead-remember .head { display: flex; align-items: baseline; gap: 8px; }
 .lead-remember .k { flex: none; font-weight: 700; color: var(--accent); font-size: 13px; }
 .lead-remember .head small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
@@ -1752,21 +1777,22 @@ input[type=time], input[type=number] {
 .lead-remember .foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .lead-remember .foot .spacer { flex: 1; }
 .lead-remember .note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-3); }
-.lead-remember.done { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; background: none; box-shadow: none; font-size: 12.5px; color: var(--text-3); }
+.lead-remember.done { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; border-radius: 0; background: none; font-size: 12.5px; color: var(--text-3); }
 .lead-remember.done .k { font-size: 12.5px; font-weight: 600; color: var(--text-3); } .lead-remember.done .k.ok { color: var(--green); }
 .lead-remember.done .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-remember.done .lead-link { margin-left: 4px; }
-.lead-scope-tag { flex: none; font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--fill); color: var(--text-2); white-space: nowrap; }
+.lead-scope-tag { flex: none; font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--fill); color: var(--text-2); white-space: nowrap; }
 .lead-field { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
 .lead-field > span { flex: none; min-width: 3em; }
-.lead-field input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-field input { flex: 1; min-width: 0; height: 32px; font: inherit; font-size: 13px; padding: 0 10px; border-radius: 10px; background: var(--surface); color: var(--text); }
 .lead-ov-remember .lead-remember { margin: 0 0 8px; max-width: none; }
 /* The 规矩 sheet: 规矩、记忆、打法 as texts to edit, and the outside tools. One size whichever tab is open; the scrollbar's room is kept, so the tabs do not narrow when it shows. */
 dialog.sheet:has(.lead-rules-sheet) { height: min(900px, calc(100vh - 80px)); }
 dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scrollbar-gutter: stable; }
-.lead-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill); margin-bottom: 12px; }
-.lead-tabs button { flex: 1; border: 0; background: none; font-size: 13.5px; padding: 6px 0; border-radius: 7px; color: var(--text-2); }
-.lead-tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.lead-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); margin-bottom: 12px; }
+.lead-tabs button { flex: 1; border: 0; background: none; font-size: 13.5px; padding: 6px 0; border-radius: 999px; color: var(--text-2); }
+.lead-tabs button:hover { color: var(--text); }
+.lead-tabs button.on { background: var(--soft-raised); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
 .lead-tabs small { margin-left: 5px; font-size: 11px; color: var(--text-3); }
 .lead-rules-lede { margin: 0 0 6px; font-size: 12.5px; color: var(--text-3); }
 /* 授权格子: project × kind of thing; 直接办 green, 先问你 plain; a click opens a small control under the words. */
@@ -1775,47 +1801,49 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-grant-row.head { align-items: end; }
 .lead-grant-type { font-size: 12px; color: var(--text-3); padding: 0 4px; }
 .lead-grant-project { align-self: center; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-grant-cell { display: flex; flex-direction: column; min-width: 0; border-radius: 8px; background: var(--fill); }
+.lead-grant-cell { display: flex; flex-direction: column; min-width: 0; border-radius: var(--soft-r-row); background: var(--soft-block); }
 .lead-grant-cell.L2 { background: var(--green-soft); }
-.lead-grant-main { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; color: var(--text); border-radius: 8px; }
+.lead-grant-main { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 8px 11px; border: 0; background: none; text-align: left; color: var(--text); border-radius: var(--soft-r-row); }
 .lead-grant-main:hover { background: var(--hover); }
 .lead-grant-main .lv { font-size: 13px; font-weight: 600; }
 .lead-grant-cell.L2 .lv { color: var(--green); }
 .lead-grant-main .lv small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-3); }
 .lead-grant-main .nums, .lead-grant-main .why { font-size: 11.5px; color: var(--text-3); }
-.lead-grant-main .why.warn { color: var(--amber); }
-.lead-grant-offer { align-self: flex-start; margin: 0 8px 6px; font-size: 11.5px; color: var(--accent); }
-.lead-grant-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
+.lead-grant-main .why.warn { color: var(--ember-ink); }
+.lead-grant-offer { align-self: flex-start; margin: 0 11px 8px; font-size: 11.5px; color: var(--accent); }
+.lead-grant-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 11px 10px; border-top: 1px solid var(--surface); }
 .lead-grant-days { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
-.lead-grant-days input { width: 4.5em; font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-grant-days input { width: 4.5em; height: 30px; font: inherit; font-size: 12.5px; padding: 0 8px; border: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); color: var(--text); }
 .lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .lead-spend-said { margin: 0 0 10px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
-.lead-pill { border: 1px solid var(--line-strong); background: none; font-size: 12.5px; padding: 3px 10px; border-radius: 12px; color: var(--text-2); }
-.lead-pill.on { background: var(--ink); color: var(--ink-text); border-color: transparent; }
+/* One of a few to pick (a tool's tier, 网址 / 本地命令): pills in one track; the picked one is raised and heavier, and says so to a screen reader (aria-pressed). */
+.lead-pill { border: 0; background: none; font-size: 12.5px; padding: 4px 12px; border-radius: 999px; color: var(--text-2); white-space: nowrap; }
+.lead-pill:hover { color: var(--text); }
+.lead-pill.on { background: var(--soft-raised); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
 .lead-mem-acts { display: flex; gap: 6px; justify-content: flex-end; flex: none; }
 .lead-mem-empty { margin: 14px 2px; font-size: 13px; color: var(--text-3); line-height: 1.6; }
 /* A text to edit (规矩, 记忆, a playbook): the box, under it how long it is and 保存; a notice above when it changed elsewhere. */
 .lead-know-part:empty { display: none; }
-.lead-know-text { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 120px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
-  background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.7; tab-size: 2; }
-.lead-know-text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.lead-know-text { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 120px; padding: 12px 14px; border-radius: var(--soft-r-row); box-shadow: none;
+  background: var(--soft-block); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.7; tab-size: 2; }
+.lead-know-text:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 3px var(--accent-soft); }
 .lead-know-foot { display: flex; align-items: center; gap: 8px; margin: 8px 0 16px; }
 .lead-know-foot .spacer { flex: 1; }
 .lead-know-count { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .lead-know-count.over { color: var(--red); }
-.lead-know-warn { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--amber-soft); color: var(--text); font-size: 12.5px; line-height: 1.6; }
+.lead-know-warn { margin: 0 0 8px; padding: 9px 14px; border-radius: var(--soft-r-row); background: var(--ember-soft); color: var(--text); font-size: 12.5px; line-height: 1.6; }
 .lead-know-warn .lead-link { margin: 0 2px; color: var(--accent); }
 .lead-know-part > .lead-rules { margin-bottom: 14px; }
 .lead-rules-sheet .lead-remember { max-width: none; margin: 0 0 10px; }
 .lead-know-title { margin: 6px 0; font-size: 13.5px; font-weight: 600; }
-.lead-know-head { display: flex; align-items: baseline; gap: 8px; width: 100%; margin: 0 0 6px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--surface-2); color: var(--text); text-align: left; font-size: 13.5px; }
-.lead-know-head:hover { background: var(--hover); }
+.lead-know-head { display: flex; align-items: baseline; gap: 8px; width: 100%; margin: 0 0 6px; padding: 11px 14px; border: 0; border-radius: var(--soft-r-row); background: var(--soft-block); color: var(--text); text-align: left; font-size: 13.5px; }
+.lead-know-head:hover { background: var(--active); }
 .lead-know-head .chev { flex: none; width: 1em; color: var(--text-3); }
-.lead-know-head small { color: var(--amber); font-size: 11.5px; }
-.lead-know-draft { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface); font: inherit; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.lead-know-head small { color: var(--ember-ink); font-size: 11.5px; }
+.lead-know-draft { margin: 6px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--soft-raised); font: inherit; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; max-height: 220px; overflow: auto; }
 /* The outside tools' cards (and their foot). */
 .lead-playbooks { display: flex; flex-direction: column; gap: 10px; }
-.lead-playbook { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.lead-playbook { padding: 13px 15px; border-radius: var(--soft-r-block); background: var(--soft-block); }
 .lead-playbook .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .lead-playbook .head .name { font-size: 14px; }
 .lead-playbook .head small { color: var(--text-3); font-size: 12px; }
@@ -1826,30 +1854,29 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 /* 工具: outside tools (MCP servers), each tool a row with its tier (关 / 可查 / 每次问); 接入 below. */
 .lead-tool-where { margin: 4px 0 0; font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-tool-error { margin: 6px 0 0; font-size: 12.5px; color: var(--red); overflow-wrap: anywhere; }
-.lead-tool-list { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 1px solid var(--line); }
+.lead-tool-list { list-style: none; margin: 10px 0 0; padding: 6px 0 0; border-top: 1px solid var(--surface); }
 .lead-tool-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 .lead-tool-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .lead-tool-main .name { flex: none; font-size: 12.5px; }
 .lead-tool-main .desc { min-width: 0; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-tool-tier { flex: none; display: flex; gap: 4px; }
-.lead-tool-tier .lead-pill { padding: 1px 8px; font-size: 12px; }
+.lead-tool-tier { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); }
 .lead-tool-add-row { margin-top: 12px; }
-.lead-tool-add { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.lead-tool-add { margin-top: 14px; padding: 13px 15px; border-radius: var(--soft-r-block); background: var(--soft-block); }
 .lead-tool-add h4 { margin: 0 0 2px; font-size: 13.5px; }
 .lead-tool-add .lead-field > span { width: 3.5em; }
 .lead-tool-add .note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-3); }
 .lead-tool-add .lead-mem-acts { margin-top: 10px; }
 .lead-tool-headers .lead-link { margin: 6px 0 0 calc(3.5em + 8px); }
-.lead-tool-args { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--fill); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+.lead-tool-args { margin: 6px 0 0; padding: 8px 11px; border-radius: 10px; background: var(--fill); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
 .lead-tool-args-wrap .lead-link { margin: 2px 0 0; }
 .lead-tool-line { flex-wrap: wrap; min-width: 0; }
 .lead-tool-line-head { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; }
 .lead-tool-line-head .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-tool-line-head:hover { color: var(--text-2); }
 .lead-tool-line-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.lead-tool-line.bad .text { color: var(--amber); }
+.lead-tool-line.bad .text { color: var(--ember-ink); }
 .lead-tool-line .lead-tool-args { flex-basis: 100%; }
-.by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 7px; height: 19px; line-height: 19px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 8px; height: 19px; line-height: 19px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 
 /* ── Sidebar: search + new in one row, 领航, the project line, one timeline ── */
 .sidebar-top { display: flex; align-items: center; gap: 6px; padding: 12px 10px 6px; }
@@ -1916,12 +1943,12 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .picker-title { flex: none; padding: 6px 10px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
 .lead-waiting-rest { margin-top: 14px; min-width: 0; }
 .lead-waiting-head { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
-.lead-waiting-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
+.lead-waiting-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 13px; color: var(--text); }
 .lead-waiting-row:hover { background: var(--hover); }
 .lead-waiting-row .name { flex: 1 0 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-waiting-row .says { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--amber); font-size: 12px; }
-.lead-waiting-done { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.lead-waiting-done:hover { background: var(--fill); }
+.lead-waiting-row .says { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ember-ink); font-size: 12px; }
+.lead-waiting-done { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 12px; color: var(--text-2); background: var(--fill); }
+.lead-waiting-done:hover { background: var(--active); }
 
 
 /* Copying a whole message (CF.copyButton): right of the message's time, for the user's words as for 领航's reply and a conversation's
@@ -2069,13 +2096,13 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-mark { background:var(--accent-soft); color:var(--accent); box-shadow:none; }
 .lb-mark { padding:0 3px; border-radius:4px; font-size:11px; }
 .lb-list,.lb-detail { overflow:auto; padding:18px; }
-.lb-quick { padding:10px; border:1px solid var(--line-strong); border-radius:var(--radius); margin:0 0 16px; }
-.lb-quick:focus-within { border-color:var(--accent); }
+.lb-quick { padding:12px 12px 10px; border-radius:var(--soft-r-sheet); margin:0 0 16px; background:var(--soft-block); }
+.lb-quick:focus-within { box-shadow:inset 0 0 0 1.5px var(--accent); }
 .lb-quick textarea { resize:vertical; padding:3px; box-shadow:none; background:transparent; font-size:14px; }
 .lb-host h4 { font-size:12px; color:var(--text-2); margin:22px 4px 8px; }
 .lb-host small { font-size:12px; color:var(--text-3); }
 .lb-kicker { font-weight:600; font-size:13px; color:var(--text-2); }
-.lb-kicker.wait { color:var(--amber); }
+.lb-kicker.wait { color:var(--ember-ink); }
 .lb-kicker.run { color:var(--accent); }
 .lb-kicker.done { color:var(--green); }
 .lb-task:hover { background:var(--hover); }
@@ -2091,20 +2118,20 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-context b,.lb-context strong { color:var(--accent); font-weight:550; }
 .lb-steps,.lb-check { margin:10px 0 0; line-height:1.65; color:var(--text-2); font-size:13px; }
 .lb-steps { padding-left:20px; }
-.lb-verdict { margin-top:12px; border-radius:9px; background:var(--surface-2); padding:12px; font-size:13px; line-height:1.65; }
-.lb-verdict b { color:var(--amber); }
+.lb-verdict { margin-top:12px; border-radius:var(--soft-r-row); background:var(--soft-block); padding:12px 14px; font-size:13px; line-height:1.65; }
+.lb-verdict b { color:var(--ember-ink); }
 .lb-verdict.ready b { color:var(--green); }
 .lb-evidence { color:var(--text-2); white-space:pre-wrap; margin-top:4px; }
 .lb-detail>.lb-row+.lb-row { margin-top:10px; }
 .lb-side { padding:8px 3px; color:var(--text-2); }
 .lb-side hr { margin:14px 5px; border:0; border-top:1px solid var(--line); }
 .lb-nav,.lb-icon,.lb-slices button,.lb-group,.lb-task { cursor:pointer; display:flex; align-items:center; text-align:left; background:none; color:inherit; border:0; }
-.lb-nav,.lb-fold summary { width:100%; gap:10px; padding:10px 12px; border-radius:7px; font-size:14px; cursor:pointer; }
+.lb-nav,.lb-fold summary { width:100%; gap:10px; padding:10px 12px; border-radius:10px; font-size:14px; cursor:pointer; }
 .lb-nav span,.lb-task span>*,.lb-caption span,.lb-row h2 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .lb-nav span,.lb-caption span { flex:1; }
 .lb-nav:hover,.lb-fold summary:hover,.lb-icon:hover,.lb-task:hover,.lb-group:hover { background:var(--hover); }
 .lb-nav.active { color:var(--accent); background:var(--accent-soft); font-weight:600; }
-.lb-nav small { color:var(--amber); }
+.lb-nav small { color:var(--ember-ink); }
 .lb-side>.lb-row,.lb-side>small { padding:8px 10px 4px; color:var(--text-3); }
 .lb-hash { color:var(--accent); font:500 17px var(--font); width:17px; }
 .lb-nav:nth-child(3n) .lb-hash { color:#9967ce; }
@@ -2116,47 +2143,53 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-project>.lb-icon[aria-pressed="false"] { color:var(--text-3); }
 .lb-projects { margin-top:10px; overflow:auto; max-height:48vh; }
 .lb-fold .lb-nav { font-size:13px; padding:8px 12px; }
-.lb-icon { padding:5px; border-radius:6px; color:var(--text-2); }
+.lb-icon { padding:5px; border-radius:8px; color:var(--text-2); }
 .lb-caption,.lb-slices { display:flex; align-items:center; gap:12px; }
 .lb-caption { margin:10px 24px 0; font-size:14px; }
 .lb-caption span,.lb-muted { color:var(--text-3); font-size:13px; }
 .lb-panes { flex:1; min-height:0; display:grid; grid-template-columns:clamp(278px,43%,504px) minmax(0,1fr); }
 .lb-list { padding:22px clamp(14px,1.8vw,26px); border-right:1px solid var(--line); }
-.lb-host h2 { margin:0; font-size:21px; font-weight:650; }
+.lb-host h2 { margin:0; font-size:22px; font-weight:720; letter-spacing:-.02em; }
 .lb-slices { border-bottom:1px solid var(--line); margin:14px 0 16px; gap:18px; color:var(--text-2); }
 .lb-slices button { padding:6px 0; border-bottom:2px solid transparent; font-size:14px; }
 .lb-slices button.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
 .lb-list input { margin-bottom:12px; }
-.lb-quick { box-shadow:var(--shadow-card); background:var(--surface); }
 .lb-quick .lb-row textarea { min-width:0; flex:1; resize:none; }
 .lb-quick .lb-row+.lb-row { margin-top:8px; }
 .lb-quick .lb-row select { min-width:0; flex:1 1 84px; background:transparent; box-shadow:none; color:var(--text-2); padding:5px; }
-.lb-group { padding:6px 0; gap:5px; margin:12px 0 4px; font-size:13px; font-weight:600; }
-.lb-group.wait { color:var(--amber); }
-.lb-task { width:calc(100% + 14px); margin-left:-7px; padding:10px 12px; gap:12px; border-radius:10px; }
-.lb-task.selected,.lb-task.idea { background:var(--accent-soft); }
+.lb-group { padding:6px 0; gap:5px; margin:12px 0 4px; font-size:12.5px; font-weight:600; }
+.lb-group.wait { color:var(--ember-ink); }
+.lb-task { width:calc(100% + 14px); margin-left:-7px; padding:12px 14px; gap:12px; border-radius:var(--soft-r-row); }
+.lb-task.selected { background:var(--soft-block); }
+.lb-task.idea { box-shadow:inset 0 0 0 1px var(--line-strong); }
+.lb-task.idea.selected { box-shadow:none; }
 .lb-task>span { min-width:0; flex:1; display:grid; gap:4px; }
 .lb-task b { font-weight:600; font-size:14px; }
-.lb-task.selected b,.lb-location { color:var(--accent); }
+.lb-location { color:var(--text-3); }
 .lb-task span span,.lb-location { font-size:13px; color:var(--text-2); }
 .lb-task>svg { color:var(--text-3); }
 .lb-signal { display:grid; place-items:center; align-self:flex-start; margin-top:5px; width:10px; height:10px; border:1px dashed var(--text-3); border-radius:50%; flex:none; }
 .lb-signal.run { border:2px solid var(--accent-soft); border-top-color:var(--accent); border-left-color:var(--accent); }
-.lb-signal.wait { border:none; background:var(--amber); }
+.lb-signal.wait { border:none; background:var(--ember); }
 .lb-signal.review,.lb-signal.done { color:var(--green); background:var(--green-soft); width:15px; height:15px; margin:2px 0 0 -2px; border:0; }
 .lb-detail { padding:16px clamp(16px,3vw,44px) 0; overflow-wrap:anywhere; }
 .lb-detail>.lb-row+.lb-row { margin:20px 0 10px; }
-.lb-detail h2 { font-size:clamp(23px,1.85vw,29px); margin:0 0 8px; line-height:1.4; }
-.lb-detail h4 { color:var(--text); font-size:15px; margin:23px 0 10px; }
-.lb-status { border-radius:20px; background:color-mix(in srgb,currentColor 10%,transparent); padding:4px 10px; }
+.lb-detail h2 { font-size:clamp(24px,2.2vw,30px); font-weight:740; letter-spacing:-.03em; margin:0 0 8px; line-height:1.25; }
+.lb-detail h4 { color:var(--text-2); font-size:13px; font-weight:600; margin:26px 0 10px; }
+/* Where a task stands: a pill in the colour of its state, with a dot and the state in words. */
+.lb-status { display:inline-flex; align-items:center; gap:7px; border-radius:999px; background:color-mix(in srgb,currentColor 10%,transparent); padding:4px 11px 4px 9px; }
+.lb-status::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; }
 .lb-current { font-size:15px; color:var(--text-2); margin:0; line-height:1.6; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
-.lb-next { background:var(--surface-2); border-radius:12px; display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:14px 16px; margin:18px 0 6px; font-size:14px; line-height:1.6; }
+.lb-next { background:var(--soft-block); border-radius:var(--soft-r-block); display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px 18px; margin:18px 0 6px; font-size:14px; line-height:1.6; }
+/* 下一步 is the user's (.pn-wait, or the task's state says so): the block is in ember. */
+.lb-next.pn-wait,.lb-detail:has(.lb-status.wait) .lb-next { background:var(--ember-soft); }
+.lb-next.pn-wait small,.lb-detail:has(.lb-status.wait) .lb-next small { color:var(--ember-ink); }
 .lb-next>div { flex:1 1 160px; }
 .lb-next small { display:block; margin-bottom:2px; font-weight:600; }
 .lb-next select { width:auto; max-width:175px; }
 .lb-next .btn { padding:9px 15px; font-size:13px; }
-.lb-items { border:1px solid var(--line); border-radius:13px; overflow:hidden; }
-.lb-items>*+*,.lb-file { border-top:1px solid var(--line); }
+.lb-items { border-radius:var(--soft-r-block); overflow:hidden; background:var(--soft-block); }
+.lb-items>*+*,.lb-file { border-top:1px solid var(--surface); }
 .lb-history>summary,.lb-tile,.lb-file { display:flex; align-items:center; gap:12px; text-align:left; color:inherit; background:transparent; width:100%; cursor:pointer; font-size:14px; padding:13px 15px; list-style:none; }
 .lb-tile,.lb-file { border:0; }
 .lb-tile:hover,.lb-file:hover { background:var(--hover); }
@@ -2166,18 +2199,19 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-tile-name small,.lb-tile-name b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .lb-tile-name small { margin-top:3px; }
 .lb-file { padding:10px 16px 10px 62px; font-size:13px; }
-.lb-kind { flex:none; display:grid; place-items:center; background:var(--accent-soft); color:var(--accent); width:36px; height:36px; border-radius:10px; }
-.lb-kind.mobile { color:var(--green); background:var(--green-soft); }
+.lb-kind { flex:none; display:grid; place-items:center; background:var(--soft-raised); color:var(--accent); width:36px; height:36px; border-radius:12px; }
+.lb-kind.mobile { color:var(--green); }
 .lb-assignment { padding:0 16px 10px 62px; font-size:13px; }
 .lb-assignment summary { color:var(--text-2); cursor:pointer; }
 .lb-assignment[open] summary { margin-bottom:10px; }
 .lb-history { border-top:1px solid var(--line); margin:23px 0; }
 .lb-history>summary { padding:16px 0; font-weight:600; }
 .lb-history>summary small { flex:1; font-weight:400; }
-.lb-detail .lb-reply .btn.primary { background:var(--surface-2); color:var(--text-2); }
-.lb-detail .lb-reply { position:sticky; bottom:12px; box-shadow:var(--shadow-float); margin-top:26px; }
+/* The box under a task floats over the page's end; a rim in the page's colour keeps what scrolls under it from showing around it. */
+.lb-detail .lb-reply { position:sticky; bottom:12px; z-index:2; margin-top:26px; background:var(--surface); box-shadow:var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
+.lb-detail .lb-reply:focus-within { box-shadow:0 0 0 1.5px var(--accent),var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
 .lb-results { overflow:auto; flex:1; padding:26px max(24px,calc(50% - 375px)); overflow-wrap:anywhere; }
-.lb-results article { margin:24px 0; padding:18px; border-radius:12px; border:1px solid var(--line-strong); }
+.lb-results article { margin:24px 0; padding:18px 20px; border-radius:var(--soft-r-block); background:var(--soft-block); }
 .lb-results .lead-files { margin:10px 0; }
 .lb-switch { display:flex; gap:5px; align-items:center; min-width:40px; max-width:155px; padding:4px; border:0; background:none; color:var(--text-2); font-size:13px; cursor:pointer; -webkit-app-region:no-drag; }
 .lb-switch span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -2217,22 +2251,135 @@ dialog.lightbox::backdrop { background: transparent; }
 .sidebar-hidden .rail-btn.on::before { display:block; left:-6px; }
 .sidebar { border-left:0; border-radius:0; }
 .origin-tabs { padding:0 14px; margin:3px 0 8px; justify-content:space-between; }
-.origin-tabs button, .lb-list .lb-slices button { font-size:12.5px; white-space:nowrap; }
-.lb-list .lb-slices { gap:10px; flex-wrap:wrap; }
+.origin-tabs button { font-size:12.5px; white-space:nowrap; }
+/* 当前 / 待验收 / 稍后 / 历史 above the task list: one pill-shaped track, the one shown raised in it. */
+.lb-list .lb-slices { border-bottom:0; gap:2px; padding:3px; border-radius:999px; background:var(--fill); }
+.lb-list .lb-slices button:not(.lb-icon) { flex:1 1 auto; justify-content:center; padding:6px 4px; border:0; border-radius:999px; font-size:13px; white-space:nowrap; }
+.lb-list .lb-slices button.active { background:var(--soft-raised); color:var(--text); box-shadow:var(--shadow-card); }
+.lb-list .lb-slices .lb-icon { border-radius:50%; padding:6px; }
 .conv-row .sub-line.origin { color:var(--accent); }
 .lb-context b { display:flex; align-items:center; gap:7px; }
 .lb-context b,.lb-context strong { white-space:nowrap; }
 .lb-context.task-context { flex-wrap:wrap; gap:8px; }
 .lb-context.task-context span { min-width:70px; }
-.lb-ticket { margin-top:16px; width:min(630px,100%); border:1px solid var(--line-strong); border-radius:15px; overflow:hidden; padding:15px 17px 0; }
+/* A task under 领航's words: a grey block; its state a pill with a dot, as on the task's own page. */
+.lb-ticket { margin-top:16px; width:min(630px,100%); border-radius:var(--soft-r-block); overflow:hidden; padding:16px 18px 0; background:var(--soft-block); }
 .lb-ticket>.lb-row:first-child { margin-bottom:6px; }
+.lb-ticket .lb-kicker { display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 8px; border-radius:999px; background:color-mix(in srgb,currentColor 10%,transparent); font-size:12px; }
+.lb-ticket .lb-kicker::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
 .lb-ticket>small { display:block; margin-bottom:12px; color:var(--text-3); }
-.lb-ticket>.lb-nav { border-top:1px solid var(--line); border-radius:0; padding:12px 4px; }
-.lb-ticket>.lb-row:last-child { background:var(--surface-2); border-top:1px solid var(--line); margin:0 -17px; padding:10px 16px; }
+.lb-ticket>.lb-nav { border-top:1px solid var(--surface); border-radius:0; padding:12px 4px; }
+.lb-ticket>.lb-nav small { color:var(--text-2); }
+.lb-ticket>.lb-row:last-child { border-top:1px solid var(--surface); margin:0 -18px; padding:12px 18px; }
 .lb-ticket>.lb-row:last-child small { flex:1 1 120px; color:var(--text-2); }
 .lb-panes { grid-template-columns:clamp(272px,34%,390px) minmax(0,1fr); }
 .lb-list.lb-side { padding:22px 16px; }
 .view:has(.lead-bar), .view:has(.lb-host) { --chat-width:760px; }
+
+/* ── 柔卡 on 领航's pages: the shared controls, and the task page's parts ── */
+/* The App's shared controls as 领航's pages draw them (its bar, its page, a sheet or a menu opened from it): a button is a pill, grey
+   when secondary and ink when primary; a switch that is on is in the accent; what floats has the larger corners. :where keeps
+   these as light as the shared rules they stand on, so a rule for one place in the page still wins. */
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn { border-radius: 999px; box-shadow: none; background: var(--fill); }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn:hover { background: var(--active); }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) :is(.btn.primary, .btn.primary:hover) { background: var(--ink); }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) :is(.btn.accent, .btn.accent:hover) { background: var(--accent); }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn.ghost { background: none; }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn.ghost:hover { background: var(--fill); }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn.small { height: 30px; padding: 0 13px; border-radius: 999px; }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn.icon { padding: 0; }
+:where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet) .btn.icon.small { width: 30px; }
+:where(.lead-bar, .lead-chat) .switch.on { background: var(--accent); }
+:where(.lead-chat, body:has(.lead-chat) > dialog.sheet) :is(.option.on, .option.on:hover) { background: var(--ink); color: var(--ink-text); }
+.lead-bar .title { font-size: 19px; font-weight: 720; letter-spacing: -0.02em; }
+.lead-chat .composer { border-radius: var(--soft-r-sheet); }
+.lead-chat .dot.waiting { background: var(--ember); }
+body:has(.lead-chat) > dialog.sheet { border-radius: var(--soft-r-sheet); }
+body:has(.lead-chat) .menu { padding: 6px; border-radius: 16px; }
+body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
+/* A plain button on a grey block is raised from it, or it would not be told from the block. */
+:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-know-foot) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
+:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-know-foot) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* The task page's parts (lead-board.js): the task under 领航's words as a bar of steps and what is on now, and the task's own page as
+   its summary, 下一步 and 成果 with the rest folded under 过程 (the steps, 决定与更新, the conversations, what was said to it). */
+.pn-detail { padding-bottom:8px; }
+.pn-detail .pn-goal { color:var(--text-2); font-size:13px; margin:0 0 4px; }
+.pn-detail .pn-summary { font-size:15px; line-height:1.7; color:var(--text); margin:14px 0 0; }
+.pn-detail > :nth-last-child(2) { margin-bottom:26px; }
+.pn-mono { font-family:var(--mono); font-size:13px; font-weight:560; }
+.pn-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px 14px; font-size:13px; color:var(--text-2); margin:10px 0 2px; }
+.pn-meta .spacer { flex:1; }
+.pn-meta .pn-dot { color:var(--text-3); }
+.pn-switch { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--text-2); }
+.pn-cap { margin:-4px 0 10px; font-size:12.5px; line-height:1.6; color:var(--text-2); }
+.pn-paused { color:var(--ember-ink); font-weight:600; }
+/* 过程: one line that opens. */
+.pn-process { margin-top:22px; }
+.pn-process > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:12px; padding:14px 16px; border-radius:var(--soft-r-block); background:var(--soft-block); font-size:13.5px; }
+.pn-process > summary::-webkit-details-marker { display:none; }
+.pn-process > summary:hover { background:var(--active); }
+.pn-process > summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.pn-process > summary b { font-weight:600; flex:none; }
+.pn-process > summary span { flex:1; min-width:0; color:var(--text-2); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pn-process > summary svg { flex:none; color:var(--text-3); transition:transform .15s; }
+.pn-process[open] > summary svg { transform:rotate(90deg); }
+/* The steps: done in ink, the one being done a spinner, the user's and one that did not pass in ember; each says whose it is. */
+.pn-steps { list-style:none; margin:0; padding:0; border-radius:var(--soft-r-block); overflow:hidden; background:var(--soft-block); }
+.pn-steps li { display:flex; gap:12px; padding:12px 14px; align-items:flex-start; }
+.pn-steps li+li { border-top:1px solid var(--surface); }
+.pn-steps b { font-size:14px; font-weight:600; }
+.pn-steps small { margin-left:8px; color:var(--text-3); font-size:12px; }
+.pn-steps p { margin:4px 0 0; font-size:13px; line-height:1.6; color:var(--text-2); }
+.pn-steps li.todo b { color:var(--text-2); font-weight:500; }
+.pn-steps li.you, .pn-steps li.fail { background:var(--ember-soft); }
+.pn-steps li.you small, .pn-steps li.fail small { color:var(--ember-ink); font-weight:600; }
+.pn-mark { flex:none; width:20px; height:20px; margin-top:1px; border-radius:50%; border:1.5px solid var(--line-strong); display:grid; place-items:center; font-style:normal; }
+.pn-mark .spinner { width:10px; height:10px; }
+.pn-steps li.done .pn-mark { background:var(--ink); border-color:var(--ink); color:var(--ink-text); }
+.pn-steps li.doing .pn-mark { border-color:transparent; }
+.pn-steps li.doing .pn-mark .spinner { width:16px; height:16px; }
+.pn-steps li.you .pn-mark, .pn-steps li.fail .pn-mark { border-color:var(--ember); background:var(--ember); color:#fff; }
+/* 决定与更新: when, what kind, what. */
+.pn-update { display:grid; grid-template-columns:46px 44px 1fr; gap:8px; padding:9px 2px; font-size:13.5px; line-height:1.6; align-items:baseline; }
+.pn-update+.pn-update, .pn-older { border-top:1px solid var(--line); }
+.pn-update small { color:var(--text-3); font-size:12px; }
+.pn-update details { margin-top:3px; }
+.pn-update summary, .pn-older>summary { color:var(--text-2); cursor:pointer; font-size:12.5px; }
+.pn-older>summary { padding:9px 2px; }
+.pn-update ul { margin:4px 0 0; padding-left:18px; color:var(--text-2); font-size:12.5px; }
+.pn-kind { font-size:11.5px; font-weight:600; color:var(--text-2); white-space:nowrap; }
+.pn-kind.ask, .pn-kind.you { color:var(--ember-ink); }
+.pn-kind.patrol, .pn-kind.check { color:var(--accent); }
+.pn-kind.report { color:var(--green); }
+.pn-gate { display:flex; gap:8px; align-items:flex-start; margin:8px 0 0; font-size:12.5px; line-height:1.55; color:var(--text-2); }
+.pn-gate svg { flex:none; margin-top:2px; }
+.pn-own { margin-top:18px; }
+.pn-file { padding:4px 2px 12px; }
+/* What was said to the task, the user's on the right. */
+.pn-talk { margin:22px 0 0; display:flex; flex-direction:column; gap:10px; }
+.pn-line { max-width:86%; font-size:14px; line-height:1.6; }
+.pn-line small { display:block; color:var(--text-3); font-size:12px; margin-bottom:2px; }
+.pn-line.you { align-self:flex-end; background:var(--soft-block); border-radius:var(--soft-r-block); padding:8px 13px; }
+.pn-line.you small { display:none; }
+/* The box under the task is one line until it is typed in, so it does not cover the steps. */
+.pn-detail .lb-reply textarea { height:26px; min-height:0; resize:none; }
+.pn-detail .lb-reply:not(:focus-within) .lb-row { display:none; }
+.pn-detail .lb-reply:focus-within textarea { height:64px; }
+/* The task under 领航's words: its steps as a bar (done and being done in the accent, the user's and what did not pass in ember). */
+.pn-ticket .lb-row:last-child { margin-top:10px; }
+.pn-bar { display:flex; gap:4px; margin:10px 0 8px; }
+.pn-bar i { flex:1; height:5px; border-radius:3px; background:var(--line-strong); }
+.pn-bar i.done { background:var(--accent); }
+.pn-bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
+.pn-bar i.you, .pn-bar i.fail { background:var(--ember); }
+.pn-now { font-size:14px; line-height:1.6; margin:2px 0; }
+.pn-now em { font-style:normal; font-size:12px; font-weight:600; color:var(--accent); margin-right:8px; }
+.pn-now.you em { color:var(--ember-ink); }
+.pn-tag { display:inline-block; margin:0 0 6px; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; color:var(--text-2); background:var(--fill); }
+.pn-tasklink { color:var(--accent); text-decoration:none; font-weight:600; }
+.pn-tasklink:hover { text-decoration:underline; }
 @media (max-width:1100px) {
   .app:not(.no-sidebar,.sidebar-hidden) { --nav-w:190px; }
   .app.work-chat:not(.sidebar-hidden) { --list-w:min(240px,var(--sidebar-w,264px)); }
