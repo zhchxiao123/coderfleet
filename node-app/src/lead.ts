@@ -26,6 +26,7 @@
 // lead/state.json    switch, conversations the user keeps, handled events, the user's words not yet answered,
 //                    and what it does unasked (lead-patrol.ts): 巡查 on or off and what it told, its alarms, 简报时间 and the last brief
 // lead/home/         its own directory: rules.md, memory.md, playbooks/ (lead-files.ts), the three texts the user edits
+// lead/sessions/    its kept conversations (lead-sessions.ts): main, channel-…, task-…; a done task's under archive/
 // lead/spend.json    what its runs cost, by the user's day and by task (lead-spend.ts); the daily cap itself is `spendCap` in state.json
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 //
@@ -42,22 +43,24 @@ import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
 import { type Changes, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
-import { atomicJSON, active, entries, message, questionsFrom, record, text, type Permission, type Question, type Turn } from './state.js';
+import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
-import { fixedRule, serious } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_TOOLS, projectPath, type LeadWorkspace } from './lead-workspace.js';
 import { priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
 import { LeadSteps, STEP_SUMMARY, stepTarget, stepTitle, type LeadStep, type StepNames } from './lead-steps.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { fallbackTitle } from './titles.js';
-import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, UI_CHECKS, WORKER_LIMIT, type Review } from './lead-progress.js';
+import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { LeadBoard, type BoardFacts, type Scope } from './lead-board.js';
+import { KeptSessions, keptName } from './lead-sessions.js';
+import { LeadError, type Answerer, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
+import { MERGE_LIMITS, NO_RULES, mergeBlockers, mustAsk, planWork, raisedLimits, rulesText, workMode, workReason, type WorkPick } from './lead-work.js';
+import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec } from './lead-tools.js';
+import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
-import { DIFFICULTIES, type DispatchRules } from './conf.js';
-import { accountType } from './accounts.js';
-import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, type CarriedNotes, type KnowledgeKind } from './lead-files.js';
+import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, type KnowledgeKind } from './lead-files.js';
 import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 
@@ -76,314 +79,13 @@ const DEFAULT_SOUL = `# 领航的工作原则
 - 从用户的纠正中提炼可复用经验，先请用户确认。把一次性的上下文留在原任务里。
 - 遇到超出权限或结果不确定的操作时，交给用户处理。
 `;
-export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
-
-/** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
-/** `project`: 领航 proposes a new project; only the user, on the card, creates it. */
-/** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
-/** `decide`: a task's session asks the user to settle something (a scope, a choice, what it is unsure of); their answer goes back to that session, which acts on it. */
-/** `budget`: a task has used up its rounds of automatic advancing (lead-progress.ts) and is not finished; only the user, on the card, says whether it goes on. */
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide';
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
 const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'tool', 'budget', 'decide']);
-/** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
-export type ScheduleChange =
-  | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
-  | { readonly action: 'change'; readonly id: string; readonly input: Readonly<Record<string, unknown>> }
-  | { readonly action: 'remove'; readonly id: string };
-/** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
-/** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
-export type Answerer = 'user' | 'lead';
-export type LeadQuestion = Question & { readonly lean?: string };
-/** `run`: the run of the model that wrote it (its steps name it too, lead-steps.ts); not on lines an older version wrote, nor on what no run wrote. */
-interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
-/** One thing 领航 looked at itself to check something: a command it ran in its 工作间 (or what it read, listed, searched there) and what that showed; `screenshot`: a picture a conversation sent, opened with read_file. */
-export interface Evidence { readonly screenshot?: string; readonly command: string; readonly output: string }
-export interface Did extends Base {
-  readonly type: 'did';
-  /** `send`: words the user had 领航 pass on; the conversation shows them as the user's. */
-  /** `skip`: only on lines an older version wrote (an offer of the conversation's it left alone); shown as history. */
-  readonly action: 'approve' | 'answer' | 'reply' | 'accept' | 'stop' | 'start' | 'send' | 'skip';
-  readonly conversationId: string; readonly conversation: string; readonly projectId: string;
-  readonly turnId: string;
-  /** The tool call an approval let through. */
-  readonly toolId?: string;
-  /** What the conversation asked, and what 领航 answered or did. */
-  readonly asked: string; readonly said: string;
-  /** A reply sent with something after its words (`REPLY_BOUNDARY`): the text as the conversation got it. */
-  readonly sentAs?: string;
-  readonly reason: string;
-  readonly ruleId?: string;
-  readonly evidence: readonly Evidence[];
-  /** Files of the user's it handed over with what it said. */
-  readonly attachments?: readonly string[];
-  /** Whether it can still be taken back: `stop` ends the turn it started or let go on. */
-  readonly undo: '' | 'stop';
-  /** The intent it carries out (`Intent.key`); not on lines written before intents were kept. */
-  readonly intent?: string;
-}
-/** What an intent is about, in the words its recheck card uses. */
-export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 'stop' | 'start' | 'card' | 'create';
-/**
- * Written before 领航 does anything that reaches a conversation, so that after a restart nothing is done twice and nothing done goes
- * unrecorded: an intent without its `did` (or, for a card, a `resolved` of that card), `failed` or recheck card is handed to the user.
- * It carries what the card shows, so handing it over needs nothing from the host.
- */
-export interface Intent extends Base {
-  readonly type: 'intent';
-  /** `<event key>#<action>#<n>` or `u:<the user's line>#<action>#<n>`: n counts the intents before it with that start. */
-  readonly key: string;
-  readonly action: IntentAction;
-  /** The event or the user's line (`u:<id>`) it came from. */
-  readonly origin: string;
-  readonly conversationId: string; readonly conversation: string; readonly projectId: string;
-  readonly turnId: string;
-  /** The card answered (`card`). */
-  readonly card?: string;
-  /** What was to be said or decided. */
-  readonly said: string;
-}
-export interface Ask extends Base {
-  readonly type: 'ask';
-  readonly kind: AskKind;
-  /** The event it stands for; the same event is never asked twice. */
-  readonly key: string;
-  readonly conversationId: string; readonly conversation: string; readonly projectId: string;
-  readonly turnId: string;
-  readonly permissionId?: string;
-  /** What waits for the user, in a line or two. */
-  readonly asked: string;
-  /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
-  readonly title?: string;
-  /**
-   * The rule 领航 would go by from now on if the user says so with their answer (`answerAsk`'s `rule`): on an approval card, with the
-   * approval; on a finished turn's card, when the user has settled this kind of thing the same way several times against its advice.
-   */
-  readonly rule?: string;
-  /** The conversation's own words it comes from, when `asked` is 领航's reading of them. */
-  readonly quote?: string;
-  /** A job's card: what the independent reviewer wrote (its verdict line and reasons), what the user decides on. */
-  readonly review?: string;
-  /** Why the user is asked: the fixed rule that applied, or what 领航 was unsure about. */
-  readonly why: string;
-  /** What 领航 would do, when it has a view. */
-  readonly lean: string;
-  readonly options: readonly string[];
-  readonly questions?: readonly LeadQuestion[];
-  /** A 每次问 tool's card (lead-mcp.ts): the call the user approves, and the words of theirs it was for (what 领航 goes on with after). */
-  readonly tool?: { readonly server: string; readonly serverName: string; readonly name: string; readonly args: Record<string, unknown>; readonly words: string; readonly from?: string };
-  /** The answer may be any text (it goes to the conversation as a message). */
-  readonly free: boolean;
-  readonly evidence: readonly Evidence[];
-  /** The files of the turn it is about (`turnFiles`), relative to the project. */
-  readonly files?: readonly string[];
-  /** A recheck card: the intent it hands over. */
-  readonly intent?: string;
-  /** A project card: what is created when the user says so (checked again then). */
-  readonly project?: ProjectPlan;
-  /** A 定时 card that proposes something: what is done when the user confirms (checked again then). A run that did not start has none. */
-  readonly schedule?: ScheduleChange;
-  /**
-   * A job card held back only by its size: the limits this project would get if the user says so with 收下并合并
-   * (`answerAsk`'s `rule`); from then on 领航 settles what fits them itself.
-   */
-  readonly limits?: MergeLimits;
-}
-/** What 领航 comes to the user with by itself. */
-export type Proactive = 'brief' | 'patrol' | 'alarm';
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
 
-/** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
-    /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
-    readonly into?: string;
-    /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
-    readonly proactive?: Proactive })
-  | Did | Ask | Intent
-  /**
-   * A step of a run (lead-steps.ts), as it began or as it ended: never a line of the thread, only what is shown with one. `userId`:
-   * the user's line the run was for; without it the steps are the run's own (`run`: an event's), shown with what it wrote.
-   */
-  | (Base & { readonly type: 'chat_step'; readonly userId?: string; readonly step: LeadStep })
-  /** An intent that plainly did not happen (`failed`), or whose outcome is not known (`unsettled`: delivered, not confirmed). */
-  | (Base & { readonly type: 'failed' | 'unsettled'; readonly key: string; readonly error: string })
-  /** A finished turn 领航 read and found nothing in for the user. */
-  | (Base & { readonly type: 'seen'; readonly conversationId: string; readonly conversation: string; readonly projectId: string; readonly turnId: string; readonly files?: readonly string[] })
-  /**
-   * `by`: who gave the answer the conversation got. `user`: the user, on the card itself; `lead`: 领航, passing on what the user
-   * said to it (answer_card); `elsewhere`: answered in the conversation itself, or no longer waiting. Lines written before `lead`
-   * was kept say `user` for both.
-   */
-  | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere';
-    /** (A `decide` card.) Files of the user's given with the answer: the task's session may hand them on with what it says. */
-    readonly attachments?: readonly string[] })
-  | (Base & { readonly type: 'undone'; readonly did: string })
-  /** Only on lines an older version wrote (改口): the user took back what 领航 said for them (`did`) and said `text` there themselves. Shown with that line, as history. */
-  | (Base & { readonly type: 'amended'; readonly did: string; readonly text: string })
-  /**
-   * 记住？: a line 领航 offers to add to 记忆 or 规矩 (`target`): the user answered against its advice, or it read in their words how
-   * they want something done. Nothing is written until the user says so (`remembered`). `project`: the project it holds for (''
-   * every one), which decides the heading it goes under in 记忆; `from`: the card or the user's line it comes from.
-   * A row an older version wrote has no `target`: a judgment (`kind`) goes to 记忆, a playbook draft (`playbook`) is kept as a playbook.
-   */
-  | (Base & { readonly type: 'remember'; readonly target?: KnowledgeKind; readonly project: string; readonly text: string; readonly why: string; readonly from?: string; readonly kind?: string; readonly playbook?: unknown })
-  /**
-   * A call of an outside tool (lead-mcp.ts), as the record of it: which server and tool, with what (clipped), whether it answered,
-   * and how much; `by`: 可查 (it called by itself) or the user's 批准 on a card.
-   */
-  | (Base & { readonly type: 'tool'; readonly progressId?: string; readonly server: string; readonly serverName: string; readonly tool: string; readonly args: string; readonly ok: boolean; readonly error?: string; readonly size: number; readonly by: 'read' | 'approved' })
-  /** The user kept or waved off a 记住？. */
-  | (Base & { readonly type: 'remembered'; readonly remember: string; readonly done: 'saved' | 'skipped' });
-
-interface State {
-  /** Off until the user starts it: nothing is approved on their behalf before that. */
-  enabled: boolean;
-  /** Only what stopped after this moment is 领航's to handle. */
-  since: string;
-  /**
-   * The version of rules.md as the user last saved it, or as it was written with their say (lead-files.ts). 领航 goes by the rules
-   * in the file only while it is that version: a file changed by anything else counts for nothing until the user saves it again.
-   */
-  rulesSeal: string;
-  /** Conversations the user keeps to themselves (我自己来). */
-  manual: string[];
-  /** Keys of events already handled, oldest first. */
-  handled: string[];
-  /** 我知道了: per conversation, the reminder the user waved off (`reminder`); a newer one shows again. */
-  dismissed: Record<string, string>;
-  /**
-   * The user's words (their thread line) not answered yet, oldest first; `started`: a run on them began. Kept so a
-   * restart neither loses them nor carries out twice what a run had already done: waiting ones are taken up again,
-   * a started one is said to be cut off.
-   */
-  pending: { id: string; started?: true }[];
-  /** Per project, how big a job 领航 may accept by itself, where the user raised it from `MERGE_LIMITS` (on a job card). */
-  limits: Record<string, MergeLimits>;
-  /** Outside tools (lead-mcp.ts): MCP servers and each tool's tier; their credentials are apart, in tool-secrets.json. */
-  tools: McpServer[];
-  /** 思考量: how much its model thinks before it answers (lead-engine.ts THINKING); high until the user says otherwise. */
-  thinking: Thinking;
-  /** Since which of the user's words a conversation is kept (lead/sessions/<name>): what was said from then on is in it. */
-  kept: Record<string, string>;
-  /** What an older version kept here and `migrate` carried into the three texts: written back as it was, never read, so that version still finds it. */
-  past: Record<string, unknown>;
-  /** Why 领航's 工作间 was last found unusable ('' while it works): the user is told when that changes, not at every run or restart. */
-  roomDown: string;
-  /** The most its model may cost in a day, in USD (lead-spend.ts); 0: no cap. Reached, only the user's own words are answered until the day turns. */
-  spendCap: number;
-  /** 巡查: whether the tasks are looked over every few minutes (lead-patrol.ts); on until the user says otherwise. `patrolled`: the findings already told, oldest first. */
-  patrol: boolean;
-  patrolled: string[];
-  /** 闹钟: what 领航 set to be woken for, each in the kept conversation it was set in. */
-  alarms: Alarm[];
-  /** 简报: the time of day it is written (`HH:MM` in the workspace's zone, '' = never), the day of the last one, and when that was. */
-  briefAt: string;
-  briefed: string;
-  briefedAt: string;
-}
 const PAST_FIELDS = ['rules', 'memories', 'lessons', 'playbooks', 'playing'] as const;
 
-export interface LeadConversation {
-  readonly id: string; readonly projectId: string; readonly name: string; readonly status: string;
-  readonly attention: boolean; readonly job: string; readonly account: string;
-  /** Its newest turn. */
-  readonly last?: { readonly id: string; readonly finishedAt: string };
-  /** Started by a schedule (定时), not by the user typing there. */
-  readonly scheduled?: boolean;
-  /** Started by a schedule that lets 领航 take its branch in by itself (`Schedule.merge`); absent or false: the user decides each time. */
-  readonly scheduleMerge?: boolean;
-}
-export interface LeadProject {
-  readonly id: string;
-  /**
-   * Accounts that can hold a conversation here, with how full each one's fullest usage window is (null: unknown).
-   * `paid`: signed in with keys from the environment, maybe billed by use: new work never moves to it on its own.
-   */
-  readonly accounts: readonly { readonly name: string; readonly type: string; readonly used: number | null; readonly paid?: boolean }[];
-  readonly defaultAccount: string;
-}
-/** What 领航 reaches the rest of the backend through: the same functions the App's and the phone's requests call. */
-export interface LeadHost {
-  llm(): SystemLLMConfig;
-  /** The models one may pick for 领航, and the one picked ('' = the first). */
-  models(): { names: string[]; chosen: string };
-  /**
-   * The user's time zone (the workspace's, the clock of 定时): a day of spending is a day there, and 简报时间 and an alarm's
-   * time are read in it (`zone`). Not given: the backend machine's own.
-   */
-  readonly timeZone?: () => string;
-  conversations(): LeadConversation[];
-  /**
-   * The archived conversations' ids. A card about one stays as it was (not answered, closed or dropped), but does not wait for
-   * the user: 等你 neither lists nor counts it, until the conversation is restored (and only if it still waits then).
-   */
-  readonly archived?: () => ReadonlySet<string>;
-  turns(conversationId: string): Turn[];
-  liveTurns(): Turn[];
-  job(conversationId: string): { job: Job } | undefined;
-  changes(conversationId: string): Promise<Changes>;
-  answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
-  /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
-  send(conversationId: string, text: string, attachments?: readonly string[]): Promise<string>;
-  accept(conversationId: string, automatic?: boolean): Promise<string>;
-  stop(turnId: string): Promise<void>;
-  /** Where a file of the conversation's project is (`path` relative to the project); throws when it is not there or leaves the project. */
-  file(conversationId: string, path: string): string;
-  projects(): LeadProject[];
-  /** Branch work must start in an isolated checkout. A handoff reuses its task's checkout. */
-  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string }>;
-  // (`model`: the model its turn runs on; not given, the account's default.)
-  /** 派活选模型 (config.conf): the order account types are tried in and each type's model per 难度; none set, as before. */
-  readonly dispatchRules?: () => DispatchRules;
-  /**
-   * The models an account of the project can be told to use: their ids, or null when it takes any name but lists none.
-   * Throws when it takes no model at all, or its list cannot be read.
-   */
-  readonly modelIds?: (projectId: string, account: string) => Promise<readonly string[] | null>;
-  /** Every conversation whose next move is the user's (the same reading the sidebar shows), with what it waits for. */
-  readonly waitingForUser?: () => { id: string; name: string; projectId: string; says: string }[];
-  /**
-   * Creating a project (project-create.ts), the same as the App's 新建项目: `accounts` a new one may be built on, `plan` checks
-   * and changes nothing, `create` creates (what it made is taken back when a clone or init fails).
-   */
-  readonly projectCreation?: {
-    accounts(): { name: string; type: string; proxy: string }[];
-    plan(input: CreateProjectInput): ProjectPlan;
-    /** Throws at once when it cannot start (nothing made); else the outcome: '' or a warning, or the reason it failed. */
-    create(plan: ProjectPlan): Promise<string>;
-  };
-  /** 定时, the same functions the App's and the phone's 定时 pages call. */
-  readonly schedules?: LeadSchedules;
-  /**
-   * How a stdio MCP server's command is run: in the 领航工具 container (started if it is not), never on the host. Answers with the
-   * whole command line to spawn (`docker exec -i …`); none: this backend cannot run local tools.
-   */
-  readonly leadTools?: (command: readonly string[], env: readonly string[]) => Promise<readonly string[]>;
-  /**
-   * 领航's 工作间 (lead-workspace.ts): its own container, every project read-only in it, no network, no account. None: this
-   * backend has none, and 领航 goes without the tools that run there.
-   */
-  readonly workspace?: LeadWorkspace;
-  /** When a turn last put out anything (its log last grew), as an ISO time; '' when that is not known. What a patrol tells a hung turn by. */
-  readonly activity?: (turnId: string) => string;
-  /** The messages that wait to be sent to a conversation once it is free, oldest first. */
-  readonly queued?: (conversationId: string) => { readonly id: string; readonly createdAt: string }[];
-}
-
-/** 定时 as 领航 reaches them. */
-export interface LeadSchedules {
-  /** Every 定时, one line each, for the model. */
-  list(): string[];
-  /** Checks a change and changes nothing: what the user would confirm (`summary`), what of its scope it changes, and whether that needs the user. */
-  plan(change: ScheduleChange): { title: string; summary: string[]; changes: string[]; confirm: boolean };
-  /** Does it (checked again); says what was done. */
-  apply(change: ScheduleChange): string;
-  /** 立即跑一次, with what the 定时 was confirmed for: the conversation it opened. */
-  run(id: string): Promise<string>;
-}
-
-export class LeadError extends Error {}
 /** 思考量 as both Apps name its levels (they draw the list from the view, `thinkingLevels`). */
 export const THINKING_LABELS: Readonly<Record<Thinking, string>> = { off: '关', low: '低', medium: '中', high: '高' };
 export const THINKING_SAID = '思考量只能是 ' + THINKING.map(level => THINKING_LABELS[level]).join('、');
@@ -415,11 +117,6 @@ export const CANCEL = '取消';
 /** A 定时 card's answer that does what it proposes (with CANCEL). */
 export const CONFIRM = '确认';
 
-/** A job 领航 may accept by itself changes at most this much, and deletes nothing. */
-export const MERGE_LIMITS = { files: 10, lines: 400 };
-export interface MergeLimits { readonly files: number; readonly lines: number }
-/** What a project's limits may be raised to on a job card: the first step that holds the job at hand. Past the last, the user decides each time. */
-export const MERGE_STEPS: readonly MergeLimits[] = [{ files: 20, lines: 800 }, { files: 40, lines: 1600 }];
 /**
  * Words 领航 never sends to a conversation as the user's by itself: what they set off cannot be taken back with another message.
  * Read widely on purpose (a reply that only mentions one of them goes to the user as a card too).
@@ -442,8 +139,6 @@ const NO_ROUND = '这件任务的自动推进暂停了或预算用完了：这�
 export const EVENT_GATHER_MS = 2000;
 /** A run that has not ended by then is cut off, and what it was on is handed to the user. Looking is not capped by steps: a long run is compacted by the engine. */
 const RUN_LIMIT_MS = 10 * 60_000;
-/** From here on an account counts as nearly used up, and new work goes to a less used one. */
-export const NEARLY_FULL = 90;
 const HANDLED_KEPT = 5000;
 /** Of the files the user just gave: images the model is shown (each, and all together), and how much text it reads. */
 const IMAGE_SIZE = 5 * 1024 * 1024;
@@ -451,9 +146,6 @@ const IMAGES_SIZE = 20 * 1024 * 1024;
 const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const TEXT_FILE = 1024 * 1024;
 const TEXT_READ = 40_000;
-/** read_conversation: how many turns it shows unless asked (and at most), and how much of one answer at a time. */
-const TURNS_SHOWN = 6;
-const TURNS_MOST = 12;
 const ANSWER_SHOWN = 20_000;
 const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
@@ -508,146 +200,6 @@ const BUILT_IN: readonly Rule[] = [
   { id: 'fixed', text: FIXED_RULE_TEXT, fixed: true },
 ];
 
-// The fixed rules themselves live in fixed-rules.ts: the Claude worker in the container holds tool calls to the same ones.
-
-/** Why an approval must go to the user (a fixed rule names it, or it is the machine helper's); '' when 领航 may judge it. */
-export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>): string {
-  if (permission.id.startsWith(HELPER_CARD)) return '要在你这台机器上跑命令，这类一律由你定';
-  let input: Record<string, unknown> | undefined;
-  try { const parsed: unknown = JSON.parse(permission.details); if (parsed && typeof parsed === 'object') input = record(parsed); } catch { /* not JSON: read as text */ }
-  // No structure to tell a command from file content by: the whole text is read as a command.
-  if (!input || !Object.keys(input).length) return serious(permission.details || permission.title);
-  return fixedRule(input);
-}
-
-/** Why a job cannot be accepted without the user: every reason, or none. */
-export function mergeBlockers(job: Pick<Job, 'review'>, changes: Changes, limits: MergeLimits = MERGE_LIMITS): string[] {
-  const reasons: string[] = [];
-  const review = job.review;
-  if (review?.verdict !== 'pass') {
-    reasons.push(!review ? '没有复审的记录' : review.verdict === 'changes' ? '复审认为要改' : review.verdict === 'failed' ? '复审没跑成' + (review.error ? '（' + clip(review.error, 200) + '）' : '') : '复审没有给出结论');
-  }
-  if (changes.files.length > limits.files) reasons.push('改了 ' + changes.files.length + ' 个文件，超过 ' + limits.files + ' 个');
-  if (changes.added + changes.removed > limits.lines) reasons.push('改了 ' + (changes.added + changes.removed) + ' 行，超过 ' + limits.lines + ' 行');
-  if (changes.files.some(file => file.status === 'deleted')) reasons.push('删了文件');
-  return reasons;
-}
-/**
- * The limits a job card may offer to raise the project's to: only when the job's size alone holds it back (review passed,
- * deleting nothing), and to the first step that holds it. Undefined otherwise, also for a job past the last step.
- */
-export function raisedLimits(job: Pick<Job, 'review'>, changes: Changes, limits: MergeLimits = MERGE_LIMITS): MergeLimits | undefined {
-  if (!mergeBlockers(job, changes, limits).length || mergeBlockers(job, changes, { files: Infinity, lines: Infinity }).length) return undefined;
-  return MERGE_STEPS.map(step => ({ files: Math.max(step.files, limits.files), lines: Math.max(step.lines, limits.lines) }))
-    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers(job, changes, step).length);
-}
-/** A line without markdown links, bold or code, on one line. */
-const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
-
-/**
- * How 领航 starts a piece of work: in its own branch (`job`), read-only for an answer (`answer`), or straight in the project's
- * directory; and whether its branch gets an independent review (`reviewPolicy`: by the size and risk of what it changed when
- * neither asked for nor waved off).
- */
-export interface WorkMode { readonly reviewPolicy?: 'required' | 'skip'; readonly job: boolean; readonly answer: boolean; readonly why: string }
-
-/**
- * How work is started, from the two things the dispatch tool says outright (`branch`, `review`: the model fills them from the
- * user's words, and leaves out what the user did not speak of) and what the work leaves behind (`deliverable`). Not said:
- * its own branch, reviewed by risk; only an answer wanted: a read-only turn, no branch.
- * `own`: 领航 dispatches it by itself (no words of the user's in this run). Then it never works straight in a project's
- * directory: its own branch, or read-only. Only the user's own run may start work there, when the user said so.
- */
-export function workMode(input: { branch?: unknown; review?: unknown; deliverable?: unknown }, own = false): WorkMode {
-  const review = input.review === true ? { reviewPolicy: 'required' as const } : input.review === false ? { reviewPolicy: 'skip' as const } : {};
-  const reviewed = input.review === true ? '按要求独立复审' : input.review === false ? '按要求不做独立复审（没有复审记录，合并由你定）' : '按风险复审';
-  if (input.branch === true) return { job: true, answer: false, ...review, why: '在独立分支上做，' + reviewed + '，合并需授权' };
-  if (input.deliverable === 'answer') return { job: false, answer: true, why: '只要结论，只读着答，不开分支' };
-  if (input.branch === false && !own) return { job: false, answer: false, why: '你说这次不用开分支，直接在项目目录里做，不复审' };
-  return { job: true, answer: false, ...review, why: '在独立分支上做，' + reviewed + '，合并需授权' };
-}
-
-/** One way new work can start: the account, the model it is told to use ('' = its default), and why, as 领航's line says it. */
-export interface WorkPick { readonly account: string; readonly type: string; readonly model: string; readonly note: string; readonly modelNote: string }
-const NO_RULES: DispatchRules = { order: [], models: {} };
-const ruledModels = (rules: DispatchRules): boolean => Object.values(rules.models).some(row => row.some(Boolean));
-
-/**
- * How new work starts (派活选模型). The account: the one named; else the first of the project's accounts in the rules' order
- * of types (none set: the project's usual account), unless it is nearly used up: then the first other one that is not
- * (none set: the least used), never one that is `paid`. The model: the one named; else the rules' model for that type at
- * the work's 难度 (none: the account's default). `fallback`: where the work goes once if it cannot start as `first`; only
- * under rules that are set, for an account picked here, with no model named.
- */
-export function planWork(project: LeadProject, input: { account?: string; model?: string; difficulty?: string } = {}, rules: DispatchRules = NO_RULES): { first: WorkPick; fallback?: WorkPick } {
-  const named = (input.account ?? '').trim();
-  const model = (input.model ?? '').trim();
-  const difficulty = (input.difficulty ?? '').trim();
-  const level = (DIFFICULTIES as readonly string[]).indexOf(difficulty);
-  if (difficulty && level < 0) throw new LeadError('difficulty 只能是 ' + DIFFICULTIES.join('、'));
-  if (!difficulty && !model && ruledModels(rules)) throw new LeadError('difficulty 必填：按这件活的难易填 ' + DIFFICULTIES.join('、') + '，模型按它选');
-  const pick = (entry: LeadProject['accounts'][number], note: string): WorkPick => {
-    const set = level < 0 ? '' : rules.models[entry.type]?.[level] ?? '';
-    const label = accountType(entry.type).label;
-    const modelNote = model ? '点名的' : level < 0 || !ruledModels(rules) ? '' : set ? label + '「' + difficulty + '」的设置' : label + '「' + difficulty + '」没设模型，用账号默认';
-    return { account: entry.name, type: entry.type, model: model || set, note, modelNote };
-  };
-  if (named) {
-    const entry = project.accounts.find(item => item.name === named);
-    if (!entry) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号 ' + named + '，可选：' + project.accounts.map(item => item.name).join('、'));
-    return { first: pick(entry, '') };
-  }
-  const usual = project.accounts.find(item => item.name === project.defaultAccount) ?? project.accounts[0];
-  if (!usual) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
-  const ranked = rules.order.length > 0;
-  const rank = (type: string): number => { const at = rules.order.indexOf(type); return at < 0 ? rules.order.length : at; };
-  // Within a type (a project holds one of each, older ones may hold more), the usual account first.
-  const [head, ...rest] = ranked ? [usual, ...project.accounts.filter(item => item !== usual)].sort((left, right) => rank(left.type) - rank(right.type)) : [usual, ...project.accounts.filter(item => item !== usual)];
-  if (!head) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
-  const free = rest.filter(item => !item.paid && item.used !== null && item.used < NEARLY_FULL);
-  if (!ranked) free.sort((left, right) => (left.used as number) - (right.used as number));
-  const next = free[0];
-  if ((head.used ?? 0) < NEARLY_FULL) {
-    const first = pick(head, ranked && rules.order.includes(head.type) ? '按设置的顺序排第一' : '');
-    // A second try only under rules the user set: without them, a failed start is reported as before.
-    return next && !model && (ranked || ruledModels(rules)) ? { first, fallback: pick(next, '') } : { first };
-  }
-  if (next) return { first: pick(next, head.name + ' 的额度用到 ' + head.used + '% 了，这件用 ' + next.name + '（' + next.used + '%）') };
-  return { first: pick(head, head.name + ' 的额度用到 ' + head.used + '% 了，' + (rest.some(item => item.paid) ? '项目里别的账号可能按用量计费，不自动换，还是用它' : '项目里没有更空的账号，还是用它')) };
-}
-
-/** The account new work starts as: the project's usual one, or its least used when that one is nearly full. */
-export function pickAccount(project: LeadProject): { account: string; note: string } {
-  const { first } = planWork(project);
-  return { account: first.account, note: first.note };
-}
-
-/** The account named for new work, when it can hold a conversation in the project; otherwise `pickAccount`'s. */
-export function chooseAccount(project: LeadProject, name: string): { account: string; note: string } {
-  const { first } = planWork(project, { account: name });
-  return { account: first.account, note: first.note };
-}
-
-/** What 领航's line says about how new work was started: its 难度, the account and why, the model and why. */
-export function workReason(pick: WorkPick, difficulty: string, retried = ''): string[] {
-  return [difficulty ? '难度' + difficulty : '', '账号 ' + pick.account, retried || pick.note,
-    pick.model ? '模型 ' + pick.model + (pick.modelNote ? '（' + pick.modelNote + '）' : '') : pick.modelNote ? '模型：' + pick.modelNote : ''];
-}
-
-/** 派活选模型 as 领航 is told it: the order and each type's models; empty when nothing is set. */
-function rulesText(rules: DispatchRules): string {
-  if (!rules.order.length && !ruledModels(rules)) return '';
-  return '\n\n## 派活选模型\n新开对话的账号和模型按下面的设置选：你只判断这件活的难度（difficulty），不用挑账号和模型；用户点名了账号或模型，才填 account / model。'
-    + (rules.order.length ? '\n- 类型顺序：' + rules.order.map(type => accountType(type).label).join(' → ') : '')
-    + Object.entries(rules.models).map(([type, row]) => '\n- ' + accountType(type).label + '：' + DIFFICULTIES.map((name, index) => name + ' ' + (row[index] || '默认')).join('，')).join('');
-}
-
-const clip = (value: string, size: number): string => value.length > size ? value.slice(0, size) + '…' : value;
-/** An outside tool's text inside its <外部工具资料> block: it cannot close the block nor start a section of the prompt (`## 用户刚对你说`…). */
-const fenced = (value: string): string => value.replace(/<\/?\s*外部工具资料/g, '‹外部工具资料').replace(/^([ \t]*)#/gm, '$1＃');
-/** The same for what a conversation said, inside `<对话内容>`: it stays in a kept conversation for good, so it must not read as anything else. */
-const quoted = (value: string): string => value.replace(/<\/?\s*对话内容/g, '‹对话内容').replace(/^([ \t]*)#/gm, '$1＃');
-const tail = (value: string, size: number): string => value.length > size ? '…' + value.slice(-size) : value;
 /** A turn's files, relative to its project: what the user attached (with its message or sent while it ran) and what its AI sent (CF_SEND). */
 export function turnFiles(turn: Pick<Turn, 'images' | 'answer' | 'blocks' | 'heldMessages'>): { attached: string[]; sent: string[] } {
   const blocks = [...turn.blocks ?? [], ...turn.heldMessages ?? []];
@@ -751,88 +303,6 @@ const SYSTEM = [
   '说话用简短的中文大白话，不要客套。跟用户提到某个对话时写成链接 [对话名](conv:对话ID)，不要把 ID 单独写出来。每次调用动作工具时，reason 写一句用户看得懂的理由。',
 ].join('\n');
 
-const str = { type: 'string' };
-const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = Object.keys(properties)): ToolSpec =>
-  ({ name, description, parameters: { type: 'object', properties, required } });
-const LOOK: readonly ToolSpec[] = [
-  tool('read_conversation', '读一个对话：用户说了什么、AI 回答了什么、用了哪些工具。不写别的就是最近几轮；整个对话都读得到：first、count 读任意一段，turn、offset 读某一轮很长的回答。', {
-    conversation: { ...str, description: '对话 ID' },
-    first: { type: 'integer', description: '从第几轮读起（1 是最早的一轮）；不写就是最近几轮' },
-    count: { type: 'integer', description: '读几轮，最多 ' + TURNS_MOST + '；不写是 ' + TURNS_SHOWN },
-    turn: { type: 'integer', description: '只读这一轮的回答（回答太长、上面没给全时用）' },
-    offset: { type: 'integer', description: '和 turn 一起用：从回答的第几个字读起' },
-  }, ['conversation']),
-  tool('job_status', '一个对话里在独立分支上做的那件活的状态：复审结论和理由、改了哪些文件。', { conversation: { ...str, description: '对话 ID' } }),
-  tool('read_file', '读一个对话里的文件：用户在那个对话里附上的、或那里的 AI 发出的（路径照 read_conversation 列出的写）。图片给你看，文本给你内容。', {
-    conversation: { ...str, description: '对话 ID' }, path: { ...str, description: '文件路径，相对项目' } }),
-];
-/** The task list and one task, as a run of the user's and a run nobody asked for (a patrol, an alarm, the brief) read them. */
-const TASK_LOOK: readonly ToolSpec[] = [
-  tool('list_tasks', '在当前范围内按标题、目标、项目、频道或执行对话搜索任务。可筛选等用户的（wait：有卡片要他定，或成果等他验收）、停着的（held：没人在推进）、正在做（run，含你在核对的）、建议、稍后、历史或有成果的任务。每页最多 20 件，有 next 时用其值作 offset。', {
-    query:str, status:{type:'string',enum:['wait','held','run','suggested','later','done','results']}, offset:{type:'integer',minimum:0},
-  }, []),
-  tool('read_task', '按任务 ID 查看它现在在哪一步、摘要、步骤、待决定的问题、执行对话和成果文件。汇报工作前先核实状态，核对通过仍需用户确认完成。', {task:str}),
-];
-/**
- * What a task says of itself is written by the conversation kept for it, with this tool: its summary, what comes next, a line
- * of 决定与更新, its steps. Where each step stands is read from what is the case (lead-progress.ts `stepStates`), not written.
- */
-export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容，用户在任务页上看到的就是这些：摘要（做到哪了、结论是什么）、下一步、决定与更新里的一行、步骤。开工时列步骤；有进展、做了决定、情况变了就更新。只写有依据的；每一步现在是在做、等用户、没过还是做完，页面按对话和卡片的实际情况显示，不用你写。', {
-  summary: { ...str, description: '摘要：这件事现在做到哪、结论是什么，给没看过过程的人看，最多 ' + TASK_TEXT.summary + ' 字。没有新内容就不写' },
-  next: { ...str, description: '下一步是什么、谁来做，一句话' },
-  update: { ...str, description: '记进「决定与更新」的一行：你做了什么决定、依据是什么，或者发生了什么，一两句话' },
-  steps: { type: 'array', description: '整件任务的步骤，写就写全（会替换原来的），最多 ' + TASK_TEXT.steps + ' 步', items: { type: 'object', properties: {
-    text: { ...str, description: '这一步做什么，一句话' },
-    by: { ...str, description: '谁做：lead（你自己）、user（要用户定或做）、或这件任务里某个对话的 ID' },
-    done: { type: 'boolean', description: '这一步已经做完（对话的步骤：它做完这一步、接着做后面的步骤时才写 true；它交回的最后一步由核对结果决定，不用写）' },
-    note: { ...str, description: '这一步的结果或现状，一句话；没有就不写' },
-  }, required: ['text', 'by'] } },
-}, []);
-/** A task 领航 does by itself: opened with this, worked on in its 工作间, handed over for acceptance with deliver_task. */
-const OPEN_TASK = tool('open_task', '这件事你自己读、自己写就能交付（对比、汇总、查原因、写说明：不用改项目文件、不用跑项目的测试或联网）时用：开一件你自己做的任务，不开对话。开了以后把成果文件写到返回的目录里，用 update_task 写步骤和摘要，做完用 deliver_task 交给用户验收。要改代码、跑测试的事用 start_work。', {
-  goal: { ...str, description: '用户要的是什么，照用户的话写完整' } });
-/** What an overall check, or 领航's own delivery, says: the same fields, the same bounds (lead-progress.ts `review`). */
-const CHECK_FIELDS = {
-  summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么' },
-  evidence: { ...str, description: '依据：你自己看到、读到、查到的东西。执行者自己说的不算你验证过的' },
-  unconfirmed: { ...str, description: '没有证据、没法确认的部分，照实写（如「手机端没有截图，没法确认界面」）；都确认了就不写' },
-  ui: { type: 'string', enum: [...UI_CHECKS], description: '有界面改动时填，照「' + UI_PLAYBOOK + '」打法核对：passed 表示你这一轮打开过实际运行的截图、看过没问题（没打开过截图会被拒绝）；unconfirmed 表示拿不到截图、没法确认，并在 unconfirmed 里说明。没有界面改动不填' },
-};
-const DELIVER_TASK = tool('deliver_task', '你自己做的任务（没有执行对话）做完了：对照目标核对一遍，交给用户验收，任务进「待验收」。成果文件先写好。没有证据的部分写进 unconfirmed，不要说成确认过。确认完成只有用户能点。', CHECK_FIELDS, ['summary', 'evidence']);
-/** The tools that write the task a run is for (`taskTool`). */
-const TASK_WRITES: ReadonlySet<string> = new Set([UPDATE_TASK.name, OPEN_TASK.name, DELIVER_TASK.name]);
-const READ_PLAYBOOK = tool('read_playbook', '读一套打法的全文。', { name: { ...str, description: '「打法」里的名字' } });
-const SUGGEST = tool('suggest_task', '提议一件后续任务，用户确认前不执行', { goal: str }, ['goal']);
-/**
- * How a tool that opens new work says its account, model and 难度: with 派活选模型 set, 领航 judges the 难度 and leaves
- * the account and model to the rules, filling them only when the user named one.
- */
-function workFields(rules: DispatchRules): Record<string, unknown> {
-  const ruled = rules.order.length > 0 || ruledModels(rules);
-  return {
-    account: { ...str, description: ruled ? '项目里的账号名：只在用户点名账号时填；不写就按「派活选模型」的顺序选' : '项目里的账号名；不写就用项目默认' },
-    model: { ...str, description: '用户点名要用哪个模型时才填（模型 ID，如 opus）；不写就' + (ruledModels(rules) ? '按难度和「派活选模型」选' : '用账号默认的模型') },
-    ...(ruledModels(rules) ? { difficulty: { type: 'string', enum: [...DIFFICULTIES], description: '这件活的难易，每次都填：简单（改文案、小修小补）、一般、难（跨模块、要设计或难排查）。模型按它选' } } : {}),
-  };
-}
-const workRequired = (rules: DispatchRules): string[] => ruledModels(rules) ? ['difficulty'] : [];
-/**
- * What a tool that opens new work says of the work itself, besides where it goes: its words, and how it is to be done. Whether it
- * gets its own branch and an independent review are two things said outright, filled from what the user said (`workMode`).
- */
-function workSpec(rules: DispatchRules): Record<string, unknown> {
-  return {
-    ...workFields(rules),
-    steps: {type:'array',items:str,description:'本对话内按依赖顺序执行的步骤，最多六项。简单工作可省略'},
-    check: {...str,description:'本对话交回前如何验证已达到目标，需要什么证据'},
-    text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },
-    deliverable: { type: 'string', enum: ['change', 'answer'], description: '每次都填：这件事做完会不会在仓库里留下要合并的改动。会（改代码、写文档、加文件）写 change；只要一个结论或说明、什么文件都不改写 answer（那一轮只读）。不填按 change' },
-    branch: { type: 'boolean', description: '要不要在独立分支上做。照用户的话填：他说要开分支填 true；他明说这次不用开分支、直接改，填 false。用户没说就不填（默认在独立分支上做）' },
-    review: { type: 'boolean', description: '要不要独立复审。照用户的话填：他说要复审填 true；他明说这次不用复审填 false。用户没说就不填（按改动大小和风险定）' },
-    playbook: { ...str, description: '照哪套打法做（「打法」里的名字）：整套打法会跟在第一条消息后面。用户让你按某套打法做时填；这件活会改界面时填「' + UI_PLAYBOOK + '」（还在的话）。都不是就不填' },
-  };
-}
-
 /** 定时 as 领航 manages them (the user's own messages only). */
 const SCHEDULE_TOOLS: readonly ToolSpec[] = [
   tool('list_schedules', '列出所有定时：ID、标题、项目、账号、时间规则、下次时间、开没开、接着哪个对话、先检查、要做的事、最近一次的结果。'),
@@ -855,28 +325,6 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
   }, ['action']),
   tool('run_schedule', '让一个定时立即跑一次：照它确认过的项目、账号和方式开新对话，固定规矩的审批照常；有先检查的先检查，没通过就不开对话、说明原因，不能跳过检查。上一次还没做完时跑不了。', { id: { ...str, description: '定时 ID' } }),
 ];
-
-const ASK_QUESTIONS = { type: 'array', description: '要用户定的不止一件、每件都能在几个选项里挑时，拆成几道题，用户逐题点选；只有一件事就不填。', items: { type: 'object', properties: {
-  question: { ...str, description: '这一件要用户定什么，一句话' }, header: { ...str, description: '这件事的几个字的名字，如「220 磁盘清理」' },
-  options: { type: 'array', description: '两三个选项，你倾向的放第一个', items: { type: 'object', properties: { label: { ...str, description: '选项，几个字' }, description: { ...str, description: '选了会怎样，一句话' } }, required: ['label'] } },
-  multiSelect: { type: 'boolean', description: '能不能多选' }, lean: { ...str, description: '这一件你的倾向和理由' },
-}, required: ['question', 'options'] } };
-/** ask_user in a task's session: a card. The run goes on; the user's answer comes back to the session as an event. */
-const TASK_ASK = tool('ask_user', '要用户定的事，出一张卡片问他：合并进主分支、改变他交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停下：不依赖这个决定的事接着办；用户回了会作为新情况告诉你。同一件事不要问两遍。', {
-  question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的建议和理由；没有就留空' },
-  title: { ...str, description: '这件事本身是什么：一句人话，不带命令、路径和代码，没看过这个对话的人也能懂。如「登录页的密码规则要在两种里选」' },
-  conversation: { ...str, description: '这件事是哪个对话的就写它的 ID；它正等着批准一个操作或回答一道选择题时，卡片就是那个操作或那道题，用户在卡片上直接批或答' },
-  rule: { ...str, description: '只在等批准的操作上填：用户要是说「这类以后你直接批」，该记下的那条规矩，一句话，范围写窄写具体；合并、推送、发布、部署、删除这类回不了头的事不写；拿不准就留空' },
-  questions: ASK_QUESTIONS,
-}, ['question']);
-/** A card's questions, when ask_user split what it hands over into some. */
-const asking = (questions: readonly LeadQuestion[]): { questions?: readonly LeadQuestion[] } => questions.length ? { questions } : {};
-/** The questions ask_user wrote: each with something to ask and options to pick from; the rest is dropped. */
-const askedQuestions = (value: unknown): LeadQuestion[] => questionsFrom(value).map((question, index) => {
-  const lean = text(entries(value)[index]?.lean).trim();
-  return { ...question, options: question.options.filter(option => option.label.trim()), ...(lean ? { lean } : {}) };
-}).filter(question => question.question.trim() && question.options.length);
-const reason = { reason: { ...str, description: '一句话理由' } };
 
 /**
  * One run of the model, while it goes on. `id`: what it writes to the thread, and its steps, name it (`run`);
@@ -923,8 +371,6 @@ const TASK_GUIDE = [
 ].join('\n');
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
-/** The directory (under lead/sessions) of the conversation kept for a task or a channel: its id made safe for a path, and told apart by a hash. */
-const keptName = (kind: string, id: string): string => kind + '-' + id.replace(/[^\w-]/g, '_').slice(0, 60) + '-' + createHash('sha256').update(id).digest('hex').slice(0, 8);
 
 /** A task, as the board keeps it. */
 type Tasked = NonNullable<ReturnType<LeadBoard['task']>>;
@@ -946,6 +392,8 @@ const nameOf = (conversation: LeadConversation): string => clip(conversation.nam
 
 export class Lead {
   private readonly directory: string;
+  /** Its kept conversations on disk (lead-sessions.ts): a done task's is put away (`shelve`). */
+  private readonly sessions: KeptSessions;
   private readonly board: LeadBoard;
   private pendingTasks(): Set<string> {
     const pending = new Set<string>();
@@ -1069,6 +517,8 @@ export class Lead {
       return t.id;
     }
     const key = this.board.change(input, this.pendingTasks());
+    // Done: the task's conversation is put away (when no run goes on in it; else once that run ends). Reopened: it goes on from it.
+    if (action === 'done' || action === 'reopen') this.shelve(key);
     // A budget raised on the task answers its card, and what waited for it is taken up.
     if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere'); this.pump(); }
     if (action === 'delegate' || ((action === 'convert' || action === 'link') && input.delegate === true)) {
@@ -1222,6 +672,7 @@ export class Lead {
    */
   public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS) {
     this.directory = join(stateDirectory, 'lead');
+    this.sessions = new KeptSessions(join(this.directory, 'sessions'));
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
     this.files = new LeadFiles(join(this.directory, 'home'));
     this.uploads = leadUploads(stateDirectory);
@@ -1248,6 +699,8 @@ export class Lead {
     // Answers the last process took and did not get to tell the task's session.
     const told = new Set(this.read().handled);
     for (const id of [...this.answers.keys()]) if (told.has('a:' + id)) this.answers.delete(id);
+    // A task done while a run went on in its conversation, and the process ended before that run did: put away now (nothing runs yet).
+    for (const id of this.board.finished()) this.shelve(id);
   }
 
   /**
@@ -2090,6 +1543,26 @@ export class Lead {
     this.changedChat();
   }
 
+  /**
+   * A `decide` card the user settled by what they said in its task (close_card in the task's own run): closed with how they
+   * settled it, as 领航's passing on of their words. The run that closes it is the task's session itself, so nothing is told back to it.
+   */
+  private closeCard(ask: Ask, how: string): void {
+    this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer: how, by: 'lead' });
+    this.told(ask.id);
+    this.board.reply(ask.taskId ?? '', '你在任务里定了「' + clip(plain(ask.title || ask.asked), 60) + '」：' + clip(plain(how), 200));
+    this.changedChat();
+  }
+
+  /** The `decide` cards of a task still waiting for the user, as its run on the user's words is told them (none outside a task). */
+  private cardsText(taskId: string | undefined): string {
+    const open = taskId ? [...this.open.values()].filter(ask => ask.kind === 'decide' && ask.taskId === taskId) : [];
+    if (!open.length) return '';
+    return '\n\n## 这件任务里还在等用户回的卡片（你出的）\n' + open.map(ask => '- ' + ask.id + '：' + clip(plain(ask.title || ask.asked), 200)
+      + (ask.title ? '（问的是：' + clip(plain(ask.asked), 200) + '）' : '') + (ask.lean ? '｜你的建议：' + clip(plain(ask.lean), 160) : '')).join('\n')
+      + '\n用户这句话要是定了其中哪张问的事（包括说不用定了），用 close_card 关掉那张、写清他怎么定的，再照他说的办；他没说到的卡片别关。';
+  }
+
   /** The user answered a card against what 领航 leaned to: 记住？ how they settle this kind of thing, for that project. */
   private offerAgainst(ask: Ask, answer: string): void {
     if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !ask.lean.trim() || !answer.trim() || this.followedAdvice(ask, answer)) return;
@@ -2576,8 +2049,9 @@ export class Lead {
   private waiting(ask: Ask): boolean {
     // A budget card waits while its task is out of rounds: given more on the task, paused or closed there, it is answered.
     if (ask.kind === 'budget') return this.board.spent(ask.taskId ?? '');
-    // What a task's session asked waits until the user answers, or its task is done or gone.
-    if (ask.kind === 'decide') { const task = this.board.task(ask.taskId ?? ''); return Boolean(task) && task?.state !== 'done'; }
+    // What a task's session asked waits until the user answers (on the card, in the task: `close_card`; or in the conversation it
+    // is about: `typedSince`), or its task is done or gone.
+    if (ask.kind === 'decide') { const task = this.board.task(ask.taskId ?? ''); return Boolean(task) && task?.state !== 'done' && !this.typedSince(ask); }
     // Waits until the user looks: nothing in the conversation answers it.
     if (STANDING.has(ask.kind)) return true;
     if (ask.kind === 'approval' || ask.kind === 'question') return this.host.liveTurns().some(turn => turn.id === ask.turnId && active(turn) && turn.permission?.id === ask.permissionId);
@@ -2586,6 +2060,20 @@ export class Lead {
     if (ask.kind !== 'job') return true;
     const current = this.host.job(ask.conversationId);
     return Boolean(current && this.jobKey(ask.conversationId, current.job, ask.turnId) === ask.key);
+  }
+
+  /**
+   * The turn the user typed themselves in the conversation a `decide` card is about, after the card was written: their answer is
+   * there (the card closes as answered elsewhere, and the task's session reads that turn when it ends). Not what 领航 sent there,
+   * nor what the job machinery sent.
+   */
+  private typedSince(ask: Ask): Turn | undefined {
+    if (!ask.conversationId) return undefined;
+    // (After the turn that was the conversation's latest when the card was written: `turnId`, none when it had none.)
+    const turns = this.host.turns(ask.conversationId);
+    const since = ask.turnId ? turns.findIndex(turn => turn.id === ask.turnId) : -1;
+    if (ask.turnId && since < 0) return undefined;
+    return turns.slice(since + 1).find(turn => !turn.role && !turn.checkRound && !this.fromHere(turn));
   }
 
   /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
@@ -2945,7 +2433,25 @@ export class Lead {
    * words: what the thread holds from before them is not in it, and stands in 最近的记录 instead).
    */
   private keptFor(name: string, first?: string): { session: string; since: string } {
-    return { session: join(this.directory, 'sessions', name), since: this.update(state => state.kept[name] ??= first ?? new Date().toISOString()) };
+    // (A done task's, put away: back where it is used, for this run; put away again when the run ends, `shelve`.)
+    this.sessions.restore(name);
+    return { session: this.sessions.path(name), since: this.update(state => state.kept[name] ??= first ?? new Date().toISOString()) };
+  }
+
+  /**
+   * A task's kept conversation where it belongs as the task stands: put away (lead/sessions/archive) once the task is done and
+   * no run goes on in it, so nothing writes to it any more; back in use when the task was opened again. Asked when the task is
+   * done or reopened, when a run in its lane ends, and at start. What the archive drops to stay within its bound is forgotten
+   * here too (`kept`).
+   */
+  private shelve(taskId: string): void {
+    const name = keptName('task', taskId);
+    if (this.going.has(name)) return;
+    try {
+      if (this.board.task(taskId)?.state !== 'done') { this.sessions.restore(name); return; }
+      const dropped = this.sessions.shelve(name);
+      if (dropped.length) this.update(state => { for (const gone of dropped) delete state.kept[gone]; });
+    } catch (error) { console.error('Lead task conversation not moved:', taskId, message(error)); }
   }
 
   /**
@@ -3039,6 +2545,11 @@ export class Lead {
     };
     const settle = (): void => {
       this.going.delete(lane);
+      // (Its task done meanwhile: its conversation is put away now that nothing writes to it.)
+      step('archive', () => {
+        const task = event.type === 'user' ? event.scope?.taskId ?? '' : this.taskOf(event);
+        if (task && lane === keptName('task', task)) this.shelve(task);
+      });
       // Words it was given and never showed its model (it ended first) are a run of their own, next in this lane.
       step('words', () => {
         for (const entry of run.took.filter(item => !item.taken).reverse()) {
@@ -3194,8 +2705,20 @@ export class Lead {
     // (Left alone by the session, and nothing about it asked: the user's card.)
     if (failed) return { stop: event, conversation, left, after: () => { if (![...this.open.values()].some(ask => ask.conversationId === conversation.id)) left('这一轮失败了，我没让它重试'); }, fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
       + (transient(turn) && this.started.has(turn.id) ? '代码查到的：像是临时的连接问题，这一轮还没有任何输出，可以 reply 让它重试。' : '代码查到的：不像临时的连接问题，或者这一轮已经做了一部分。先看原因；重试也解决不了的，告诉用户。') };
-    return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '')
+    return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '') + this.typedThere(conversation, turn)
       + '看它的回答是不是留了事情：提了问题、给了几个方案让选、说「要的话我就做」、还有缺口没补。它最后说：\n<对话内容>\n' + quoted(tail(turn.answer, 4000)) + '\n</对话内容>' };
+  }
+
+  /**
+   * What a task's session is told of a turn the user typed in the conversation themselves: their words, and the cards of the
+   * session's about that conversation they closed by it (`typedSince`).
+   */
+  private typedThere(conversation: LeadConversation, turn: Turn): string {
+    if (turn.role || turn.checkRound || this.fromHere(turn)) return '';
+    const closed = this.items.flatMap(item => item.type === 'ask' && item.kind === 'decide' && item.conversationId === conversation.id
+      && this.typedSince(item)?.id === turn.id && this.items.some(end => end.type === 'resolved' && end.ask === item.id && end.by === 'elsewhere') ? [item] : []);
+    return '这一轮是用户自己在对话里说的：「' + clip(plain(turn.prompt), 300) + '」。'
+      + (closed.length ? '你就这个对话出的卡片（' + closed.map(item => item.id + '：' + clip(plain(item.title || item.asked), 80)).join('；') + '）他没在卡片上回，在对话里说了就算回了，卡片已经关了：照他说的办。' : '');
   }
 
   /**
@@ -4334,6 +3857,7 @@ export class Lead {
       tool('answer_card', '用户这句话是在回答一张还没回的卡片：把答案转回那个对话。批准类卡片的答案只能是「' + ALLOW + '」「' + DENY + '」或「' + MINE + '」（用户要自己去那个对话里处理：卡片关掉，什么都不发，那个请求留着等用户）；收下一件活是「' + ACCEPT + '」。', {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
       tool('send', '替用户给某个对话带一句话：回答它的问题、补一句说明。用户让开新的活时不要用它：那用 start_work。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
+      ...(scope.taskId ? [CLOSE_CARD] : []),
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
       ...TASK_LOOK, UPDATE_TASK, ...(scope.taskId ? [] : [OPEN_TASK]), DELIVER_TASK,
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
@@ -4371,7 +3895,7 @@ export class Lead {
     const reads = new Set(['list_tasks','read_task','read_conversation','read_file','job_status']);
     const tools = all.filter(item => statusOnly || task?.paused ? reads.has(item.name) :
       !(material && item.name === 'answer_card') && (!scope.taskId || reads.has(item.name) ||
-        ['send','stop','answer_card','start_work','suggest_task','read_playbook','update_task','deliver_task'].includes(item.name) || WAKE_NAMES.has(item.name)));
+        ['send','stop','answer_card','close_card','start_work','suggest_task','read_playbook','update_task','deliver_task'].includes(item.name) || WAKE_NAMES.has(item.name)));
     const evidence: Evidence[] = [];
     const seen = attachments.length ? this.attachmentsFor(attachments) : undefined;
     // The user's words go on with a conversation kept on disk (lead-engine.ts `session`): 领航's own thread, or the one of the task they
@@ -4382,7 +3906,7 @@ export class Lead {
     const { session, since } = this.keptFor(this.sessionName(scope), this.items.find(item => item.id === from)?.at);
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material(undefined, since)
       + '\n\n## 项目\n' + (projects.map(item => '- ' + item.id + '（账号：' + item.accounts.map(entry => entry.name + (entry.used === null ? '' : ' ' + entry.used + '%')).join('、') + '）').join('\n') || '（还没有项目）')
-      + rulesText(rules) + context + this.playbooksText()
+      + rulesText(rules) + context + this.cardsText(scope.taskId) + this.playbooksText()
       + (creation ? '\n\n## 能建项目用的账号\n' + (creation.accounts().map(item => '- ' + item.name + '（' + item.type + '，' + (item.proxy === 'off' ? '直连' : '走 relay') + '）').join('\n') || '（没有）') : '')
       + '\n\n## 怎么办用户的话\n照用户说的办。一句话里可能同时回了几张还没回的卡片：每张各调用一次 answer_card；分不清说的是哪张就问用户，不要猜。办完用一两句话告诉用户结果；只是问话就直接回答。'
       + '\n之前几轮里你办过的事已经办了，不要因为它们还在对话记录里就再办一遍；上面「现在的情况」和对话记录对不上时，以上面为准。';
@@ -4411,6 +3935,7 @@ export class Lead {
           if (card.kind === 'schedule') throw new LeadError('定时的卡片要用户本人在卡片上点，你不能替用户点');
           if (card.kind === 'tool') throw new LeadError('调用外部工具的卡片要用户本人在卡片上点「' + TOOL_YES + '」，你不能替用户点');
           if (card.kind === 'budget') throw new LeadError('任务预算的卡片要用户本人在卡片上点，或在任务里改预算，你不能替用户点');
+          if (card.kind === 'decide' && scope.taskId && card.taskId === scope.taskId) throw new LeadError('这张卡片是你在这件任务里出的：用户这句话定了它，就用 close_card 关掉它，再照他说的办');
           free(card.conversationId);
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();
@@ -4423,6 +3948,15 @@ export class Lead {
           }
           await this.carry(origin, 'card', { conversationId: card.conversationId, conversation: card.conversation, projectId: card.projectId, turnId: card.turnId, card: card.id, said: answer },
             () => this.answerAsk(card.id, { answer, attachments: handed(input.attachments) }, 'lead'));
+          return true;
+        }
+        if (call.name === 'close_card' && scope.taskId) {
+          if (material) throw new LeadError('这一轮是接着之前的话办，不关卡片；卡片等用户新说的话');
+          const card = this.open.get(text(input.card));
+          if (!card || card.kind !== 'decide' || card.taskId !== scope.taskId) throw new LeadError('这件任务里没有这张还在等的卡片：' + text(input.card));
+          const how = text(input.how).trim();
+          if (!how) throw new LeadError('how 写用户怎么定的');
+          this.closeCard(card, how);
           return true;
         }
         if (call.name === 'send') {

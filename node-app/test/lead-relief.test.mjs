@@ -4,7 +4,8 @@
 // answered as advised at once. The backend is the in-memory stand-in (lead-world.mjs).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACCEPT, ALLOW, MINE, outward, raisedLimits, REPLY_BOUNDARY } from '../dist/lead.js';
+import { ACCEPT, ALLOW, MINE, outward, REPLY_BOUNDARY } from '../dist/lead.js';
+import { raisedLimits } from '../dist/lead-work.js';
 import { until } from './helpers.mjs';
 import { later, rig, sleep } from './lead-world.mjs';
 

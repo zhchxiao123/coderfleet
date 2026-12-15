@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
-import type { LeadConversation, LeadHost } from './lead.js';
+import type { LeadConversation, LeadHost } from './lead-types.js';
 
 export class BoardError extends Error {}
 export interface Scope { channel?: string; taskId?: string; targetProject?: string; verify?: boolean; transfer?: { from: string; turn?: string; account: string; checkout?: string } }
@@ -165,6 +165,8 @@ export class LeadBoard {
     };
   }
   task(key: string) { return this.data.tasks.find(t => t.id === key); }
+  /** The tasks the user confirmed done (历史). */
+  finished() { return this.data.tasks.filter(t => t.state === 'done').map(t => t.id); }
   channelConversations(key: string) {
     return new Set(this.data.tasks.filter(t => t.channel === key).flatMap(currentIds));
   }
@@ -663,10 +665,6 @@ export class LeadBoard {
       .sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a))
         || (last.get(b) ?? 0) - (last.get(a) ?? 0) || a.localeCompare(b, 'zh-CN') || (a < b ? -1 : a > b ? 1 : 0));
     const accounts = Object.fromEntries(projects.map(p => [p.id,p.accounts.map(a => a.name)]));
-    // What is the user's: a card first, then a result to accept, then what 领航 suggests.
-    const brief = tasks.filter(t => t.status === 'wait' || t.status === 'suggested')
-      .sort((a,b) => Number(a.status === 'suggested') - Number(b.status === 'suggested') || Number(a.ready)-Number(b.ready))
-      .map(t => t.id);
-    return { channels, projectShortcuts, tasks, brief, accounts };
+    return { channels, projectShortcuts, tasks, accounts };
   }
 }

@@ -4,6 +4,7 @@
 //
 // The steps are kept in the thread file (`chat_step` lines: one when a call begins, one when it is over, the later one
 // standing for the call) and replayed from it after a restart; this file holds what is in memory of them, bounded.
+import { clip } from './lead-text.js';
 import { WORKSPACE_PROJECTS } from './lead-workspace.js';
 import { text, type ToolStatus } from './state.js';
 
@@ -26,13 +27,13 @@ export const STEP_SUMMARY = 300;
 const STEP_TITLES: Readonly<Record<string, string>> = {
   read_conversation: '读取对话', job_status: '查看执行状态', read_file: '读取文件',
   list_tasks: '查询任务清单', read_task: '核对任务进展', list_schedules: '查看定时任务', schedule: '设置定时任务',
-  run_schedule: '运行定时任务', ask_user: '询问用户', start_work: '派发任务', dispatch: '派发任务',
+  run_schedule: '运行定时任务', ask_user: '询问用户', close_card: '关掉卡片', start_work: '派发任务',
   save_task: '保存任务', suggest_task: '建议任务', start_saved_task: '启动任务', assess_task: '核对任务成果',
-  send: '发送消息', answer: '回复对话', reply: '回复对话', answer_card: '处理确认卡', answer_question: '回答问题',
+  send: '发送消息', reply: '回复对话', answer_card: '处理确认卡', answer_question: '回答问题',
   approve: '处理授权', accept_job: '接收成果', stop: '停止执行', follow: '更新跟进', propose_project: '提议创建项目',
-  propose_grant: '提议授权', propose_memory: '提议记住', read_playbook: '读取打法', write_playbook: '保存打法', add_rule: '添加规矩',
+  propose_memory: '提议记住', read_playbook: '读取打法', write_playbook: '保存打法', add_rule: '添加规矩',
   remove_rule: '移除规矩', wake_me: '定闹钟', list_alarms: '查看闹钟', cancel_alarm: '取消闹钟',
-  skip: '暂不处理', nothing: '确认无事',
+  nothing: '确认无事',
   // What it does in its 工作间 (lead-workspace.ts `WORKSPACE_TOOLS`).
   read: '读取文件', grep: '搜索内容', find: '查找文件', ls: '查看目录', bash: '运行命令', write: '写文件',
 };
@@ -47,7 +48,6 @@ export interface StepNames {
   card(id: string): string;
 }
 
-const clip = (value: string, size: number): string => value.length > size ? value.slice(0, size) + '…' : value;
 const quote = (name: string): string => name ? '「' + clip(name, 30) + '」' : '';
 /** Programs whose first argument says what they do. */
 const SUBCOMMANDS = new Set(['git', 'npm', 'pnpm', 'yarn', 'npx', 'go', 'cargo', 'docker', 'kubectl', 'flutter', 'dart', 'make']);

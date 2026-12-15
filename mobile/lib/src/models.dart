@@ -666,20 +666,19 @@ class TaskWorker {
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
         previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
         branch = _text(_map(_map(data['part'])['environment'])['branch']), reviewSkipped = _text(data['reviewSkipped']),
-        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false, branchPending = data['branchPending'] == true,
+        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
-        files = _strings(data['files']), fileTurns = _map(data['fileTurns']);
+        files = _strings(data['files']);
   final String id, name, project, state, question, result, check, failure, account;
   final List<String> steps;
   final TaskAssessment? assessment;
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
       : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
-  final bool dispatched, previous, canHandoff, running, linkedOnly, branchPending;
+  final bool dispatched, previous, canHandoff, running, linkedOnly;
   final String branch, reviewSkipped;
   final List<String> files;
-  final Map<String, dynamic> fileTurns;
 }
 
 class LeadTask {
@@ -733,7 +732,7 @@ class LeadTask {
 class LeadBoard {
   LeadBoard.fromJson(Map<String, dynamic> data)
       : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
-        brief = _strings(data['brief']), accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
+        accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
         projectShortcuts = data['projectShortcuts'] is List ? _strings(data['projectShortcuts']) : null,
         channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
   final List<String>? projectShortcuts;
@@ -742,7 +741,6 @@ class LeadBoard {
     // Older servers send only the complete list.
     return projectShortcuts?.map((id) => byId[id]).nonNulls.toList() ?? byId.values.toList();
   }
-  final List<String> brief;
   final Map<String,List<String>> accounts;
   final List<LeadTask> tasks;
   final List<LeadChannel> channels;
