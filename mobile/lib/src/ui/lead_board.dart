@@ -143,6 +143,77 @@ Future<void> connectLeadTask(
   }
 }
 
+/// Where a task stands, as 柔卡 shows it on the task card and the task page: its word in a tinted capsule after a dot of its colour.
+class StatusPill extends StatelessWidget {
+  const StatusPill({super.key, required this.label, required this.colour, this.size = 12.5});
+  final String label;
+  final Color colour;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(9, 3, 11, 3),
+    decoration: BoxDecoration(color: colour.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(999)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(width: 6, height: 6, decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(3))),
+      const SizedBox(width: 6),
+      Text(label, style: TextStyle(color: colour, fontSize: size, fontWeight: FontWeight.w600)),
+    ]),
+  );
+}
+
+/// A task's steps as one bar of short segments: done and being done in the accent (the one being done paler), waiting for the
+/// user or not passed in ember, the rest grey. It only draws what the step list says in words.
+class StepBar extends StatelessWidget {
+  const StepBar({super.key, required this.states});
+  final List<String> states;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette, look = context.soft;
+    Color of(String state) => switch (state) {
+      'done' || 'check' => p.accent,
+      'doing' => p.accent.withValues(alpha: 0.38),
+      'you' || 'fail' => look.ember,
+      _ => p.line,
+    };
+    return ExcludeSemantics(child: Row(children: [
+      for (final (index, state) in states.indexed) ...[
+        if (index > 0) const SizedBox(width: 3),
+        Expanded(child: Container(height: 4, decoration: BoxDecoration(color: of(state), borderRadius: BorderRadius.circular(2)))),
+      ],
+    ]));
+  }
+}
+
+/// 柔卡's tabs: a grey capsule with the picked one a raised pill in it ([SoftTab] each, laid out by the caller).
+class SoftTrack extends StatelessWidget {
+  const SoftTrack({super.key, required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(color: context.palette.fill, borderRadius: BorderRadius.circular(999)),
+    child: Row(children: children),
+  );
+}
+
+/// One tab of a [SoftTrack]: 44 high, the picked one raised; [inkKey] is the key its tap target carries.
+class SoftTab extends StatelessWidget {
+  const SoftTab({super.key, required this.selected, required this.onTap, required this.child, this.inkKey});
+  final bool selected;
+  final VoidCallback? onTap;
+  final Widget child;
+  final Key? inkKey;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? context.soft.raised : null,
+        shadows: selected ? [BoxShadow(color: context.soft.shadow, blurRadius: 3, offset: const Offset(0, 1))] : null),
+    child: Material(type: MaterialType.transparency, child: InkWell(
+      key: inkKey, customBorder: const StadiumBorder(), onTap: onTap,
+      child: SizedBox(height: 44, child: Center(child: child)),
+    )),
+  );
+}
+
 class LeadBoardPanel extends StatefulWidget {
   const LeadBoardPanel({
     super.key,
@@ -496,10 +567,10 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   Widget _box(List<Widget> children) => Material(
     color: context.palette.surface,
     clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: context.palette.line)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
     child: Column(children: [
       for (final (i, child) in children.indexed) ...[
-        if (i > 0) Divider(height: 1, color: context.palette.line),
+        if (i > 0) Divider(height: 1, indent: 14, endIndent: 14, color: context.palette.canvas),
         child,
       ],
     ]),
@@ -508,7 +579,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   Widget _kind(IconData icon) {
     final color = context.palette.accent;
     return Container(width: 34, height: 34,
-      decoration: BoxDecoration(color: color.withValues(alpha: .09), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: context.soft.accentSoft, borderRadius: BorderRadius.circular(11)),
       child: Icon(icon, size: 18, color: color));
   }
 
@@ -726,7 +797,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       : t.phase == 'held' && t.paused ? [_button('恢复自动推进', () => _act(t, 'pause', {'paused': false}), primary: true)]
       : t.phase == 'held' && t.canVerify ? [_button('再核对一次', () => _act(t, 'verify'))]
       : const [];
-    final heading = Theme.of(context).textTheme.titleSmall;
+    final heading = TextStyle(fontSize: 13, color: p.text3, fontWeight: FontWeight.w600);
     final budgetKey = 'budget:${t.id}';
     final editing = _drafts.containsKey(budgetKey);
     final reply = _draft('reply:${t.id}');
@@ -747,22 +818,19 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ]),
           const SizedBox(height: 12),
           Row(children: [
-            Container(
-              decoration: BoxDecoration(color: color.withValues(alpha: .1), borderRadius: BorderRadius.circular(18)),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Text(t.label, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600))),
+            StatusPill(label: t.label, colour: color, size: 13),
             if (t.active && t.paused) ...[const SizedBox(width: 10), Text('自动推进已暂停', style: TextStyle(fontSize: 12, color: p.amber, fontWeight: FontWeight.w600))],
             if (t.updated != null) ...[const SizedBox(width: 10), _hint('${relativeTime(t.updated!)}更新')],
           ]),
           const SizedBox(height: 10),
-          Text(_taskTitle(t), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          Text(_taskTitle(t), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 25, height: 1.25, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
           if (t.goal.isNotEmpty && t.goal != t.title) Padding(padding: const EdgeInsets.only(top: 4),
             child: _hint('${suggestion ? '领航提议的' : '你交代的'}：${t.goal}')),
           if (t.summary.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: SelectableText(t.summary, style: const TextStyle(fontSize: 15, height: 1.55))),
           if (unconfirmed.isNotEmpty) Container(
             margin: const EdgeInsets.only(top: 10),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
             child: Text.rich(TextSpan(children: [
               TextSpan(text: '未确认　', style: TextStyle(color: p.amber, fontWeight: FontWeight.w600)),
               TextSpan(text: unconfirmed),
@@ -770,10 +838,11 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           const SizedBox(height: 14),
           Container(
             key: const ValueKey('taskNext'),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: waits ? p.amber.withValues(alpha: .1) : p.surface, borderRadius: BorderRadius.circular(14)),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            decoration: BoxDecoration(color: waits ? Color.alphaBlend(context.soft.emberSoft, p.surface) : p.surface,
+              borderRadius: BorderRadius.circular(SoftLook.cardRadius), boxShadow: waits ? null : context.soft.lift),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('下一步', style: TextStyle(fontSize: 12, color: waits ? p.amber : p.text2, fontWeight: FontWeight.w600)),
+              Text('下一步', style: TextStyle(fontSize: 12.5, color: waits ? p.amber : p.text3, fontWeight: FontWeight.w700)),
               const SizedBox(height: 3),
               Text(t.guide),
               if (t.phase == 'ask' && t.line.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.line, style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -789,7 +858,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             const SizedBox(height: 18),
             Material(
               color: p.surface,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(18),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 key: const ValueKey('taskProcess'),
@@ -809,6 +878,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                 const SizedBox(height: 8),
                 _box([for (final s in t.steps) ListTile(
                   dense: true,
+                  tileColor: s.state == 'you' || s.state == 'fail' ? context.soft.emberSoft : null,
                   leading: Icon(switch (s.state) { 'done' => Icons.check_circle, 'fail' => Icons.cancel_outlined, 'doing' => Icons.timelapse, 'you' => Icons.error_outline, _ => Icons.radio_button_unchecked },
                     size: 20, color: switch (s.state) { 'done' => p.text, 'fail' || 'you' => p.amber, 'doing' => p.accent, _ => p.text3 }),
                   title: Text(s.text, style: TextStyle(fontWeight: s.state == 'todo' ? FontWeight.normal : FontWeight.w600)),
@@ -858,16 +928,22 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ?talk,
         ],
       )),
-      if (t.active) SafeArea(top: false, child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      // (柔卡: the reply is a white pill, its send button an ink circle, as 领航's own composer.)
+      if (t.active) SafeArea(top: false, child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
+        decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(24), boxShadow: context.soft.lift),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(child: TextField(
             key: const ValueKey('taskReply'),
             controller: reply,
             minLines: 1, maxLines: 5,
-            decoration: const InputDecoration(hintText: '补要求、问进展，直接说'),
+            decoration: InputDecoration(hintText: '补要求、问进展，直接说', hintStyle: TextStyle(color: p.text3), filled: false,
+              border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12)),
           )),
-          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.send),
+          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+            style: IconButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.inkText, disabledBackgroundColor: p.fill),
             onPressed: busy ? null : () => _run(() async {
               final words = reply.text.trim();
               if (words.isEmpty) return;
@@ -912,11 +988,11 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final p = context.palette;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 10),
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.fromLTRB(14, 2, 10, 8),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.line),
+        borderRadius: BorderRadius.circular(SoftLook.cardRadius),
+        boxShadow: context.soft.lift,
       ),
       child: Column(
         children: [
@@ -1023,10 +1099,18 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       _ => p.accent,
     };
     final channel = board.channel(t.channel);
-    return InkWell(
+    final suggested = t.status == 'suggested';
+    // (柔卡: every task is its own white card; one 领航 only suggests is an outline, not yet a card.)
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(SoftLook.cardRadius),
+      side: suggested ? BorderSide(color: p.line, width: 1.2) : BorderSide.none,
+    );
+    return Padding(padding: const EdgeInsets.only(bottom: 10), child: DecoratedBox(
+      decoration: ShapeDecoration(shape: shape, shadows: suggested ? null : context.soft.lift),
+      child: Material(color: suggested ? Colors.transparent : p.surface, shape: shape, clipBehavior: Clip.antiAlias, child: InkWell(
       onTap: () => setState(() => detail = t.id),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1088,19 +1172,21 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ],
         ),
       ),
-    );
+    ))));
   }
 
   Widget _group(String status, List<LeadTask> items) {
     final folded = _folded.contains(status), p = context.palette;
-    final color = status == 'wait'
-        ? p.amber
-        : status == 'suggested'
-        ? p.accent
-        : p.text;
+    final color = switch (status) {
+      'wait' => p.amber,
+      'run' => p.accent,
+      _ => p.text2,
+    };
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
+          borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() {
             if (folded) {
               _folded.remove(status);
@@ -1109,7 +1195,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             }
           }),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 11),
+            padding: const EdgeInsets.fromLTRB(2, 14, 0, 8),
             child: Row(
               children: [
                 Icon(
@@ -1117,10 +1203,11 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                   size: 16,
                   color: color,
                 ),
+                const SizedBox(width: 2),
                 Text(
                   '${_labels[status]}  ${items.length}',
                   style: TextStyle(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     fontSize: 13,
                     color: color,
                   ),
@@ -1130,21 +1217,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ),
         ),
         if (!folded)
-          Material(
-            color: status == 'suggested'
-                ? p.accent.withValues(alpha: 0.09)
-                : p.surface,
-            borderRadius: BorderRadius.circular(14),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (i, t) in items.indexed) ...[
-                  if (i > 0) const Divider(indent: 34),
-                  _entry(t),
-                ],
-              ],
-            ),
-          ),
+          for (final t in items) _entry(t),
       ],
     );
   }
@@ -1177,36 +1250,36 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       children: [
         Text(
           board.channel(widget.channel)?.name ?? '我的任务',
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w700, letterSpacing: -0.5),
         ),
-        if(pending>0) ListTile(title:Text('处理待决定事项 · $pending'),onTap:()=>widget.decide('')),
+        const SizedBox(height: 10),
+        // (柔卡: what waits on you is an ember row, the way 要你定 is in 领航's thread.)
+        if(pending>0) Padding(padding: const EdgeInsets.only(bottom: 10), child: ListTile(
+          title: Text('处理待决定事项 · $pending', style: TextStyle(color: p.amber, fontWeight: FontWeight.w600, fontSize: 14.5)),
+          trailing: Icon(Icons.chevron_right, size: 18, color: p.amber),
+          tileColor: Color.alphaBlend(context.soft.emberSoft, p.surface),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
+          onTap:()=>widget.decide(''))),
         Row(
           children: [
+            Expanded(child: SoftTrack(children: [
             for (final b in ['当前','待验收', '稍后', '历史'])
               Expanded(
-                child: InkWell(
+                child: SoftTab(
+                  selected: b == bucket,
                   onTap: () => setState(() {
                     bucket = b;
                     _search.clear();
                   }),
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 3),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          width: 2,
-                          color: b == bucket ? p.accent : Colors.transparent,
-                        ),
-                      ),
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: Text(
                       '$b ${tasks.where((t) => _inBucket(t,b)).length}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14,
-                        color: b == bucket ? p.accent : p.text2,
+                        fontSize: 13.5,
+                        color: b == bucket ? p.text : p.text2,
                         fontWeight: b == bucket
                             ? FontWeight.w600
                             : FontWeight.normal,
@@ -1215,6 +1288,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                   ),
                 ),
               ),
+            ])),
+            const SizedBox(width: 4),
             IconButton(
               tooltip: '搜索任务',
               icon: Icon(searching ? Icons.close : Icons.search, size: 20),
