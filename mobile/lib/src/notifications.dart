@@ -104,27 +104,6 @@ List<ConversationEvent> conversationEvents(List<Conversation> previous, List<Con
   return events;
 }
 
-/// Conversations [previous] did not have that started after it, so the user was never shown them: whatever they already
-/// ended with or wait on is news, told by [conversationEvents] as if they had been at work.
-///
-/// Only when [previous] was the whole list ([whole]: every conversation the backend had, not one page of them). A page
-/// is ordered by whose turn it is (what waits for the user, what is at work, then by time), so a conversation off it
-/// can be of any age: one long done that moves up onto the page when another leaves it says nothing new, and the
-/// summary cannot tell it from one started since. A whole list can: what it did not have was created (or restored from
-/// the archive) after it; and it must be newer than anything in it by the backend's own clock (`updatedAt`), which
-/// leaves out an old one restored. The phone's clock is not used: the backend's answer carries none of its own.
-List<ConversationEvent> arrivalEvents(List<Conversation> previous, List<Conversation> current, {required bool whole}) {
-  if (!whole) return const [];
-  final known = {for (final item in previous) item.id};
-  DateTime? newest;
-  for (final item in previous) {
-    if (newest == null || item.updatedAt.isAfter(newest)) newest = item.updatedAt;
-  }
-  final arrived = [for (final item in current) if (!known.contains(item.id) && (newest == null || item.updatedAt.isAfter(newest))) item];
-  final atWork = [for (final item in arrived) Conversation(id: item.id, projectId: item.projectId, name: item.name, status: 'running', attention: false, updatedAt: item.updatedAt, turns: item.turns)];
-  return conversationEvents(atWork, arrived);
-}
-
 abstract class Notifier {
   /// Asks for permission (once per install, by the OS).
   Future<void> init();
@@ -184,8 +163,6 @@ class BackgroundWatch {
   BackgroundWatch(this.notifier);
   final Notifier notifier;
   List<Conversation>? _baseline;
-  /// The baseline held every conversation (no further page): only then can a newcomer be told from one off the page.
-  bool _whole = false;
   /// The list the feed held when last looked at: the feed also tells of other things (projects, versions), and only a
   /// new list of conversations is an answer to compare.
   List<Conversation>? _seen;
@@ -201,7 +178,6 @@ class BackgroundWatch {
     stop();
     _feed = feed..addListener(_changed);
     _baseline = current && feed.loaded ? feed.conversations : null;
-    _whole = !feed.hasMore;
     _seen = feed.conversations;
     _failures = feed.scheduleFailures;
     _tasks = feed.taskNotices;
@@ -217,8 +193,7 @@ class BackgroundWatch {
     final current = _feed?.conversations;
     if (current == null || identical(current, _seen)) return;
     _seen = current;
-    final previous = _baseline, whole = _whole;
-    _whole = !_feed!.hasMore;
+    final previous = _baseline;
     final failures = _failures;
     _baseline = current;
     _failures = _feed?.scheduleFailures ?? const [];
@@ -229,7 +204,7 @@ class BackgroundWatch {
     if (previous == null) return;
     final tasks = taskEvents(before, _tasks, _feed!.client.profile.id);
     final covered = tasks.expand((e) => e.task!.conversations).toSet();
-    for (final event in [...conversationEvents(previous, current), ...arrivalEvents(previous, current, whole: whole), ...tasks, ...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)]) {
+    for (final event in [...conversationEvents(previous, current), ...tasks, ...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));
     }

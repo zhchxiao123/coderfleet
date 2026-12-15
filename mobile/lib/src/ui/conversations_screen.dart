@@ -62,7 +62,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     // Paused: the background decides. Refused (this device was removed): nothing more until it is paired again (a new feed).
     if (current == null || _paused || current.unauthorized) return;
-    if (_listShown || !current.loaded || _pendingOpen != null || _restoring) {
+    // With notifications on, the list also keeps asking where no chat is open (新对话, search results, a collapsed or
+    // closed list, a section): what the user has not seen yet is still compared with what the backend had a moment ago,
+    // so leaving the App tells what ends from then on, not what ended while it was in front (the summary carries no
+    // time of its own to tell the two apart). In a chat the chat follows itself; the list rests behind it.
+    final watching = _watch != null && !_inChat;
+    if (_listShown || watching || !current.loaded || _pendingOpen != null || _restoring) {
       current.start();
     } else {
       current.stop();
@@ -237,10 +242,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         feed?.stop();
       } else if (feed != null) {
         // What the next answers are compared with: the list as the feed last had it, when the user was on a list or on a
-        // page with neither list nor chat (新对话, search results: the feed rests there, its list still the one the user
-        // last had; conversations started since are told by BackgroundWatch from the backend's times). From a chat
-        // (what ended there was seen there) the next answer is the start instead. A search stays as it was (words,
-        // pages, filter): coming back, the feed rests again under its results.
+        // page with neither list nor chat (新对话, search results: the feed kept asking there, so it is current). From a
+        // chat (what ended there was seen there) the next answer is the start instead. A search stays as it was (words,
+        // pages, filter).
         final known = _listShown || !_inChat;
         _watch.start(feed!, current: known);
         if (!known) feed!.resync();

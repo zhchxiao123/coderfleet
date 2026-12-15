@@ -754,7 +754,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('iPhone: search results hide the history, so the list stops; back on the history it catches up', (tester) async {
+  testWidgets('iPhone without notifications: search results hide the history, so the list stops; back on the history it catches up', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -796,7 +796,7 @@ void main() {
   }
   List<(String, ConversationEventKind)> told(_Notifier notifier) => [for (final event in notifier.shown) (event.conversation.name, event.kind)];
 
-  testWidgets('iPhone 新对话: a conversation started elsewhere after the list rested ends as the phone leaves: told once', (tester) async {
+  testWidgets('iPhone 新对话 with notifications: the list keeps asking; one started elsewhere ends as the phone leaves: told once', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -807,9 +807,9 @@ void main() {
     await settle(tester, 4);
     final quiet = polls(fake);
     final fresh = fake.conversation('coderfleet', '另一端新开的');
-    say(fake, fresh, 'ai'); // started on the desktop; the phone's list rests and never saw it
+    say(fake, fresh, 'ai'); // started on the desktop
     await settle(tester, 4);
-    expect(polls(fake), quiet);
+    expect(polls(fake), greaterThan(quiet), reason: 'with notifications on, the list keeps the baseline current on 新对话');
     await away(tester);
     say(fake, fresh, '', status: 'done'); // ends as the phone leaves, before any background answer
     await settle(tester, 6);
@@ -936,7 +936,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('the whole list on screen: a conversation started and finished elsewhere while the phone is away is told once', (tester) async {
+  testWidgets('a conversation first seen already finished (made and done between two answers, or restored) is not told: nothing says when it ended', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -949,11 +949,7 @@ void main() {
     final fresh = fake.conversation('coderfleet', '后台时新开的');
     say(fake, fresh, '', status: 'done'); // started and done on the desktop before the phone's next answer
     await settle(tester, 6);
-    expect(told(notifier), [('后台时新开的', ConversationEventKind.done)]);
-    await back(tester);
-    await away(tester);
-    await settle(tester, 4);
-    expect(told(notifier), hasLength(1), reason: 'not told again');
+    expect(notifier.shown, isEmpty, reason: 'as at the task\'s start: a first appearance is no evidence of when it ended');
     await back(tester);
     await teardown(tester);
   });
@@ -986,7 +982,7 @@ void main() {
     feed.dispose();
   });
 
-  testWidgets('iPhone search into the background and back: the words, both result pages and the filter stay; the history stays quiet', (tester) async {
+  testWidgets('iPhone search into the background and back: the words, both result pages and the filter stay', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -1015,7 +1011,7 @@ void main() {
       expect(find.text('核实 $index'), findsOneWidget, reason: 'both pages stay');
     }
     expect(find.byKey(const ValueKey('searchProject')), findsOneWidget);
-    expect(polls(fake), quiet, reason: 'the history is still hidden behind the results');
+    expect(polls(fake), greaterThan(quiet), reason: 'with notifications on, the list keeps the background baseline current under the results');
     await shot(tester, 'iphone-search-after-background');
     await teardown(tester);
   });
@@ -1125,10 +1121,8 @@ void main() {
     await teardown(tester);
   });
 
-  // ── The seventh review, items 1 and 2: what the backend's summary cannot settle while the list rests. Each passed at the
-  // task's start (the list kept polling on 新对话) and fails on this branch; they wait for the scope to be decided. ──
-  // 等范围决定：列表停订期间，摘要里没有独立于分页的完成时间、回合标识或后台交界基准。UNDECIDED=1 runs them.
-  final undecided = Platform.environment['UNDECIDED'] == null;
+  // ── The seventh review, items 1 and 2: the summary has no time of its own to place an end before or after the App
+  // left, so with notifications on the list keeps asking wherever no chat is open (as at the task's start). ──
 
   testWidgets('31 conversations, iPhone 新对话: one started elsewhere ends after the phone leaves, before its first background answer: told once', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1150,7 +1144,7 @@ void main() {
     expect(told(notifier), [('另一端新开的', ConversationEventKind.done)]);
     await back(tester);
     await teardown(tester);
-  }, skip: undecided);
+  });
 
   testWidgets('iPhone 新对话: a turn that ended while the phone was still in front is not told on leaving', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1169,7 +1163,7 @@ void main() {
     expect(notifier.shown, isEmpty);
     await back(tester);
     await teardown(tester);
-  }, skip: undecided);
+  });
 
   testWidgets('iPhone 新对话: a conversation done two days ago, restored from the archive elsewhere while away, is not told', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1189,7 +1183,7 @@ void main() {
     expect(notifier.shown, isEmpty);
     await back(tester);
     await teardown(tester);
-  }, skip: undecided);
+  });
 
   // ── The eighth review (of 211e1f88): the search's own requests. ──
 
