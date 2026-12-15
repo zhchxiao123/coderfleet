@@ -608,7 +608,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final d = w.delivery!, p = context.palette;
     final small = TextStyle(fontSize: 12.5, color: p.text2, height: 1.45);
     const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
-    final tone = switch (d.stage) { 'merged' || 'delivered' || 'closed' => p.green, 'review-failed' || 'not-merged' || 'stopped' || 'incomplete' => p.red, 'decide' => p.amber, _ => p.accent };
+    final tone = switch (d.stage) { 'merged' || 'closed' => p.green, 'review-failed' => p.red, 'decide' => p.amber, _ => p.accent };
     final landing = d.landing;
     return Container(
       key: ValueKey('delivery:${w.id}'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -641,7 +641,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         if (landing != null) Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent), child: ExpansionTile(
           key: ValueKey('landing:${w.id}'), tilePadding: EdgeInsets.zero, childrenPadding: const EdgeInsets.only(bottom: 4), dense: true,
           title: Text.rich(TextSpan(children: [
-            TextSpan(text: '${d.stage == 'merged' || d.stage == 'delivered' ? '已入库' : '入库'} ${landing.count} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
+            TextSpan(text: '${d.stage == 'merged' ? '已入库' : '入库'} ${landing.count} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
             TextSpan(text: ' +${landing.added}', style: TextStyle(color: p.green)), TextSpan(text: ' −${landing.removed}', style: TextStyle(color: p.red)),
             if (d.loose.isNotEmpty) TextSpan(text: '　不入库 ${d.loose.length} 个（截图、脚本等）', style: TextStyle(color: p.text3, fontSize: 12)),
           ]), style: const TextStyle(fontSize: 13)),
@@ -830,7 +830,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   }
 
   /// One task. By default only what it comes to: 摘要 (with what is 未确认), 下一步 (whose move it is) and 成果. 过程 is
-  /// folded into one line: its steps, 决定与更新, its conversations, its budget and 做完直接合. 「⋯」 holds what the user does by
+  /// folded into one line: its steps, 决定与更新, its conversations and its budget. 「⋯」 holds what the user does by
   /// hand; at the bottom the user talks to the task's own conversation.
   Widget _detail(LeadTask t) {
     final current = t.workers.where((w) => !w.previous).toList();
@@ -978,14 +978,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                     }, primary: true),
                   ],
                 ]),
-                SwitchListTile(
-                  key: const ValueKey('taskAutoMerge'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('做完直接合'),
-                  subtitle: const Text('独立复审和领航的整体核对都通过才合；关着时，合并前都先问你'),
-                  value: t.autoMerge,
-                  onChanged: busy ? null : (on) => _run(() => _act(t, 'autoMerge', {'on': on})),
-                ),
               ],
             ],
           ],

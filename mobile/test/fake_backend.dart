@@ -547,18 +547,18 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
         if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
         // Like the backend: what the card's tick offers goes only with the answer it belongs to, and a note says so. An approval's rule
-        // with 批准; a job's raised limits with 收下并合并; a finished turn's rule with any answer of the user's but 我去看.
+        // with 批准; a job's 以后直接合 (the project's merge rule) with 收下并合并; a finished turn's rule with any answer of the user's but 我去看.
         final ticked = body['rule'] == true;
         final limits = ticked && ask['kind'] == 'job' ? ask['limits'] as Map? : null;
         final rule = ticked && ask['kind'] != 'job' ? ask['rule'] as String? ?? '' : '';
-        if (ticked && ask['kind'] == 'job' && (answer != '收下并合并' || limits == null)) return _json({'error': '只有收下并合并的时候，才能把合并门槛调高'}, 409);
+        if (ticked && ask['kind'] == 'job' && (answer != '收下并合并' || limits == null)) return _json({'error': '只有收下并合并的时候，才能勾「以后直接合」'}, 409);
         if (ticked && ask['kind'] == 'finished' && (rule.isEmpty || answer == '我去看')) return _json({'error': '回答这件事的时候，才能把它记成以后直接这么办的规矩'}, 409);
         if (ticked && ask['kind'] != 'job' && ask['kind'] != 'finished' && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': currentTime().toUtc().toIso8601String(), if (follow) 'follow': true};
         if (limits != null) {
           final raised = (lead!['limits'] ??= <Map<String, dynamic>>[]) as List;
           raised.add(<String, dynamic>{'projectId': ask['projectId'], 'files': limits['files'], 'lines': limits['lines']});
-          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 的合并门槛调到了 ${limits['files']} 个文件、${limits['lines']} 行'});
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 以后复审通过（或按规则不用复审）、不删文件、不超过 ${limits['files']} 个文件和 ${limits['lines']} 行的，我直接合。「规矩」里可以改回去。'});
         }
         if (rule.isNotEmpty) {
           leadRules += '- $rule\n';

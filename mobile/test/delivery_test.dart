@@ -64,12 +64,12 @@ Future<void> reveal(WidgetTester tester, Finder what) async {
 
 void main() {
   testWidgets('交付 on the task page: start → target, the checkout left alone, waiting for 领航\'s check, what lands apart from what does not', (tester) async {
-    await openTask(tester, backendWith(task(delivery('checking', '等领航核对', note: '核对有未确认的部分，补齐、核对通过后才出合并决定'))));
+    await openTask(tester, backendWith(task(delivery('reviewing', '复审中', note: '等这件任务的整体核对，通过后才出合并决定'))));
     expect(find.text('交付'), findsOneWidget);
     expect(find.byKey(const ValueKey('delivery:c1')), findsOneWidget);
     expect(find.text('main@eb9dfa1'), findsOneWidget);
     expect(find.textContaining('项目检出的是 research，不动它'), findsOneWidget);
-    expect(find.textContaining('等领航核对', findRichText: true), findsOneWidget);
+    expect(find.textContaining('复审中', findRichText: true), findsOneWidget);
     // A branch carries no review of its own (the review is the task's).
     expect(find.textContaining('复审 通过'), findsNothing);
     expect(find.textContaining('入库 7 个文件', findRichText: true), findsOneWidget);
@@ -228,7 +228,7 @@ void main() {
         await screenshot(tester, '$shots/$shot.png');
       }
     }
-    // 等领航核对: the check left a part unconfirmed: no merge decision yet.
+    // 复审中: the whole check of the task left a part unconfirmed: no merge decision yet.
     var b = await stage('03-checking');
     await taskPage(b, 'phone-03-task-checking');
     await teardown(tester);

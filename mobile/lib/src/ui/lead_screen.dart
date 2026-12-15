@@ -498,13 +498,13 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     if (!asked && mounted) setState(() => _stoppingGoing.remove(run));
   }
 
-  /// A project whose merge limits the user raised on a job's card: the two numbers, and 改回默认.
+  /// A project where the user lets 领航 merge by itself (the merge rule, ticked on a merge card): its limits, and 改回.
   Widget _limitRow(BuildContext context, LeadView view, ({String projectId, int files, int lines}) item) {
     final palette = context.palette;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Expanded(child: Text('· 项目 ${item.projectId} 的合并门槛：${item.files} 个文件、${item.lines} 行（默认 ${view.mergeLimits.files} 个、${view.mergeLimits.lines} 行）', style: TextStyle(color: palette.text, height: 1.5))),
+      Expanded(child: Text('· 项目 ${item.projectId}：复审通过、不删文件、${item.files} 个文件和 ${item.lines} 行以内的，领航直接合', style: TextStyle(color: palette.text, height: 1.5))),
       TextButton(key: ValueKey('limit:${item.projectId}'), style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
-          onPressed: () => act(() => widget.client.leadResetLimits(item.projectId)), child: const Text('改回默认')),
+          onPressed: () => act(() => widget.client.leadResetLimits(item.projectId)), child: const Text('改回：都先问我')),
     ]));
   }
 

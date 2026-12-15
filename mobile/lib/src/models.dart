@@ -672,7 +672,8 @@ class WorkerDelivery {
         reviews = _maps(data['reviews']).map(BranchReview.fromJson).toList(),
         merged = data['merged'] is Map ? (target: _text(_map(data['merged'])['target']), head: _text(_map(data['merged'])['head']), commit: _text(_map(data['merged'])['commit'])) : null;
   final String branch, start, base, checkout, target, from, fromLabel, note;
-  /// working / reviewing / stopped / review-failed / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
+  /// working 在做 / reviewing 复审中 / review-failed 复审要改 / decide 等你定合并 / merging 合并中 / merged 已合并, and closed 已收尾
+  /// (results only, or closed without a merge); the rest of where it stands (stopped, not merged, uncommitted changes) is in [note].
   final String stage, stageLabel;
   /// 复审: its reviews, oldest first, each a step of the task done by a conversation of its own.
   final List<BranchReview> reviews;
@@ -714,7 +715,6 @@ class TaskWorker {
         dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
-        assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
         files = _strings(data['files']),
         target = _text(_map(_map(data['part'])['environment'])['target']),
         delivery = data['delivery'] is Map ? WorkerDelivery.fromJson(_map(data['delivery'])) : null;
@@ -723,7 +723,6 @@ class TaskWorker {
   final String target;
   final WorkerDelivery? delivery;
   final List<String> steps;
-  final TaskAssessment? assessment;
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
       : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
   final bool dispatched, previous, canHandoff, running, linkedOnly;
@@ -742,7 +741,7 @@ class LeadTask {
         deliverables = _maps(data['deliverables']).map(TaskDeliverable.fromJson).toList(),
         history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']), kind: _text(e['kind']))).toList(),
         paused = data['paused'] == true, ready = data['ready'] == true,
-        canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true, autoMerge = data['autoMerge'] == true,
+        canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true,
         running = data['running'] is int ? data['running'] as int : 0,
         conversations = _strings(data['conversations']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
@@ -760,8 +759,8 @@ class LeadTask {
   final List<TaskDeliverable> deliverables;
   /// 决定与更新, newest first; [kind]: you (the user said or did it), lead (领航), check (a check's result).
   final List<({String at, String text, String evidence, String kind})> history;
-  /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through; [autoMerge]: 做完直接合.
-  final bool pinned, arranging, paused, ready, canVerify, canFinish, autoMerge;
+  /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through.
+  final bool pinned, arranging, paused, ready, canVerify, canFinish;
   final int running;
   final List<String> conversations;
   final TaskAssessment? assessment;
@@ -809,7 +808,7 @@ class LeadView {
   LeadView({
     this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
-    this.limits = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
+    this.limits = const [], this.remembering = const [],
     this.tools = const [], this.toolTiers = const {},
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
@@ -841,7 +840,6 @@ class LeadView {
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
         remembering: _maps(json['remembering']).map(LeadItem.fromJson).where((item) => item.remembering).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
-        mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400),
         tools: _maps(json['tools']).map(LeadToolServer.fromJson).where((item) => item.id.isNotEmpty).toList(),
         toolTiers: {for (final entry in _map(json['toolTiers']).entries) if (entry.value is String) entry.key: entry.value as String});
   /// `configured`: 领航's model can be called; `problem` says why not.
@@ -868,10 +866,9 @@ class LeadView {
   final String knowledge;
   /// 记住？ rows not settled yet, all of them (the thread shows only its latest lines); [BackendClient.leadRemember] settles one.
   final List<LeadItem> remembering;
-  /// How big a job 领航 accepts by itself ([mergeLimits]), and the projects where the user raised it on a job's card
-  /// ([limits]; [BackendClient.leadResetLimits] puts one back).
+  /// The merge rule: the projects where the user lets 领航 merge by itself (ticked 以后直接合 on a merge card), each within its
+  /// limits ([BackendClient.leadResetLimits] takes one back: every merge there is the user's again).
   final List<({String projectId, int files, int lines})> limits;
-  final ({int files, int lines}) mergeLimits;
   /// Outside tool servers ([BackendClient.leadToolRevoke] changes a tier, switches one off or removes it), and the tiers by key in the
   /// backend's words (`off` / `read` / `ask`).
   final List<LeadToolServer> tools;
