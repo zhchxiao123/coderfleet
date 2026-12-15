@@ -253,10 +253,16 @@ class ConversationFeed extends Feed {
 
   @override
   Future<void> step() async {
+    // An answer to a poll from before a stop (the list left the screen, the app came back, the page grew) is dropped:
+    // it may be older than what a later poll already showed.
+    final generation = _generation;
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
     if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
-      projects = await client.projects();
-      setWorkspaceZone(await client.timeZone());
+      final fetched = await client.projects();
+      final zone = await client.timeZone();
+      if (!isCurrent(generation)) return;
+      projects = fetched;
+      setWorkspaceZone(zone);
       _projectsAt = currentTime();
       if (loaded) notifyListeners();
     }
@@ -269,8 +275,8 @@ class ConversationFeed extends Feed {
     }
     final limit = _limit;
     final changes = await client.conversationChanges(_etag, wait: loaded && !pending ? wait : Duration.zero, limit: limit);
-    // An answer to a question no longer asked (the page grew) is dropped.
-    if (limit != _limit) return;
+    // An answer to a question no longer asked (the page grew, or the poll was stopped or started again) is dropped.
+    if (limit != _limit || !isCurrent(generation)) return;
     if (changes == null) {
       if (pending) {
         pending = false;
