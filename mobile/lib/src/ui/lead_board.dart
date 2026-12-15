@@ -143,6 +143,47 @@ Future<void> connectLeadTask(
   }
 }
 
+/// Where a task stands, as 柔卡 shows it on the task card and the task page: its word in a tinted capsule after a dot of its colour.
+class StatusPill extends StatelessWidget {
+  const StatusPill({super.key, required this.label, required this.colour, this.size = 12.5});
+  final String label;
+  final Color colour;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(9, 3, 11, 3),
+    decoration: BoxDecoration(color: colour.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(999)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(width: 6, height: 6, decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(3))),
+      const SizedBox(width: 6),
+      Text(label, style: TextStyle(color: colour, fontSize: size, fontWeight: FontWeight.w600)),
+    ]),
+  );
+}
+
+/// A task's steps as one bar of short segments: done and being done in the accent (the one being done paler), waiting for the
+/// user or not passed in ember, the rest grey. It only draws what the step list says in words.
+class StepBar extends StatelessWidget {
+  const StepBar({super.key, required this.states});
+  final List<String> states;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette, look = context.soft;
+    Color of(String state) => switch (state) {
+      'done' || 'check' => p.accent,
+      'doing' => p.accent.withValues(alpha: 0.38),
+      'you' || 'fail' => look.ember,
+      _ => p.line,
+    };
+    return ExcludeSemantics(child: Row(children: [
+      for (final (index, state) in states.indexed) ...[
+        if (index > 0) const SizedBox(width: 3),
+        Expanded(child: Container(height: 4, decoration: BoxDecoration(color: of(state), borderRadius: BorderRadius.circular(2)))),
+      ],
+    ]));
+  }
+}
+
 class LeadBoardPanel extends StatefulWidget {
   const LeadBoardPanel({
     super.key,

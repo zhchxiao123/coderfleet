@@ -55,14 +55,15 @@ extension PaletteOf on BuildContext {
 /// white card or sheet, [ember] the warm colour kept for what waits for the user or did not pass (dots, bars, the tint of a row;
 /// its text is [Palette.amber]), [emberSoft] and [accentSoft] the tints of a row that waits or is being done.
 class SoftLook extends ThemeExtension<SoftLook> {
-  const SoftLook({required this.block, required this.ember, required this.emberSoft, required this.accentSoft, required this.shadow});
-  final Color block, ember, emberSoft, accentSoft, shadow;
+  const SoftLook({required this.block, required this.raised, required this.ember, required this.emberSoft, required this.accentSoft, required this.shadow});
+  /// [raised]: what stands on a grey block or track (the picked tab, a second answer): white, a lighter grey in the dark.
+  final Color block, raised, ember, emberSoft, accentSoft, shadow;
 
   /// Corners: a sheet, a card on the canvas, a block inside a card, a row.
   static const sheetRadius = 26.0, cardRadius = 20.0, blockRadius = 16.0, rowRadius = 14.0;
 
-  static const light = SoftLook(block: Color(0xFFF3F3F7), ember: Color(0xFFEE5D1C), emberSoft: Color(0x1AEE5D1C), accentSoft: Color(0x173347F5), shadow: Color(0x14161724));
-  static const dark = SoftLook(block: Color(0xFF262A33), ember: Color(0xFFFF8A50), emberSoft: Color(0x29FF8A50), accentSoft: Color(0x248DA0FF), shadow: Color(0x59000000));
+  static const light = SoftLook(block: Color(0xFFF3F3F7), raised: Colors.white, ember: Color(0xFFEE5D1C), emberSoft: Color(0x1AEE5D1C), accentSoft: Color(0x173347F5), shadow: Color(0x14161724));
+  static const dark = SoftLook(block: Color(0xFF262A33), raised: Color(0xFF393E4A), ember: Color(0xFFFF8A50), emberSoft: Color(0x29FF8A50), accentSoft: Color(0x248DA0FF), shadow: Color(0x59000000));
 
   /// A card on the canvas: no border, a faint lift.
   List<BoxShadow> get lift => [BoxShadow(color: shadow, blurRadius: 18, offset: const Offset(0, 4))];
@@ -151,6 +152,15 @@ ThemeData buildTheme(Brightness brightness, {String? fontFamily, List<String>? f
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: palette.surface, showDragHandle: true,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20)))),
     snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: palette.ink, contentTextStyle: TextStyle(color: palette.inkText)),
+  );
+}
+
+/// [softTheme] inside a grey block: second answers and the chips not picked stand on it in [SoftLook.raised], not in grey.
+ThemeData softOnBlock(ThemeData soft) {
+  final palette = soft.extension<Palette>() ?? Palette.softLight, look = soft.extension<SoftLook>() ?? SoftLook.light;
+  return soft.copyWith(
+    outlinedButtonTheme: OutlinedButtonThemeData(style: soft.outlinedButtonTheme.style?.copyWith(backgroundColor: WidgetStatePropertyAll(look.raised))),
+    chipTheme: soft.chipTheme.copyWith(color: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? palette.ink : look.raised)),
   );
 }
 

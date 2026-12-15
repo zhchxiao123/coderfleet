@@ -621,8 +621,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     return [
       if (behind)
         Container(
-          key: ValueKey('knowBehind:$id'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-          decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+          key: ValueKey('knowBehind:$id'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          decoration: BoxDecoration(color: sheet.soft.emberSoft, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('这份文字刚在别处改过（另一台设备，或领航自己加了一条）。你没存的改动还在下面，但存不进去：先把要留的复制出来。', style: TextStyle(color: palette.text, fontSize: 12.5, height: 1.5)),
             TextButton(key: ValueKey('knowLatest:$id'), onPressed: () => edit.reset(text, version), style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero), child: const Text('看最新的')),
@@ -631,8 +631,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       TextField(
         key: ValueKey('knowText:$id'), controller: edit.controller, minLines: lines, maxLines: 14, keyboardType: TextInputType.multiline, autocorrect: false,
         style: TextStyle(color: palette.text, fontSize: 14, height: 1.6),
-        decoration: InputDecoration(isDense: true, hintText: hint, hintMaxLines: 3, filled: true, fillColor: palette.surface,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)))),
+        decoration: InputDecoration(isDense: true, hintText: hint, hintMaxLines: 3, contentPadding: const EdgeInsets.all(14))),
       Padding(padding: const EdgeInsets.only(top: 4, bottom: 12), child: Row(children: [
         Text('$length / $limit 字', key: ValueKey('knowCount:$id'), style: TextStyle(color: length > limit ? palette.red : palette.text3, fontSize: 11.5)),
         const Spacer(),
@@ -679,7 +678,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             key: const ValueKey('rulesSheet'), height: MediaQuery.of(sheet).size.height * 0.7,
             child: ListView(padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheet).bottom), children: [
               ..._models(sheet, view),
-              Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
+              Text('领航的规矩', style: _sheetTitle(sheet)),
               const SizedBox(height: 6),
               // One row of tabs, as on the desktop: 规矩 and 记忆 count the 记住？ rows waiting there, 打法 and 工具 what they hold.
               _RulesTabs(selected: _rulesTab, onSelected: (key) => redraw(() => _rulesTab = key), tabs: [
@@ -704,8 +703,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 if (known == null) _knowledgeWait(sheet) else ...[
                   if (known.rules.outside)
                     Container(
-                      key: const ValueKey('rulesOutside'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+                      key: const ValueKey('rulesOutside'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                      decoration: BoxDecoration(color: sheet.soft.emberSoft, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
                       child: Text('这份规矩在 App 外面被改过，领航暂时不照它办。看一遍，没问题就点保存。', style: TextStyle(color: palette.text, fontSize: 12.5, height: 1.5))),
                   ..._textEditor(sheet, id: 'rules', text: known.rules.text, version: known.rules.version, limit: known.rules.limit, lines: 6, force: known.rules.outside,
                       save: (text, base) => widget.client.leadSaveText('rules', text: text, base: base)),
@@ -729,10 +728,10 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       if (known.playbooks.isEmpty && fresh == null)
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('还没有打法：点「新建打法」自己写，或者跟领航说「把刚才这几步存成打法」。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5))),
       for (final item in known.playbooks) ...[
-        Material(color: palette.fill, borderRadius: BorderRadius.circular(10), child: InkWell(
-          key: ValueKey('playbook:${item.slug}'), borderRadius: BorderRadius.circular(10),
+        Material(color: sheet.soft.block, borderRadius: BorderRadius.circular(SoftLook.rowRadius), child: InkWell(
+          key: ValueKey('playbook:${item.slug}'), borderRadius: BorderRadius.circular(SoftLook.rowRadius),
           onTap: () { if (!_playbooksOpen.remove(item.slug)) _playbooksOpen.add(item.slug); _knowledgeTick.value++; },
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9), child: Row(children: [
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [
             Icon(_playbooksOpen.contains(item.slug) ? Icons.keyboard_arrow_down_rounded : Icons.chevron_right_rounded, size: 18, color: palette.text3),
             const SizedBox(width: 4),
             Expanded(child: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14, fontWeight: FontWeight.w600))),
@@ -810,7 +809,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final palette = sheet.palette;
     final current = view.chosen.isEmpty ? view.names.first : view.chosen;
     return [
-      Text('判断用的模型', style: Theme.of(sheet).textTheme.titleMedium),
+      Text('判断用的模型', style: _sheetTitle(sheet)),
       const SizedBox(height: 4),
       Text('模型在电脑上的 设置 → 通用 → 模型 里添加和修改。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
       const SizedBox(height: 4),
@@ -818,7 +817,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         InkWell(
           key: ValueKey('model:$name'), borderRadius: BorderRadius.circular(8),
           onTap: name == current || !view.names.contains(name) ? null : () => act(() => widget.client.leadModel(name)),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(children: [
+          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Row(children: [
             Icon(name == current ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: name == current ? palette.accent : palette.text3),
             const SizedBox(width: 10),
             Expanded(child: Text(view.names.contains(name) ? name : '$name（已删除）', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5))),
@@ -827,24 +826,28 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // 思考量: the levels the backend lists, as the desktop's model menu has them; a backend too old to have it lists none.
       if (view.thinkingLevels.isNotEmpty) ...[
         const SizedBox(height: 10),
-        Text('思考量', style: Theme.of(sheet).textTheme.titleMedium),
+        Text('思考量', style: _sheetTitle(sheet)),
         const SizedBox(height: 4),
         Text('越高想得越细，也越慢、越费。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
         const SizedBox(height: 8),
-        Row(children: [
-          for (final (index, (id: level, :label)) in view.thinkingLevels.indexed) ...[
-            if (index > 0) const SizedBox(width: 6),
-            Expanded(child: InkWell(
-              key: ValueKey('thinking:$level'), borderRadius: BorderRadius.circular(10),
-              onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
-              child: Container(
-                alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(color: level == view.thinking ? palette.accent.withValues(alpha: 0.12) : palette.fill, borderRadius: BorderRadius.circular(10)),
-                child: Text(label, style: TextStyle(color: level == view.thinking ? palette.accent : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
-              ),
-            )),
-          ],
-        ]),
+        Container(
+          padding: const EdgeInsets.all(3), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
+          child: Row(children: [
+            for (final (id: level, :label) in view.thinkingLevels)
+              Expanded(child: Material(
+                color: level == view.thinking ? sheet.soft.raised : Colors.transparent, shape: const StadiumBorder(),
+                elevation: level == view.thinking ? 1 : 0, shadowColor: Colors.black26,
+                child: InkWell(
+                  key: ValueKey('thinking:$level'), customBorder: const StadiumBorder(),
+                  onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
+                  child: Container(
+                    alignment: Alignment.center, height: 44,
+                    child: Text(label, style: TextStyle(color: level == view.thinking ? palette.text : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
+                  ),
+                ),
+              )),
+          ]),
+        ),
       ],
       ..._settings(sheet, view),
       const SizedBox(height: 12),
@@ -1052,7 +1055,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final calm = !typing && _replyTo.isEmpty && input.text.trim().isEmpty && attachments.isEmpty;
     return LayoutBuilder(builder: (_, box) => Column(children: [
       if (lead.error != null && !(active && reconnecting))
-        Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        Container(width: double.infinity, color: context.soft.emberSoft, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
       if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
@@ -1127,17 +1130,20 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Widget _ticket(String id) {
     final task=lead.view?.board?.tasks.where((t)=>t.id==id).firstOrNull;
     if(task==null) return const SizedBox.shrink();
-    return Card(margin:const EdgeInsets.only(top:12,bottom:6),color:context.palette.surface,
-      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14),
-        side:BorderSide(color:context.palette.text3.withValues(alpha:.25))),
-      child:Padding(
-      padding:const EdgeInsets.fromLTRB(14,14,14,6),
+    final palette = context.palette, look = context.soft;
+    // (The card's white is a Material, so its rows' ink shows on it; the box around only casts the lift.)
+    return Container(margin:const EdgeInsets.only(top:12,bottom:6),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(SoftLook.cardRadius), boxShadow: look.lift),
+      child:Material(color: palette.surface, borderRadius: BorderRadius.circular(SoftLook.cardRadius), child: Padding(
+      padding:const EdgeInsets.fromLTRB(16,14,16,6),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(children:[
-          Expanded(child:Text(task.title,style:const TextStyle(fontWeight:FontWeight.w600))),
-          Text(task.label,style:TextStyle(color:task.status=='wait'?context.palette.amber:context.palette.text2,fontSize:12)),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children:[
+          Expanded(child:Padding(padding: const EdgeInsets.only(top: 2), child: Text(task.title,style:TextStyle(fontWeight:FontWeight.w700, fontSize: 15, color: palette.text)))),
+          const SizedBox(width: 8),
+          StatusPill(label: task.label, colour: task.status=='wait' ? palette.amber : task.status=='done' ? palette.green : task.status=='run' ? palette.accent : palette.text2),
         ]),
-        const Divider(height:16),
+        if (task.steps.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: StepBar(states: [for (final step in task.steps) step.state]))
+        else const SizedBox(height: 6),
         for(final w in task.workers.where((w)=>!w.previous))
           ListTile(contentPadding:EdgeInsets.zero,dense:true,title:Text(w.name,maxLines:1,overflow:TextOverflow.ellipsis),
             trailing:Text(w.label),onTap:w.state=='missing'?null:()=>openConversation(w.id)),
@@ -1146,7 +1152,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           FilledButton(onPressed:()=>_showTask(id),child:const Text('查看任务')),
         ]),
       ]),
-    ));
+    )));
   }
 
   /// A run's steps, each call in a row with the words the model wrote before it.
@@ -1265,7 +1271,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // The user's time is a line under the bubble, on their side (as in a conversation).
       'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null),
+          // (柔卡: the user's bubble is a white card on the grey canvas.)
+          Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null)),
           ..._progress(item),
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
@@ -1779,9 +1786,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         Widget head(String text) => Padding(padding: const EdgeInsets.fromLTRB(4, 16, 4, 4), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12, fontWeight: FontWeight.w600)));
         Widget number(int value, String label) => Expanded(child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 4), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('$value', style: TextStyle(color: palette.text, fontSize: 22, fontWeight: FontWeight.w700)),
+                Text('$value', style: TextStyle(color: palette.text, fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
                 Text(label, style: TextStyle(color: palette.text3, fontSize: 12)),
               ])));
         Widget line(String text, {bool faint = false}) => Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -1840,8 +1847,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final run = content || sending ? null : view.run;
     return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (notice != null)
-        Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+        Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(color: Color.alphaBlend(context.soft.emberSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
             child: Text.rich(TextSpan(children: [
               TextSpan(text: '${notice.$1}  ', style: const TextStyle(fontWeight: FontWeight.w600)),
               TextSpan(text: notice.$2),
@@ -2077,10 +2084,23 @@ class _RowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton(
       onPressed: onPressed,
-      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 28),
-          padding: const EdgeInsets.symmetric(horizontal: 10), foregroundColor: context.palette.text2, side: BorderSide(color: context.palette.line),
-          textStyle: const TextStyle(fontSize: 12.5)),
+      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 30),
+          padding: const EdgeInsets.symmetric(horizontal: 12), foregroundColor: context.palette.text2, textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
       child: Text(label)));
+}
+
+/// How long a change of look takes: none when the system asks for less motion.
+Duration _motion(BuildContext context, int milliseconds) => MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: milliseconds);
+
+/// A sheet's own headings (模型, 思考量, 规矩), as the 柔卡 sheets have them.
+TextStyle _sheetTitle(BuildContext context) => TextStyle(color: context.palette.text, fontSize: 16, fontWeight: FontWeight.w700, height: 1.4);
+
+/// The user's bubble in the thread is a white card on the grey canvas (its own widget paints [Palette.fill]).
+ThemeData _bubbleTheme(BuildContext context) {
+  final theme = Theme.of(context), p = context.palette;
+  final white = Palette(canvas: p.canvas, surface: p.surface, fill: p.surface, line: p.line, text: p.text, text2: p.text2, text3: p.text3, ink: p.ink,
+      inkText: p.inkText, accent: p.accent, green: p.green, red: p.red, amber: p.amber, code: p.code);
+  return theme.copyWith(extensions: [...theme.extensions.values.where((item) => item is! Palette), white]);
 }
 
 /// A message's time as messages are stamped (turn_view.dart [shortTime], the desktop's CF.stampTime); null without one (nothing is made up).
@@ -2121,8 +2141,8 @@ class _Flow extends StatelessWidget {
       ...end(to, toColour),
       if (tag.isNotEmpty) Container(
         key: const ValueKey('leadOwn'), margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(9)),
-        child: Text(tag, style: TextStyle(color: palette.text3, fontSize: 11.5))),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
+        child: Text(tag, style: TextStyle(color: palette.text2, fontSize: 11.5, fontWeight: FontWeight.w600))),
     ]));
   }
 }
@@ -2222,17 +2242,19 @@ class _ResolvedRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette, resolved = item.resolved!;
     final answer = _plain(resolved.answer);
+    final look = context.soft;
     final who = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(5)),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
       child: Text(resolved.who, style: TextStyle(color: palette.text2, fontSize: 11.5)),
     );
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(8)),
+    // (柔卡: settled, a card is a plain white row; just jumped to, it is tinted for a moment.)
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: AnimatedContainer(duration: _motion(context, 250),
+        decoration: BoxDecoration(color: flash ? Color.alphaBlend(look.emberSoft, palette.surface) : palette.surface, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Semantics(button: true, child: InkWell(
-        key: ValueKey('resolved:${item.id}'), borderRadius: BorderRadius.circular(8), onTap: onOpen,
-        child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        key: ValueKey('resolved:${item.id}'), borderRadius: BorderRadius.circular(SoftLook.rowRadius), onTap: onOpen,
+        child: Padding(padding: const EdgeInsets.fromLTRB(14, 9, 14, 9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             _Dot(colour: colour), const SizedBox(width: 6),
             Expanded(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
@@ -2247,8 +2269,8 @@ class _ResolvedRow extends StatelessWidget {
           ])),
         ])),
       )),
-      if (chips != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 6), child: chips),
-    ]));
+      if (chips != null) Padding(padding: const EdgeInsets.fromLTRB(28, 0, 14, 10), child: chips),
+    ])));
   }
 }
 
@@ -2275,12 +2297,8 @@ class _StartBlockState extends State<_StartBlock> {
     final name = TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 14, height: 1.4, decoration: item.undone ? TextDecoration.lineThrough : null);
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(palette.accent.withValues(alpha: 0.07), palette.fill),
-          borderRadius: const BorderRadius.only(topLeft: Radius.circular(2), bottomLeft: Radius.circular(2), topRight: Radius.circular(10), bottomRight: Radius.circular(10)),
-          border: Border(left: BorderSide(color: palette.accent, width: 2.5)),
-        ),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: BoxDecoration(color: Color.alphaBlend(context.soft.accentSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
@@ -2547,7 +2565,30 @@ class _AskCardState extends State<_AskCard> {
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
       ]);
     }
-    final card = ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette);
+    final look = context.soft;
+    final waits = item.open && !item.dismissed;
+    final mark = !waits ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
+    // (柔卡: one grey block; what waits says so in ember on its head.)
+    final card = Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 8), padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(color: look.block, borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
+      child: Theme(data: softOnBlock(Theme.of(context)), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(width: 32, height: 32, decoration: BoxDecoration(color: waits ? look.emberSoft : palette.fill, borderRadius: BorderRadius.circular(10)),
+              child: Icon(_icons[item.kind] ?? Icons.flag_outlined, size: 18, color: mark)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', style: TextStyle(fontWeight: FontWeight.w700, color: waits ? mark : palette.text)),
+            Text(item.projectId, style: TextStyle(color: palette.text3, fontSize: 12.5)),
+          ])),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 12), child: body),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: actions),
+        ],
+      ])),
+    );
     // 我知道了 stands apart from the answers, under a dashed line, saying what it does: it only puts the reminder away.
     final known = item.open && widget.onKnown != null;
     return Opacity(
@@ -2630,8 +2671,8 @@ class _QuickCard extends StatelessWidget {
     final palette = context.palette;
     final lean = _plain(item.lean);
     return Container(
-      margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+      margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           _Dot(colour: colour), const SizedBox(width: 6),
@@ -2652,7 +2693,7 @@ class _QuickCard extends StatelessWidget {
             TextSpan(text: lean),
           ]), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Theme(data: softOnBlock(Theme.of(context)), child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (onLook != null)
             TextButton(key: ValueKey('look:${item.id}'), onPressed: onLook,
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
@@ -2663,7 +2704,7 @@ class _QuickCard extends StatelessWidget {
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
               child: const Text('其他回法 ›')),
           ],
-        ]),
+        ])),
       ]),
     );
   }
@@ -2678,9 +2719,9 @@ class _PanelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Material(color: palette.surface, borderRadius: BorderRadius.circular(12), child: InkWell(
-      onTap: onTap, borderRadius: BorderRadius.circular(12),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11), child: Row(children: [
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Material(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.rowRadius), child: InkWell(
+      onTap: onTap, borderRadius: BorderRadius.circular(SoftLook.rowRadius),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [
         _Dot(colour: colour), const SizedBox(width: 8),
         Expanded(child: Text.rich(TextSpan(children: [
           TextSpan(text: item.conversation, style: TextStyle(fontWeight: FontWeight.w600, color: palette.text)),
@@ -2759,30 +2800,31 @@ class _AskLine extends StatelessWidget {
         // Waved off with 我知道了: at rest, still answerable from its card.
         : item.dismissed ? '已收起 · 点开还能回它'
         : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
-    final mark = item.archived || item.dismissed ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
-    final bar = Material(color: palette.surface, borderRadius: BorderRadius.circular(12), elevation: 0.6, shadowColor: Colors.black26, child: InkWell(
-      onTap: onOpen, borderRadius: BorderRadius.circular(12),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Row(children: [
-        Container(width: 30, height: 30, decoration: BoxDecoration(color: mark.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(8)),
-            child: Icon(_marks[item.kind] ?? Icons.flag_outlined, size: 16, color: mark)),
+    final resting = item.archived || item.dismissed;
+    final mark = resting ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
+    final look = context.soft;
+    final bar = Material(color: resting ? palette.surface : Color.alphaBlend(look.emberSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius), child: InkWell(
+      onTap: onOpen, borderRadius: BorderRadius.circular(SoftLook.blockRadius),
+      child: Padding(padding: const EdgeInsets.fromLTRB(14, 11, 10, 11), child: Row(children: [
+        Icon(_marks[item.kind] ?? Icons.flag_outlined, size: 18, color: mark),
         const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             _Dot(colour: colour), const SizedBox(width: 6),
             Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 14))),
           ]),
-          Text(state, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12)),
+          Text(state, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: resting ? palette.text3 : mark, fontSize: 12.5, fontWeight: resting ? FontWeight.w400 : FontWeight.w600)),
         ])),
-        Icon(Icons.chevron_right, size: 18, color: palette.text3),
+        Icon(Icons.chevron_right, size: 18, color: mark),
       ])),
     ));
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+    return AnimatedContainer(duration: _motion(context, 250),
+        decoration: BoxDecoration(color: flash ? look.emberSoft : Colors.transparent, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
         child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       flow,
       // 领航's plain words stand alone; only what was asked as it came gets the kind's lead-in (as on the desktop).
       Text((item.title.isNotEmpty ? '' : _leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
-      if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
+      if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
       bar,
@@ -2860,14 +2902,14 @@ class _RulesTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(2), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+      padding: const EdgeInsets.all(3), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
       child: Row(children: [
         for (final (key, label, count) in tabs)
           Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: Material(
-            color: key == selected ? palette.surface : Colors.transparent, borderRadius: BorderRadius.circular(8),
-            elevation: key == selected ? 0.5 : 0, shadowColor: Colors.black26,
-            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: () => onSelected(key),
-              child: SizedBox(height: 34, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
+            color: key == selected ? context.soft.raised : Colors.transparent, shape: const StadiumBorder(),
+            elevation: key == selected ? 1 : 0, shadowColor: Colors.black26,
+            child: InkWell(customBorder: const StadiumBorder(), onTap: () => onSelected(key),
+              child: SizedBox(height: 44, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
                 TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
                 if (count > 0) TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
               ])))))))))),
@@ -2901,8 +2943,7 @@ class _RememberRow extends StatelessWidget {
     final palette = context.palette, words = _rememberOf(item);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4), padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      decoration: BoxDecoration(color: Color.alphaBlend(palette.accent.withValues(alpha: 0.06), palette.fill), borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: palette.accent.withValues(alpha: 0.3))),
+      decoration: BoxDecoration(color: Color.alphaBlend(context.soft.accentSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text.rich(TextSpan(children: [
           TextSpan(text: words.asks, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
@@ -2957,8 +2998,8 @@ class _ToolServerRow extends StatelessWidget {
             foregroundColor: colour ?? palette.text2),
         child: Text(label, style: const TextStyle(fontSize: 13)));
     return Container(
-      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+      margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
+      decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text.rich(TextSpan(children: [
@@ -2980,14 +3021,14 @@ class _ToolServerRow extends StatelessWidget {
             Text(tool.name, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: palette.text)),
             if (tool.description.isNotEmpty) Text(tool.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: faint),
             const SizedBox(height: 2),
-            Wrap(spacing: 6, runSpacing: 4, children: [
+            Theme(data: softOnBlock(Theme.of(context)), child: Wrap(spacing: 6, runSpacing: 4, children: [
               for (final key in order)
                 ChoiceChip(key: ValueKey('toolTier:${item.id}:${tool.name}:$key'), visualDensity: VisualDensity.compact, selected: tool.tier == key,
                     label: Text(tiers[key] ?? key, style: const TextStyle(fontSize: 12.5)),
                     onSelected: (_) {
                       if (tool.tier != key) onTier(tool.name, key);
                     }),
-            ]),
+            ])),
           ])),
       ]),
     );
@@ -3019,13 +3060,14 @@ class _ToolCardState extends State<_ToolCard> {
       await widget.onAnswer(option);
       if (mounted) setState(() => busy = false);
     }
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: widget.flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+    final look = context.soft;
+    return AnimatedContainer(duration: _motion(context, 250),
+        decoration: BoxDecoration(color: widget.flash ? look.emberSoft : Colors.transparent, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
         child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           widget.flow,
           Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.amber.withValues(alpha: 0.45))),
+            margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(SoftLook.cardRadius), boxShadow: look.lift),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Icon(Icons.extension_outlined, size: 16, color: palette.amber), const SizedBox(width: 6),
@@ -3039,8 +3081,8 @@ class _ToolCardState extends State<_ToolCard> {
               if (args.isNotEmpty && args != '{}') ...[
                 const SizedBox(height: 6),
                 Container(
-                  width: double.infinity, padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                  decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(8)),
+                  width: double.infinity, padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  decoration: BoxDecoration(color: look.block, borderRadius: BorderRadius.circular(12)),
                   child: Text(args, key: ValueKey('toolArgs:${item.id}'), maxLines: long && !unfolded ? 3 : null, overflow: long && !unfolded ? TextOverflow.ellipsis : null,
                       style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text2, height: 1.4)),
                 ),
