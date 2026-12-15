@@ -19,7 +19,7 @@ String containerState(String? state) =>
     (state == null || state.isEmpty ? '未知' : state);
 
 bool available(Json a) => a['auth'] == 'env'
-    ? (a['envKeys'] as List? ?? []).isNotEmpty
+    ? (a['envKeys'] as List? ?? []).isNotEmpty || records(a['providers']).isNotEmpty
     : a['hasLogin'] == true && !['unauthorized', 'no_credentials'].contains(asMap(a['usage'])['error']);
 
 List<Json> windows(Json account) {

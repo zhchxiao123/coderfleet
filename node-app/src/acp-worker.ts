@@ -7,8 +7,8 @@
 // imported: the host copies this file into the project's .coderfleet-tasks.
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, watch, type FSWatcher } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, rmSync, writeFileSync, watch, type FSWatcher } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Command, ControlMailbox } from './control.js';
@@ -19,7 +19,9 @@ import { attachments, fileDeliveryHint, emit, errorMessage, isMachineTool, list,
 export const AGY_VERSION = '1.5.15';
 
 /** How each ACP agent is started and configured. */
+interface HarnessRoute { id: string; api: string; baseURL: string; model: string; models: string[] }
 export interface AcpAgent {
+  readonly route?: HarnessRoute;
   readonly label: string;
   readonly command: readonly string[];
   /** Exact CLI version this integration was accepted with, when pinned. */
@@ -615,6 +617,21 @@ export class Turn {
 
   /** Applies the requested model through a config option or the session model selector. */
   private async configureModel(rpc: Connection, session: Json): Promise<void> {
+    const route = this.agent.route;
+    if (route) {
+      // On resume the stored selection wins over the overlay's default. Use the advertised opaque ACP value.
+      const option = list(session.configOptions).find(item => item.category === 'model' && item.type === 'select');
+      const group = list(option?.options).find(item => item.group === route.id);
+      const choices = list(group?.options);
+      const selected = choices.find(item => item.name === route.model);
+      if (!option || !selected || !str(selected.value) || !choices.some(item => item.value === option.currentValue)) {
+        throw new AcpError('Harness 会话与所选提供商或模型不匹配，请新建对话');
+      }
+      if (option.currentValue !== selected.value) {
+        await rpc.request('session/set_config_option', { sessionId: this.sessionId, configId: option.id, value: selected.value });
+      }
+      return;
+    }
     const model = this.spec.model;
     if (!model) return;
     for (const option of list(session.configOptions)) {
@@ -747,8 +764,11 @@ export function missingCli(agent: AcpAgent): string {
 export async function runWorker(spec: WorkerSpec): Promise<number> {
   const helper = takeHelper();
   const mailbox = openMailbox(spec);
-  const agent = ACP_AGENTS[spec.agent || 'antigravity'];
-  if (!agent) { emit('error', { message: 'Unsupported ACP agent ' + spec.agent }); mailbox.close(); return 1; }
+  const original = ACP_AGENTS[spec.agent || 'antigravity'];
+  if (!original) { emit('error', { message: 'Unsupported ACP agent ' + spec.agent }); mailbox.close(); return 1; }
+  const custom = spec.agent === 'dsh' && process.env.CF_DSH_ROUTE;
+  const agent: AcpAgent = custom ? { ...original, route: JSON.parse(custom), envAuth: { variable: 'CF_MODEL_KEY' } } : original;
+  let overlayDir: string | undefined;
   // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
   const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
   const turn = new Turn(spec, mailbox, agent, helper, tools);
@@ -766,6 +786,21 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
   try {
     const ownershipToken = writeState(spec);
     const env: NodeJS.ProcessEnv = { ...process.env, CODERFLEET_SDK_OWNER_TOKEN: ownershipToken };
+    const args = agent.command.slice(1);
+    if (agent.route) {
+      delete env.DEEPSEEK_API_KEY;
+      delete env.DEEPSEEK_BASE_URL;
+      delete env.CF_DSH_ROUTE;
+      const { id, api, baseURL, models, model } = agent.route;
+      const config = { api, baseURL, apiKeyEnv: 'CF_MODEL_KEY', models: models.map(id => ({ id, name: id })) };
+      overlayDir = mkdtempSync(join(tmpdir(), 'cf-dsh-'));
+      const path = join(overlayDir, 'route.yml');
+      writeFileSync(path, JSON.stringify([
+        { id: 'llm-pi-ai', config: { providers: { [id]: config } } },
+        { id: 'acp', config: { provider: id, model } },
+      ]), { mode: 0o600 });
+      args.push('--patch', path);
+    } else if (spec.agent === 'dsh') delete env.CF_MODEL_KEY;
     if (agent.envAuth && !spec.env_auth) delete env[agent.envAuth.variable];
     if (agent.envAuth && (spec.env_auth || !agent.envAuth.method) && !env[agent.envAuth.variable]?.trim()) {
       throw new AcpError('Configure ' + agent.envAuth.variable + ' for this ' + agent.label + ' account');
@@ -788,7 +823,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
       if (actual !== agent.version.expected) throw new AcpError(agent.label + ' ' + agent.version.expected + ' is required (found ' + (actual || 'unknown') + ')');
     }
     turn.system('coderfleet_backend', { execution_backend: 'acp', agent: spec.agent || 'antigravity', cli_version: actual });
-    child = spawn(agent.command[0] as string, agent.command.slice(1), { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'inherit'] }) as unknown as ChildProcessWithoutNullStreams;
+    child = spawn(agent.command[0] as string, args, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'inherit'] }) as unknown as ChildProcessWithoutNullStreams;
     const spawned = child;
     await new Promise<void>((resolve, reject) => { spawned.once('spawn', resolve); spawned.once('error', reject); });
     rpc = new Connection(spawned, message => turn.dispatch(message));
@@ -814,6 +849,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
         await exited;
         clearTimeout(timer);
       }
+      if (overlayDir) rmSync(overlayDir, { recursive: true, force: true });
     }
   }
 }

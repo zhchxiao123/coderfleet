@@ -128,3 +128,99 @@ test('Harness refuses a managed credential file that could override the account 
   assert.equal(turn.status, 'failed');
   assert.match(turn.error, /\.credentials\.yaml/);
 });
+
+const gateway = { name: 'Team', api: 'openai-completions', baseURL: 'https://gateway.example/team/v1/', models: ['team/a', 'b'], defaultModel: 'b', apiKey: 'test-private' };
+const custom = { name: 'team', type: 'dsh', auth: 'env', provider: gateway };
+test('custom-only Harness accepts validated routes and exposes choices without credentials', async t => {
+  const env = await environment({ projects: path => 'NAME=app ACCOUNT=team PATH=' + path + '\n' });
+  t.after(() => env.close());
+  for (const change of [{ name: '' }, { baseURL: 'https://key@example.com' }, { baseURL: 'http://localhost:8080/v1' },
+    { api: 'arbitrary' }, { models: [] }, { models: ['b', 'b'] }, { defaultModel: 'unknown' }, { apiKey: 'a\nb' }]) {
+    assert.equal((await env.post('accounts', { ...custom, provider: { ...gateway, ...change } })).status, 400);
+  }
+  assert.equal((await env.post('accounts', custom)).status, 201);
+  const list = (await env.get('accounts')).body;
+  assert.ok(!JSON.stringify(list).includes('test-private'));
+  const [provider] = list[0].providers;
+  assert.equal(provider.baseURL, 'https://gateway.example/team/v1');
+  const models = (await env.get('projects/app/models')).body;
+  assert.deepEqual(models.map(m => m.label), ['Team / b', 'Team / team/a']);
+  assert.ok(!JSON.stringify(models).includes('gateway.example'));
+  assert.ok((await env.get('projects')).body[0].accounts[0].signedIn);
+});
+
+test('provider management keeps destinations immutable, with independent write-only keys and defaults', async t => {
+  const env = await environment();
+  t.after(() => env.close());
+  await env.post('accounts', account);
+  const path = 'accounts/ds/providers';
+  assert.equal((await env.post(path, gateway)).status, 201);
+  const get = async () => (await env.get('accounts')).body[0];
+  const { providers: [p], defaultProvider } = await get();
+  assert.equal(defaultProvider, 'official');
+  const route = path + '/' + p.id;
+  assert.equal((await env.put(route, { ...p, baseURL: 'https://other.example' })).status, 400);
+  assert.equal((await env.put(route, { ...p, api: 'anthropic-messages' })).status, 400);
+  assert.equal((await env.put(route, { ...p, name: 'Updated', apiKey: 'replacement', makeDefault: true })).status, 200);
+  assert.equal((await get()).defaultProvider, p.id);
+  const [ds] = readWorkspace(env.workspace).accounts;
+  const file = join(ds.providerDir, p.id + '.env');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(readFileSync(file, 'utf8'), 'CF_MODEL_KEY=replacement\n');
+  assert.ok(!JSON.stringify(await get()).includes('replacement'));
+  assert.equal((await env.del(route)).status, 200);
+  assert.deepEqual((await get()).providers, []);
+  assert.throws(() => statSync(file), /ENOENT/);
+});
+
+test('Harness pins the provider through restart, allows same-provider model changes and refuses stale routes', async t => {
+  const { env, send, wait } = await harness(t);
+  await env.post('accounts/ds/providers', { ...gateway, makeDefault: true });
+  const [b, a, official] = (await env.get('projects/app/models')).body;
+  assert.equal(official.id, 'official');
+  assert.equal((await send('custom')).status, 200);
+  const first = await wait();
+  assert.equal(first.answer, 'dsh:custom:b', first.error);
+  assert.equal(first.requestedModel, b.id);
+  const provider = (await env.get('accounts')).body[0].providers[0];
+  const path = 'accounts/ds/providers/' + provider.id;
+  await env.put('accounts/ds/providers/default', { id: 'official' });
+  await env.put(path, { ...provider, apiKey: 'test-rotated' });
+  await env.restart();
+  assert.equal((await send('rotated', { model: official.id })).status, 400);
+  assert.equal((await send('rotated', { model: a.id })).status, 200);
+  assert.equal((await wait()).answer, 'dsh:rotated:team/a:resumed=dsh-session');
+  assert.equal((await send('rotated')).status, 200);
+  assert.equal((await wait()).requestedModel, a.id);
+  await env.del(path);
+  assert.equal((await send('missing')).status, 400);
+});
+
+test('an official conversation cannot be redirected by changing the account default', async t => {
+  const { env, send, wait } = await harness(t);
+  await send('hello');
+  await wait();
+  await env.post('accounts/ds/providers', { ...gateway, makeDefault: true });
+  const [custom] = (await env.get('projects/app/models')).body;
+  assert.equal((await send('custom', { model: custom.id })).status, 400);
+  await send('hello');
+  assert.equal((await wait()).answer, 'dsh:hello:base:resumed=dsh-session');
+});
+
+test('clearing the official key selects the first gateway, and an edited destination cannot reuse its key', async t => {
+  const env = await environment({ projects: path => 'NAME=app ACCOUNT=ds PATH=' + path + '\n' });
+  t.after(() => env.close());
+  await env.post('accounts', account);
+  await env.post('accounts/ds/providers', gateway);
+  await env.post('accounts/ds/providers', { ...gateway, name: 'Other', apiKey: 'other-private' });
+  const [project] = readWorkspace(env.workspace).projects;
+  const [one, two] = (await env.get('accounts')).body[0].providers;
+  const selected = one.id + ':b';
+  assert.notEqual(accountExec(project, selected).envFile, accountExec(project, two.id + ':b').envFile);
+  await env.put('accounts/ds/env', { values: { DEEPSEEK_API_KEY: '' } });
+  assert.equal((await env.get('accounts')).body[0].defaultProvider, one.id);
+  const file = join(project.account.providerDir, 'providers.json');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('gateway.example', 'other.example'));
+  assert.throws(() => accountExec(project, selected), /地址或协议/);
+  assert.ok(accountExec(project, two.id + ':b').envFile);
+});

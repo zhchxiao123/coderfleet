@@ -482,10 +482,12 @@
     return CF.state.projects.find(item => item.id === session?.projectId);
   }
 
-  /** The models of one of the project's accounts (`account` empty: the one new conversations start with), always with a default row. */
+  /** Harness already puts the account's default first. Its provider list can change without a container restart. */
   async function modelList(projectId, account) {
     const key = projectId + '\0' + account;
-    let list = models.get(key);
+    const project = CF.state.projects.find(item => item.id === projectId);
+    const harness = (project?.accounts?.find(item => item.name === account)?.type || project?.type) === 'dsh';
+    let list = harness ? null : models.get(key);
     if (!list) {
       // One request per list at a time: the picker joins the one the composer started when it opened.
       let pending = modelRequests.get(key);
@@ -500,14 +502,13 @@
       list = await pending;
     }
     // Claude lists its own default row (id ''), named after the model it resolves to.
-    return { list, options: list.some(item => item.id === '') ? list : [{ id: '', label: '默认模型' }, ...list] };
+    return { list, options: harness || list.some(item => item.id === '') ? list : [{ id: '', label: '默认模型' }, ...list] };
   }
 
-  async function loadModels(projectId, account, select) {
-    const { list, options } = await modelList(projectId, account);
+  function showModels(select, { list, options }) {
     const current = select.value;
     select.replaceChildren(...options.map(item => h('option', { value: item.id, ...(item.title ? { title: item.title } : {}) }, item.label)));
-    select.value = list.some(item => item.id === current) ? current : '';
+    select.value = list.some(item => item.id === current) ? current : options[0]?.id || '';
     select.hidden = !list.length;
   }
 
@@ -604,12 +605,17 @@
         return (several() && held().find(item => item.name === accountName())) || (info ? { name: info.account, type: info.type, typeLabel: info.typeLabel } : null);
       };
       const listAccount = () => (several() ? accountName() : '');
+      const allowedModel = id => {
+        if (account()?.type !== 'dsh' || !current.turns.length) return true;
+        const pinned = current.turns[0].requestedModel || 'official';
+        return id.split(':')[0] === pinned.split(':')[0];
+      };
       const pickAccount = async () => {
         const fixed = Boolean(current.conversationId);
         const offered = held().filter(item => item.chat && (!fixed || item.name === accountName()));
         const lists = await Promise.all(offered.map(item => modelList(projectId, item.name)));
         if (session !== current) return;
-        const items = offered.flatMap((item, position) => lists[position].options.map(model => ({
+        const items = offered.flatMap((item, position) => lists[position].options.filter(model => !fixed || allowedModel(model.id)).map(model => ({
           id: item.name + '\0' + model.id, account: item.name, model: model.id, label: model.label,
           selected: item.name === accountName() && model.id === modelSelect.value, muted: !item.signedIn,
           group: { id: item.name, type: item.type, label: item.typeLabel, hint: CF.accountNote(item) },
@@ -617,9 +623,9 @@
         CF.picker(accountChip, { items, placeholder: fixed ? '搜索模型' : '搜索账号或模型', onPick: async item => {
           if (item.account !== accountName()) {
             pickedAccount = item.account;
-            await loadModels(projectId, item.account, modelSelect);
             loadJobSupport();
           }
+          showModels(modelSelect, lists[offered.findIndex(entry => entry.name === item.account)]);
           modelSelect.value = item.model;
           pickedModel = item.model;
           renderHeader();
@@ -711,7 +717,14 @@
           const own = current.turns.filter(turn => !turn.inherited);
           wanted = own.length ? own[own.length - 1].requestedModel ?? '' : null;
         }
-        if (wanted === null) { try { wanted = localStorage.getItem(modelKey()); } catch { /* storage unavailable */ } }
+        if (account()?.type === 'dsh') {
+          if (wanted === '' && current.turns.length) wanted = 'official';
+          for (const option of modelSelect.options) option.hidden = option.disabled = !allowedModel(option.value);
+          if (wanted && ![...modelSelect.options].some(option => option.value === wanted)) {
+            modelSelect.prepend(h('option', { value: wanted, disabled: true }, '原模型不可用，请检查配置'));
+            modelSelect.hidden = false;
+          }
+        } else if (wanted === null) { try { wanted = localStorage.getItem(modelKey()); } catch { /* storage unavailable */ } }
         if (wanted !== null && [...modelSelect.options].some(option => option.value === wanted)) modelSelect.value = wanted;
       };
       const setAuto = on => { autoButton.setAttribute('aria-pressed', String(on)); autoButton.classList.toggle('on', on); renderSwitches(); };
@@ -1281,7 +1294,13 @@
       );
       renderHeader();
       autosize();
-      void loadModels(projectId, listAccount(), modelSelect).then(() => { if (session === current) { applyModel(); renderHeader(); } });
+      const initialAccount = listAccount();
+      void modelList(projectId, initialAccount).then(result => {
+        if (session !== current || initialAccount !== listAccount()) return;
+        showModels(modelSelect, result);
+        applyModel();
+        renderHeader();
+      });
       // The account chip lists every account's models: fetch the others now, so it opens without waiting.
       if (several() && !current.conversationId) {
         for (const item of held()) if (item.chat && item.name !== accountName()) void modelList(projectId, item.name);

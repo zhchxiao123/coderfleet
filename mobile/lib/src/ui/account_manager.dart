@@ -107,6 +107,10 @@ extension _Accounts on _WorkbenchState {
   void usage(Json a) => mutate("accounts/${a['name']}/usage", message: '已刷新额度');
   Future<void> login(Json a) async {
     if (a['auth'] == 'env') {
+      if (a['providers'] != null) {
+        _providers(a);
+        return;
+      }
       await credentials(a);
       return;
     }
@@ -128,7 +132,12 @@ extension _Accounts on _WorkbenchState {
             close();
             usage(a);
           }),
-        if (a['auth'] == 'env')
+        if (a['providers'] != null)
+          row(Icons.hub_outlined, '模型提供商', () {
+            close();
+            _providers(a);
+          }, note: records(a['providers']).map((p) => p['name']).join(' · '))
+        else if (a['auth'] == 'env')
           row(Icons.key, a['apiKeyEnv'] == null ? '环境变量' : '更新 API Key', () {
             close();
             credentials(a);
@@ -146,6 +155,129 @@ extension _Accounts on _WorkbenchState {
           }
           mutate("accounts/${a['name']}", method: 'DELETE', confirm: "删除账号 ${a['name']}？服务器上的登录文件会保留。", message: '账号已删除');
         }, danger: true),
+      ],
+    );
+  }
+
+  static const _apis = {
+    'openai-completions': 'OpenAI Chat Completions',
+    'openai-responses': 'OpenAI Responses',
+    'anthropic-messages': 'Anthropic Messages',
+    'google-generative-ai': 'Gemini API',
+  };
+  static const _providerFields = {
+    'providerName': '提供商名称',
+    'api': 'API 协议',
+    'baseURL': 'Base URL',
+    'providerKey': '提供商 API Key',
+    'models': '模型 ID（换行或逗号分隔）',
+    'defaultModel': '默认模型 ID（留空用第一个）',
+  };
+
+  Future<Json> _providerInput(Json data, [Json? existing]) async {
+    final String url = existing?['baseURL'] ?? data['baseURL'].trim();
+    final http = Uri.tryParse(url)?.scheme == 'http';
+    if (existing == null && http && !await confirmAction(context, '使用 HTTP？', '密钥和对话内容将明文传输。只在可信网络中使用。')) {
+      throw Exception('请改用 HTTPS 或确认使用 HTTP');
+    }
+    return {
+      'name': data['providerName'].trim(),
+      'api': existing?['api'] ?? data['api'],
+      'baseURL': url,
+      'allowHttp': http,
+      'apiKey': data['providerKey'].trim(),
+      'models': (data['models'] as String)
+          .split(RegExp(r'[,，\n]'))
+          .map((m) => m.trim())
+          .where((m) => m.isNotEmpty)
+          .toList(),
+      'defaultModel': data['defaultModel'].trim(),
+    };
+  }
+
+  Future<void> _editProvider(Json a, [Json? provider]) async {
+    final path = "accounts/${a['name']}/providers";
+    final result = await edit(
+      context,
+      provider == null ? '添加提供商' : '编辑提供商',
+      {
+        for (final field in _providerFields.entries)
+          if (provider == null || !{'api', 'baseURL'}.contains(field.key)) field.key: field.value,
+      },
+      note: provider == null
+          ? 'OpenAI 通常以 /v1 结尾。Messages 不含 /v1/messages。Gemini 需包含版本路径。'
+          : "${_apis[provider['api']]} · ${provider['baseURL']}\n密钥留空保持不变。更换地址或协议请新建提供商。",
+      initial: provider == null
+          ? {}
+          : {
+              'providerName': provider['name'],
+              'models': (provider['models'] as List).join('\n'),
+              'defaultModel': provider['defaultModel'],
+            },
+      choices: {if (provider == null) 'api': _apis},
+      hidden: {'providerKey'},
+      multiple: {'models'},
+      submit: (data) async {
+        final input = await _providerInput(data, provider);
+        await api.manage(
+          provider == null ? 'POST' : 'PUT',
+          provider == null ? path : "$path/${provider['id']}",
+          body: input,
+        );
+      },
+    );
+    if (result != null && mounted) await refresh();
+  }
+
+  void _providers(Json a) {
+    final path = "accounts/${a['name']}/providers";
+    menu(
+      '模型提供商',
+      (close) => [
+        row(Icons.add, '添加提供商', () {
+          close();
+          _editProvider(a);
+        }, note: '新对话可选提供商，续聊沿用原提供商。'),
+        for (final p in <Json>[
+          {'id': 'official', 'name': 'DeepSeek 官方'},
+          ...records(a['providers']),
+        ])
+          row(
+            Icons.hub_outlined,
+            p['name'],
+            () {
+              close();
+              final official = p['id'] == 'official';
+              menu(
+                p['name'],
+                (back) => [
+                  row(Icons.edit_outlined, official ? '更新 API Key' : '编辑提供商', () {
+                    back();
+                    if (official) {
+                      credentials(a);
+                    } else {
+                      _editProvider(a, p);
+                    }
+                  }, note: p['baseURL']),
+                  if (a['defaultProvider'] != p['id'] && (!official || a['envKeys'].isNotEmpty))
+                    row(Icons.check, '设为新对话默认提供商', () {
+                      back();
+                      mutate('$path/default', method: 'PUT', body: {'id': p['id']});
+                    }),
+                  if (!official)
+                    row(Icons.delete_outline, '删除提供商', () {
+                      back();
+                      mutate("$path/${p['id']}", method: 'DELETE', confirm: '将删除密钥。使用该提供商的旧对话将无法续聊。');
+                    }, danger: true),
+                ],
+              );
+            },
+            note: [
+              if (a['defaultProvider'] == p['id']) '默认',
+              if (p['defaultModel'] != null) p['defaultModel'],
+              if (p['id'] == 'official' && a['envKeys'].isEmpty) '未配置',
+            ].join(' · '),
+          ),
       ],
     );
   }
@@ -215,16 +347,30 @@ extension _Accounts on _WorkbenchState {
     final v = await edit(
       context,
       '添加 ${type['label']}',
-      {'name': '账号名称', if (key == null) 'auth': '认证方式' else 'apiKey': 'API Key', 'proxy': '网络出口'},
-      hidden: {'apiKey'},
-      note: key == null ? null : type['envHint'],
-      validate: (data) => key != null && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
+      {
+        'name': '账号名称',
+        if (key == null) 'auth': '认证方式' else ...{'source': '模型提供商', 'apiKey': 'DeepSeek API Key', ..._providerFields},
+        'proxy': '网络出口',
+      },
+      visible: (field, picked) {
+        if (_providerFields.containsKey(field)) return picked['source'] == 'custom';
+        return field != 'apiKey' || picked['source'] == 'official';
+      },
+      hidden: {'apiKey', 'providerKey'},
+      multiple: {'models'},
+      validate: (data) => data['source'] == 'official' && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
       initial: {'name': suggestAccount(type['id'], accounts)},
       choices: {
+        if (key != null) ...{
+          'source': {'official': 'DeepSeek 官方', 'custom': '自定义提供商'},
+          'api': _apis,
+        },
         if (key == null) 'auth': {'login': '在终端登录', if (type['envAuth'] == true) 'env': '环境变量 / API Key'},
         'proxy': {'relay': '代理中继（需配置代理）', 'off': '直连（服务器直接出网）'},
       },
-      extra: (picked) => picked['auth'] == 'env'
+      extra: (picked) => key != null
+          ? Text(picked['source'] == 'official' ? type['envHint'] ?? '' : '填写接口基础地址，不含具体请求路径。Gemini 需带版本号。')
+          : picked['auth'] == 'env'
           ? Column(children: [Text(type['envHint'] ?? ''), variables.editor()])
           : const SizedBox.shrink(),
       save: '添加并配置',
@@ -237,7 +383,9 @@ extension _Accounts on _WorkbenchState {
             'type': type['id'],
             'proxy': data['proxy'],
             'auth': key == null ? data['auth'] : 'env',
-            if (key != null)
+            if (data['source'] == 'custom')
+              'provider': await _providerInput(data)
+            else if (key != null)
               'env': {key: data['apiKey'].trim()}
             else if (data['auth'] == 'env')
               'env': variables.values(),

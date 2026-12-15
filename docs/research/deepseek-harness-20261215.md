@@ -2,6 +2,8 @@
 
 2026-12-15，基于 CoderFleet `f967a2c`，对照 [DeepSeek Harness 源码 5cbf6b8](https://github.com/deepseek-ai/deepseek-harness/tree/5cbf6b8d614020bb10f4c1343b0f26c61a40767f) 和 [npm 发布包 0.3.0-rc.2](https://registry.npmjs.org/@deepseek-ai/dsh/0.3.0-rc.2)。研究分支已把 DeepSeek Harness 接入桌面和手机，更新了共享镜像模板。已有工作区需要自行同步模板并重新构建，见[账号设置](../accounts.md#deepseek-harness)。
 
+本文记录最初的官方 API 接入。自定义网关和多提供商配置见[后续验证](dsh-providers-20261215.md)。
+
 ## 接入方式
 
 DeepSeek Harness 是一种可选的编程账号 `dsh`。用户给项目绑定账号，发消息时由项目容器启动 `dsh --profile acp`。CoderFleet 掌握任务、审批和记录，Harness 负责模型、工具循环和原生会话。领航、翻译、标题继续用 `models.conf`，它们无需加载 Harness。

@@ -2,6 +2,10 @@
 // per-account directories. Same formats as coderfleet/config.py and the
 // Python account/project commands. Every mutation is one synchronous
 // read-modify-write of a single file.
+import { randomUUID } from 'node:crypto';
+import { saveProvider } from './dsh.js';
+import { WorkspaceError, writeText } from './workspace-files.js';
+export { envKeys, WorkspaceError } from './workspace-files.js';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -29,12 +33,6 @@ export function expandHome(path: string): string {
 export function ensureBindMountDir(path: string): void {
   mkdirSync(path, { recursive: true });
   chmodSync(path, 0o777);
-}
-
-function writeText(path: string, content: string, mode = 0o644): void {
-  const temporary = path + '.' + process.pid + '.' + Date.now() + '.tmp';
-  writeFileSync(temporary, content, { encoding: 'utf8', mode });
-  renameSync(temporary, path);
 }
 
 function confLine(tokens: ConfRecord): string {
@@ -84,6 +82,7 @@ export interface Account {
   readonly type: string;
   readonly auth: 'login' | 'env';
   readonly envFile: string;
+  readonly providerDir?: string;
   readonly proxy: 'relay' | 'off';
   readonly runtime: 'container' | 'local';
   readonly record: ConfRecord;
@@ -111,6 +110,7 @@ function toAccount(workspace: string, record: ConfRecord): Account {
   const auth = record.AUTH === 'env' ? 'env' : 'login';
   return {
     name, type: record.TYPE || 'codex', auth,
+    ...(record.TYPE === 'dsh' ? { providerDir: join(workspace, 'dsh-providers', record.DSH_ID || 'legacy-' + name) } : {}),
     envFile: auth === 'env' ? resolve(workspace, record.ENV_FILE || './accounts/' + name + '/env') : '',
     proxy: record.PROXY === 'off' ? 'off' : 'relay',
     runtime: record.RUNTIME === 'local' ? 'local' : 'container',
@@ -145,20 +145,20 @@ function secondaryNames(record: ConfRecord): string[] {
   return (record.SECONDARY_ACCOUNTS ?? '').split(',').map(item => item.trim()).filter(Boolean);
 }
 
-export class WorkspaceError extends Error {}
-
 export interface NewAccount { name: string; type: string; auth: 'login' | 'env'; proxy: 'relay' | 'off' }
 
-export function addAccount(workspace: string, input: NewAccount, env: Record<string, string> = {}): Account {
+export function addAccount(workspace: string, input: NewAccount, env: Record<string, string> = {}, provider?: Record<string, unknown>): Account {
   if (!NAME.test(input.name)) throw new WorkspaceError('账号名只能包含字母、数字和连字符');
   if (!ACCOUNT_TYPES[input.type]) throw new WorkspaceError('不支持的账号类型');
   const key = accountType(input.type).apiKeyEnv;
-  if (key && (input.auth !== 'env' || !env[key]?.trim())) throw new WorkspaceError('请填写 ' + key);
+  if (provider && (input.type !== 'dsh' || Object.keys(env).length)) throw new WorkspaceError('请单独配置提供商');
+  if (key && (input.auth !== 'env' || (!provider && !env[key]?.trim()))) throw new WorkspaceError('请填写 ' + key);
   if (input.auth === 'env' && !accountType(input.type).envAuth) throw new WorkspaceError(accountType(input.type).label + ' 不支持环境变量认证');
   const path = join(workspace, 'accounts.conf');
   if (parseConf(path).some(record => record.NAME === input.name)) throw new WorkspaceError('账号 ' + input.name + ' 已存在');
   const tokens: ConfRecord = { NAME: input.name, TYPE: input.type, AUTH: input.auth };
   if (input.auth === 'env') tokens.ENV_FILE = './accounts/' + input.name + '/env';
+  if (input.type === 'dsh') tokens.DSH_ID = randomUUID();
   tokens.PROXY = input.proxy;
   tokens.RUNTIME = 'container';
   tokens.SANDBOX_CONFIRMED = 'false';
@@ -167,7 +167,10 @@ export function addAccount(workspace: string, input: NewAccount, env: Record<str
   const directory = join(workspace, 'accounts', input.name);
   if (key) mkdirSync(directory, { recursive: true, mode: 0o700 });
   else ensureBindMountDir(directory);
-  if (input.auth === 'env' && Object.keys(env).length) updateEnv(account, env);
+  if (provider) {
+    saveProvider(account, { ...provider, makeDefault: true });
+    updateEnv(account, { DEEPSEEK_API_KEY: '' });
+  } else if (input.auth === 'env' && Object.keys(env).length) updateEnv(account, env);
   appendConf(path, tokens);
   return account;
 }
@@ -176,16 +179,6 @@ export function removeAccount(workspace: string, name: string): void {
   const used = parseConf(join(workspace, 'projects.conf')).filter(record => record.ACCOUNT === name || secondaryNames(record).includes(name)).map(record => record.NAME);
   if (used.length) throw new WorkspaceError('账号仍被项目使用：' + used.join('、') + '。请先删除这些项目。');
   if (!rewriteConf(join(workspace, 'accounts.conf'), 'NAME', name, () => null)) throw new WorkspaceError('账号不存在');
-}
-
-/** Environment variable names in an env-auth account's file. Values are never returned. */
-export function envKeys(account: Account): string[] {
-  if (account.auth !== 'env' || !existsSync(account.envFile)) return [];
-  return readFileSync(account.envFile, 'utf8').split('\n').flatMap(line => {
-    const trimmed = line.trim();
-    const index = trimmed.indexOf('=');
-    return trimmed && !trimmed.startsWith('#') && index > 0 ? [trimmed.slice(0, index).trim()] : [];
-  });
 }
 
 /** Sets or removes variables in the env file. An empty value removes the variable. */

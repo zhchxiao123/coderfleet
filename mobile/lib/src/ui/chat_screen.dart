@@ -248,6 +248,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Project? get project => widget.feed.project(widget.projectId);
   /// The account this conversation uses, where the project holds several (null: the project's only one).
   String? get account => (project?.accounts.length ?? 0) > 1 ? widget.conversation?.account ?? widget.account : null;
+  bool get harness => (project?.account(account ?? project?.defaultAccount)?.type ?? project?.type) == 'dsh';
+
+  List<ModelOption> get offeredModels {
+    if (!harness) return models;
+    final first = chat?.turns.where((turn) => !turn.inherited).firstOrNull;
+    if (first == null) return models;
+    final provider = first.requestedModel.isEmpty ? 'official' : first.requestedModel.split(':').first;
+    return models.where((item) => item.id.split(':').first == provider).toList();
+  }
+
   String? get listAccount => account == null || account!.isEmpty ? null : account;
 
   /// The start of a command name being typed: the box holds nothing but `/` and it (and no attachment, which a command cannot carry).
@@ -302,7 +312,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
-    widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
+    widget.client.models(widget.projectId, account: listAccount).then((list) {
+      if (!mounted) return;
+      setState(() {
+        models = list;
+        if (harness && conversationId == null && list.isNotEmpty && !modelPicked) model = list.first.id;
+      });
+    }).catchError((_) {});
     widget.client.jobSupport(widget.projectId, account: listAccount).then((value) { if (mounted) setState(() => jobSupport = value); }).catchError((_) {});
   }
 
@@ -414,7 +430,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final own = chat?.turns.where((turn) => !turn.inherited).toList() ?? const <Turn>[];
     if (own.isEmpty) return;
     // 思考强度 stays with the conversation the same way.
-    final nextModel = modelPicked ? model : own.last.requestedModel, nextEffort = effortPicked ? effort : own.last.requestedEffort;
+    final nextModel = modelPicked ? model : (harness && own.last.requestedModel.isEmpty ? 'official' : own.last.requestedModel), nextEffort = effortPicked ? effort : own.last.requestedEffort;
     if (nextModel == model && nextEffort == effort) return;
     setState(() { model = nextModel; effort = nextEffort; });
   }
@@ -705,9 +721,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (models.isNotEmpty) ...[
             const SizedBox(width: 6),
             PopupMenuButton<String>(
-              initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
-              itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
-              child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
+              initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null && offeredModels.isNotEmpty,
+              itemBuilder: (_) => [if (!harness) const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in offeredModels) PopupMenuItem(value: item.id, child: Text(item.label))],
+              child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? (harness ? '原模型不可用' : model)), false),
             ),
           ],
           if (efforts.isNotEmpty) ...[

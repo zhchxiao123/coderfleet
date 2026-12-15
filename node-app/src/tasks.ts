@@ -84,10 +84,10 @@ function installBundle(host: string): string {
 
 export function chatSupported(type: string): boolean { return type in WORKERS; }
 
-/** Account types whose agent can be told which model to use (Pi, Hermes and Harness use their defaults). */
-export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes' && type !== 'dsh'; }
+/** Account types whose agent can be told which model to use (Pi and Hermes use their defaults). */
+export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes'; }
 /** Account types whose models can be listed (`GET projects/<name>/models`); other types with takesModel accept a name. */
-export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity', 'grok']);
+export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity', 'grok', 'dsh']);
 function writeShared(path: string, bytes: Buffer | string): void {
   const temporary = path + '.' + randomBytes(6).toString('hex') + '.tmp';
   writeFileSync(temporary, bytes, { mode: 0o644 });
@@ -389,7 +389,7 @@ export class TaskRunner {
       writeShared(paths.spec, JSON.stringify({
         task_id: turn.id, cwd: run.cwd || containerPath('').replace(/\/$/, ''), prompt: (run.preamble ?? '') + turn.prompt, images: turn.images ?? [], auto: turn.auto === true, session_id: turn.resumeId, ...(run.readOnly ? { read_only: true } : {}),
         ...(turn.forkAt ? { fork_session_id: turn.forkAt.sessionId, resume_session_at: turn.forkAt.messageId } : {}),
-        model: turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), env_auth: project.account.auth === 'env',
+        model: project.account.type === 'dsh' ? '' : turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), env_auth: project.account.auth === 'env',
         state_path: inside(turn.id + '.sdk-state.json'), control_module: inside(bundleName + '/control.js'),
         control_directory: inside(turn.id + '.control'), control_token: turn.controlToken,
         permission_timeout: PERMISSION_TIMEOUT_SECONDS, sdk_directory: inside(bundleName + '/claude-agent-sdk'),
@@ -404,7 +404,7 @@ export class TaskRunner {
         + '; cf_rc=$?; echo $cf_rc > ' + exit + '.tmp; mv ' + exit + '.tmp ' + exit;
       const extra = await this.taskEnv?.(project, turn) ?? {};
       // A container shared by several accounts carries no account's settings itself (compose.ts): the turn brings its own.
-      const own = accountExec(project);
+      const own = accountExec(project, turn.requestedModel);
       await execDetached(this.dockerPath, project.container, { ...own.env, ...extra, CODERFLEET_TASK_ID: turn.id }, body, own.envFile);
     } catch (error) {
       this.finish(turn, 'failed', message(error));

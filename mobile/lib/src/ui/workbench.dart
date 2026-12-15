@@ -413,6 +413,7 @@ Future<Json?> edit(
   Json initial = const {},
   Map<String, Map<String, String>> choices = const {},
   Set<String> hidden = const {},
+  bool Function(String key, Map<String, String> selected)? visible,
   Set<String> multiple = const {},
   String save = '保存',
   Future<String?> Function()? directory,
@@ -447,7 +448,8 @@ Future<Json?> edit(
                 Text(title, style: Theme.of(ctx).textTheme.titleLarge),
                 if (note != null) Text(note),
                 for (final field in labels.entries)
-                  if ((field.key != 'start' || selected['mode'] == 'existing') &&
+                  if ((visible?.call(field.key, selected) ?? true) &&
+                      (field.key != 'start' || selected['mode'] == 'existing') &&
                       (field.key != 'url' || selected['mode'] == 'clone') &&
                       (field.key != 'commit' || selected['mode'] == 'init'))
                     Padding(

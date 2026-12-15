@@ -324,6 +324,23 @@ void main() {
       'env': {'DEEPSEEK_API_KEY': 'sk-fixture'},
     });
     expect(requests, isNot(contains('POST accounts/ds/login')));
+    await tester.tap(find.byTooltip('添加账号'));
+    await settle(tester);
+    await tap('DeepSeek Harness');
+    await tap('DeepSeek 官方');
+    await tap('自定义提供商');
+    for (final entry in {'providerName': 'Team', 'baseURL': 'https://gateway.example/v1', 'models': 'a,b', 'providerKey': 'test-key'}.entries) {
+      final field = find.descendant(of: find.byKey(ValueKey(entry.key)), matching: find.byType(TextField));
+      await tester.ensureVisible(field);
+      if (entry.key == 'providerKey') expect(tester.widget<TextField>(field).obscureText, isTrue);
+      await tester.enterText(field, entry.value);
+    }
+    await tester.ensureVisible(find.text('添加并配置'));
+    await tap('添加并配置');
+    expect(created['accounts'].containsKey('env'), isFalse);
+    expect(created['accounts']['provider']['api'], 'openai-completions');
+    expect(created['accounts']['provider']['models'], ['a', 'b']);
+    expect(created['accounts']['provider']['apiKey'], 'test-key');
     await openMenu(tester);
     await tap('项目');
     await tester.tap(find.byTooltip('创建项目'));

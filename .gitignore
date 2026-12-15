@@ -3,6 +3,7 @@ docker-compose.yml
 
 # ── 账号认证数据（敏感凭据，绝对不能入库）────────────────
 accounts/
+/dsh-providers/
 
 # ── code-server 扩展/主题/设置持久化数据 ──────────────────
 ide-data/

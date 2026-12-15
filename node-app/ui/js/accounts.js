@@ -51,6 +51,65 @@
     };
   }
 
+  const protocols = {
+    'openai-completions': 'OpenAI Chat Completions', 'openai-responses': 'OpenAI Responses',
+    'anthropic-messages': 'Anthropic Messages', 'google-generative-ai': 'Gemini API',
+  };
+  function providerEditor(provider, first = false) {
+    const field = (label, input) => h('label.field', h('span', label), input);
+    const name = h('input', { value: provider?.name || '', placeholder: '公司网关' });
+    const api = h('select', { disabled: !!provider }, Object.entries(protocols).map(([value, label]) => h('option', { value }, label)));
+    api.value = provider?.api || 'openai-completions';
+    const url = h('input.mono', { disabled: !!provider, value: provider?.baseURL || '', placeholder: 'https://gateway.example/v1', spellcheck: false });
+    const insecure = h('input', { type: 'checkbox' });
+    const warning = h('label.check', insecure, '允许 HTTP 明文传输密钥和对话');
+    const hint = h('div.hint');
+    const describe = () => {
+      warning.hidden = !!provider || !/^http:\/\//i.test(url.value.trim());
+      hint.textContent = provider ? '更换地址或协议请新增提供商，并新建对话。'
+        : api.value === 'google-generative-ai' ? '包含版本路径，如 /v1beta。' : api.value === 'anthropic-messages'
+          ? '不含 /v1/messages。' : '通常以 /v1 结尾，不含 /chat/completions 或 /responses。';
+    };
+    api.addEventListener('change', describe);
+    url.addEventListener('input', describe);
+    describe();
+    const secret = h('input.mono', { type: 'password', autocomplete: 'off', placeholder: provider ? '留空保持原密钥' : 'API Key' });
+    const models = h('textarea.mono', { rows: 3, placeholder: '每行一个，或用逗号分隔', spellcheck: false, value: provider?.models.join('\n') || '' });
+    const modelIds = () => models.value.split(/[,，\n]/).map(item => item.trim()).filter(Boolean);
+    const preferred = h('select');
+    const update = () => {
+      const last = preferred.value || provider?.defaultModel;
+      preferred.replaceChildren(...modelIds().map(value => h('option', { value }, value)));
+      if (last && modelIds().includes(last)) preferred.value = last;
+    };
+    models.addEventListener('input', update);
+    update();
+    const makeDefault = h('input', { type: 'checkbox' });
+    return {
+      node: h('div', field('提供商名称', name), field('API 协议', api), field('Base URL', url), hint, warning,
+        field('API Key', secret), field('模型 ID', models), field('默认模型', preferred),
+        first ? null : h('label.check', makeDefault, '设为新对话的默认提供商')),
+      values: () => ({
+        name: name.value.trim(), api: api.value, baseURL: url.value.trim(), allowHttp: insecure.checked,
+        apiKey: secret.value.trim(), models: modelIds(), defaultModel: preferred.value, makeDefault: first || makeDefault.checked,
+      }),
+    };
+  }
+
+  function editProvider(account, provider) {
+    const form = providerEditor(provider);
+    const sheet = CF.sheet({ title: provider ? '编辑提供商' : '添加提供商' }, () => form.node);
+    const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
+      try {
+        const path = 'accounts/' + account.name + '/providers';
+        await CF.api(provider ? 'PUT' : 'POST', provider ? path + '/' + provider.id : path, form.values());
+        sheet.close();
+        await CF.app.refreshAccounts();
+      } catch (error) { sheet.error(error); }
+    }) } }, '保存');
+    sheet.foot(h('button.btn', { on: { click: sheet.close } }, '取消'), save);
+  }
+
   const resetText = iso => {
     const at = Date.parse(iso);
     if (!Number.isFinite(at)) return '';
@@ -99,7 +158,7 @@
   }
 
   const savedFilters = new Map();
-  const available = account => account.auth === 'env' ? account.envKeys.length > 0
+  const available = account => account.auth === 'env' ? account.envKeys.length > 0 || !!account.providers?.length
     : account.hasLogin && !['unauthorized', 'no_credentials'].includes(account.usage?.error);
   CF.accounts = {
     available,
@@ -129,7 +188,7 @@
       let nameTouched = false;
       name.addEventListener('input', () => { nameTouched = true; });
       const env = envEditor();
-      let keyEditor;
+      let keyEditor, custom;
       const envField = h('div.field', h('span', '环境变量'), h('div.hint'), env.node);
       const authField = h('div.field');
       const cards = h('div.type-grid');
@@ -151,11 +210,17 @@
           if (!nameTouched) name.value = suggest();
           render();
         } } }, h('strong', item.label), h('small', item.chat ? '可在 App 里对话' : '可用终端'))));
+        custom = null;
         keyEditor = type.apiKeyEnv ? apiKeyEditor(type.apiKeyEnv) : null;
         if (keyEditor) {
           auth = 'env';
           envField.hidden = true;
-          authField.replaceChildren(keyEditor.node, h('div.hint', type.envHint));
+          const fields = h('div', keyEditor.node, h('div.hint', type.envHint));
+          authField.replaceChildren(segmented([['official', 'DeepSeek 官方'], ['custom', '自定义提供商']], 'official', mode => {
+            custom = mode === 'custom' ? providerEditor(null, true) : null;
+            if (custom) fields.replaceChildren(custom.node);
+            else fields.replaceChildren(keyEditor.node, h('div.hint', type.envHint));
+          }), fields);
           return;
         }
         authField.replaceChildren(h('span', '认证方式'), type.envAuth
@@ -179,7 +244,8 @@
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         sheet.error('');
         try {
-          await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy, env: auth === 'env' ? (keyEditor ?? env).values() : undefined });
+          await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy,
+            ...(custom ? { provider: custom.values() } : { env: auth === 'env' ? (keyEditor ?? env).values() : undefined }) });
           sheet.close();
           savedFilters.set(CF.state.backendId, '全部');
           await CF.app.refreshAccounts();
@@ -192,6 +258,40 @@
     login(name) {
       void CF.openTerminal(name + ' · 登录', '在浏览器里完成授权，需要时把授权码粘贴到这里。完成后关闭即可。', (cols, rows) =>
         CF.api('POST', 'accounts/' + name + '/login', { cols, rows })).then(() => CF.app.refreshAccounts());
+    },
+
+    providers(account) {
+      const path = 'accounts/' + account.name + '/providers';
+      const sheet = CF.sheet({ title: account.name + ' · 模型提供商', wide: true,
+        subtitle: '新对话可选提供商和模型。已有对话只使用原提供商。' }, () => {
+        const button = (label, action) => h('button.btn.small', { on: { click: event => CF.busy(event.currentTarget, async () => {
+          try { await action(); } catch (error) { sheet.error(error); }
+        }) } }, label);
+        const row = provider => {
+          const id = provider?.id || 'official';
+          const configured = provider || account.envKeys.includes(account.apiKeyEnv);
+          const active = configured && account.defaultProvider === id;
+          return h('li.row', h('div.row-main',
+            h('div.row-title', provider?.name || 'DeepSeek 官方', active ? h('span.badge', '默认') : null),
+            h('div.row-sub', provider ? protocols[provider.api] + ' · ' + provider.defaultModel : configured ? '已配置密钥' : '未配置'),
+            provider ? h('div.hint', { style: 'overflow-wrap:anywhere' }, provider.baseURL) : null),
+          h('div.row-actions', configured && !active ? button('设为默认', async () => {
+            await CF.api('PUT', path + '/default', { id });
+            sheet.close();
+            await CF.app.refreshAccounts();
+          }) : null, button(provider ? '编辑' : 'API Key', () => {
+            sheet.close();
+            if (provider) editProvider(account, provider); else CF.accounts.editEnv(account);
+          }), provider ? button('删除', async () => {
+            if (!await CF.confirm('删除 ' + provider.name + '？', '将删除密钥。使用该提供商的旧对话将无法续聊。', { danger: true, label: '删除' })) return;
+            await CF.api('DELETE', path + '/' + id);
+            sheet.close();
+            await CF.app.refreshAccounts();
+          }) : null));
+        };
+        return h('ul.list', row(null), account.providers.map(row));
+      });
+      sheet.foot(h('button.btn.primary', { on: { click: () => { sheet.close(); editProvider(account); } } }, '添加提供商'));
     },
 
     editEnv(account) {
@@ -231,7 +331,7 @@
       };
       const row = account => {
         const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
-          account.auth === 'env' ? { label: account.apiKeyEnv ? '更新 API Key' : '编辑环境变量', icon: 'key', run: () => CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
+          account.auth === 'env' ? { label: account.providers ? '模型提供商' : '编辑环境变量', icon: 'key', run: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
           account.usage ? { label: '刷新额度', icon: 'spark', run: () => refreshUsage(account) } : null,
           '-',
           { label: '删除账号', icon: 'trash', danger: true, run: async () => {
@@ -240,7 +340,7 @@
             await CF.busy(null, async () => { await CF.api('DELETE', 'accounts/' + account.name); await CF.app.refreshAccounts(); });
           } },
         ].filter(Boolean)) } }, CF.icon('more', 15));
-        const authText = account.auth === 'env'
+        const authText = account.providers?.length ? account.providers.map(p => p.name).join('、') : account.auth === 'env'
           ? (account.envKeys.length ? '环境变量 · ' + account.envKeys.join('、') : '环境变量 · 未设置')
           : '登录账号';
         const needsSetup = !available(account);
@@ -256,7 +356,7 @@
           h('div.row-actions',
             account.auth === 'login'
               ? h('button.btn.small' + (!needsSetup ? '' : '.soft'), { on: { click: () => CF.accounts.login(account.name) } }, CF.icon('user', 13), !needsSetup ? '重新登录' : '登录')
-              : h('button.btn.small', { on: { click: () => CF.accounts.editEnv(account) } }, CF.icon('key', 13), account.apiKeyEnv ? 'API Key' : '变量'),
+              : h('button.btn.small', { on: { click: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } }, CF.icon('key', 13), account.providers ? '提供商' : '变量'),
             menuButton));
       };
       draw(filter);

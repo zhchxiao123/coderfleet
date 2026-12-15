@@ -550,9 +550,22 @@ ${fileOffer}
 import { createInterface } from 'node:readline';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
 const name = process.argv[1].split('/').pop();
+import { readFileSync } from 'node:fs';
+let options;
 if (name === 'dsh') {
   if (process.argv[2] === '--version') { console.log('0.3.0-rc.2'); process.exit(0); }
-  if (process.argv.slice(2).join(' ') !== '--profile acp' || process.env.DSH_HOME !== process.env.HOME + '/.dsh'
+  if (process.argv[4] === '--patch') {
+    const overlay = readFileSync(process.argv[5], 'utf8');
+    const [routes, acp] = JSON.parse(overlay);
+    const group = acp.config.provider;
+    const route = routes.config.providers[group];
+    if (route.api !== 'openai-completions' || route.baseURL !== 'https://gateway.example/team/v1' ||
+      route.apiKeyEnv !== 'CF_MODEL_KEY' || process.env.DEEPSEEK_API_KEY || overlay.includes(process.env.CF_MODEL_KEY)) throw Error('Wrong provider');
+    options = [{ id: 'model', category: 'model', type: 'select', currentValue: 'opaque:b', options: [
+      { group, options: route.models.map(m => ({ name:m.name, value:'opaque:' + m.id })) },
+    ] }];
+  }
+  if (process.argv.slice(2,4).join(' ') !== '--profile acp' || process.env.DSH_HOME !== process.env.HOME + '/.dsh'
     || process.env.DSH_TELEMETRY_DISABLED !== '1') throw Error('Incorrect Harness launch');
 }
 // \`grok models\` as Grok 2.0.9 prints it; GROK_HOME shows the account the list was asked for.
@@ -560,15 +573,16 @@ if (name === 'grok' && process.argv.at(-1) === 'models') {
   console.log('You are logged in.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  - default\\n  * grok-4.7 (default)\\n  - grok-4.6\\n  - ' + (process.env.GROK_HOME ? 'home-set' : 'home-unset'));
   process.exit(0);
 }
-let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let running = '';
+let sessionId = ''; let model = options ? 'b' : 'base'; let promptId; let resumed = ''; let running = '';
 const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 const queue = runningPromptId => send({ method: '_x.ai/queue/changed', params: { sessionId, entries: [], ...(runningPromptId ? { runningPromptId, runningKind: 'prompt' } : {}) } });
 const end = () => { queue(''); send({ id: promptId, result: { stopReason: 'end_turn', _meta: { promptId: 'p' + promptId } } }); running = ''; };
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
-  else if (method === 'session/new') { sessionId = name + '-session'; send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } }); }
-  else if (method === 'session/resume') { sessionId = resumed = params.sessionId; send({ id, result: { models: { currentModelId: 'base' } } }); }
+  else if (method === 'session/new') { sessionId = name + '-session'; if (options) send({ id, result: { sessionId, configOptions: options } }); else send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } }); }
+  else if (method === 'session/resume') { sessionId = resumed = params.sessionId; if (options) send({ id, result: { configOptions: options } }); else send({ id, result: { models: { currentModelId: 'base' } } }); }
+  else if (method === 'session/set_config_option') { model = params.value.slice(7); send({ id, result: {} }); }
   else if (method === 'session/set_model') { model = params.modelId; send({ id, result: {} }); }
   else if (method === '_x.ai/interject' && name === 'grok') {
     send({ method: '_x.ai/session/interjection', params: { sessionId, text: params.text, interjectionId: params.interjectionId } });
@@ -584,7 +598,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     promptId = id;
     // A dispatched brief comes with the task's text after it: its first line says what to do.
     const first = params.prompt[0].text.split('\\n')[0];
-    if (name === 'dsh' && process.env.DEEPSEEK_API_KEY !== (first === 'again' ? 'sk-new' : 'sk-fixture')) throw Error('Wrong key');
+    if (options && process.env.CF_MODEL_KEY !== (first === 'rotated' ? 'test-rotated' : 'test-private')) throw Error('Wrong provider key');
+    if (name === 'dsh' && !options && process.env.DEEPSEEK_API_KEY !== (first === 'again' ? 'sk-new' : 'sk-fixture')) throw Error('Wrong key');
     if (first === 'offer report') { chunk(offer(params.prompt.at(-1).text)); end(); }
     else if (first === 'slow' || first === 'slow-late') { running = first; queue('p' + id); chunk('working'); }
     else if (params.prompt[0].text === 'approve' || (name === 'dsh' && first === 'unmatched')) {

@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { accountType } from './accounts.js';
+import { customLaunch } from './dsh.js';
 import { envKeys, type Account, type WorkspaceProject } from './conf.js';
 
 const run = promisify(execFile);
@@ -106,12 +107,17 @@ export async function models(dockerPath: string, project: WorkspaceProject): Pro
 }
 
 /** Shared containers and API-key-only accounts receive credentials at exec time, including after key rotation. */
-export function accountExec(project: WorkspaceProject): { env: Record<string, string>; envFile?: string } {
+export function accountExec(project: WorkspaceProject, model = ''): { env: Record<string, string>; envFile?: string } {
   const spec = accountType(project.account.type);
   if (project.accounts.length <= 1 && !spec.apiKeyEnv) return { env: {} };
+  if (spec.id === 'dsh' && model && model !== 'official') {
+    const { envFile, route } = customLaunch(project.account, model);
+    const { DEEPSEEK_BASE_URL, ...env } = spec.envVars;
+    return { env: { ...env, CF_DSH_ROUTE: route }, envFile };
+  }
   if (spec.apiKeyEnv && !envKeys(project.account).includes(spec.apiKeyEnv)) throw new Error('请为账号 ' + project.account.name + ' 设置 ' + spec.apiKeyEnv);
   const keys = project.account.auth === 'env' && existsSync(project.account.envFile) ? project.account.envFile : undefined;
-  return { env: { ...spec.envVars }, ...(keys ? { envFile: keys } : {}) };
+  return { env: { ...spec.envVars, ...(spec.id === 'dsh' ? { CF_DSH_ROUTE: '' } : {}) }, ...(keys ? { envFile: keys } : {}) };
 }
 
 /**

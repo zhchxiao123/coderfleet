@@ -13,6 +13,7 @@ import {
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { imageName, projectMounts } from './compose.js';
+import { catalog, harnessModels, harnessSelection, removeProvider, saveProvider, setDefaultProvider } from './dsh.js';
 import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
@@ -281,10 +282,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * same type when that one was replaced. Nothing when the project holds neither: the conversation can only be read.
    */
   const conversationAccount = (target: WorkspaceProject, conversation: Pick<Conversation, 'account' | 'type'>): Account | undefined => {
-    const own = target.accounts.find(item => item.name === conversation.account) ?? (conversation.type
-      ? target.accounts.find(item => item.type === conversation.type)
-      // Records from before conversations carried a type belong to the project's first account.
-      : conversation.account ? undefined : target.accounts[0]);
+    let own = target.accounts.find(item => item.name === conversation.account);
+    // A Harness conversation is bound to an account-specific provider.
+    if (!own && conversation.type && conversation.type !== 'dsh') own = target.accounts.find(item => item.type === conversation.type);
+    // Records from before conversations carried a type belong to the project's first account.
+    if (!conversation.type && !conversation.account) own = target.accounts[0];
     return own && chatAccount(own) && (!conversation.type || own.type === conversation.type) ? own : undefined;
   };
   const conversationProject = (conversation: Conversation): WorkspaceProject => {
@@ -353,6 +355,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** The models the project's account lists (the composer's choice, and what 领航 checks a model against); none for an agent without a list. */
   const listModels = async (target: WorkspaceProject): Promise<readonly ModelChoice[]> => {
     const type = target.account.type;
+    if (type === 'dsh') return harnessModels(target.account);
     if (!MODEL_LISTS.has(type)) return [];
     const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : type === 'grok' ? grokModels : models;
     return cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target));
@@ -728,7 +731,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const turn: Turn = {
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
-      requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
+      requestedModel: target.account.type === 'dsh' ? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
+        input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
       status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
       ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.role ? { role: by.role } : {}),
@@ -816,12 +820,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
-    if (model && conversationProject(conversation).account.type === 'dsh') throw new HttpError(400, 'DeepSeek Harness 只支持默认模型');
+    const sender = conversationProject(conversation).account;
+    const selected = sender.type === 'dsh' ? harnessSelection(sender, model, turnsOf(conversation.id).at(-1)?.requestedModel) : model;
     // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
     const effort = input.effort ?? '';
     if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
-    if (effort && conversationProject(conversation).account.type !== 'claude') throw new HttpError(400, '这个账号不能选思考强度');
-    const message_ = { text: prompt, images, auto: input.auto, model, ...(effort ? { effort } : {}) };
+    if (effort && sender.type !== 'claude') throw new HttpError(400, '这个账号不能选思考强度');
+    const message_ = { text: prompt, images, auto: input.auto, model: selected, ...(effort ? { effort } : {}) };
     const running = turnsOf(conversation.id).find(active);
     // { job: true }: 做完为止. This message opens a worktree and branch for the conversation,
     // new or already going (its agent session is resumed there), also after an earlier job of
@@ -1524,6 +1529,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         return {
           name: item.name, type: item.type, typeLabel: accountType(item.type).label, auth: item.auth, proxy: item.proxy, runtime: item.runtime,
           projects: projects.filter(entry => entry.accounts.some(held => held.name === item.name)).map(entry => entry.name),
+          ...(item.type === 'dsh' ? catalog(item) : {}),
           apiKeyEnv: accountType(item.type).apiKeyEnv, envKeys: envKeys(item), hasLogin: hasLogin(item),
           // null: this kind of account has no subscription windows to show.
           usage: usageSupported(item) ? usage.cached(item.name) ?? {} : null,
@@ -1534,7 +1540,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       const created = addAccount(workspace, {
         name: text(input.name).trim(), type: text(input.type), auth: input.auth === 'env' ? 'env' : 'login', proxy: input.proxy === 'off' ? 'off' : 'relay',
-      }, Object.fromEntries(Object.entries(record(input.env)).map(([key, value]) => [key, text(value)])));
+      }, Object.fromEntries(Object.entries(record(input.env)).map(([key, value]) => [key, text(value)])), input.provider === undefined ? undefined : record(input.provider));
       return { name: created.name };
     }],
     ['DELETE', /^accounts\/([\w-]+)$/, async (_request, [name]) => { removeAccount(workspace, name as string); return { removed: true }; }],
@@ -1542,6 +1548,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       updateEnv(account(name as string), Object.fromEntries(Object.entries(record(input.values)).map(([key, value]) => [key, text(value)])));
       return { envKeys: envKeys(account(name as string)) };
+    }],
+    ['POST', /^accounts\/([\w-]+)\/providers$/, async (request, [name]) => {
+      const input = await body(request);
+      const item = account(name as string);
+      saveProvider(item, input);
+      return catalog(item);
+    }],
+    ['PUT', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (request, [name, id]) => {
+      const input = await body(request);
+      const item = account(name as string);
+      if (id === 'default') setDefaultProvider(item, text(input.id));
+      else saveProvider(item, input, id);
+      return catalog(item);
+    }],
+    ['DELETE', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (_request, [name, id]) => {
+      const item = account(name as string);
+      removeProvider(item, id as string);
+      return catalog(item);
     }],
     ['POST', /^accounts\/([\w-]+)\/usage$/, async (_request, [name]) => {
       const item = account(name as string);
@@ -1571,7 +1595,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         chat: item.accounts.some(chatAccount),
         // Every account in the container, the first being `account`; `defaultAccount`: the one a new conversation starts with.
         accounts: item.accounts.map(entry => ({ name: entry.name, type: entry.type, typeLabel: accountType(entry.type).label, chat: chatAccount(entry),
-          signedIn: entry.auth === 'env' ? envKeys(entry).length > 0 : hasLogin(entry), used: usedMost(entry) })),
+          signedIn: entry.type === 'dsh' ? harnessModels(entry).length > 0 : entry.auth === 'env' ? envKeys(entry).length > 0 : hasLogin(entry), used: usedMost(entry) })),
         defaultAccount: defaultAccount(item)?.name ?? '',
       }));
     }],
@@ -2229,7 +2253,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
-        reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
+        reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
       }
       throw new HttpError(404, 'Unknown API endpoint');

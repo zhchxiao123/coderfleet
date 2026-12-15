@@ -3,21 +3,19 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-// This child simulates only the proposed launch changes. The shipped worker registry is untouched.
+// Exercise the shipped worker in a fresh process, as docker exec does.
 if (process.argv[2] === '--worker') {
-  const { ACP_AGENTS, runWorker } = await import('../node-app/dist/acp-worker.js');
-  const original = ACP_AGENTS.dsh;
-  ACP_AGENTS.dsh = { ...original, command: [...original.command, '--patch', process.argv[3]], envAuth: { variable: 'CF_MODEL_KEY' } };
-  const task_id = process.argv[5];
+  const { runWorker } = await import('../node-app/dist/acp-worker.js');
+  const task_id = process.argv[4];
   const code = await runWorker({
     task_id, agent: 'dsh', cwd: process.cwd(), prompt: 'worker test', env_auth: true, auto: false, model: '',
-    session_id: process.argv[4], state_path: join(process.env.HOME, task_id + '.json'), permission_timeout: 10,
+    session_id: process.argv[3], state_path: join(process.env.HOME, task_id + '.json'), permission_timeout: 10,
     control_directory: join(process.env.HOME, task_id), control_token: randomBytes(32).toString('hex'),
   });
   process.exit(code);
@@ -144,13 +142,14 @@ async function turn(target, route, { sessionId, key = 'fixture-key', id = 'cf-' 
   }
 }
 
-async function throughWorker(target, sessionId = '') {
+async function throughWorker(launch, sessionId = '') {
   const { applyEvent } = await import('../node-app/dist/tasks.js');
-  const path = join(root, randomUUID() + '.yml');
-  writeFileSync(path, JSON.stringify(overlay('chat', target.endpoint, 'cf-worker')), { mode: 0o600 });
+  const key = readFileSync(launch.envFile, 'utf8').trim();
+  assert.equal(key, 'CF_MODEL_KEY=worker-fixture');
+  const env = { ...launch.env, ...baseEnv, CF_MODEL_KEY: key.slice('CF_MODEL_KEY='.length) };
   const id = randomUUID();
-  const child = spawn(process.execPath, [import.meta.filename, '--worker', path, sessionId, id], {
-    cwd, env: { ...baseEnv, CF_MODEL_KEY: 'worker-fixture' }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 25000,
+  const child = spawn(process.execPath, [import.meta.filename, '--worker', sessionId, id], {
+    cwd, env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 25000,
   });
   const exited = once(child, 'close');
   const view = { id, answer: '', tools: [], blocks: [] };
@@ -234,16 +233,25 @@ try {
   verify('gemini', gemini, a.requests.slice(offset), 'fixture-key');
 
   const start = b.requests.length;
-  const workerSession = await throughWorker(b);
+  const { addAccount } = await import('../node-app/dist/conf.js');
+  const { harnessModels } = await import('../node-app/dist/dsh.js');
+  const { accountExec } = await import('../node-app/dist/docker.js');
+  const account = addAccount(root, { name: 'fixture', type: 'dsh', auth: 'env', proxy: 'off' }, {}, {
+    name: 'Team', api: routes.chat[0], baseURL: b.endpoint + routes.chat[1], allowHttp: true,
+    models: ['team/model-a', 'team/model-b'], apiKey: 'worker-fixture',
+  });
+  const [initialModel, nextModel] = harnessModels(account);
+  const project = { account, accounts: [account] };
+  const workerSession = await throughWorker(accountExec(project, initialModel.id));
   assert.notEqual(workerSession, sessionId);
-  await throughWorker(b, workerSession);
+  await throughWorker(accountExec(project, nextModel.id), workerSession);
   assert.equal(b.requests.length, start + 2);
   for (const req of b.requests.slice(start)) {
     assert.equal(req.key, 'worker-fixture');
-    assert.equal(req.body.model, 'team/model-a');
+    assert.equal(req.body.model, req === b.requests[start] ? 'team/model-a' : 'team/model-b');
   }
   assert.ok(b.requests[start + 1].body.messages.some(message => message.content === 'reply-chat'));
-  console.log('PASS CoderFleet worker and event reducer, new and resumed conversation');
+  console.log('PASS CoderFleet custom account, worker, model switch on resume and event reducer');
 } finally {
   a.close();
   b.close();
