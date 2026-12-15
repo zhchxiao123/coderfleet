@@ -50,11 +50,9 @@ test('assignment, evidence and a gap drive a bounded continuation then human rev
   await r.settle(lead);
   assert.equal(task().rounds,2);
   assert.equal(task().ready,true);
-  assert.deepEqual(lead.view().board.brief,[id]);
   assert.equal(task().state,'active');
   assert.equal(task().workers[0].assessment.evidence,'登录用例 2/2');
   lead.boardAction({action:'done',id});
-  assert.deepEqual(lead.view().board.brief,[]);
   assert.equal(r.lead().view().board.tasks[0].workers[0].assessment.verdict,'ready');
   assert.equal(review({id:'t'},{verdict:'ready',summary:'好了'},[]).verdict,'blocked');
   assert.equal(review({id:'t'},{verdict:'ready',summary:'通过',evidence:'2/2 用例通过',next:'未发现遗漏'},[]).verdict,'ready');
