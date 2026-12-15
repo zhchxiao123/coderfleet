@@ -270,7 +270,14 @@
   CF.activity.subscribe(renderActivity);
   // The sidebar can be hidden (⌘\ / Ctrl+\), remembered across launches.
   const appNode = document.getElementById('app');
+  // Only folding and unfolding moves the columns (.folding, for the length of the motion): going to another page,
+  // which also brings the conversation list or takes it away, swaps them in place.
+  let folding = 0;
   const setSidebar = open => {
+    if (open === !appNode.classList.contains('sidebar-hidden')) return;
+    appNode.classList.add('folding');
+    clearTimeout(folding);
+    folding = setTimeout(() => appNode.classList.remove('folding'), 260);
     appNode.classList.toggle('sidebar-hidden', !open);
     try { localStorage.setItem('cf.sidebarHidden', open ? '' : '1'); } catch { /* storage unavailable */ }
   };
@@ -421,11 +428,15 @@
   }
 
   let shownView = '';
+  /** The rail's page shown last (领航, 任务 and 频道 are each one): only going to another fades the new one in. */
+  let shownPage = '';
   function renderMain() {
     const { view, connected } = CF.state;
     if (!connected && view.name !== 'settings') return;
     if (view.name === 'chat') { const { turnId: _turn, ...chat } = view; CF.state.lastChat = chat; }
-    const container = h('div.view');
+    const page = view.name === 'lead' ? 'lead:' + (view.section || '领航') : view.name;
+    const container = h('div.view' + (shownPage && page !== shownPage ? '.view-enter' : ''));
+    shownPage = page;
     // 项目 and 账号 are redrawn in place after every change (start, save, poll): keep where the user scrolled to.
     const scrollTop = view.name === shownView ? main.querySelector('.page')?.scrollTop ?? 0 : 0;
     shownView = view.name;

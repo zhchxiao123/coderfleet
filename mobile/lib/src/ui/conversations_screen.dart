@@ -1023,6 +1023,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       )),
       ?section,
     ]);
+    // Choosing another page on the rail fades the new one in where it is; 对话 and 新对话 are one page.
+    final content = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
+      valueListenable: _railState,
+      child: mainStack,
+      builder: (_, st, child) =>
+          SectionFade(section: st.active == Destination.compose ? Destination.history : st.active, child: child!),
+    );
     return ValueListenableBuilder<Widget?>(
       valueListenable: _contextPane,
       builder: (_, pane, _) => WorkspaceLayout(
@@ -1030,7 +1037,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         contextList: section == null ? _conversationsContextList(current) : pane,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
-        child: mainStack,
+        child: content,
       ),
     );
   }

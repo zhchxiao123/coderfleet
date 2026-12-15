@@ -2382,3 +2382,23 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lead-delivery .files { display:flex; flex-direction:column; gap:1px; padding-left:2px; }
 .lead-delivery .loose { display:flex; flex-wrap:wrap; gap:2px 4px; align-items:baseline; }
 .lead-delivery .bound { color:var(--text-3); }
+
+/* ── Motion: folding the sidebar (⌘\) and changing pages on the rail ──
+   The columns move only while .folding is set (app.js, for the fold itself); a page change swaps the list in place
+   and the new page settles in with a short fade where it stands. */
+.app:not(.folding) { transition: none; }
+.app.folding { transition: grid-template-columns 0.2s ease; }
+/* The list keeps its width while its column narrows or widens (no reflow), fading out as it goes and in as it comes. */
+.app.folding .sidebar > * { min-width: calc(var(--sidebar-w, 264px) - 1px); }
+.app.sidebar-hidden .sidebar { opacity: 0; }
+.app.folding.sidebar-hidden .sidebar { transition: opacity 0.14s ease, visibility 0s linear 0.2s; }
+.app.folding:not(.sidebar-hidden) .sidebar { transition: opacity 0.18s ease 0.04s, visibility 0s; }
+/* The rail's contents change shape between the wide and the icon-only rail: they come in softly instead of jumping. */
+.app.folding .rail > * { animation: rail-settle 0.2s ease-out; }
+@keyframes rail-settle { from { opacity: 0.35; } }
+.view.view-enter { animation: view-in 0.16s ease-out; }
+@keyframes view-in { from { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .app.folding, .app.folding.sidebar-hidden .sidebar, .app.folding:not(.sidebar-hidden) .sidebar { transition: none; }
+  .app.folding .rail > *, .view.view-enter { animation: none; }
+}

@@ -119,34 +119,71 @@ class WorkspaceLayout extends StatefulWidget {
   State<WorkspaceLayout> createState() => _WorkspaceLayoutState();
 }
 
-class _WorkspaceLayoutState extends State<WorkspaceLayout> {
+/// How long the context list takes to dock, undock, slide in or out: short enough to keep up with
+/// repeated taps, long enough to see where the list went. No bounce.
+const sidebarMotion = Duration(milliseconds: 200);
+
+/// A short motion, or none when the system asks for reduced motion.
+Duration motionOf(BuildContext context, Duration duration) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
+
+class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderStateMixin {
   bool expanded = true;
   bool overlayOpen = false;
+  // 1 = shown. Driven toward the wanted state from wherever they are, so a second tap mid-way turns them around.
+  late final _dock = AnimationController(vsync: this, value: 1);
+  late final _slide = AnimationController(vsync: this);
+
+  void _drive(AnimationController controller, bool shown) {
+    final duration = motionOf(context, sidebarMotion);
+    final target = shown ? 1.0 : 0.0;
+    if (duration == Duration.zero) {
+      controller.value = target;
+    } else {
+      controller.animateTo(target, duration: duration, curve: Curves.easeOutCubic);
+    }
+  }
 
   void _toggle(LayoutClass layout) {
     if (widget.contextList == null) return;
     if (layout == LayoutClass.expanded) {
       setState(() => expanded = !expanded);
+      _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
       setState(() => overlayOpen = !overlayOpen);
+      _drive(_slide, overlayOpen);
     }
   }
 
   void _closeOverlay() {
-    if (overlayOpen) setState(() => overlayOpen = false);
+    if (!overlayOpen) return;
+    setState(() => overlayOpen = false);
+    _drive(_slide, false);
   }
 
   @override
   void didUpdateWidget(WorkspaceLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.contextList == null && overlayOpen) overlayOpen = false;
+    if (widget.contextList == null && overlayOpen) {
+      overlayOpen = false;
+      _slide.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _dock.dispose();
+    _slide.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
     final hasList = widget.contextList != null;
-    if (layout != LayoutClass.medium && overlayOpen) {
+    if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
+      // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide.
+      _slide.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && overlayOpen) setState(() => overlayOpen = false);
       });
@@ -181,7 +218,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
     final showRail = layout != LayoutClass.compact;
     final showDocked = layout == LayoutClass.expanded && hasList;
-    final showOverlay = layout == LayoutClass.medium && overlayOpen && hasList;
+    final dockShown = showDocked && expanded;
+    final hasOverlay = layout == LayoutClass.medium && hasList;
     // Keep widget.child at one stable tree depth across compact <-> medium <-> expanded
     // so open conversations never lose drafts, scroll position or focus on resize.
     return Row(
@@ -194,26 +232,77 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
             child: SizedBox(width: 54, child: showRail ? widget.rail : null),
           ),
         ),
-        Offstage(
-          offstage: !showDocked || !expanded,
-          child: ExcludeFocus(
-            excluding: !showDocked || !expanded,
-            child: SizedBox(width: 264, child: showDocked ? widget.contextList : null),
-          ),
+        // The docked list narrows into the rail's edge while the main pane widens with it; the list keeps
+        // its own width (and scroll position) throughout and only takes taps and focus while it is wanted.
+        AnimatedBuilder(
+          animation: _dock,
+          builder: (context, list) {
+            final shown = showDocked ? _dock.value : 0.0;
+            return Offstage(
+              offstage: shown == 0,
+              child: ExcludeFocus(
+                excluding: !dockShown,
+                child: IgnorePointer(
+                  ignoring: !dockShown,
+                  child: ClipRect(
+                    key: const ValueKey('context-dock'),
+                    child: SizedBox(
+                      width: 264 * shown,
+                      child: OverflowBox(
+                        alignment: Alignment.centerRight,
+                        minWidth: 264,
+                        maxWidth: 264,
+                        child: list,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: SizedBox(width: 264, child: showDocked ? widget.contextList : null),
         ),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
             children: [
               widget.child,
-              if (showOverlay) ...[
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _closeOverlay,
-                  child: ColoredBox(color: Colors.black.withValues(alpha: 0.22)),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
+              if (hasOverlay)
+                AnimatedBuilder(
+                  animation: _slide,
+                  builder: (context, list) {
+                    final shown = _slide.value;
+                    if (shown == 0) return const SizedBox.shrink();
+                    // Closing: taps and focus already belong to the page underneath.
+                    final closing = !overlayOpen;
+                    return IgnorePointer(
+                      ignoring: closing,
+                      child: ExcludeFocus(
+                        excluding: closing,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _closeOverlay,
+                              child: ColoredBox(color: Colors.black.withValues(alpha: 0.22 * shown)),
+                            ),
+                            // Clipped to the main pane: the list comes out from under the rail's edge, never over it.
+                            ClipRect(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionalTranslation(
+                                  key: const ValueKey('context-overlay'),
+                                  translation: Offset(shown - 1, 0),
+                                  child: list,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                   child: SizedBox(
                     width: 286,
                     child: Material(
@@ -224,13 +313,55 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
                     ),
                   ),
                 ),
-              ],
             ],
           ),
         ),
       ],
     );
   }
+}
+
+/// The main pane's answer to choosing another page on the rail: the new page settles in with a short
+/// fade, in place (nothing slides). Only a change of [section] plays it, never a rebuild of the same
+/// page (a refresh, a streamed reply), and only beside the rail: phones keep their own navigation.
+class SectionFade extends StatefulWidget {
+  const SectionFade({super.key, required this.section, required this.child});
+
+  final Object section;
+  final Widget child;
+
+  @override
+  State<SectionFade> createState() => _SectionFadeState();
+}
+
+class _SectionFadeState extends State<SectionFade> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(vsync: this, value: 1);
+  late final _opacity = Tween<double>(begin: 0.5, end: 1).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+
+  @override
+  void didUpdateWidget(SectionFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.section == oldWidget.section) return;
+    final duration = motionOf(context, const Duration(milliseconds: 160));
+    if (!hasRail(context) || duration == Duration.zero) {
+      _controller.value = 1;
+    } else {
+      _controller.duration = duration;
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: chatCanvasColor(context),
+        child: FadeTransition(opacity: _opacity, child: widget.child),
+      );
 }
 
 class _SidebarScope extends InheritedWidget {
@@ -276,14 +407,22 @@ class SidebarToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
     if (scope == null || !scope.hasContextList) return const SizedBox.shrink();
-    return IconButton(
-      tooltip: scope.listVisible ? '收起侧栏' : '打开侧栏',
-      icon: Icon(
-        CupertinoIcons.sidebar_left,
-        size: 21,
-        color: scope.layout == LayoutClass.medium && scope.overlayOpen ? context.palette.accent : context.palette.text,
+    final open = scope.listVisible;
+    // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
+    // button stays where it is and can be pressed again mid-way to turn the list back.
+    final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
+    return Semantics(
+      toggled: open,
+      child: IconButton(
+        tooltip: open ? '收起侧栏' : '打开侧栏',
+        isSelected: highlighted,
+        icon: TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),
+          duration: motionOf(context, const Duration(milliseconds: 150)),
+          builder: (context, color, _) => Icon(CupertinoIcons.sidebar_left, size: 21, color: color),
+        ),
+        onPressed: scope.toggle,
       ),
-      onPressed: scope.toggle,
     );
   }
 }
@@ -438,76 +577,85 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
               Widget railItem(IconData icon, String label, Destination to, {Key? key, int badge = 0}) {
                 final selected =
                     widget.active == to || (to == Destination.history && widget.active == Destination.compose);
-                return SizedBox(
-                  width: 54,
-                  height: 44,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (selected)
-                        Positioned(
-                          left: 0,
-                          top: 11,
-                          bottom: 11,
-                          child: Container(
-                            width: 3,
-                            decoration: BoxDecoration(
-                              color: p.accent,
-                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(2)),
+                // The choice moves on the spot: the bar and the fill fade over to the new item, the rail itself stays put.
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: selected ? 1 : 0),
+                  duration: motionOf(context, const Duration(milliseconds: 160)),
+                  curve: Curves.easeOut,
+                  builder: (context, on, _) => SizedBox(
+                    width: 54,
+                    height: 44,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (on > 0)
+                          Positioned(
+                            left: 0,
+                            top: 11,
+                            bottom: 11,
+                            child: Opacity(
+                              opacity: on,
+                              child: Container(
+                                width: 3,
+                                decoration: BoxDecoration(
+                                  color: p.accent,
+                                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(2)),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      Tooltip(
-                        message: label,
-                        child: Semantics(
-                          button: true,
-                          selected: selected,
-                          label: label,
-                          child: Material(
-                            color: selected ? p.accent.withValues(alpha: .12) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(11),
-                            child: InkWell(
-                              key: key,
+                        Tooltip(
+                          message: label,
+                          child: Semantics(
+                            button: true,
+                            selected: selected,
+                            label: label,
+                            child: Material(
+                              color: p.accent.withValues(alpha: .12 * on),
                               borderRadius: BorderRadius.circular(11),
-                              onTap: () => widget.select(to),
-                              child: SizedBox(
-                                width: 40,
-                                height: 40,
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    Icon(icon, size: 20, color: selected ? p.accent : p.text2),
-                                    if (badge > 0)
-                                      Positioned(
-                                        top: 3,
-                                        right: 3,
-                                        child: Container(
-                                          constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                                          padding: const EdgeInsets.symmetric(horizontal: 3.5),
-                                          decoration: BoxDecoration(
-                                            color: p.amber,
-                                            borderRadius: BorderRadius.circular(99),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            badge > 9 ? '9+' : '$badge',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.1,
+                              child: InkWell(
+                                key: key,
+                                borderRadius: BorderRadius.circular(11),
+                                onTap: () => widget.select(to),
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Icon(icon, size: 20, color: Color.lerp(p.text2, p.accent, on)),
+                                      if (badge > 0)
+                                        Positioned(
+                                          top: 3,
+                                          right: 3,
+                                          child: Container(
+                                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                            padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                                            decoration: BoxDecoration(
+                                              color: p.amber,
+                                              borderRadius: BorderRadius.circular(99),
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: Text(
+                                              badge > 9 ? '9+' : '$badge',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                height: 1.1,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               }
