@@ -832,7 +832,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                     Expanded(child: Text('预算 ${t.rounds} / ${t.budget} 轮${t.spent ? '，用完了' : ''}')),
                     if (t.active) TextButton(onPressed: () => setState(() => _draft(budgetKey, '${t.budget}')), child: const Text('改预算')),
                   ] else ...[
-                    Text('已用 ${t.rounds} 轮，预算 '),
+                    Flexible(child: Text('已用 ${t.rounds} 轮，预算 ')),
                     SizedBox(width: 64, child: TextField(key: const ValueKey('taskBudget'), controller: _drafts[budgetKey], keyboardType: TextInputType.number)),
                     const Text(' 轮'),
                     const Spacer(),
@@ -865,7 +865,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             key: const ValueKey('taskReply'),
             controller: reply,
             minLines: 1, maxLines: 5,
-            decoration: const InputDecoration(hintText: '对这件任务说点什么：补要求、问进展…'),
+            decoration: const InputDecoration(hintText: '补要求、问进展，直接说'),
           )),
           IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.send),
             onPressed: busy ? null : () => _run(() async {

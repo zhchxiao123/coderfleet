@@ -57,6 +57,8 @@ class FakeBackend {
   final uploads = <String, String>{};
   /// What a sent file (CF_SEND) holds, by its path as the answer names it; any other reads as "file".
   final sentFiles = <String, List<int>>{};
+  /// Files in 领航's own directory (a task's 成果), by their path there: GET lead/files.
+  final leadFiles = <String, List<int>>{};
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
@@ -465,6 +467,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');
         if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes));
+        return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
+      case ('GET', ['lead', 'files']) when lead != null:
+        final path = request.url.queryParameters['path'] ?? '';
+        final bytes = leadFiles[path];
+        if (bytes == null) return _json({'error': '没有这个文件'}, 404);
+        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['system-llm']):
         return _json({'configured': translation, 'provider': 'openai', 'model': 'demo'});
