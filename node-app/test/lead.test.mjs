@@ -540,7 +540,11 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
 });
 
 test('我知道了 waves off a failed turn once: it rests with the others until the next run, and never applies to an approval', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
+  // A failed turn the task's session could not settle (its model could not be asked) is the user's card.
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (/的这一轮失败了/.test(event(prompt))) throw new Error('down');
+    return results ? '' : /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好';
+  });
   const conversations = async () => (await env.get('conversations')).body;
   const lead = async () => (await env.get('lead')).body;
   try {
@@ -608,7 +612,7 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
 test('我知道了 on a job: done and waiting to be accepted, failed, or held back by its review', { timeout: 120_000 }, async () => {
   const llm = await systemModel(prompt => {
     const about = event(prompt);
-    if (/等用户收下/.test(about)) return '这次你来收';
+    if (/做完了，独立复审通过/.test(about)) return '这次你来收';
     return [['nothing', {}]];
   });
   const env = await environment({
@@ -630,9 +634,10 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     const view = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked)), 'done job card', 600);
     const card = view.items.find(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked));
     assert.equal(card.kind, 'job');
-    // 按建议办 is not for a card that gives an answer of its own, even one that takes words and has a view: sent as words, the view
-    // would close the card without merging anything.
-    assert.deepEqual([card.free, card.lean, card.options], [true, '这次你来收', ['收下并合并', '我去看']]);
+    // The task's session did not settle it (it only said something): the card is the user's. 按建议办 is not for a card that gives an
+    // answer of its own: sent as words, it would close the card without merging anything.
+    assert.deepEqual([card.free, card.why, card.options], [true, '这件我没定下来，合不合由你定', ['收下并合并', '我去看']]);
+    assert.ok(view.items.some(item => item.type === 'lead' && item.text === '这次你来收'));
     assert.equal((await env.post('lead/asks/' + card.id, { follow: true })).status, 409);
     assert.equal((await lead()).items.find(item => item.id === card.id).resolved, null);
     assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
@@ -646,8 +651,9 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     const stopped = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'failed job card', 600);
     assert.ok(stopped.watching.find(item => item.id === failed).reminder);
 
-    // A job its reviewer wants changed: nothing goes back to the author, the user gets the card with the reviewer's reasons,
-    // and 领航 is not asked to decide it. The user may say it needs nothing more from them as well.
+    // A job its reviewer wants changed: the user gets the card with the reviewer's reasons at once, written by code; the task's
+    // session is told the card is out (it may only have the author fill a gap), and nothing goes back to the author by itself.
+    // The user may say it needs nothing more from them as well.
     const asks = (await env.post('conversations', { projectId: 'web', name: '要改' })).body.id;
     await env.put('conversations/' + asks + '/lead', { follow:true, allowMerge:true });
     await env.post('conversations/' + asks + '/turns', { prompt: 'write state.txt bad', job: true });
@@ -658,7 +664,7 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     assert.equal(ask.review, '结论：要改\n- state.txt 第 1 行应该是 good');
     assert.equal(ask.lean, '');
     assert.deepEqual((await env.get('conversations/' + asks + '/turns')).body.map(turn => turn.role), [undefined, 'review']);
-    assert.equal(llm.requests.filter(({ prompt }) => event(prompt).includes(asks)).length, 0);
+    assert.ok(llm.requests.some(({ prompt }) => event(prompt).includes(asks) && /合并进主分支要用户定：卡片已经出了/.test(event(prompt))));
     assert.equal(question.watching.find(item => item.id === asks).reminder, ask.key);
     assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, ask.key);
     assert.deepEqual((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).body, { dismissed: true });
@@ -673,11 +679,11 @@ test('领航 starts new work as the account it is told, and says which one when 
   const { env, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成|不能|没有|没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/用 b 开/.test(said)) return [['start_work', { project: 'app', said:'直接改', account: 'claude-b', text: 'long' }]];
+    if (/用 b 开/.test(said)) return [['start_work', { project: 'app', branch: false, account: 'claude-b', text: 'long' }]];
     if (/用 c 开/.test(said)) return [['start_work', { project: 'app', account: 'claude-c', text: 'x' }]];
     if (/用本地开/.test(said)) return [['start_work', { project: 'app', account: 'local-c', text: 'x' }]];
-    if (/测试账号/.test(said)) return [['start_work', { project: 'app', said:'直接改', account: 'claude-b', text: 'x' }]];
-    return [['start_work', { project: 'app', said:'直接改', text: 'long' }]];
+    if (/测试账号/.test(said)) return [['start_work', { project: 'app', branch: false, account: 'claude-b', text: 'x' }]];
+    return [['start_work', { project: 'app', branch: false, text: 'long' }]];
   }, {
     accounts: 'NAME=claude-a TYPE=claude\nNAME=claude-b TYPE=claude\nNAME=local-c TYPE=claude RUNTIME=local\n',
     projects: project => `NAME=app ACCOUNT=claude-a PATH=${project} SECONDARY_ACCOUNTS=claude-b,local-c\n`,
@@ -722,7 +728,7 @@ test('a conversation 领航 opens is named short until its title is written, and
   // The task as 领航 hands it over: long, several lines; it is the conversation's first message whole, never its name.
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。'.repeat(2)
     + '\n\n第二段：先列出现在已经有的部分，再列缺的。';
-  const { env, items, close } = await setup((prompt, results) => results ? '办好了。' : [['start_work', { project: 'app', said:'直接改', text: task }]]);
+  const { env, items, close } = await setup((prompt, results) => results ? '办好了。' : [['start_work', { project: 'app', branch: false, text: task }]]);
   try {
     await env.put('lead/settings', { enabled: true });
     assert.equal((await env.post('lead/messages', { text: '开一个对话做方案，直接改' })).status, 200);
@@ -747,14 +753,14 @@ test('a conversation 领航 opens is named short until its title is written, and
   } finally { await close(); }
 });
 
-test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
+test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the dispatch says not this time (branch: false)', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (!said) return [['nothing', {}]];
     if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
     if (/为什么慢/.test(said)) return [['start_work', { project: 'web', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }]];
-    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', said: '不用做完为止' }]];
-    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', said: '要复审' }]];
+    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', branch: false }]];
+    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', review: true }]];
     return [['start_work', { project: 'web', text: 'write branch.txt y', deliverable: 'change' }]];
   });
   const env = await environment({
@@ -786,7 +792,7 @@ test('领航 opens work in its own branch by default, in the project when only a
     // Not this time, in a project that cannot have a branch anyway: started in the project, no refusal.
     await say('这次不用做完为止');
     const skipped = await started(1);
-    assert.match(skipped.reason, /^你说这次不用（「不用做完为止」）/);
+    assert.match(skipped.reason, /^你说这次不用开分支，直接在项目目录里做，不复审/);
     assert.equal(await jobOf(skipped.conversationId), null);
     await first(skipped.conversationId);
 
@@ -796,14 +802,14 @@ test('领航 opens work in its own branch by default, in the project when only a
     // Only an answer: no branch, and the first turn is told not to change files.
     await say('CI 为什么慢？');
     const answer = await started(2);
-    assert.equal(answer.reason, '只要结论，直接在项目里答，不开分支；账号 codex-a');
+    assert.equal(answer.reason, '只要结论，只读着答，不开分支；账号 codex-a');
     assert.equal(await jobOf(answer.conversationId), null);
     const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
     assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
     // The user said not this time: the project's directory, no job, the user's words in the reason.
     await say('这次不用做完为止');
     const direct = await started(3);
-    assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不复审/);
+    assert.match(direct.reason, /^你说这次不用开分支，直接在项目目录里做，不复审/);
     assert.equal(await jobOf(direct.conversationId), null);
     await first(direct.conversationId);
     assert.equal(readFileSync(join(env.project, 'direct.txt'), 'utf8'), 'x\n');
@@ -973,7 +979,7 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成|没跑/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
     if (/规矩|自己加授权/.test(said)) return [['add_rule', { text: '文档改动直接批' }], ['remove_rule', { rule: 'fixed' }]];
-    if (/开个活/.test(said)) return [['start_work', { project: 'app', said:'直接改', text: 'long' }]];
+    if (/开个活/.test(said)) return [['start_work', { project: 'app', branch: false, text: 'long' }]];
     if (/别的项目/.test(said)) return [['start_work', { project: 'nope', text: 'x' }]];
     if (/我自己管/.test(said)) return [['follow', { conversation: /- (\w+) 【app】slow/.exec(prompt)[1], follow: false }]];
     if (/删/.test(said)) return [['bash', { command: 'rm -rf .' }]];
@@ -1059,7 +1065,7 @@ test('files given to 领航 are checked, read by the model, and go along with wh
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/开个活/.test(said)) return [['start_work', { project: 'app', said:'直接改', text: 'hello' }]];
+    if (/开个活/.test(said)) return [['start_work', { project: 'app', branch: false, text: 'hello' }]];
     if (/转给它/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'see the files' }]];
     if (/只转图/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'only the picture', attachments: [paths[0]] }]];
     if (/乱转/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'x', attachments: ['/lead/uploads/0123456789abcdef-other.txt'] }]];
