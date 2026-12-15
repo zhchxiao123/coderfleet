@@ -117,6 +117,10 @@ test('⌘\\ folds with motion; rail pages swap the list in place and fade in; re
       await pause(70);
       const midway = await evaluate(COLUMNS);
       assert.notEqual(midway, open, 'the columns move during the fold');
+      // Still visible while it fades, but a click there no longer reaches it.
+      assert.equal(await evaluate(`(() => { const box = document.querySelector('.sidebar').getBoundingClientRect();
+        return box.width > 0 && !!document.elementFromPoint(box.left + box.width / 2, 300)?.closest('.sidebar'); })()`), false);
+      assert.equal(await evaluate(`document.querySelector('.sidebar').inert`), true);
       await until(`!document.getElementById('app').classList.contains('folding')`, '.folding was not taken off');
       const folded = await evaluate(COLUMNS);
       assert.notEqual(midway, folded, 'the fold was still under way at 70ms');
@@ -150,6 +154,21 @@ test('⌘\\ folds with motion; rail pages swap the list in place and fade in; re
       await evaluate(`document.querySelector('.rail-btn[aria-label="对话"]').click()`);
       await until(`!!document.querySelector('.app.work-chat .composer textarea')`, 'did not go back to the conversation');
       assert.equal(await evaluate(COLUMNS), open, 'the list came back in one step');
+
+      // A narrower window (its list is 240px): the list keeps that width while it folds, no jump at the start.
+      await page('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+      await pause(300);
+      const listWidth = () => evaluate(`document.querySelector('.sidebar > .sidebar-scroll, .sidebar > *:last-child').getBoundingClientRect().width`);
+      const narrowOpen = await listWidth();
+      await evaluate(FOLD);
+      await pause(30);
+      assert.ok(Math.abs(await listWidth() - narrowOpen) <= 1, 'the list kept its width while folding');
+      await until(`!document.getElementById('app').classList.contains('folding')`, '.folding was not taken off');
+      await evaluate(FOLD);
+      await until(`!document.getElementById('app').classList.contains('folding')`, '.folding was not taken off');
+      assert.ok(Math.abs(await listWidth() - narrowOpen) <= 1);
+      await page('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await pause(300);
 
       // Reduced motion: the fold lands at once, pages do not fade.
       await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

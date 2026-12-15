@@ -279,10 +279,12 @@
     clearTimeout(folding);
     folding = setTimeout(() => appNode.classList.remove('folding'), 260);
     appNode.classList.toggle('sidebar-hidden', !open);
+    // Folding away, the list takes no keys or clicks from the start, while it still fades.
+    sidebar.inert = !open;
     try { localStorage.setItem('cf.sidebarHidden', open ? '' : '1'); } catch { /* storage unavailable */ }
   };
   const sidebarOpen = () => !appNode.classList.contains('sidebar-hidden');
-  try { if (localStorage.getItem('cf.sidebarHidden') === '1') appNode.classList.add('sidebar-hidden'); } catch { /* storage unavailable */ }
+  try { if (localStorage.getItem('cf.sidebarHidden') === '1') { appNode.classList.add('sidebar-hidden'); sidebar.inert = true; } } catch { /* storage unavailable */ }
   CF.app.toggleSidebar = () => { setSidebar(!sidebarOpen()); renderWinbar(); };
   // The sidebar's right edge drags to widen it (double-click: back to the default), remembered across launches.
   const applyWidth = px => appNode.style.setProperty('--sidebar-w', px + 'px');
@@ -313,7 +315,7 @@
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (!sidebarOpen()) setSidebar(true);
+      if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
       leadSearch.focus(); leadSearch.select();
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); CF.app.toggleSidebar(); }

@@ -182,10 +182,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     final layout = layoutClassOf(context);
     final hasList = widget.contextList != null;
     if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
-      // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide.
-      _slide.value = 0;
+      // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
+      // (outside that width they are not built at all; the controller is reset for the way back).
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && overlayOpen) setState(() => overlayOpen = false);
+        if (!mounted || layoutClassOf(context) == LayoutClass.medium) return;
+        _slide.value = 0;
+        if (overlayOpen) setState(() => overlayOpen = false);
       });
     }
     final scope = _SidebarScope(
@@ -415,7 +417,6 @@ class SidebarToggle extends StatelessWidget {
       toggled: open,
       child: IconButton(
         tooltip: open ? '收起侧栏' : '打开侧栏',
-        isSelected: highlighted,
         icon: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),
           duration: motionOf(context, const Duration(milliseconds: 150)),

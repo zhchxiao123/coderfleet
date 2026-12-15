@@ -25,6 +25,12 @@ Future<void> loadIcons() async {
   await icons.load();
 }
 
+/// Back to the test defaults, also when a test fails half-way.
+void resetDebugVars() {
+  debugDefaultTargetPlatformOverride = null;
+  debugDisableShadows = true;
+}
+
 Future<void> frame(WidgetTester tester, int ms, [String? shot]) async {
   await tester.pump(Duration(milliseconds: ms));
   if (shot != null && shots.isNotEmpty) await screenshot(tester, '$shots/$shot.png');
@@ -68,6 +74,7 @@ void main() {
 
   testWidgets('landscape: docked list narrows over ~200ms, reverses mid-way, keeps chat state', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1133, 744);
     addTearDown(tester.view.reset);
@@ -142,12 +149,11 @@ void main() {
     await frame(tester, 300);
     expect(find.byTooltip('打开侧栏'), findsOneWidget);
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   });
 
   testWidgets('portrait: overlay slides from the rail edge with a fading scrim; closing never blocks the page', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(744, 1133);
     addTearDown(tester.view.reset);
@@ -240,12 +246,11 @@ void main() {
     expect(overlayPanel, findsNothing);
     expect(scrim(), isNull);
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   });
 
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1133, 744);
     tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
@@ -279,12 +284,11 @@ void main() {
     await tester.pump();
     expect(overlayPanel, findsNothing);
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   });
 
   testWidgets('rail page switch: short in-place fade of the main pane only, not replayed on refresh', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1133, 744);
     addTearDown(tester.view.reset);
@@ -348,12 +352,11 @@ void main() {
     expect(opacity(), 1);
     expect(find.byTooltip('新对话'), findsOneWidget);
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   });
 
   testWidgets('iPhone and narrow split view keep their navigation: no page fade, drawer as before', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -373,13 +376,12 @@ void main() {
     await settle(tester);
     expect(find.byType(WorkspaceRail), findsNothing);
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   });
 
   // CF_MOTION_SHOTS only: every 20ms of each motion as a numbered frame (rec-<motion>-NN.png), for a video.
   testWidgets('records frame sequences of the motions', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1133, 744);
     addTearDown(tester.view.reset);
@@ -412,7 +414,5 @@ void main() {
     await record('portrait-open', () => tester.tap(find.byTooltip('打开侧栏')));
     await record('portrait-close', () => tester.tapAt(const Offset(600, 500)));
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
-    debugDisableShadows = true;
   }, skip: shots.isEmpty);
 }

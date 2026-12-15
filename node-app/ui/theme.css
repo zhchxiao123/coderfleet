@@ -2163,8 +2163,8 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-nav.active[title="全部频道"] { color:var(--text); background:var(--hover); }
 
 /* Workspace navigation remains in place. Only work conversations have a second sidebar. */
-.app:not(.no-sidebar) { --nav-w:226px; --list-w:0px; grid-template-columns:var(--nav-w) var(--list-w) minmax(0,1fr); }
-.app.work-chat:not(.sidebar-hidden) { --list-w:var(--sidebar-w,264px); }
+.app:not(.no-sidebar) { --nav-w:226px; --list-w:0px; --list-open-w:var(--sidebar-w,264px); grid-template-columns:var(--nav-w) var(--list-w) minmax(0,1fr); }
+.app.work-chat:not(.sidebar-hidden) { --list-w:var(--list-open-w); }
 .app.sidebar-hidden:not(.no-sidebar) { --nav-w:52px; }
 .app:not(.no-sidebar) .win-nav { width:calc(var(--nav-w) + var(--list-w)); min-width:123px; }
 .platform-darwin .app .win-nav { min-width:216px; }
@@ -2322,7 +2322,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-tasklink:hover { text-decoration:underline; }
 @media (max-width:1100px) {
   .app:not(.no-sidebar,.sidebar-hidden) { --nav-w:190px; }
-  .app.work-chat:not(.sidebar-hidden) { --list-w:min(240px,var(--sidebar-w,264px)); }
+  .app:not(.no-sidebar) { --list-open-w:min(240px,var(--sidebar-w,264px)); }
 }
 
 /* Projects page: 需要处理. */
@@ -2389,8 +2389,10 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .app:not(.folding) { transition: none; }
 .app.folding { transition: grid-template-columns 0.2s ease; }
 /* The list keeps its width while its column narrows or widens (no reflow), fading out as it goes and in as it comes. */
-.app.folding .sidebar > * { min-width: calc(var(--sidebar-w, 264px) - 1px); }
-.app.sidebar-hidden .sidebar { opacity: 0; }
+/* --list-open-w: the open list's width at this window size (narrower under 1100px). */
+.app.folding .sidebar > * { min-width: calc(var(--list-open-w, 264px) - 1px); }
+/* Folding away it takes no clicks; its visibility (focus) goes at the end of the fade. */
+.app.sidebar-hidden .sidebar { opacity: 0; pointer-events: none; }
 .app.folding.sidebar-hidden .sidebar { transition: opacity 0.14s ease, visibility 0s linear 0.2s; }
 .app.folding:not(.sidebar-hidden) .sidebar { transition: opacity 0.18s ease 0.04s, visibility 0s; }
 /* The rail's contents change shape between the wide and the icon-only rail: they come in softly instead of jumping. */
