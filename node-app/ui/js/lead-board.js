@@ -500,7 +500,8 @@
     host.classList.toggle('expanded',!chat);
     const previous = host.querySelector('.lb-list'), pane = host.querySelector('.lb-detail');
     const focused = host.contains(document.activeElement) ? document.activeElement : null;
-    const range = focused?.dataset.draft ? [focused.selectionStart,focused.selectionEnd] : null;
+    // (A number box has no selection: it gets its focus back alone.)
+    const range = focused?.dataset.draft && focused.selectionStart != null ? [focused.selectionStart,focused.selectionEnd] : null;
     const visible = Object.keys(labels).flatMap(status=>tasks.filter(t=>inBucket(t,bucket) && t.status===status));
     const task = visible.find(t=>t.id===selected) || visible[0];
     const next = tab==='任务' && task ? detail(task) : null;
@@ -534,11 +535,11 @@
         next.scrollTop = match ? match.getBoundingClientRect().top - y : top;
       }
     }
-    if (range) {
+    if (focused?.dataset.draft) {
       const box = [...host.querySelectorAll('[data-draft]')].find(n=>n.dataset.draft === focused.dataset.draft);
       if (box) box.hidden = false;
       box?.focus({preventScroll:true});
-      box?.setSelectionRange(...range);
+      if (range) box?.setSelectionRange(...range);
     }
   }
   function switcher(){
