@@ -310,7 +310,7 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     const { CF,document }=window;
     const worker={id:'work',name:'修登录页',project:'app',state:'review',part:{},files:[],result:'用例 2/2'};
     const task={id:'task',title:'登录检查',summary:'登录页改好了，用例 2/2 通过',status:'wait',phase:'accept',label:'待验收',guide:'成果在下面。看过没问题就确认完成。',
-      state:'active',ready:true,canFinish:true,canVerify:true,line:'登录页改好了',next:'',budget:12,rounds:2,autoMerge:false,
+      state:'active',ready:true,canFinish:true,canVerify:true,line:'登录页改好了',next:'',budget:12,rounds:2,
       steps:[{text:'改登录页',by:'work',who:'修登录页',state:'done',label:'做完',note:''},{text:'你验收',by:'user',who:'你',state:'todo',label:'还没到',note:''}],
       deliverables:[],history:[],workers:[worker],conversations:['work']};
     CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
@@ -423,12 +423,12 @@ test('成果 is one list on the task: what 领航 wrote opens from its directory
     requests:['lead/files?path=deliverables%2Fa%2F%E5%AF%B9%E6%AF%94.md&preview=1','turns/t1/files?path=sidebar.html&preview=1','projects/app/files/preview?path=desktop-review.png']});
 });
 
-test('a task\'s budget is changed in place under 过程: what is typed stays through a redraw, 保存 sends the number; 做完直接合 is a switch there', { skip: !binary }, () => {
+test('a task\'s budget is changed in place under 过程: what is typed stays through a redraw, 保存 sends the number; there is no merge switch there', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
     const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
     const task = { id: 'task', title: '登录检查', summary: '', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
-      budget: 12, rounds: 5, spent: false, cost: '$0.42', autoMerge: false, steps: [], deliverables: [], history: [], workers: [worker], conversations: ['work'] };
+      budget: 12, rounds: 5, spent: false, cost: '$0.42', steps: [], deliverables: [], history: [], workers: [worker], conversations: ['work'] };
     CF.state.lead = { board: { channels: [], tasks: [task] }, items: [] };
     CF.state.backendId = 'local';
     const sent = [];
@@ -453,19 +453,19 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     task.rounds = 6;
     draw();
     const kept = [input().value, document.activeElement === input(), process().open];
-    boardNode.querySelector('.pn-meta .switch').click();
+    const switches = boardNode.querySelectorAll('.pn-meta .switch').length;
     [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '保存').click();
-    document.querySelector('#result').textContent = JSON.stringify({ line, said, kept, sent });
+    document.querySelector('#result').textContent = JSON.stringify({ line, said, kept, switches, sent });
   });
-  assert.deepEqual(result, { line: '推进了 5 轮 · 花费 $0.42 · 1 个对话', said: '预算 5 / 12 轮改做完直接合', kept: ['30', true, true],
-    sent: [['POST', 'lead/board', { action: 'autoMerge', id: 'task', on: true }], ['POST', 'lead/board', { action: 'budget', id: 'task', budget: 30 }]] });
+  assert.deepEqual(result, { line: '推进了 5 轮 · 花费 $0.42 · 1 个对话', said: '预算 5 / 12 轮改', kept: ['30', true, true], switches: 0,
+    sent: [['POST', 'lead/board', { action: 'budget', id: 'task', budget: 30 }]] });
 });
 
 test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds what the user does by hand; a word typed for the task survives a redraw', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
     const task = { id: 'task', title: '对比三个方案', summary: '方案 B 最省事', status: 'held', phase: 'held', label: '停着', guide: '上次核对没做成。可以在最下面说一句让它接着做，或在右上角「⋯」里自己收掉。',
-      state: 'active', canVerify: true, canFinish: true, autoMerge: false, budget: 12, rounds: 1, next: '等你看对比表', line: '上次核对没做成',
+      state: 'active', canVerify: true, canFinish: true, budget: 12, rounds: 1, next: '等你看对比表', line: '上次核对没做成',
       assessment: { verdict: 'ready', summary: '方案 B 最省事', unconfirmed: '没跑过性能测试' },
       steps: [{ text: '读三个方案', by: 'lead', who: '领航', state: 'done', label: '做完', note: '' }, { text: '写对比表', by: 'lead', who: '领航', state: 'todo', label: '还没到', note: '' }],
       deliverables: [], history: [{ at: new Date().toISOString(), text: '只要对比，不要改代码', kind: 'you' }], workers: [], conversations: [] };

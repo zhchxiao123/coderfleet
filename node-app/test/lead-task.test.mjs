@@ -1,6 +1,6 @@
 // A task as both Apps show it: where it stands (read from what is the case, by one function), what its conversation writes of
 // it (update_task, bounded), a task 领航 does itself (open_task → deliver_task, no conversations), its 成果 under the home's
-// deliverables/<task>/, 停下这件任务, and the one 做完直接合 switch an older board's per-conversation merge list becomes.
+// deliverables/<task>/, 停下这件任务, and the merge rule an older board's 做完直接合 (and its per-conversation merge list) becomes.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -149,26 +149,39 @@ test('停下这件任务 stops what runs there and holds the task, nothing else'
   assert.throws(() => lead.boardAction({ action: 'stop', id: lead.boardAction({ action: 'create', goal: '以后再说', later: true }) }), /只能停下当前任务/);
 });
 
-test('an older board\'s per-conversation merge list becomes 做完直接合 only where it held for every followed conversation', async t => {
+test('an older board\'s 做完直接合 (and its per-conversation merge list before it) becomes its project\'s merge rule, said once, never granted again once taken back', async t => {
   const r = await rig();
   t.after(r.close);
   mkdirSync(join(r.directory, 'lead'), { recursive: true });
   const task = (id, extra) => ({ id, channel: '', title: id, goal: id, project: 'app', state: 'active', pinned: false, updated: later(), history: [{ at: later(), text: '你写的话' }], conversations: ['c1', 'c2'], delegated: ['c1', 'c2'], ...extra });
+  const check = { turn: 'c1:t1|c2:t2', verdict: 'ready', summary: '旧的核对', evidence: '读过' };
   writeFileSync(join(r.directory, 'lead', 'board.json'), JSON.stringify({ channels: [], tasks: [
-    task('all', { mergeAllowed: ['c1', 'c2'] }),
-    task('some', { mergeAllowed: ['c1'] }),
-    task('finished', { state: 'done', mergeAllowed: ['c1', 'c2'] }),
-    task('none', {}),
+    task('switch', { autoMerge: true, reviews: { c1: { ...check, turn: 't1' } }, overall: check }),
+    task('all', { project: 'web', mergeAllowed: ['c1', 'c2'] }),
+    task('some', { project: 'api', mergeAllowed: ['c1'] }),
+    task('finished', { project: 'old', state: 'done', autoMerge: true }),
+    task('off', { project: 'docs', autoMerge: false }),
   ] }));
   const lead = r.lead();
+  // The projects of the tasks that had it, and no other: what the user let 领航 merge by itself is kept, not widened past them.
+  assert.deepEqual(Object.keys(r.state().limits).sort(), ['app', 'web']);
+  assert.deepEqual(r.state().limits.app, { files: 10, lines: 400 });
+  const notes = r.lines().filter(line => line.type === 'note' && /做完直接合/.test(line.text));
+  assert.equal(notes.length, 2);
+  assert.match(notes.find(line => line.text.includes('app')).text, /「switch」开过它，项目 app 以后复审通过（或按规则不用复审）、不删文件、不超过 10 个文件和 400 行的，我直接合。.*「规矩」里可以改回去/);
+  assert.deepEqual(lead.view().limits.map(item => item.projectId), ['app', 'web']);
+  // The board loads, says nothing of the old switch or checks of each conversation, and is written without them.
   const tasks = Object.fromEntries(lead.view().board.tasks.map(item => [item.id, item]));
-  assert.deepEqual(['all', 'some', 'finished', 'none'].map(id => tasks[id].autoMerge), [true, false, false, false]);
-  // What the user wrote is kept.
+  assert.ok(Object.values(tasks).every(item => !('autoMerge' in item) && !('reviews' in item)));
   assert.ok(tasks.some.history.some(note => note.text === '你写的话'));
-  lead.boardAction({ action: 'pin', id: 'none' });
   const saved = JSON.parse(readFileSync(join(r.directory, 'lead', 'board.json'), 'utf8'));
-  assert.ok(saved.tasks.every(item => !('mergeAllowed' in item)));
-  assert.equal(saved.tasks.find(item => item.id === 'all').autoMerge, true);
+  assert.ok(saved.tasks.every(item => !('mergeAllowed' in item) && !('autoMerge' in item) && !('reviews' in item)));
+  assert.equal(saved.tasks.find(item => item.id === 'switch').overall.summary, '旧的核对');
+  // Taken back on 「规矩」: a restart does not grant it again, nor say it again.
+  lead.resetLimits('app');
+  r.lead();
+  assert.deepEqual(Object.keys(r.state().limits), ['web']);
+  assert.equal(r.lines().filter(line => line.type === 'note' && /做完直接合/.test(line.text)).length, 2);
 });
 
 test('a 成果 file opens on both Apps: previewed (text or image) or read whole, and nothing outside the home', () => {

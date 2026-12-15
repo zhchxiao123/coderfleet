@@ -117,7 +117,7 @@ test('what an older version kept is carried over once, all of it: rules, memorie
     assert.equal(JSON.parse(readFileSync(join(r.directory, 'lead', 'board.json'), 'utf8')).tasks.find(task => task.id === 'k1').note, '保留旧登录方式');
     // The rules as the model is given them: the user's lines by their words (the one a workspace starts with stays r1), then the built-in ones.
     const request = await say(r, lead, '现在怎么样');
-    assert.match(request.prompt, new RegExp('## 用户的规矩\\n- \\(r1\\) 读文件、改文件、跑测试：直接批\\n- \\(' + ruleId('文档改动 直接批') + '\\) 文档改动 直接批\\n- \\(r2\\) 合并：只有明确授权的任务[^\\n]*\\n- \\(fixed\\) [^\\n]*【固定】'));
+    assert.match(request.prompt, new RegExp('## 用户的规矩\\n- \\(r1\\) 读文件、改文件、跑测试：直接批\\n- \\(' + ruleId('文档改动 直接批') + '\\) 文档改动 直接批\\n- \\(r2\\) 合并：一件任务只出一张合并卡片[^\\n]*\\n- \\(fixed\\) [^\\n]*【固定】'));
     assert.doesNotMatch(request.prompt, /旧的固定说法|合并：旧的说法/);
     // Old lines still load and show: without what they went by, a row an older version wrote as what it would be now.
     const view = lead.view();

@@ -250,3 +250,81 @@ test('a chat dispatch ties the lead reply to its implicit task and preserves the
   assert.equal(state.items.find(i=>i.type==='lead').taskId,task.id);
   assert.equal(lead.taskLinks().get(task.conversations[0]).dispatched,true);
 });
+
+test('a delivery branch stands in one of six stages (or 已收尾) read from the task alone, with the rest in its note; a task of one code branch is never checked as a whole and is 待验收 once merged', async t => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const r = await rig(); t.after(r.close);
+  const c = r.w.conv('统一时区');
+  const job = r.w.branch(c, { owner: { taskId: 'task', reviewPolicy: 'required' } });
+  const environment = { id: job.id, branch: job.branch, directory: job.directory, start: 'main', base: 'b0', checkout: 'main', target: 'main', from: 'user' };
+  const part = { goal: '统一时区', check: '', steps: [], environment };
+  const at = new Date().toISOString();
+  const board = (extra = {}) => {
+    mkdirSync(join(r.directory, 'lead'), { recursive: true });
+    writeFileSync(join(r.directory, 'lead', 'board.json'), JSON.stringify({ channels: [], tasks: [{ id: 'task', channel: 'project:app', title: '统一时区', goal: '统一时区', project: 'app', state: 'active',
+      pinned: false, updated: at, history: [], conversations: [c.id], assignments: { [c.id]: part }, ...extra }] }));
+  };
+  board();
+  r.seed(null, { enabled: true, since: at, handled: [], rules: [], manual: [], dismissed: {}, pending: [] });
+  let lead = r.lead();
+  const task = () => lead.view().board.tasks[0];
+  const stand = () => { const d = task().workers.find(w => w.id === c.id).delivery; return [d.stage, d.stageLabel, d.note]; };
+  const turn = r.w.turn(c, { status: 'running' });
+  assert.deepEqual(stand().slice(0, 2), ['working', '在做']);
+  Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: at });
+  assert.deepEqual(stand(), ['working', '在做', '停下了：额度用完了']);
+  // Handed back with uncommitted changes: still 在做, why in the note.
+  turn.status = c.status = 'done';
+  r.w.pending = { [c.id]: ['src/a.ts'] };
+  job.candidate = r.w.candidate(c.id);
+  assert.equal(stand()[0], 'reviewing', 'the review the user asked for comes first');
+  const reviewed = state => ({ id: 'rv' + state, conversation: 'rc', turn: 'rt', account: 'b', head: job.candidate.head, tree: job.candidate.tree, after: turn.id, by: 'rule', state, at });
+  board({ branchReviews: { [c.id]: [reviewed('running')] } });
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['reviewing', '复审中']);
+  board({ branchReviews: { [c.id]: [reviewed('changes')] } });
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['review-failed', '复审要改']);
+  assert.deepEqual(task().steps, []);
+  board({ branchReviews: { [c.id]: [reviewed('pass')] } });
+  lead = r.lead();
+  assert.deepEqual(stand(), ['working', '在做', '成果没齐：有改了没提交的文件 src/a.ts']);
+  // Passed, complete, the task's one code branch: its review is its check. The merge is decided next, with no overall check.
+  r.w.pending = {};
+  job.candidate = r.w.candidate(c.id);
+  board({ branchReviews: { [c.id]: [{ ...reviewed('pass'), head: job.candidate.head }] } });
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['decide', '等你定合并到 main']);
+  assert.deepEqual([task().phase, task().assessment], ['held', undefined]);
+  assert.match(task().guide, /分支交回了，合并等你定/);
+  // Decided: 合并中; decided and not in the target: the user's again, why in the note.
+  job.approved = { target: 'main', head: job.candidate.head, key: job.candidate.key };
+  assert.deepEqual(stand().slice(0, 2), ['merging', '合并中：合到 main']);
+  job.mergeError = '合进了 research，不算交付';
+  assert.deepEqual(stand(), ['decide', '等你定合并', '确认了合并，但还没合进 main：合进了 research，不算交付']);
+  // A second conversation in the task: checked as a whole first, so the branch waits for that check.
+  delete job.approved; delete job.mergeError;
+  const other = r.w.conv('文档');
+  r.w.turn(other, { status: 'done', answer: '写好了' });
+  board({ conversations: [c.id, other.id], delegated: [other.id], branchReviews: { [c.id]: [{ ...reviewed('pass'), head: job.candidate.head }] } });
+  lead = r.lead();
+  assert.deepEqual(stand(), ['reviewing', '复审中', '等这件任务的整体核对，通过后才出合并决定']);
+  // Merged (closed by the facts, kept on the task): 已合并, and the task of one code branch is 待验收 without an overall check.
+  delete r.w.jobs[c.id]; c.job = '';
+  const delivered = { key: job.candidate.key, target: 'main', head: job.candidate.head, commit: 'c'.repeat(40), landing: job.candidate.landing, loose: [], only: false, at, branch: job.branch };
+  board({ deliveries: { [c.id]: delivered } });
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['merged', '已合入 main']);
+  assert.deepEqual([task().phase, task().assessment.verdict], ['accept', 'ready']);
+  assert.deepEqual(lead.taskNotices(new Map([[c.id, { id: turn.id, finishedAt: at }]])).map(notice => notice.verdict), ['ready']);
+  // Results only: 已收尾, and such a task is checked as a whole (nothing of code to review).
+  board({ deliveries: { [c.id]: { ...delivered, only: true, commit: '' } } });
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['closed', '已收尾：只交成果，不入库']);
+  assert.equal(task().assessment, undefined, 'not checked by a merge: it waits for its overall check');
+  // Closed with no record of a delivery: 已收尾 as well.
+  board();
+  lead = r.lead();
+  assert.deepEqual(stand().slice(0, 2), ['closed', '已收尾：分支关了，没有合并']);
+});

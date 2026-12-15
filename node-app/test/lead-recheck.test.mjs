@@ -16,7 +16,7 @@ const past = new Date(Date.now() - 3_600_000).toISOString();
 /** The conversation a task session's event is about, as the facts name it. */
 const about = event => /对话「[^」]*」（ID ([\w-]+)）/.exec(event)?.[1] ?? '';
 
-// The eight actions: how each comes about, what the model does, which of the backend's actions it is, where a crash hangs it.
+// The eight actions (the merge is 领航's by the merge rule, not the model's): how each comes about, what the model does, which of the backend's actions it is, where a crash hangs it.
 const ACTIONS = {
   approve: {
     action: 'answer', event: true,
@@ -46,17 +46,17 @@ const ACTIONS = {
     },
     script: ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '改吧，测试一起改', reason: '你说过要改' }]] : '没事',
   },
-  accept_job: {
+  merge: {
     action: 'accept', event: true,
     setup(w) {
-      // (A branch of 领航's, its candidate read and its check passed: 做完直接合 lets 领航 take it in.)
+      // (A branch of 领航's, the task's one, small and handed back: by the merge rule of its project 领航 merges it itself, no model asked.)
       const c = w.conv('首页改版');
       const job = w.branch(c);
       w.jobs[c.id].job = { ...job, candidate: w.candidate(c.id) };
       const t = w.turn(c, { status: 'done', answer: '做完了' });
       return { c, origin: ['j', c.id, job.id, 'back', t.id, w.candidate(c.id).key.slice(0, 12)].join(':') };
     },
-    script: ({ event, results }) => results ? '' : /可以 accept_job/.test(event) ? [['accept_job', { conversation: about(event), reason: '核对过了，改动小' }]] : '没事',
+    script: () => '没事',
   },
   send: {
     action: 'send', event: false, words: '告诉它先别动数据库迁移',
@@ -147,7 +147,7 @@ for (const [name, spec] of Object.entries(ACTIONS)) for (const crash of ['before
         await r.settle(lead);
         const handed = r.lines().find(line => line.type === 'ask' && line.key === 'p:' + next.id + ':permN');
         assert.match(handed.why, /有件事要你先看一眼/);
-        if (name === 'accept_job' && crash === 'before') {
+        if (name === 'merge' && crash === 'before') {
           // The job comes back for review: that too is the user's.
           next.status = 'done'; next.finishedAt = later();
           const again = r.w.turn(c, { status: 'done', answer: '又改了一版' });

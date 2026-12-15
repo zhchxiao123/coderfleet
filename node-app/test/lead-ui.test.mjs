@@ -1932,9 +1932,9 @@ test('a card\'s tick is the backend\'s (`tick`), and goes with the answer it nam
   await click(card, '按建议办');
   assert.deepEqual(posted('h1').slice(1), [{ answer: '我去看' }, { follow: true, rule: true }], '我去看 never takes it along');
   const big = { ...base, id: 'j1', type: 'ask', kind: 'job', conversation: '统一时区', key: 'kj', asked: '做完了（13 个文件，+516 −40），可以合并吗？', why: '改了 13 个文件，超过 10 个', lean: '收下并合并。复审通过',
-    tick: { lead: '收下并合并时，把这个项目的合并门槛调到：', text: '20 个文件、800 行', note: '以后不超过这两个数的，我直接合', answer: '收下并合并' }, options: ['收下并合并', '我去看'], free: true, resolved: null, advised: true };
+    tick: { lead: '收下并合并时，以后这个项目这样的直接合：', text: '20 个文件、800 行以内', note: '复审通过、不删文件、不超过这两个数的，我直接合', answer: '收下并合并' }, options: ['收下并合并', '我去看'], free: true, resolved: null, advised: true };
   card = mount(h('div', CF.lead.waitingCard(big)));
-  assert.equal(card.one('lead-dock-rule').textContent, '收下并合并时，把这个项目的合并门槛调到：20 个文件、800 行以后不超过这两个数的，我直接合');
+  assert.equal(card.one('lead-dock-rule').textContent, '收下并合并时，以后这个项目这样的直接合：20 个文件、800 行以内复审通过、不删文件、不超过这两个数的，我直接合');
   tick(card);
   card = mount(h('div', CF.lead.waitingCard(big)));
   await click(card, '打字回它');
@@ -2017,7 +2017,7 @@ const memoryPage = () => {
   const made = loadThread();
   const { CF, calls } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  CF.state.lead = { items: [], limits: [], mergeLimits: { files: 20, lines: 800 }, remembering: [], knowledge: 's1' };
+  CF.state.lead = { items: [], limits: [], remembering: [], knowledge: 's1' };
   const kept = knowledgeOf();
   let saves = 0;
   CF.api = async (method, path, body) => {
@@ -2248,7 +2248,7 @@ const rulesPage = (items = []) => {
   const made = waitingPage(items);
   const { CF, state } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  Object.assign(state, { limits: [], mergeLimits: { files: 10, lines: 400 }, waitingList: [], knowledge: 's1' });
+  Object.assign(state, { limits: [], waitingList: [], knowledge: 's1' });
   const sheets = [];
   CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; } }; sheets.push(sheet); return sheet; };
   const answer = CF.api;
@@ -2326,7 +2326,7 @@ test('规矩 tab: the text typed there survives the page being drawn again (a ch
   box.selection = [5, 5];
   page.activeElement = box;
   const limit = sheet.body.one('limit');
-  assert.match(limit.textContent, /项目 app 的合并门槛：20 个文件、800 行（默认 10 个、400 行）改回默认/);
+  assert.match(limit.textContent, /项目 app：复审通过、不删文件、20 个文件和 800 行以内的，领航直接合改回：都先问我/);
   state.items = [{ id: 'u9', type: 'user', at: base.at, text: '新的一句' }];
   await CF.lead.refresh();
   assert.equal(boxOf(sheet), box, 'the same node: caret, scroll and 拼音 half typed are not disturbed');
@@ -2334,7 +2334,7 @@ test('规矩 tab: the text typed there survives the page being drawn again (a ch
   assert.equal(box.isConnected || box.parent !== null, true);
   assert.notEqual(sheet.body.one('limit'), limit);
   assert.equal(buttonOf(footOf(sheet), '保存').disabled, false);
-  // 改回默认: the project's limits go back (DELETE lead/limits/<project>), and the sheet closes.
+  // 改回: the project's merge rule is taken back (DELETE lead/limits/<project>), and the sheet closes.
   sheet.body.one('limit').one('lead-ack').click();
   await settle();
   assert.deepEqual(sent.at(-1), ['DELETE', 'lead/limits/app', null]);

@@ -16,7 +16,6 @@ const past = new Date(Date.now() - 3_600_000).toISOString();
 const on = { enabled: true, since: past, handled: [], rules: [], manual: [], dismissed: {}, pending: [] };
 const asks = lead => lead.view().items.filter(item => item.type === 'ask' && !item.resolved);
 const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'src/f' + index + '.ts', status: 'modified', added: 1, removed: 0 })), added: lines, removed: 0 });
-const about = event => /对话「[^」]*」（ID ([\w-]+)）/.exec(event)?.[1] ?? '';
 
 /** A rig with 领航 on, and a branch of its own handed back with `changes` (`owner` overrides what start_work was told). */
 async function branchRig({ changes = sized(6, 60), owner = {}, accounts } = {}) {
@@ -85,11 +84,7 @@ test('none for a small change, none when the user said no review: the merge card
 
   const skip = await branchRig({ owner: { reviewPolicy: 'skip' } });
   try {
-    const refusals = [];
-    skip.r.w.script = ({ event, results }) => {
-      if (results) { refusals.push(results[0]); return ''; }
-      return /可以 accept_job/.test(event) || /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '试试' }]] : [['nothing', {}]];
-    };
+    skip.r.w.script = () => [['nothing', {}]];
     await skip.r.scans(skip.lead, 25);
     assert.equal(skip.r.w.counts.review, 0, 'the user said no review: none');
     const [card] = asks(skip.lead).filter(ask => ask.delivery);
@@ -152,7 +147,7 @@ test('要改: the task\'s session is told to hand the reasons back to the author
 test('a verdict is void when the reviewer\'s turn changed the branch: recorded with why, and the merge stays the user\'s', { timeout: 60_000 }, async () => {
   const { r, lead, c, reviews, finish } = await branchRig();
   try {
-    r.w.script = ({ event, results }) => results ? '' : /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '试试' }]] : [['nothing', {}]];
+    r.w.script = () => [['nothing', {}]];
     await r.scans(lead, 15);
     await finish('结论：通过\n- 顺手修了一处', () => { r.w.trees = { [c.id]: 'tree-after-review' }; });
     const [review] = reviews();
@@ -167,14 +162,10 @@ test('a verdict is void when the reviewer\'s turn changed the branch: recorded w
   } finally { await r.close(); }
 });
 
-test('passed for the same version: 领航 merges a risky change within the limits under 做完直接合; before the verdict it cannot', { timeout: 60_000 }, async () => {
+test('passed for the same version: by the merge rule of its project 领航 merges a risky change within the limits itself; before the verdict it cannot', { timeout: 60_000 }, async () => {
   const { r, lead, finish } = await branchRig({ changes: sized(6, 60) });
   try {
-    const refusals = [];
-    r.w.script = ({ event, results }) => {
-      if (results) { refusals.push(results[0]); return ''; }
-      return /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '条件都满足' }]] : [['nothing', {}]];
-    };
+    r.w.script = () => [['nothing', {}]];
     await r.scans(lead, 15);
     assert.equal(r.w.counts.accept, 0, 'no merge while the review runs');
     await finish('结论：通过\n- 对\n测试：ok');

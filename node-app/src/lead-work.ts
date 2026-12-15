@@ -9,9 +9,9 @@ import { accountType } from './accounts.js';
 import { clip } from './lead-text.js';
 import { LeadError, type LeadProject, type MergeLimits, type WorkMode } from './lead-types.js';
 
-/** A job 领航 may accept by itself changes at most this much, and deletes nothing. */
+/** The limits of a project's merge rule when the user grants it on a card without raising them (`mergeRule`). */
 export const MERGE_LIMITS = { files: 10, lines: 400 };
-/** What a project's limits may be raised to on a job card: the first step that holds the job at hand. Past the last, the user decides each time. */
+/** What a project's limits may be raised to on a merge card: the first step that holds the job at hand. Past the last, the user decides each time. */
 export const MERGE_STEPS: readonly MergeLimits[] = [{ files: 20, lines: 800 }, { files: 40, lines: 1600 }];
 /** From here on an account counts as nearly used up, and new work goes to a less used one. */
 export const NEARLY_FULL = 90;
@@ -96,14 +96,28 @@ export function mergeBlockers(unreviewed: string, changes: Changes, limits: Merg
   if (changes.files.some(file => file.status === 'deleted')) reasons.push('删了文件');
   return reasons;
 }
+/** Why a merge is the user's in a project where they never let 领航 merge by itself. */
+export const NO_GRANT = '这个项目的合并都先问你（你在合并卡片上勾过「以后直接合」才由我直接合）';
 /**
- * The limits a job card may offer to raise the project's to: only when the job's size alone holds it back (no review
- * missing, deleting nothing), and to the first step that holds it. Undefined otherwise, also for a job past the last step.
+ * The one merge rule of every branch 领航 dispatched (统一交付): reviewed and passed (or by the rule none needed), within the
+ * project's limits, deleting nothing: 领航 merges it; else it is the user's card. `grant`: the limits under which the user let
+ * 领航 merge by itself in that project (ticked on a merge card, `offeredGrant`; or carried over from an older version's 做完直接合);
+ * none: every merge there is the user's. Answers every reason it is the user's; none: 领航 merges it.
  */
-export function raisedLimits(unreviewed: string, changes: Changes, limits: MergeLimits = MERGE_LIMITS): MergeLimits | undefined {
-  if (!mergeBlockers(unreviewed, changes, limits).length || mergeBlockers(unreviewed, changes, { files: Infinity, lines: Infinity }).length) return undefined;
+export function mergeRule(grant: MergeLimits | undefined, unreviewed: string, changes: Changes): string[] {
+  return [...grant ? [] : [NO_GRANT], ...mergeBlockers(unreviewed, changes, grant ?? MERGE_LIMITS)];
+}
+/**
+ * What a merge card may offer the user to tick (以后直接合): the limits for the project's merge rule that would have let this
+ * one through. Only when nothing but the rule held it (its review passed or none was needed, it deletes nothing): the limits
+ * it has (none: the default) when it is within them, else the first step that holds it. Undefined otherwise, also past the last step.
+ */
+export function offeredGrant(grant: MergeLimits | undefined, unreviewed: string, changes: Changes): MergeLimits | undefined {
+  if (mergeBlockers(unreviewed, changes, { files: Infinity, lines: Infinity }).length) return undefined;
+  const limits = grant ?? MERGE_LIMITS;
+  if (!mergeBlockers('', changes, limits).length) return grant ? undefined : limits;
   return MERGE_STEPS.map(step => ({ files: Math.max(step.files, limits.files), lines: Math.max(step.lines, limits.lines) }))
-    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers(unreviewed, changes, step).length);
+    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers('', changes, step).length);
 }
 /**
  * How work is started, from the two things the dispatch tool says outright (`branch`, `review`: the model fills them from the

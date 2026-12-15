@@ -196,7 +196,11 @@ export interface State {
    * a started one is said to be cut off.
    */
   pending: { id: string; started?: true }[];
-  /** Per project, how big a job 领航 may accept by itself, where the user raised it from `MERGE_LIMITS` (on a job card). */
+  /**
+   * The merge rule, per project: where the user lets 领航 merge a branch by itself (ticked 以后直接合 on a merge card, or carried
+   * over from an older version's 做完直接合), the limits it may merge within (lead-work.ts `mergeRule`). A project not here: every
+   * merge there is the user's.
+   */
   limits: Record<string, MergeLimits>;
   /** Outside tools (lead-mcp.ts): MCP servers and each tool's tier; their credentials are apart, in tool-secrets.json. */
   tools: McpServer[];

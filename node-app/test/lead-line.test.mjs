@@ -16,7 +16,7 @@ const asks = lead => lead.view().items.filter(item => item.type === 'ask');
 /** The model's runs on what a task's conversations stop on: each request that is not the model being shown what its calls came
  * to, nor the overall check that comes by itself once a task's conversations have all handed back. */
 const runs = r => r.llm.requests.filter(entry => !entry.results && !entry.prompt.includes(CHECKING));
-/** A task made of the conversation and handed to 领航 (交给领航), 做完直接合 off. */
+/** A task made of the conversation and handed to 领航 (交给领航); its project lets 领航 merge nothing by itself. */
 const handed = (lead, c) => { lead.setFollow(c.id, true); return lead.view().board.tasks.find(task => task.conversations.includes(c.id)).id; };
 /** A finished turn in the conversation, as its newest. */
 const ended = (r, c, answer, extra = {}) => r.w.turn(c, { status: 'done', answer, finishedAt: later(), ...extra });
@@ -126,15 +126,14 @@ test('what 领航 does by itself reaches only the conversations of its task it w
       ['approve', { conversation: kept.id, reason: '只读' }],
       ['answer_question', { conversation: other.id, answers: { 选哪个: 'A' }, reason: '技术问题' }],
       ['stop', { conversation: kept.id, reason: '跑偏了' }],
-      ['accept_job', { conversation: kept.id, reason: '复审通过' }],
       ['start_work', { project: 'web', text: '把账单页也改了', reason: '顺手' }],
     ];
     let shown;
     r.w.script = ({ event, results }) => { if (results) { shown ??= results; return ''; } return /登录页改好了/.test(event) ? calls : ''; };
     await r.settle(lead);
     assert.equal(shown.length, calls.length);
-    const [toKept, toOther, approveKept, answerOther, stopKept, acceptKept, elsewhere] = shown;
-    for (const said of [toKept, approveKept, stopKept, acceptKept]) assert.match(said, /^没做成：这个对话不是交给你跟的/);
+    const [toKept, toOther, approveKept, answerOther, stopKept, elsewhere] = shown;
+    for (const said of [toKept, approveKept, stopKept]) assert.match(said, /^没做成：这个对话不是交给你跟的/);
     for (const said of [toOther, answerOther]) assert.match(said, /^没做成：没有这个对话：只能动这件任务里的对话/);
     assert.match(elsewhere, /^没做成：这件任务的活只能派到它自己的项目里（app）：换项目要用户定，用 ask_user/);
     nothingSent(r);
@@ -142,7 +141,7 @@ test('what 领航 does by itself reaches only the conversations of its task it w
   } finally { await r.close(); }
 });
 
-test('what is the user\'s becomes a card and the work goes on: words that cannot be taken back, a merge the task was not given, a budget used up', { timeout: 60_000 }, async () => {
+test('what is the user\'s becomes a card and the work goes on: words that cannot be taken back, a merge its project never let 领航 make, a budget used up', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.seed(null, on);
@@ -156,16 +155,15 @@ test('what is the user\'s becomes a card and the work goes on: words that cannot
     await r.settle(lead);
     assert.match(shown[0], /回不了头的事，不能替用户说：用 ask_user 交给用户/);
     nothingSent(r);
-    // A branch whose merge the task was not given: once its check passed, the user's one card is out, and it cannot merge.
+    // A branch in a project that never let 领航 merge: once its check passed, the user's one card is out, and no merge; the model has no tool to merge.
     const j = r.w.conv('首页改版');
     r.w.branch(j, { owner: { taskId: handed(lead, j) } });
     r.w.check = [['assess_task', { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果' }]];
     ended(r, j, '做完了');
-    let merged;
-    r.w.script = ({ event, results }) => { if (results) { merged = results; return ''; } return /首页改版/.test(event) ? [['accept_job', { conversation: j.id, reason: '核对通过' }]] : ''; };
+    r.w.script = () => '';
     await r.scans(lead, 20);
     r.w.check = undefined;
-    assert.match(merged[0], /^没做成：这件活的合并由用户定（合并需要你确认）：你不能自己合，卡片已经出了，等用户/);
+    assert.equal(r.llm.requests.some(entry => entry.body.tools?.some(item => item.name === 'accept_job' || item.name === 'assess_task') && !entry.prompt.includes(CHECKING)), false);
     const card = asks(lead).find(item => item.conversationId === j.id);
     assert.deepEqual([card.kind, card.options, card.delivery.binding.target], ['job', [ACCEPT, MINE], 'main']);
     assert.equal(r.w.counts.accept, 0);

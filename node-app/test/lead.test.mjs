@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BUDGET_MORE, BUDGET_STOP, REPLY_BOUNDARY, turnFiles } from '../dist/lead.js';
-import { chooseAccount, mergeBlockers, mustAsk, pickAccount, raisedLimits, workMode } from '../dist/lead-work.js';
+import { NO_GRANT, chooseAccount, mergeBlockers, mergeRule, mustAsk, offeredGrant, pickAccount, workMode } from '../dist/lead-work.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
 import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
@@ -70,18 +70,29 @@ test('a change is risky (wants a review) by its size, a deleted file or what it 
     assert.equal(risky({ ...small, ...change }), true, JSON.stringify(change));
 });
 
-test('a job held back by its size alone may raise the project\'s limits: to the first step that holds it, never past the last', () => {
+test('the one merge rule: 领航 merges only in a project that granted it, reviewed (or by the rule none needed), within its limits, deleting nothing; else the card', () => {
   const sized = (files, lines, status = 'modified') => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status, added: 0, removed: 0 })), added: lines, removed: 0 });
-  assert.equal(raisedLimits('', sized(3, 100)), undefined, 'within the limits: nothing to raise');
-  assert.deepEqual(raisedLimits('', sized(13, 556)), { files: 20, lines: 800 });
-  assert.deepEqual(raisedLimits('', sized(5, 900)), { files: 40, lines: 1600 }, 'the first step that holds both numbers');
-  assert.equal(raisedLimits('', sized(60, 100)), undefined, 'past the last step the user decides each time');
-  // Anything else in the way, and the size is not what the card is about.
-  assert.equal(raisedLimits('没有复审', sized(13, 556)), undefined);
-  assert.equal(raisedLimits('', sized(13, 556, 'deleted')), undefined);
-  // Raised once already: the next step, and the job is 领航's when it fits.
-  assert.deepEqual(mergeBlockers('', sized(13, 556), { files: 20, lines: 800 }), []);
-  assert.deepEqual(raisedLimits('', sized(30, 700), { files: 20, lines: 800 }), { files: 40, lines: 1600 });
+  const grant = { files: 10, lines: 400 };
+  assert.deepEqual(mergeRule(grant, '', sized(3, 100)), [], 'granted, passed, small: 领航 merges it');
+  assert.deepEqual(mergeRule(undefined, '', sized(3, 100)), [NO_GRANT], 'never granted: every merge is the user\'s');
+  assert.deepEqual(mergeRule(grant, '复审要改', sized(3, 100)), ['复审要改']);
+  assert.deepEqual(mergeRule(grant, '', sized(13, 556)), ['改了 13 个文件，超过 10 个', '改了 556 行，超过 400 行']);
+  assert.deepEqual(mergeRule(grant, '', sized(1, 1, 'deleted')), ['删了文件']);
+  assert.deepEqual(mergeRule({ files: 20, lines: 800 }, '', sized(13, 556)), [], 'within limits the user raised');
+});
+
+test('a merge card offers the rule that would have let it through: the limits it has (the default when none), else the first step that holds it, never past the last', () => {
+  const sized = (files, lines, status = 'modified') => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status, added: 0, removed: 0 })), added: lines, removed: 0 });
+  assert.deepEqual(offeredGrant(undefined, '', sized(3, 100)), { files: 10, lines: 400 }, 'never granted, small: the default');
+  assert.equal(offeredGrant({ files: 10, lines: 400 }, '', sized(3, 100)), undefined, 'granted and within: no card at all');
+  assert.deepEqual(offeredGrant(undefined, '', sized(13, 556)), { files: 20, lines: 800 });
+  assert.deepEqual(offeredGrant({ files: 10, lines: 400 }, '', sized(5, 900)), { files: 40, lines: 1600 }, 'the first step that holds both numbers');
+  assert.equal(offeredGrant(undefined, '', sized(60, 100)), undefined, 'past the last step the user decides each time');
+  // A review missing, or a deleted file: the rule is not what holds it.
+  assert.equal(offeredGrant(undefined, '没有复审', sized(3, 100)), undefined);
+  assert.equal(offeredGrant(undefined, '', sized(3, 100, 'deleted')), undefined);
+  assert.deepEqual(offeredGrant({ files: 20, lines: 800 }, '', sized(30, 700)), { files: 40, lines: 1600 });
+  assert.deepEqual(offeredGrant({ files: 30, lines: 500 }, '', sized(25, 700)), { files: 30, lines: 800 }, 'a raised number is never lowered');
 });
 
 test('a turn\'s files: what the user attached, with its message or while it ran, and what its AI sent outside code', () => {

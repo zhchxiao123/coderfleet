@@ -666,8 +666,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // after that tells the agent so.
     const last = jobs.get(conversation.id);
     const job = last && jobOpen(last) ? last : undefined;
-    if (by.automaticMerge && (job?.id !== by.automaticMerge || !lead.canAutoMerge(conversation.id)))
-      throw new LeadError('任务或合并授权已变化');
+    if (by.automaticMerge && (job?.id !== by.automaticMerge || !lead.mayMerge(conversation.id)))
+      throw new LeadError('任务或这个项目的合并规矩已变化');
     if (by.jobStart && job?.owner && lead.taskPaused(job.owner.taskId)) throw new LeadError('任务已暂停');
     // A slash command takes no text before it (slash.ts), so the note waits for the first message that is not one.
     const slash = SLASH_TYPES.has(target.account.type) && Boolean(slashName(input.text));

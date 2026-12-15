@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACCEPT, ALLOW, MINE, outward, REPLY_BOUNDARY } from '../dist/lead.js';
-import { raisedLimits } from '../dist/lead-work.js';
+import { offeredGrant } from '../dist/lead-work.js';
 import { until } from './helpers.mjs';
 import { later, rig, sleep } from './lead-world.mjs';
 
@@ -176,7 +176,7 @@ test('what 领航 says by itself after a finished turn: with how far to go on it
 
 // Every change past the limits is risky (jobs.ts `risky`): the rule has it reviewed first (复审), and only once that passed for
 // the version handed back is it held back by its size alone.
-test('a job too big for 领航 alone: once its review passed, the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000 }, async () => {
+test('a job too big for the project\'s merge rule: once its review passed, the card offers to raise its limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
@@ -189,12 +189,7 @@ test('a job too big for 领航 alone: once its review passed, the card offers to
       ended(r.w, c, 0, { answer: '做完了' });
       return c;
     };
-    const refusals = [];
-    r.w.script = ({ event, results }) => {
-      if (!/在独立分支上做的活/.test(event)) return '没事';
-      if (results) { refusals.push(results[0]); return ''; }
-      return [['accept_job', { conversation: about(event), reason: '在门槛内' }]];
-    };
+    r.w.script = () => '没事';
     // (Each review the rule arranged passes: its turn ends with the verdict line.)
     const reviewed = async () => {
       await r.scans(lead, 10);
@@ -208,9 +203,8 @@ test('a job too big for 领航 alone: once its review passed, the card offers to
     const big = job('统一时区', 'j1', sized(13, 556));
     await reviewed();
     assert.equal(r.w.counts.review, 1, 'the rule had it reviewed, once');
-    // Over the limits: the card is written by code at once, and the model cannot merge it.
+    // Over the limits: the card is written by code at once, nothing merged.
     assert.equal(r.w.counts.accept, 0);
-    assert.match(refusals[0], /合并由用户定.*改了 13 个文件/);
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.limits, card.options], ['job', { files: 20, lines: 800 }, [ACCEPT, MINE]]);
     assert.match(card.why, /改了 13 个文件，超过 10 个；改了 556 行，超过 400 行/);
@@ -223,20 +217,21 @@ test('a job too big for 领航 alone: once its review passed, the card offers to
     assert.equal(r.w.counts.accept, 1);
     assert.deepEqual(r.state().limits, { app: { files: 20, lines: 800 } });
     assert.deepEqual(lead.view().limits, [{ projectId: 'app', files: 20, lines: 800 }]);
-    assert.match(r.lines().at(-1).text, /项目 app 的合并门槛调到了 20 个文件、800 行/);
+    assert.match(r.lines().at(-1).text, /项目 app 以后复审通过（或按规则不用复审）、不删文件、不超过 20 个文件和 800 行的，我直接合。/);
     // The next one that size is 领航's to accept; one past the raised limits asks again, offering the next step.
     job('再来一个', 'j2', sized(15, 600));
     await reviewed();
-    assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并门槛，用户调到了 20 个文件、800 行/);
+    assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并规矩：复审通过（或按规则不用复审）、不删文件、20 个文件和 800 行以内的，你直接合/);
     assert.equal(r.w.counts.accept, 2);
     job('更大的', 'j3', sized(30, 900));
     await reviewed();
     assert.equal(r.w.counts.accept, 2);
     assert.deepEqual(asks(lead).at(-1).limits, { files: 40, lines: 1600 });
-    // Back to the default: said in the thread, and gone from the view.
+    // Taken back: said in the thread, gone from the view; every merge there is the user's again.
     lead.resetLimits('app');
     assert.deepEqual([r.state().limits, lead.view().limits], [{}, []]);
-    assert.throws(() => lead.resetLimits('app'), /没有调过/);
+    assert.match(r.lines().at(-1).text, /项目 app 的合并改回了都先问你/);
+    assert.throws(() => lead.resetLimits('app'), /没有让我直接合/);
     assert.equal(big.id.length > 0, true);
   } finally { await r.close(); }
 });
@@ -324,40 +319,25 @@ test('where the user did not do as advised is what the model reads next, and is 
   } finally { await r.close(); }
 });
 
-test('accepted but not merged: the conversation is told once to finish what is in its way; the second time the merge is the user\'s card', { timeout: 60_000 }, async () => {
+test('accepted but not merged: the merge is the user\'s card again, never pushed again by 领航', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
     const c = r.w.conv('冷启动空白');
-    const stuck = (answer) => {
-      const turn = ended(r.w, c, 0, { answer, role: 'accept' });
-      r.w.branch(c, { id: 'j1', approved: { target: 'main', head: 'h1', key: 'k1' }, mergeError: '工作目录里还有没提交的东西：a.png' });
-      return turn;
-    };
-    stuck('合并前发现有没提交的文件');
+    ended(r.w, c, 0, { answer: '合并前发现有没提交的文件', role: 'accept' });
+    r.w.branch(c, { id: 'j1', approved: { target: 'main', head: 'h1', key: 'k1' }, mergeError: '工作目录里还有没提交的东西：a.png' });
     let seen = '';
-    let refused = '';
     r.w.script = ({ event, results }) => {
-      if (!/确认了合并但没合进去/.test(event)) return '没事';
-      if (results) { refused = results[0]; return ''; }
+      if (results || !/确认了合并但没合进去/.test(event)) return '没事';
       seen = event;
-      return [['accept_job', { conversation: c.id, reason: '没提交的改动它自己能处理' }]];
+      return '没事';
     };
     await r.settle(lead);
     assert.match(seen, /工作目录里还有没提交的东西：a\.png/);
-    assert.equal(r.w.counts.accept, 1);
-    assert.deepEqual(asks(lead), []);
-    const [did] = dids(lead);
-    assert.deepEqual([did.action, did.reason], ['accept', '没提交的改动它自己能处理']);
-    // Still not merged after that: no second try, the user decides.
-    r.w.turns[c.id].at(-1).status = 'done';
-    c.status = 'done';
-    stuck('还是合不进去：有冲突');
-    await r.settle(lead);
-    assert.match(seen, /合并由用户定/, 'the session is told it is the user\'s now');
-    assert.match(refused, /已经催过一次了/);
-    assert.equal(r.w.counts.accept, 1);
+    assert.match(seen, /合并由用户定/, 'the session is told it is the user\'s');
+    assert.equal(r.w.counts.accept, 0);
+    assert.deepEqual(dids(lead), []);
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.options], ['job', [MINE]]);
     assert.match(card.why, /确认了合并但没合进去/);
@@ -430,7 +410,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
   for (const words of ['接着查', '接着查 dropdown 的样式', '先不整理', '看一下崩溃报告', '接着做手机端', '查一下 tagline 的文案'])
     assert.equal(outward(words), false, words);
   const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status: 'modified', added: 0, removed: 0 })), added: lines, removed: 0 });
-  assert.deepEqual(raisedLimits('', sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
+  assert.deepEqual(offeredGrant({ files: 30, lines: 500 }, '', sized(25, 700)), { files: 30, lines: 800 });
   const r = await rig({delegated:true});
   try {
     r.seed(null, { ...on, limits: { other: { files: 99, lines: 9999 } } });
@@ -440,11 +420,14 @@ test('what cannot be taken back is read widely; a project named like an object\'
     r.w.branch(c);
     (r.w.changes ??= {})[c.id] = sized(300, 90000);
     ended(r.w, c, 0, { answer: '做完了' });
-    r.w.script = ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '在门槛内' }]] : '没事';
+    r.w.script = () => '没事';
     await r.scans(lead, 20);
     assert.equal(r.w.counts.accept, 0);
     assert.equal(asks(lead)[0].kind, 'job');
-    assert.throws(() => lead.resetLimits('constructor'), /没有调过/);
+    // (Granted by this rig in its project with the default limits, never another project's: taken back once, then there is none.)
+    assert.match(asks(lead)[0].why, /改了 300 个文件，超过 10 个/);
+    lead.resetLimits('constructor');
+    assert.throws(() => lead.resetLimits('constructor'), /没有让我直接合/);
     // An answer named at the start of a longer thought is not that answer.
     // (A small change that touches auth: it wants a review, so the merge is the user's, with no view.)
     const d = r.w.conv('另一件');

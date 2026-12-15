@@ -23,7 +23,7 @@ export const LOOK: readonly ToolSpec[] = [
     turn: { type: 'integer', description: '只读这一轮的回答（回答太长、上面没给全时用）' },
     offset: { type: 'integer', description: '和 turn 一起用：从回答的第几个字读起' },
   }, ['conversation']),
-  tool('job_status', '一个对话里在独立分支上做的那件活的状态：复审结论和理由、改了哪些文件。', { conversation: { ...str, description: '对话 ID' } }),
+  tool('job_status', '一个对话里在独立分支上做的那件活的状态：开着还是关了、复审结论（领航派的分支）、改了哪些文件。', { conversation: { ...str, description: '对话 ID' } }),
   tool('read_file', '读一个对话里的文件：用户在那个对话里附上的、或那里的 AI 发出的（路径照 read_conversation 列出的写）。图片给你看，文本给你内容。', {
     conversation: { ...str, description: '对话 ID' }, path: { ...str, description: '文件路径，相对项目' } }),
 ];

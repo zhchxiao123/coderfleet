@@ -200,9 +200,16 @@ export async function rig({ delegated = false, clock = undefined, gather = 0 } =
   // Legacy automation suites exercise actions *after* explicit task delegation.
   let current;
   const create = w.conv;
-  // (With 做完直接合 on its task: these suites let 领航 take a branch in by itself.)
+  // (With the merge rule granted in its project, as a tick on a merge card does: these suites let 领航 take a branch in by itself.)
+  const grant = project => {
+    let state = {};
+    try { state = JSON.parse(readFileSync(file('state.json'), 'utf8')); } catch { /* first use */ }
+    if (state.limits && Object.hasOwn(state.limits, project)) return;
+    mkdirSync(join(directory, 'lead'), { recursive: true });
+    writeFileSync(file('state.json'), JSON.stringify({ ...state, limits: { ...state.limits, [project]: { files: 10, lines: 400 } } }));
+  };
   const delegate = c => {
-    if (delegated && current && !current.taskLinks().has(c.id)) { current.setFollow(c.id,true); current.boardAction({ action: 'autoMerge', id: current.taskLinks().get(c.id).taskId, on: true }); }
+    if (delegated && current && !current.taskLinks().has(c.id)) { current.setFollow(c.id,true); grant(c.projectId); }
     return c;
   };
   w.conv = (...args) => delegate(create(...args));

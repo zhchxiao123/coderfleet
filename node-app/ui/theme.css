@@ -2253,7 +2253,6 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px 14px; font-size:13px; color:var(--text-2); margin:10px 0 2px; }
 .pn-meta .spacer { flex:1; }
 .pn-meta .pn-dot { color:var(--text-3); }
-.pn-switch { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--text-2); }
 .pn-cap { margin:-4px 0 10px; font-size:12.5px; line-height:1.6; color:var(--text-2); }
 .pn-paused { color:var(--ember-ink); font-weight:600; }
 /* 过程: one line that opens. */
