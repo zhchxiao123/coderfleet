@@ -1017,12 +1017,12 @@ class ScheduleCheck {
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
-      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.title = '', this.name = '', this.check = '', this.conversationId = '', this.conversationName = '', this.conversationGone = false, this.atLocal = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
+      required this.job, required this.enabled, required this.nextAt, required this.busy, this.title = '', this.name = '', this.check = '', this.conversationId = '', this.conversationName = '', this.conversationGone = false, this.atLocal = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
         id: _text(json['id']), title: _text(json['title']), name: _text(json['name']), projectId: _text(json['projectId']), account: _text(json['account']),
         prompt: _text(json['prompt']), check: _text(json['check']), conversationId: _text(json['conversationId']), conversationName: _text(json['conversationName']),
         conversationGone: json['conversationGone'] == true, atLocal: _text(json['atLocal']),
-        rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
+        rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true,
         enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
         last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
         recent: _maps(json['recent']).map(ScheduleRun.fromJson).toList(), runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
@@ -1047,7 +1047,7 @@ class Schedule {
   /// A 一次 that has fired (it switches itself off then).
   bool get fired => rule.kind == 'once' && !enabled && (recent.isNotEmpty || runs.isNotEmpty || last != null);
   final ScheduleRule rule;
-  final bool job, merge, enabled, busy;
+  final bool job, enabled, busy;
   final DateTime? nextAt;
   final ScheduleRun? last;
   final List<String> summary;

@@ -78,10 +78,11 @@ export interface Schedule {
   /** 先检查: a shell command run before each run, in a container of its own (schedule-check.ts); '' when none. */
   readonly check: string;
   readonly rule: Rule;
-  /** 在独立分支上做: every run works in its own branch, is reviewed, and waits to be taken in. */
+  /**
+   * 在独立分支上做: every run works in its own branch and stops there, the user's own: merged or dropped on their word in its
+   * conversation. (Files of older versions may say `merge`, 领航 taking it in by itself: read as nothing now.)
+   */
   readonly job: boolean;
-  /** With `job`: 领航 may take a run's branch in by itself when it passes its gates; else every run's branch waits for the user. */
-  readonly merge: boolean;
   readonly enabled: boolean;
   readonly createdAt: string;
   /** The next time the clock starts it. */
@@ -270,7 +271,7 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
  */
 interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string; stored: Set<string>; repair: boolean }
 
-export interface ScheduleInput { readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
+export interface ScheduleInput { readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
 /**
@@ -286,13 +287,13 @@ export function toolFields(input: Record<string, unknown>): Record<string, unkno
   if (input.check !== undefined) fields.check = text(input.check);
   if (input.rule !== undefined) fields.rule = input.rule;
   if (input.conversation !== undefined) fields.conversation = text(input.conversation);
-  for (const key of ['job', 'merge', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
+  for (const key of ['job', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
   return fields;
 }
 
 /** What a schedule does and may do: changing any of it is confirmed again by the user (the title, the rule and on/off are not). */
-const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job', 'merge'] as const;
-const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做', merge: '领航自己合并' };
+const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job'] as const;
+const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做' };
 
 /** The parts of what it does and may do that `patch` changes ([] when none): each needs the user's confirmation. */
 export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
@@ -300,11 +301,10 @@ export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
   return SCOPE.filter(key => next[key] !== item[key]).map(key => SCOPE_WORDS[key]);
 }
 
-/** `item` as `patch` would leave it (merge only with job; one on an existing conversation never works on a branch). */
+/** `item` as `patch` would leave it (one on an existing conversation never works on a branch). */
 export function withPatch(item: Schedule, patch: SchedulePatch): Schedule {
   const next = { ...item, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) } as Schedule;
-  if (next.conversationId) return { ...next, job: false, merge: false };
-  return next.job ? next : { ...next, merge: false };
+  return next.conversationId ? { ...next, job: false } : next;
 }
 
 /** How the account a schedule runs on is told, also where the account is not known: one reading for every place. */
@@ -326,7 +326,7 @@ export interface ScopeFacts {
  * What the user confirms, line by line: the same words on 领航's card, the App's and the phone's sheet and the command line.
  * When it runs, what it does, where and as whom, how its work is taken in, what its tools may do, and that it keeps going.
  */
-export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; conversationId?: string }, facts: ScopeFacts): string[] {
+export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job'> & { check?: string; conversationId?: string }, facts: ScopeFacts): string[] {
   const account = item.account
     ? item.account + (facts.accountType ? '（' + facts.accountType + '）' : '（已经不在这个项目里，到点会跑不起来）')
     : '没指定（旧定时），用项目当时用的账号' + (facts.fallbackAccount ? '，现在是 ' + facts.fallbackAccount : '');
@@ -350,11 +350,7 @@ export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' 
     when, ...check,
     '要做的事：' + item.prompt,
     '在哪做：项目 ' + item.projectId + '，账号 ' + account,
-    item.job ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉' : '怎么做：直接在项目目录里做，不开分支',
-    item.job
-      // TODO(task-one-owner): `merge` no longer lets 领航 merge a 定时's branch (it is the user's own); the switch goes with the merge rule.
-      ? '合并：领航不合并；你在那个对话里说合并或丢掉，它照办'
-      : '合并：没有合并这一步，改动直接留在项目目录里',
+    item.job ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它' : '怎么做：直接在项目目录里做，不开分支，改动直接留在项目目录里',
     tools,
     once ? '到点开一个新对话，只触发这一次' : '到点就开一个新对话，反复触发，直到关掉或删除',
   ];
@@ -410,7 +406,7 @@ export class Schedules {
     const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
       id: text(item.id), title: text(item.title), conversationId: extended ? text(item.conversationId) : '', extended, projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
-      job: item.job === true, merge: item.job === true && item.merge === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
+      job: item.job === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
       createdAt: text(item.createdAt), nextAt: text(item.nextAt),
       runs: entries(item.runs).map((run): Run => {
         const checked = run.check && typeof run.check === 'object' ? record(run.check) : undefined;
@@ -532,7 +528,7 @@ export class Schedules {
     return this.update(file => {
       const conversationId = input.conversationId ?? '';
       const item: Schedule = { ...input, title: (input.title ?? '').trim(), check: input.check.trim(), conversationId, extended: Boolean(conversationId) || input.rule.kind === 'once',
-        job: input.job && !conversationId, merge: input.job && input.merge && !conversationId, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
+        job: input.job && !conversationId, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
         nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;

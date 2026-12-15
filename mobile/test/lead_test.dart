@@ -845,7 +845,7 @@ void main() {
           ..clear()
           ..add({...card('s1', named['port']!, kind: 'schedule'), 'conversationId': '', 'conversation': '定时', 'projectId': 'coderfleet', 'turnId': '', 'free': false,
             'asked': '要新建这个定时，你点「确认」才会生效：\n- 什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）\n- 要做的事：审查打开的 PR\n- 在哪做：项目 coderfleet，账号 claude-a（Claude Code）'
-                '\n- 合并：领航不自己合并，每次都等你定\n- 到点就开一个新对话，反复触发，直到关掉或删除',
+                '\n- 怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它\n- 到点就开一个新对话，反复触发，直到关掉或删除',
             'why': '定时会反复自己开对话干活，不是一次性的事，要你本人看过它做什么、能做什么再确认', 'options': ['确认', '取消']});
       });
       await openWaiting(tester);

@@ -227,8 +227,6 @@ export interface LeadConversation {
   readonly last?: { readonly id: string; readonly finishedAt: string };
   /** Started by a schedule (定时), not by the user typing there. */
   readonly scheduled?: boolean;
-  /** Started by a schedule that lets 领航 take its branch in by itself (`Schedule.merge`); absent or false: the user decides each time. */
-  readonly scheduleMerge?: boolean;
 }
 export interface LeadProject {
   readonly id: string;

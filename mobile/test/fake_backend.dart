@@ -233,7 +233,7 @@ class FakeBackend {
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
   void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
 
-  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
+  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {
     final value = rule is Map ? rule : const {};
     if (value['kind'] == 'once') {
@@ -274,7 +274,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
         '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
         '在哪做：项目 ${item['projectId']}，账号 ${(item['account'] as String?)?.isNotEmpty == true ? item['account'] : '${projects.firstWhere((entry) => entry['id'] == item['projectId'])['type']}-a'}',
-        item['job'] == true ? '合并：领航不合并；你在那个对话里说合并或丢掉，它照办' : '合并：没有合并这一步',
+        item['job'] == true ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它' : '怎么做：直接在项目目录里做，不开分支，改动直接留在项目目录里',
         '到点就开一个新对话，反复触发，直到关掉或删除',
       ];
 
@@ -348,7 +348,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final project = projects.firstWhere((entry) => entry['id'] == (on?['projectId'] ?? body['projectId']));
         final rule = body['rule'] is Map && (body['rule'] as Map)['kind'] == 'once' ? {'kind': 'once', 'at': _onceAt(body['rule'] as Map).toIso8601String()} : body['rule'];
         final item = <String, dynamic>{'id': 's${_id()}', 'title': (body['title'] as String? ?? '').trim(), 'projectId': project['id'], 'account': on != null ? '' : (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
-          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': rule, 'job': on == null && body['job'] == true, 'merge': on == null && body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
+          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': rule, 'job': on == null && body['job'] == true, 'enabled': true, 'busy': false,
           'conversationId': on?['id'] ?? '', 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
         schedules.add(item);

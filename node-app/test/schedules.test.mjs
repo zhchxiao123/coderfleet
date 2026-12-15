@@ -247,25 +247,25 @@ test('the command line manages schedules like the App', { timeout: 120_000 }, as
 });
 
 test('what a schedule does and may do: shown in one summary, confirmed by the user, on its own account', () => {
-  const item = { projectId: 'web', account: 'codex-a', prompt: '审查 PR', rule: { kind: 'daily', time: '12:00' }, job: true, merge: false };
+  const item = { projectId: 'web', account: 'codex-a', prompt: '审查 PR', rule: { kind: 'daily', time: '12:00' }, job: true };
   const facts = { accountType: 'Codex', keepsFixedRules: true, fallbackAccount: '', next: '12-07 12:00', zone: 'Asia/Shanghai' };
   const lines = summary(item, facts);
   assert.deepEqual(lines.slice(0, 3), ['什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）', '要做的事：审查 PR', '在哪做：项目 web，账号 codex-a（Codex）']);
   // A 定时's branch is the user's own: it stops there until they say in its conversation to merge or drop it.
-  assert.match(lines.join('\n'), /做完停在分支上[\s\S]*领航不合并；你在那个对话里说合并或丢掉，它照办/);
+  assert.match(lines.join('\n'), /做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它/);
   assert.match(lines.join('\n'), /固定规矩点名的操作.*仍会停下来等批准/);
   assert.match(lines.at(-1), /反复触发/);
-  assert.match(summary({ ...item, merge: true }, facts).join('\n'), /领航不合并/);
-  assert.match(summary({ ...item, job: false }, { ...facts, accountType: 'OpenCode', keepsFixedRules: false }).join('\n'), /不开分支[\s\S]*没有合并这一步[\s\S]*不会停下来问/);
+  // (A file of an older version that let 领航 merge it: the same.)
+  assert.match(summary({ ...item, merge: true }, facts).join('\n'), /领航不合并它/);
+  assert.match(summary({ ...item, job: false }, { ...facts, accountType: 'OpenCode', keepsFixedRules: false }).join('\n'), /不开分支，改动直接留在项目目录里[\s\S]*不会停下来问/);
   assert.match(summary({ ...item, account: '' }, { ...facts, fallbackAccount: 'codex-a' }).join('\n'), /没指定（旧定时），用项目当时用的账号，现在是 codex-a/);
   assert.match(summary(item, { ...facts, accountType: '' }).join('\n'), /已经不在这个项目里/);
 
   const saved = { ...item, id: 'a', enabled: true, createdAt: '', nextAt: '', runs: [] };
   assert.deepEqual(scopeChanges(saved, { rule: { kind: 'daily', time: '13:00' }, enabled: false }), []);
   assert.deepEqual(scopeChanges(saved, { prompt: '审查 PR', account: 'codex-a' }), []);
-  assert.deepEqual(scopeChanges(saved, { prompt: '合并 PR', merge: true }), ['要做的事', '领航自己合并']);
-  // Off its own branch there is nothing to merge: turning `job` off takes `merge` with it.
-  assert.deepEqual(scopeChanges({ ...saved, merge: true }, { job: false }), ['在独立分支上做', '领航自己合并']);
+  assert.deepEqual(scopeChanges(saved, { prompt: '合并 PR' }), ['要做的事']);
+  assert.deepEqual(scopeChanges(saved, { job: false }), ['在独立分支上做']);
   assert.deepEqual(runOutcome({ at: '', result: 'failed', note: '容器没有启动起来' }), { text: '没开始：容器没有启动起来', tone: 'bad', dot: 'failed', link: false });
   assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done' }), { text: '做完了', tone: '', dot: 'running', link: true });
   // A run's branch: open, it reads as its conversation does; closed, how.
@@ -285,15 +285,16 @@ test('creating, or changing what a schedule does or may do, needs the user\'s co
     assert.deepEqual((await env.get('schedules')).body, []);
 
     // What the sheet shows before 确认并保存: the same lines the schedule shows once made.
-    const preview = (await env.post('schedules/preview', { projectId: 'web', prompt: '审查 PR', rule, job: false, merge: true })).body;
+    const preview = (await env.post('schedules/preview', { projectId: 'web', prompt: '审查 PR', rule, job: false })).body;
     assert.equal(preview.confirm, true);
-    assert.match(preview.summary.join('\n'), /账号 codex-a（Codex CLI）[\s\S]*直接在项目目录里做[\s\S]*没有合并这一步/);
+    assert.match(preview.summary.join('\n'), /账号 codex-a（Codex CLI）[\s\S]*直接在项目目录里做，不开分支/);
     const empty = (await env.post('schedules/preview', { projectId: 'web', rule })).body;
     assert.match(empty.summary[1], /（还没写）/);
 
-    // A new schedule runs on the account it was confirmed with (the project's usual one when none is named); merge only with job.
+    // A new schedule runs on the account it was confirmed with (the project's usual one when none is named). Nothing lets
+    // 领航 merge its branch: `merge`, as an older App sends it, is not kept.
     const made = (await env.post('schedules', { projectId: 'web', prompt: '审查 PR', rule, merge: true, confirmed: true })).body;
-    assert.deepEqual([made.account, made.job, made.merge], ['codex-a', false, false]);
+    assert.deepEqual([made.account, made.job, 'merge' in made], ['codex-a', false, false]);
     assert.deepEqual(made.summary, preview.summary);
     assert.equal((await env.post('schedules', { projectId: 'web', account: 'nobody', prompt: 'x', rule, confirmed: true })).status, 400);
 
@@ -358,7 +359,7 @@ test('a schedule is shown by a short title of its own, apart from its prompt; on
   assert.equal(scheduleName({ prompt: '' }), '未命名定时');
 
   // The title is how it is shown, not what it does: changing it needs no confirmation.
-  const saved = { id: 'a', title: '审查', projectId: 'web', account: 'codex-a', prompt: '审查 PR', check: '', rule: { kind: 'daily', time: '12:00' }, job: false, merge: false, enabled: true, createdAt: '', nextAt: '', runs: [] };
+  const saved = { id: 'a', title: '审查', projectId: 'web', account: 'codex-a', prompt: '审查 PR', check: '', rule: { kind: 'daily', time: '12:00' }, job: false, enabled: true, createdAt: '', nextAt: '', runs: [] };
   assert.deepEqual(scopeChanges(saved, { title: '每日审查' }), []);
 });
 

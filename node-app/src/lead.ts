@@ -296,7 +296,7 @@ const SYSTEM = [
 /** 定时 as 领航 manages them (the user's own messages only). */
 const SCHEDULE_TOOLS: readonly ToolSpec[] = [
   tool('list_schedules', '列出所有定时：ID、标题、项目、账号、时间规则、下次时间、开没开、接着哪个对话、先检查、要做的事、最近一次的结果。'),
-  tool('schedule', '新建、修改或删除一个定时：到点开新对话去做一件事，或给了 conversation 就到点往那个已有对话再发一条接着做；时间可以反复，也可以只一次（rule.kind 为 once）；可以带一条先检查的命令，通过了才开始。用户说「过一会儿/明早接着某个对话」就用 conversation 加 once。新建、删除，以及改项目、账号、要做的事、先检查、独立分支、自己合并，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
+  tool('schedule', '新建、修改或删除一个定时：到点开新对话去做一件事，或给了 conversation 就到点往那个已有对话再发一条接着做；时间可以反复，也可以只一次（rule.kind 为 once）；可以带一条先检查的命令，通过了才开始。用户说「过一会儿/明早接着某个对话」就用 conversation 加 once。新建、删除，以及改项目、账号、要做的事、先检查、独立分支，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
     action: { type: 'string', enum: ['create', 'change', 'remove'] },
     id: { ...str, description: 'change、remove 必填：定时 ID（list_schedules 里的）' },
     title: { ...str, description: '标题：一句短话说它是什么（越短越好，最多 60 个字，例如「每日 PR 审查」），列表里用它来认这个定时；只是名字，不会发给 AI。create 时写上；change 时填空字符串表示去掉' },
@@ -310,7 +310,6 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
       kind: { type: 'string', enum: ['daily', 'weekly', 'every', 'once'] }, time: str, days: { type: 'array', items: { type: 'integer' } }, hours: { type: 'integer' },
       at: str, inMinutes: { type: 'integer' }, inHours: { type: 'integer' } } },
     job: { type: 'boolean', description: '每次在独立分支上做，做完停在分支上，等用户在那个对话里说合并或丢掉；会改代码、留下改动的事填 true' },
-    merge: { type: 'boolean', description: '只在 job 为 true 时有意义：复审通过、不超门槛时领航可以自己合并。用户明确说可以才填 true；没说就是 false，每次等用户定' },
     enabled: { type: 'boolean', description: 'change 时：打开（true）或关掉（false）' },
   }, ['action']),
   tool('run_schedule', '让一个定时立即跑一次：照它确认过的项目、账号和方式开新对话，固定规矩的审批照常；有先检查的先检查，没通过就不开对话、说明原因，不能跳过检查。上一次还没做完时跑不了。', { id: { ...str, description: '定时 ID' } }),
@@ -926,7 +925,7 @@ export class Lead {
   public canAutoMerge(id: string, accepted = false) {
     if (!this.following(id)) return false;
     const c = this.host.conversations().find(c=>c.id === id);
-    return c?.scheduled ? c.scheduleMerge === true : !!c && this.board.mergeable(id, accepted);
+    return !!c && !c.scheduled && this.board.mergeable(id, accepted);
   }
   public taskLinks() { return this.board.links(); }
   public taskNotices(latest: Parameters<LeadBoard['notices']>[0]) { return this.board.notices(latest); }
@@ -2721,7 +2720,7 @@ export class Lead {
   private mergeHeld(conversation: LeadConversation, job: Job, changes: Changes): string[] {
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const held = [...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(unreviewed(changes), changes, limits)];
+    const held = [...(conversation.scheduled ? ['这件活是定时开的，合并由你定'] : []), ...mergeBlockers(unreviewed(changes), changes, limits)];
     // (Under 做完直接合 a branch held back by its review or its size is the user's for that reason alone, not also for want of
     // the overall check.)
     const ask = !this.canAutoMerge(conversation.id) && !(held.length && this.board.mergeWaits(conversation.id));
@@ -2878,7 +2877,7 @@ export class Lead {
     }
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const raise = conversation.scheduled && conversation.scheduleMerge !== true ? undefined : raisedLimits(review, candidate.landing, limits);
+    const raise = conversation.scheduled ? undefined : raisedLimits(review, candidate.landing, limits);
     const held = this.mergeHeld(conversation, job, candidate.landing);
     const asked = what + '合到 ' + target + '？入库 ' + size + outside;
     const decide = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], delivery: card, ...(raise ? { limits: raise } : {}) }); };

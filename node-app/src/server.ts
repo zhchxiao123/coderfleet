@@ -404,7 +404,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           const when = Math.max(Date.parse(text(item.at)) || 0, Date.now() + 61_000);
           if (!conversationId || !projectId) continue;
           schedules.create({ title: '', conversationId, projectId, account: '', prompt: text(item.text).trim() || '到点了，按约定接着做。', check: '',
-            rule: { kind: 'once', at: new Date(when).toISOString() }, job: false, merge: false });
+            rule: { kind: 'once', at: new Date(when).toISOString() }, job: false });
         }
         rmSync(old, { force: true });
       } catch (error) { console.error('Continuations not moved into 定时:', message(error)); }
@@ -936,9 +936,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const latest = new Map<string, { id: string; finishedAt: string }>();
       // A schedule's run may be taken in by 领航 itself only when that schedule (still there) says so.
       const sources = schedules.sources();
-      const merging = new Set(schedules.list().filter(item => item.merge).map(item => item.id));
-      const scheduleMerges = (id: string): boolean => merging.has(sources[id] ?? '');
-      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true, scheduleMerge: scheduleMerges(item.id) } : {}) }));
+      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true } : {}) }));
     },
     archived: () => new Set(store.conversations({ archived: true }).map(item => item.id)),
     turns: turnsOf,
@@ -1145,8 +1143,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // 在独立分支上做: the run's work goes to its own branch, as a message with `job` does (startJob refuses a project without one).
       if (item.job) await startJob(conversation, input); else await startTurn(conversation, input);
       schedules.finish(id, at, { result: 'started', conversationId: conversation.id });
-      // Only a schedule with explicit merge authority delegates the run to Lead.
-      if (item.job && item.merge) lead.boardAction({action:'convert',goal:item.prompt,conversation:conversation.id,delegate:true});
     } catch (error) {
       // A turn that exists shows what went wrong in its conversation; before that, nothing is left behind.
       if (conversation && turnsOf(conversation.id).length) { schedules.finish(id, at, { result: 'started', conversationId: conversation.id }); return; }
@@ -1205,7 +1201,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return { ...view, outcome: runOutcome(view) };
   };
   /** What the user confirms for `item`: one reading for 领航's card, both Apps' sheets and the command line. */
-  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; enabled?: boolean; nextAt?: string; conversationId?: string }): string[] => {
+  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job'> & { check?: string; enabled?: boolean; nextAt?: string; conversationId?: string }): string[] => {
     const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
     const account = item.account ? found?.accounts.find(entry => entry.name === item.account && chatAccount(entry)) : undefined;
     // A zone config.conf names that nobody knows: the list still shows (its problem is reported elsewhere), without a next time.
@@ -1268,13 +1264,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try { result.rule = ruleInput(input.rule, zoneOr()); }
       catch (error) { throw new HttpError(400, error instanceof ScheduleError ? error.message : '不认识的时间规则'); }
     }
-    for (const key of ['job', 'merge', 'enabled'] as const) if (typeof input[key] === 'boolean') result[key] = input[key];
+    for (const key of ['job', 'enabled'] as const) if (typeof input[key] === 'boolean') result[key] = input[key];
     // 接着某个对话: its project and account are the conversation's.
     const on = text(input.conversation ?? input.conversationId);
     if (on) {
       const conversation = store.conversation(on);
       if (!conversation) throw new HttpError(404, '没有这个对话：' + on);
-      Object.assign(result, { conversationId: conversation.id, projectId: conversation.projectId, account: conversation.account ?? '', job: false, merge: false });
+      Object.assign(result, { conversationId: conversation.id, projectId: conversation.projectId, account: conversation.account ?? '', job: false });
     }
     return result;
   };
@@ -1294,7 +1290,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     return item;
   };
-  const DRAFT: Pick<Schedule, 'title' | 'conversationId' | 'extended' | 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { title: '', conversationId: '', extended: false, account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
+  const DRAFT: Pick<Schedule, 'title' | 'conversationId' | 'extended' | 'account' | 'prompt' | 'check' | 'job' | 'enabled' | 'nextAt'> = { title: '', conversationId: '', extended: false, account: '', prompt: '', check: '', job: false, enabled: true, nextAt: '' };
   /**
    * What a create, change or delete would be, changing nothing: the schedule as it would stand, what the user confirms (`summary`),
    * which parts of what it does or may do it changes, and whether it needs the user's confirmation (a new one, a delete, any such part).
@@ -1313,7 +1309,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     const item = scheduleOf(change.id);
     if (patch.conversationId !== undefined) throw new HttpError(400, '接着哪个对话建好后不能改；要换一个对话就新建一个');
-    if (item.conversationId && (['projectId', 'account', 'job', 'merge'] as const).some(key => patch[key] !== undefined && patch[key] !== item[key])) {
+    if (item.conversationId && (['projectId', 'account', 'job'] as const).some(key => patch[key] !== undefined && patch[key] !== item[key])) {
       throw new HttpError(400, '这个定时接着对话「' + (store.conversation(item.conversationId)?.name ?? item.conversationId) + '」，项目、账号跟着对话走，也不开独立分支');
     }
     const next = checkedScope(withPatch(item, patch), false);
@@ -1332,7 +1328,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
     if (change.action === 'create') {
-      const made = schedules.create({ title: next.title, conversationId: next.conversationId, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
+      const made = schedules.create({ title: next.title, conversationId: next.conversationId, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job });
       const where = made.conversationId ? '接着对话「' + (store.conversation(made.conversationId)?.name ?? made.conversationId) + '」' : '项目 ' + made.projectId + '，账号 ' + made.account;
       return '建好了定时「' + scheduleName(made) + '」：' + labelOf(made.rule) + (made.rule.kind === 'once' ? '' : '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone())) + '，' + where;
     }
@@ -1362,12 +1358,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const last = scheduleView(item).last as { at: string; outcome: { text: string } } | null;
     const on = item.conversationId ? '，接着对话 [' + (store.conversation(item.conversationId)?.name ?? '已删除') + '](conv:' + item.conversationId + ')' : '';
     return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + labelOf(item.rule) + (item.enabled ? (item.rule.kind === 'once' ? '' : '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone())) : item.rule.kind === 'once' && item.runs.length ? '，已触发' : '，已关') + on
-      + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
+      + (item.job ? '，独立分支（领航不合并）' : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
   };
   /**
    * A conversation's own `schedule` / `list_schedules` (agent-tools.ts), done without the user's confirmation (the user
    * asked for that, for work that runs by itself): only 定时 of the turn's project; a new one runs on the turn's own account;
-   * the project and account of one are not changed here, and 领航自己合并 is left to the user. A reviewer's turn changes nothing.
+   * the project and account of one are not changed here. A reviewer's turn changes nothing.
    * close_branch: only for the conversation's own open branch the user opened (`Jobs.closeBranch` checks what it says).
    */
   const agentToolCall = async (turn: Turn, name: string, input: Record<string, unknown>): Promise<string> => {
@@ -1376,8 +1372,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (name === 'list_schedules') return own().map(scheduleLine).join('\n') || '（这个项目还没有定时）';
     if (name !== 'schedule') throw new HttpError(400, '没有这个工具：' + name);
     if (turn.role === 'review') throw new HttpError(403, '复审只看不改，不能管定时');
-    for (const key of ['project', 'account', 'merge', 'conversation']) {
-      if (input[key] !== undefined) throw new HttpError(400, '对话里不能设 ' + key + '：定时只在这个项目、用这个对话的账号跑，只能接着这个对话（here）；要领航自己合并请用户在「定时」页打开');
+    for (const key of ['project', 'account', 'conversation']) {
+      if (input[key] !== undefined) throw new HttpError(400, '对话里不能设 ' + key + '：定时只在这个项目、用这个对话的账号跑，只能接着这个对话（here）');
     }
     const action = text(input.action);
     const fields = toolFields(input);

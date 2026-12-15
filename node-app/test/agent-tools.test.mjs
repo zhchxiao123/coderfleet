@@ -1,6 +1,7 @@
 // CoderFleet's own tools in a conversation (agent-tools.ts): the agent of a Claude, Codex or Antigravity turn manages the
 // 定时 of its project through the `coderfleet` MCP server its worker serves on the container's loopback, without the user's
-// confirmation; the backend holds it to its project and its own account and leaves 领航自己合并 to the user.
+// confirmation; the backend holds it to its project and its own account. A branch the user opened is closed by its agent
+// on the user's word (close_branch).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -114,12 +115,11 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
     const made = await ask(web, cf('schedule', { action: 'create', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: false }));
     assert.match(made, /^allow\|false\|建好了定时「每日 PR 审查」：每天 09:00，下次 .*，项目 web，账号 claude-a$/);
     let [item] = await list();
-    assert.deepEqual([item.projectId, item.account, item.title, item.prompt, item.enabled, item.merge], ['web', 'claude-a', '每日 PR 审查', '审查打开的 PR，列出问题', true, false]);
+    assert.deepEqual([item.projectId, item.account, item.title, item.prompt, item.enabled, 'merge' in item], ['web', 'claude-a', '每日 PR 审查', '审查打开的 PR，列出问题', true, false]);
 
-    // Held to its project and its own account; 领航自己合并 stays the user's.
+    // Held to its project and its own account.
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'x', rule: RULE, account: 'claude-b' })), /^allow\|true\|对话里不能设 account/);
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'x', rule: RULE, project: 'other' })), /^allow\|true\|对话里不能设 project/);
-    assert.match(await ask(web, cf('schedule', { action: 'change', id: item.id, job: true, merge: true })), /^allow\|true\|对话里不能设 merge/);
     assert.match(await ask(web, cf('schedule', { action: 'create', rule: RULE })), /^allow\|true\|要有项目、要做的事和时间/);
 
     // here: on this conversation itself, once; it may not name another conversation.

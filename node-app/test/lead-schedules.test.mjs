@@ -24,7 +24,6 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     if (/新建/.test(words)) return [['schedule', { action: 'create', project: 'web', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: true }]];
     if (/改到一点/.test(words)) return [['schedule', { action: 'change', id, rule: { kind: 'daily', time: '13:00' } }]];
     if (/关掉/.test(words)) return [['schedule', { action: 'change', id, enabled: false }]];
-    if (/让它自己合并/.test(words)) return [['schedule', { action: 'change', id, merge: true }]];
     if (/跑一次/.test(words)) return [['run_schedule', { id }]];
     if (/删掉/.test(words)) return [['schedule', { action: 'remove', id }]];
     return '好了。';
@@ -52,7 +51,7 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     assert.match(card.asked, /什么时候：每天 12:00，下次 /);
     assert.match(card.asked, /要做的事：审查打开的 PR，列出问题/);
     assert.match(card.asked, /项目 web，账号 codex-a（Codex CLI）/);
-    assert.match(card.asked, /独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉[\s\S]*领航不合并[\s\S]*固定规矩点名的操作[\s\S]*反复触发/);
+    assert.match(card.asked, /独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它[\s\S]*固定规矩点名的操作[\s\S]*反复触发/);
     assert.equal((await env.get('lead')).body.waiting, 1);
     assert.deepEqual(await list(), []);
 
@@ -66,25 +65,17 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     assert.equal((await env.as(phone, 'POST', 'lead/asks/' + card.id, { answer: CONFIRM })).status, 200);
     const [made] = await list();
     id = made.id;
-    assert.deepEqual([made.projectId, made.account, made.job, made.merge, made.label, made.title, made.prompt], ['web', 'codex-a', true, false, '每天 12:00', '每日 PR 审查', '审查打开的 PR，列出问题']);
+    assert.deepEqual([made.projectId, made.account, made.job, 'merge' in made, made.label, made.title, made.prompt], ['web', 'codex-a', true, false, '每天 12:00', '每日 PR 审查', '审查打开的 PR，列出问题']);
     assert.ok((await items()).some(item => item.type === 'note' && /建好了定时「每日 PR 审查」：每天 12:00/.test(item.text)));
     assert.equal((await env.post('lead/asks/' + card.id, { answer: CONFIRM })).status, 409);
 
     // It sees them; a new time and on/off are done without a card.
-    assert.match(await say('列出定时'), new RegExp('好了：- ' + id + '「每日 PR 审查」【web · codex-a】每天 12:00，下次 .*独立分支，不自己合并：审查打开的 PR'));
+    assert.match(await say('列出定时'), new RegExp('好了：- ' + id + '「每日 PR 审查」【web · codex-a】每天 12:00，下次 .*独立分支（领航不合并）：审查打开的 PR'));
     await say('改到一点');
     assert.equal((await list())[0].label, '每天 13:00');
     await say('关掉它');
     assert.equal((await list())[0].enabled, false);
     assert.equal((await cards()).length, 1);
-
-    // Letting it merge by itself is part of what it may do: a card, 取消 changes nothing.
-    await say('让它自己合并');
-    const merge = (await cards()).at(-1);
-    assert.match(merge.asked, /改了领航自己合并/);
-    assert.match(merge.asked, /领航可以自己收下并合并/);
-    assert.equal((await env.post('lead/asks/' + merge.id, { answer: CANCEL })).status, 200);
-    assert.equal((await list())[0].merge, false);
 
     // 立即跑一次 with what it was confirmed for: its account, its own branch (this project has none: it does not start, and says so).
     assert.match(await say('跑一次'), /没办成：.*没有跑起来/);

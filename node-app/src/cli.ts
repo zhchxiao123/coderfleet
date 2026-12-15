@@ -6,7 +6,7 @@
 //   version          print the backend version
 //   job list | show <conversation> | start <project> <prompt> | continue <conversation> <prompt>
 //                    在独立分支上做: branch work of the running service (config: --config <path>)
-//   schedule list | show <id> | add <project> <rule> <prompt> [--title <title>] [--job] [--merge] [--account <name>] [--check <cmd>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
+//   schedule list | show <id> | add <project> <rule> <prompt> [--title <title>] [--job] [--account <name>] [--check <cmd>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
 //   containers list | start|stop|restart [project]
 //                    容器: all containers at once, or one project's (stop keeps them; the relay stops with all)
@@ -93,7 +93,7 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
 }
 
 interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string; outcome?: { text: string }; check?: { command: string; exitCode: number | null; ms: number; timedOut: boolean; output: string } }
-interface ScheduleView { id: string; title?: string; name?: string; projectId: string; account: string; prompt: string; check?: string; label: string; job: boolean; merge: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[]; summary: string[] }
+interface ScheduleView { id: string; title?: string; name?: string; projectId: string; account: string; prompt: string; check?: string; label: string; job: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[]; summary: string[] }
 
 /** The workspace's time zone, as the backend reports it: the command line shows times in it, like the Apps. */
 let zone = 'UTC';
@@ -109,7 +109,7 @@ async function workspaceZone(): Promise<string> {
 }
 const stamp = (iso: string): string => shortZonedTime(new Date(iso), zone);
 function scheduleLine(item: ScheduleView): string {
-  return [item.id, item.enabled ? '开' : '关', item.projectId + (item.account ? ' · ' + item.account : ''), item.label + (item.check ? ' · 先检查' : '') + (item.job ? ' · 独立分支' + (item.merge ? ' · 领航可合并' : '') : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
+  return [item.id, item.enabled ? '开' : '关', item.projectId + (item.account ? ' · ' + item.account : ''), item.label + (item.check ? ' · 先检查' : '') + (item.job ? ' · 独立分支' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     // Its name (title, or a short stand-in); the whole prompt is under `show`.
     item.name || item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
 }
@@ -129,8 +129,8 @@ async function confirmed(args: string[], preview: Record<string, unknown>, what:
   return false;
 }
 
-const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--title <标题>] [--job] [--merge] [--account <name>] [--check <命令>] | edit <id> rule <rule> | edit <id> title <标题>|--none | edit <id> prompt <prompt>'
-  + ' | edit <id> check <命令>|--none | edit <id> job on|off | edit <id> merge on|off | edit <id> project <project> | edit <id> account <name> | on|off|run|remove <id> [--yes] [--config config.json]'
+const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--title <标题>] [--job] [--account <name>] [--check <命令>] | edit <id> rule <rule> | edit <id> title <标题>|--none | edit <id> prompt <prompt>'
+  + ' | edit <id> check <命令>|--none | edit <id> job on|off | edit <id> project <project> | edit <id> account <name> | on|off|run|remove <id> [--yes] [--config config.json]'
   + '\n  rule: daily HH:MM | weekly 1,3 HH:MM (1 = 周一 … 7 = 周日) | every <小时数>\n  --check：每次开对话前先跑的命令，' + CHECK_HINT
   + '\n  新建、删除、改项目/账号/要做的事/先检查/独立分支/合并：先打印要确认的内容，加 --yes 才执行';
 
@@ -154,17 +154,17 @@ async function scheduleCommand(verb: string | undefined, all: string[]): Promise
     console.log(item.summary.map(line => '  ' + line).join('\n'));
     console.log(item.runs?.length ? item.runs.map(run => '  ' + stamp(run.at) + (run.manual ? ' 手动' : '') + '  ' + runText(run)).join('\n') : '还没有跑过');
   } else if (verb === 'add' && id) {
-    const words = args.slice(1).filter(word => word !== '--job' && word !== '--merge');
+    const words = args.slice(1).filter(word => word !== '--job');
     const { rule, used } = ruleFromWords(words);
     const prompt = words.slice(used).join(' ');
     if (!prompt) throw new Error(SCHEDULE_USAGE);
-    const input = { projectId: id, rule, prompt, job: args.includes('--job'), merge: args.includes('--merge'), ...(title ? { title } : {}), ...(account ? { account } : {}), ...(check ? { check } : {}) };
+    const input = { projectId: id, rule, prompt, job: args.includes('--job'), ...(title ? { title } : {}), ...(account ? { account } : {}), ...(check ? { check } : {}) };
     if (!await confirmed(all, input, '要新建这个定时')) return;
     console.log(scheduleLine(await call<ScheduleView>('POST', 'schedules', { ...input, confirmed: true })));
   } else if (verb === 'edit' && id && field && rest.length) {
     const change = field === 'rule' ? { rule: ruleFromWords(rest).rule } : field === 'prompt' ? { prompt: rest.join(' ') }
       : field === 'title' ? { title: rest.length === 1 && rest[0] === '--none' ? '' : rest.join(' ') }
-      : (field === 'job' || field === 'merge') && (rest[0] === 'on' || rest[0] === 'off') ? { [field]: rest[0] === 'on' }
+      : field === 'job' && (rest[0] === 'on' || rest[0] === 'off') ? { [field]: rest[0] === 'on' }
         : field === 'project' ? { projectId: rest[0] } : field === 'account' ? { account: rest[0] }
           : field === 'check' ? { check: rest.length === 1 && rest[0] === '--none' ? '' : rest.join(' ') } : undefined;
     if (!change) throw new Error(SCHEDULE_USAGE);
