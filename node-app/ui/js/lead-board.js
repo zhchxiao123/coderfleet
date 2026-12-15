@@ -323,7 +323,8 @@
     const said = state.items.findLast(i=>i.type==='user' && i.taskId===t.id && !i.verify);
     if (!said) return null;
     const answering = state.run && state.run==='u:'+(said.into||said.id);
-    const answer = !answering && t.history.find(n=>n.kind==='lead' && n.at>=said.at && n.text!==said.text);
+    // (The history is newest first: its answer is the first of 领航's lines after the words.)
+    const answer = !answering && t.history.findLast(n=>n.kind==='lead' && n.at>=said.at && n.text!==said.text);
     const live = answering ? (state.draft || state.step || '在想…') : answer?.text;
     return h('div.pn-talk',h('div.pn-line.you',h('small','你'),h('div',said.text)),
       live ? h('div.pn-line.lead',h('small','这件任务的会话'+(answering?' · 正在回':'')),h('div',live)) : null);
@@ -377,9 +378,9 @@
       : t.phase==='held' && t.canVerify ? button('再核对一次',()=>act('verify'))
       : null;
     const options = event => CF.menu(event.currentTarget, [
-      t.canFinish && !suggestion && !done && {label:'直接算完成',icon:'check',run:()=>act('done')},
+      t.canFinish && !suggestion && !done && {label:'直接算完成',run:()=>act('done')},
       active && t.canVerify && {label:'再核对一次',run:()=>act('verify')},
-      active && !t.paused && {label:'停下这件任务',icon:'stop',hint:'正在跑的对话也停下',run:()=>act('stop')},
+      active && !t.paused && {label:'停下这件任务',hint:'正在跑的对话也停下',run:()=>act('stop')},
       active && {label:t.paused?'恢复自动推进':'暂停自动推进',hint:t.paused?'':'正在跑的对话照常做完',run:()=>act('pause',{paused:!t.paused})},
       (active || suggestion) && !t.running && !t.arranging && {label:suggestion?'先记下':'放到稍后',run:()=>act('later')},
       suggestion && {label:'忽略',run:()=>act('ignore')},
@@ -431,6 +432,7 @@
       t.summary ? h('p.pn-summary',t.summary) : null,
       unconfirmed ? h('div.lb-verdict.blocked',h('b','未确认'),'　',unconfirmed) : null,
       h('div.lb-next'+(t.status==='wait'?'.pn-wait':''),h('div',h('small','下一步'),t.guide,
+        t.phase==='ask' && t.line ? h('div',h('b',t.line)) : null,
         t.next && (active || later) ? h('div.lb-muted','接下来：'+t.next) : null),main),
       h('h4','成果'),
       t.deliverables.length ? h('div.lb-items',t.deliverables.map(deliverable))
