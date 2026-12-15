@@ -203,8 +203,8 @@ export class Terminals {
 
   /** The account type's login command, in a running project container or a temporary one. */
   public async login(account: Account, cols: number, rows: number): Promise<string> {
-    if (account.auth === 'env') throw new WorkspaceError('该账号使用环境变量认证，不需要登录');
     const spec = accountType(account.type);
+    if (account.auth === 'env' || !spec.login.length) throw new WorkspaceError('该账号使用环境变量认证，不需要登录');
     const title = account.name + ' · 登录';
     for (const project of readWorkspace(this.workspace).projects) {
       if (!project.accounts.some(item => item.name === account.name) || !await this.running(project.container)) continue;

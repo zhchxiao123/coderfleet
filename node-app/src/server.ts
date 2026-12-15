@@ -816,6 +816,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
+    if (model && conversationProject(conversation).account.type === 'dsh') throw new HttpError(400, 'DeepSeek Harness 只支持默认模型');
     // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
     const effort = input.effort ?? '';
     if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
@@ -1427,7 +1428,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         workspace, initialized, docker, image: docker ? await lifecycle.image() : undefined,
         backend: { build: VERSION, buildId: BUILD_ID, pid: process.pid, host: config.host, port: config.port },
         python: python.value ?? null,
-        accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, envHint, chat, machineHelper }) => ({ id, label, envAuth, envHint, chat, machineHelper })),
+        accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper }) => ({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper })),
         operations: lifecycle.recent(),
         timeZone: timeZoneView(),
       };
@@ -1523,7 +1524,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         return {
           name: item.name, type: item.type, typeLabel: accountType(item.type).label, auth: item.auth, proxy: item.proxy, runtime: item.runtime,
           projects: projects.filter(entry => entry.accounts.some(held => held.name === item.name)).map(entry => entry.name),
-          envKeys: envKeys(item), hasLogin: hasLogin(item),
+          apiKeyEnv: accountType(item.type).apiKeyEnv, envKeys: envKeys(item), hasLogin: hasLogin(item),
           // null: this kind of account has no subscription windows to show.
           usage: usageSupported(item) ? usage.cached(item.name) ?? {} : null,
         };
@@ -1533,9 +1534,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       const created = addAccount(workspace, {
         name: text(input.name).trim(), type: text(input.type), auth: input.auth === 'env' ? 'env' : 'login', proxy: input.proxy === 'off' ? 'off' : 'relay',
-      });
-      const env = record(input.env);
-      if (created.auth === 'env' && Object.keys(env).length) updateEnv(created, Object.fromEntries(Object.entries(env).map(([key, value]) => [key, text(value)])));
+      }, Object.fromEntries(Object.entries(record(input.env)).map(([key, value]) => [key, text(value)])));
       return { name: created.name };
     }],
     ['DELETE', /^accounts\/([\w-]+)$/, async (_request, [name]) => { removeAccount(workspace, name as string); return { removed: true }; }],

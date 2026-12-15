@@ -151,6 +151,14 @@ export const LEAD_TOOLS_PROFILE = 'lead-tools';
 /** `leadToolsProblem`: why 领航工具 cannot start with this configuration ('' / absent: it can). */
 export interface ComposeResult { readonly data: Json; readonly gost?: Json; readonly leadGost: Json; readonly projects: number; readonly leadToolsProblem?: string }
 
+/** Key-only accounts keep their env file outside the mounted session directory. */
+function accountVolume(workspace: string, name: string, type: string): string {
+  const spec = accountType(type);
+  const source = './accounts/' + name + (spec.apiKeyEnv ? '/home' : '');
+  ensureBindMountDir(join(workspace, source));
+  return source + ':' + spec.authDir;
+}
+
 export async function generateCompose(workspace: string, dockerPath = 'docker'): Promise<ComposeResult> {
   const config = loadConfig(workspace);
   const projects = parseConf(join(workspace, 'projects.conf')).filter(record => record.NAME && record.ACCOUNT && record.PATH);
@@ -210,11 +218,10 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     if (mixed) throw new WorkspaceError('项目 ' + name + ' 的账号 ' + accountName + ' 和 ' + mixed + ' 一个走 relay、一个不走代理，不能放在同一个项目里');
     const spec = accountType(type);
     const serviceName = type + '-project-' + name;
-    ensureBindMountDir(join(workspace, 'accounts', accountName));
     const environment: Record<string, string> = {
       TZ: timezone, CODEX_HOME: '/home/byclaw/.codex', CLAUDE_CONFIG_DIR: '/home/byclaw/.claude',
       CODERFLEET_ACCOUNT_NAME: accountName, CODERFLEET_ACCOUNT_TYPE: type, CODERFLEET_ACCOUNT_AUTH: auth, CODERFLEET_ACCOUNT_PROXY: proxy,
-      ...spec.envVars,
+      ...(spec.apiKeyEnv ? {} : spec.envVars),
     };
     if (proxy !== 'off') {
       Object.assign(environment, {
@@ -226,14 +233,13 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     const service: Json = {
       image: project.IMAGE || image, platform, pull_policy: 'never', container_name: type + '-' + name, restart: 'unless-stopped',
       networks: proxy !== 'off' ? { intnet: {} } : { extnet: {} }, environment,
-      volumes: ['./accounts/' + accountName + ':' + spec.authDir, path + ':/workspace'], working_dir: '/workspace',
+      volumes: [accountVolume(workspace, accountName, type), path + ':/workspace'], working_dir: '/workspace',
     };
     const volumes = service.volumes as string[];
     if (proxy !== 'off') service.dns = [relayIp];
     for (const secondaryName of secondary) {
       const secondaryAccount = accounts.get(secondaryName) as ConfRecord;
-      ensureBindMountDir(join(workspace, 'accounts', secondaryName));
-      volumes.push('./accounts/' + secondaryName + ':' + accountType(secondaryAccount.TYPE || 'codex').authDir);
+      volumes.push(accountVolume(workspace, secondaryName, secondaryAccount.TYPE || 'codex'));
     }
     const socketConfig = { ...config };
     if ('DOCKER_SOCKET' in project) socketConfig.DOCKER_SOCKET = project.DOCKER_SOCKET ?? '';
@@ -265,7 +271,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     }
     // An account's API keys are container-wide only when it has the container to itself. In a shared
     // one each turn gets its own account's file (tasks.ts), so one account's key never answers for another.
-    if (auth === 'env' && envFile && envFile !== '-' && !secondary.length) service.env_file = [envFile];
+    if (auth === 'env' && envFile && envFile !== '-' && !secondary.length && !spec.apiKeyEnv) service.env_file = [envFile];
     const projectEnv = join(workspace, 'projects', name, 'env');
     if (existsSync(projectEnv)) {
       for (const raw of readFileSync(projectEnv, 'utf8').split('\n')) {

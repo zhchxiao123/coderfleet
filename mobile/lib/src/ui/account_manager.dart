@@ -129,7 +129,7 @@ extension _Accounts on _WorkbenchState {
             usage(a);
           }),
         if (a['auth'] == 'env')
-          row(Icons.key, '环境变量', () {
+          row(Icons.key, a['apiKeyEnv'] == null ? '环境变量' : '更新 API Key', () {
             close();
             credentials(a);
           }, note: (a['envKeys'] as List).join(' · ')),
@@ -151,6 +151,31 @@ extension _Accounts on _WorkbenchState {
   }
 
   Future<void> credentials(Json a) async {
+    final key = a['apiKeyEnv'] as String?;
+    if (key != null) {
+      final result = await edit(
+        context,
+        '更新 API Key',
+        {'apiKey': 'API Key', 'action': '操作'},
+        hidden: {'apiKey'},
+        choices: {
+          'action': {'set': '设置密钥', 'clear': '清除密钥'},
+        },
+        note: '已有密钥不会显示，修改后下一轮对话生效。',
+        validate: (data) => data['action'] == 'set' && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
+        submit: (data) async {
+          await api.manage(
+            'PUT',
+            "accounts/${a['name']}/env",
+            body: {
+              'values': {key: data['action'] == 'clear' ? '' : data['apiKey'].trim()},
+            },
+          );
+        },
+      );
+      if (result != null && mounted) await refresh();
+      return;
+    }
     final vars = VariableRows(keys: List<String>.from(a['envKeys']));
     final result = await edit(
       context,
@@ -185,14 +210,18 @@ extension _Accounts on _WorkbenchState {
       ),
     );
     if (!mounted || type == null) return;
+    final key = type['apiKeyEnv'] as String?;
     final variables = VariableRows();
     final v = await edit(
       context,
       '添加 ${type['label']}',
-      {'name': '账号名称', 'auth': '认证方式', 'proxy': '网络出口'},
+      {'name': '账号名称', if (key == null) 'auth': '认证方式' else 'apiKey': 'API Key', 'proxy': '网络出口'},
+      hidden: {'apiKey'},
+      note: key == null ? null : type['envHint'],
+      validate: (data) => key != null && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
       initial: {'name': suggestAccount(type['id'], accounts)},
       choices: {
-        'auth': {'login': '在终端登录', if (type['envAuth'] == true) 'env': '环境变量 / API Key'},
+        if (key == null) 'auth': {'login': '在终端登录', if (type['envAuth'] == true) 'env': '环境变量 / API Key'},
         'proxy': {'relay': '代理中继（需配置代理）', 'off': '直连（服务器直接出网）'},
       },
       extra: (picked) => picked['auth'] == 'env'
@@ -204,10 +233,14 @@ extension _Accounts on _WorkbenchState {
           'POST',
           'accounts',
           body: {
-            ...data,
             'name': data['name'].trim(),
             'type': type['id'],
-            if (data['auth'] == 'env') 'env': variables.values(),
+            'proxy': data['proxy'],
+            'auth': key == null ? data['auth'] : 'env',
+            if (key != null)
+              'env': {key: data['apiKey'].trim()}
+            else if (data['auth'] == 'env')
+              'env': variables.values(),
           },
         );
       },

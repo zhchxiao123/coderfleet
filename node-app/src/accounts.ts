@@ -1,6 +1,4 @@
-// Account type registry: the subset of coderfleet/account_type_registry.py that
-// container generation, login and the desktop UI need. Values are copied from
-// the Python registry; `chat` marks types this service can run conversations for.
+// Account types used by container generation, sign-in and the desktop and mobile clients.
 export interface AccountType {
   readonly id: string;
   readonly label: string;
@@ -8,6 +6,8 @@ export interface AccountType {
   readonly envVars: Readonly<Record<string, string>>;
   readonly login: readonly string[];
   readonly envAuth: boolean;
+  /** Accounts authenticated exclusively by one key, injected only for that account's turns. */
+  readonly apiKeyEnv?: string;
   readonly envHint: string;
   readonly chat: boolean;
   /** Its turns can use the machine helper (helper-host.ts grants it, the type's worker connects). */
@@ -48,6 +48,15 @@ export const ACCOUNT_TYPES: Readonly<Record<string, AccountType>> = {
     id: 'kimi', label: 'Kimi Code', authDir: '/home/byclaw/.kimi-code',
     envVars: { KIMI_CODE_HOME: '/home/byclaw/.kimi-code', KIMI_CODE_NO_AUTO_UPDATE: '1', KIMI_DISABLE_TELEMETRY: '1' },
     login: ['kimi', 'login'], envAuth: true, envHint: '在环境变量里配置 KIMI_MODEL_NAME、KIMI_MODEL_API_KEY。', chat: true, machineHelper: false,
+  },
+  dsh: {
+    id: 'dsh', label: 'DeepSeek Harness', authDir: '/home/byclaw/.dsh',
+    envVars: {
+      DSH_HOME: '/home/byclaw/.dsh', DSH_TELEMETRY_DISABLED: '1', DSH_PERMISSION_MODE: 'workspace-write',
+      DEEPSEEK_BASE_URL: 'https://api.deepseek.com/anthropic',
+    },
+    login: [], envAuth: true, apiKeyEnv: 'DEEPSEEK_API_KEY', envHint: '使用 DeepSeek 开放平台的 API Key，按用量计费。',
+    chat: true, machineHelper: false,
   },
   pi: {
     id: 'pi', label: 'Pi Agent', authDir: '/home/byclaw/.pi/agent', envVars: { PI_SKIP_VERSION_CHECK: '1', PI_TELEMETRY: '0' },
