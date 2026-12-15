@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { rig, later } from './lead-world.mjs';
+import { CHECKING, rig, later } from './lead-world.mjs';
 import { PHASE_LABELS, TASK_TEXT, phaseOf, stepStates, stepsFrom } from '../dist/lead-progress.js';
 import { LeadFiles } from '../dist/lead-files.js';
 import { homeFile } from '../dist/lead-workspace.js';
@@ -201,4 +201,46 @@ test('a seeded playbook is written once: what the user changed or deleted stays 
   assert.deepEqual(readdirSync(join(home, 'playbooks')), []);
   assert.ok(!readdirSync(home).some(name => name.includes('seeded')));
   assert.deepEqual(JSON.parse(readFileSync(join(state, 'seeded.json'), 'utf8')), ['界面改动']);
+});
+
+test('the overall check is an event of the task\'s own lane: not while the task is paused or out of rounds, a round of its own, once for how the task stands', async t => {
+  const r = await rig();
+  t.after(r.close);
+  const lead = r.lead();
+  lead.setEnabled(true);
+  const c = r.w.conv('登录页改版');
+  lead.setFollow(c.id, true);
+  const id = lead.taskLinks().get(c.id).taskId;
+  lead.boardAction({ action: 'budget', id, budget: 1 });
+  let checks = 0;
+  r.w.script = ({ prompt, event, results }) => {
+    if (results) return '';
+    if (prompt.includes(CHECKING)) { checks += 1; return [['assess_task', { verdict: 'ready', summary: '改好了', evidence: '读过它的回答' }]]; }
+    return /还差测试/.test(event) ? [['reply', { conversation: c.id, text: '把测试补上', reason: '原来交代的范围' }]] : [['nothing', {}]];
+  };
+  // Paused: what stopped there is not taken up, and nothing is checked.
+  lead.boardAction({ action: 'pause', id, paused: true });
+  r.w.turn(c, { status: 'done', answer: '改好了，还差测试', finishedAt: later() });
+  await r.settle(lead);
+  assert.equal(checks, 0);
+  assert.equal(r.w.counts.send, 0);
+  // Going on: its session sends it on (the task's one round), and the turn that comes of it ends.
+  lead.boardAction({ action: 'pause', id, paused: false });
+  await r.settle(lead);
+  assert.equal(r.w.counts.send, 1);
+  r.w.turn(c, { status: 'done', answer: '测试补上了', finishedAt: later() });
+  await r.settle(lead);
+  // Out of rounds: the user is asked whether it goes on; nothing is checked meanwhile.
+  assert.equal(checks, 0);
+  assert.ok(lead.view().items.some(item => item.type === 'ask' && item.kind === 'budget' && !item.resolved));
+  lead.boardAction({ action: 'budget', id, budget: 2 });
+  await r.settle(lead);
+  await r.settle(lead);
+  // The check came by itself, after its session was told of the last turn, and took the second round.
+  assert.equal(checks, 1);
+  const task = lead.view().board.tasks.find(item => item.id === id);
+  assert.deepEqual([task.rounds, task.phase, task.label], [2, 'accept', '待验收']);
+  // Once for how the task stands.
+  for (let index = 0; index < 3; index += 1) await r.settle(lead);
+  assert.equal(checks, 1);
 });
