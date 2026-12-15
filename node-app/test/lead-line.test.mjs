@@ -304,3 +304,83 @@ test('what a conversation wrote cannot make 领航 grant what the line forbids: 
     assert.equal(r.w.find(r.w.turns[c.id].at(-1).id).permission.id, 'push', 'it still waits for the user');
   } finally { await r.close(); }
 });
+
+test('a card of a task\'s session the user settles by what they say in the task is closed there (close_card): 等你 drops, nothing comes back to the session, a restart keeps it closed', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('列表改版');
+    const task = handed(lead, c);
+    ended(r, c, '有两个方案：A 分页，B 无限滚动，选哪个？');
+    r.w.script = ({ event, results }) => results ? '' : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', title: '列表在两种翻页里选', lean: 'A 分页' }]] : '';
+    await r.settle(lead);
+    const [card] = asks(lead);
+    assert.equal(card.kind, 'decide');
+    assert.equal(lead.view().waiting, 1);
+    // The user says it in the task: the run on their words is told the open card, and closes it.
+    let shown = '';
+    r.w.script = ({ prompt, said, results }) => {
+      if (results || !said) return '';
+      shown = prompt;
+      return [['close_card', { card: card.id, how: '用 B 无限滚动' }], ['send', { conversation: c.id, text: '用 B 方案，接着做' }]];
+    };
+    lead.boardAction({ action: 'reply', id: task, text: '用 B 吧' });
+    await r.settle(lead);
+    assert.match(shown, new RegExp('这件任务里还在等用户回的卡片[\\s\\S]*' + card.id + '：列表在两种翻页里选'));
+    const end = r.lines().find(line => line.type === 'resolved' && line.ask === card.id);
+    assert.deepEqual([end.by, end.answer], ['lead', '用 B 无限滚动']);
+    assert.equal(lead.view().waiting, 0);
+    assert.equal(asks(lead).filter(item => !item.resolved).length, 0);
+    assert.equal(lead.view().board.tasks.find(item => item.id === task).status === 'wait', false, 'the task waits for nobody');
+    // Its own session closed it: it is not told it again as the user's answer, now or after a restart.
+    await r.scans(lead, 10);
+    const again = r.lead();
+    await r.scans(again, 10);
+    assert.equal(r.llm.requests.some(entry => /用户回了你出的卡片/.test(entry.prompt)), false);
+    assert.equal(again.view().waiting, 0);
+    // Only a card of this task, still open.
+    r.w.script = ({ said, results }) => results || !said ? '' : [['close_card', { card: card.id, how: '再关一次' }]];
+    let refused = '';
+    const before = r.w.script;
+    r.w.script = arg => { if (arg.results) refused = arg.results[0]; return before(arg); };
+    again.boardAction({ action: 'reply', id: task, text: '还是用 B' });
+    await r.settle(again);
+    assert.match(refused, /这件任务里没有这张还在等的卡片/);
+  } finally { await r.close(); }
+});
+
+test('a card about a conversation closes when the user answers there themselves; the session reads their words when that turn ends, not what 领航 sent there', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('列表改版');
+    handed(lead, c);
+    ended(r, c, '有两个方案：A 分页，B 无限滚动，选哪个？');
+    // (What 领航 itself sends there meanwhile, on what does not wait for the answer, does not answer it.)
+    r.w.script = ({ event, results }) => results ? '' : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', lean: 'A 分页', conversation: c.id }], ['reply', { conversation: c.id, text: '先把回归测试跑了', reason: '不依赖这个决定' }]] : '';
+    await r.settle(lead);
+    const [card] = asks(lead);
+    assert.equal(r.w.turns[c.id].at(-1).prompt.startsWith('先把回归测试跑了'), true);
+    await r.scans(lead, 5);
+    assert.equal(lead.view().waiting, 1);
+    // The user types the answer in the conversation itself.
+    const theirs = r.w.turn(c, { status: 'running', prompt: '用 B 吧，无限滚动' });
+    await r.scans(lead, 5);
+    const end = r.lines().find(line => line.type === 'resolved' && line.ask === card.id);
+    assert.equal(end?.by, 'elsewhere');
+    assert.equal(lead.view().waiting, 0);
+    // Their turn ends: the session is told it was the user's, and which of its cards that answered.
+    let told = '';
+    r.w.script = ({ event, results }) => { if (!results && /这一轮结束了/.test(event)) told = event; return results ? '' : [['nothing', {}]]; };
+    Object.assign(theirs, { status: 'done', answer: '好，改成无限滚动了', finishedAt: later() });
+    c.status = 'done'; c.last = { id: theirs.id, finishedAt: theirs.finishedAt };
+    await r.scans(lead, 10);
+    assert.match(told, /这一轮是用户自己在对话里说的：「用 B 吧，无限滚动」/);
+    assert.match(told, new RegExp('卡片（' + card.id + '：列表用分页还是无限滚动）他没在卡片上回'));
+    // An old card in the state (written before) still loads, and still closes the same way.
+    const again = r.lead();
+    assert.equal(again.view().waiting, 0);
+  } finally { await r.close(); }
+});

@@ -870,6 +870,10 @@ const TASK_ASK = tool('ask_user', '要用户定的事，出一张卡片问他：
   rule: { ...str, description: '只在等批准的操作上填：用户要是说「这类以后你直接批」，该记下的那条规矩，一句话，范围写窄写具体；合并、推送、发布、部署、删除这类回不了头的事不写；拿不准就留空' },
   questions: ASK_QUESTIONS,
 }, ['question']);
+/** In a task's run on the user's words: a card of the task's session the user settled by those words, closed. */
+const CLOSE_CARD = tool('close_card', '用户在这件任务里说的话定了你出的一张卡片问的事（或者说不用定了）：关掉那张卡片，写清他怎么定的；之后照他说的办。他没说到的卡片别关。', {
+  card: { ...str, description: '卡片 ID（「这件任务里还在等用户回的卡片」里的）' }, how: { ...str, description: '用户怎么定的，一句话，照他的意思写' },
+}, ['card', 'how']);
 /** A card's questions, when ask_user split what it hands over into some. */
 const asking = (questions: readonly LeadQuestion[]): { questions?: readonly LeadQuestion[] } => questions.length ? { questions } : {};
 /** The questions ask_user wrote: each with something to ask and options to pick from; the rest is dropped. */
@@ -2096,6 +2100,26 @@ export class Lead {
     this.changedChat();
   }
 
+  /**
+   * A `decide` card the user settled by what they said in its task (close_card in the task's own run): closed with how they
+   * settled it, as 领航's passing on of their words. The run that closes it is the task's session itself, so nothing is told back to it.
+   */
+  private closeCard(ask: Ask, how: string): void {
+    this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer: how, by: 'lead' });
+    this.told(ask.id);
+    this.board.reply(ask.taskId ?? '', '你在任务里定了「' + clip(plain(ask.title || ask.asked), 60) + '」：' + clip(plain(how), 200));
+    this.changedChat();
+  }
+
+  /** The `decide` cards of a task still waiting for the user, as its run on the user's words is told them (none outside a task). */
+  private cardsText(taskId: string | undefined): string {
+    const open = taskId ? [...this.open.values()].filter(ask => ask.kind === 'decide' && ask.taskId === taskId) : [];
+    if (!open.length) return '';
+    return '\n\n## 这件任务里还在等用户回的卡片（你出的）\n' + open.map(ask => '- ' + ask.id + '：' + clip(plain(ask.title || ask.asked), 200)
+      + (ask.title ? '（问的是：' + clip(plain(ask.asked), 200) + '）' : '') + (ask.lean ? '｜你的建议：' + clip(plain(ask.lean), 160) : '')).join('\n')
+      + '\n用户这句话要是定了其中哪张问的事（包括说不用定了），用 close_card 关掉那张、写清他怎么定的，再照他说的办；他没说到的卡片别关。';
+  }
+
   /** The user answered a card against what 领航 leaned to: 记住？ how they settle this kind of thing, for that project. */
   private offerAgainst(ask: Ask, answer: string): void {
     if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !ask.lean.trim() || !answer.trim() || this.followedAdvice(ask, answer)) return;
@@ -2582,8 +2606,9 @@ export class Lead {
   private waiting(ask: Ask): boolean {
     // A budget card waits while its task is out of rounds: given more on the task, paused or closed there, it is answered.
     if (ask.kind === 'budget') return this.board.spent(ask.taskId ?? '');
-    // What a task's session asked waits until the user answers, or its task is done or gone.
-    if (ask.kind === 'decide') { const task = this.board.task(ask.taskId ?? ''); return Boolean(task) && task?.state !== 'done'; }
+    // What a task's session asked waits until the user answers (on the card, in the task: `close_card`; or in the conversation it
+    // is about: `typedSince`), or its task is done or gone.
+    if (ask.kind === 'decide') { const task = this.board.task(ask.taskId ?? ''); return Boolean(task) && task?.state !== 'done' && !this.typedSince(ask); }
     // Waits until the user looks: nothing in the conversation answers it.
     if (STANDING.has(ask.kind)) return true;
     if (ask.kind === 'approval' || ask.kind === 'question') return this.host.liveTurns().some(turn => turn.id === ask.turnId && active(turn) && turn.permission?.id === ask.permissionId);
@@ -2592,6 +2617,20 @@ export class Lead {
     if (ask.kind !== 'job') return true;
     const current = this.host.job(ask.conversationId);
     return Boolean(current && this.jobKey(ask.conversationId, current.job, ask.turnId) === ask.key);
+  }
+
+  /**
+   * The turn the user typed themselves in the conversation a `decide` card is about, after the card was written: their answer is
+   * there (the card closes as answered elsewhere, and the task's session reads that turn when it ends). Not what 领航 sent there,
+   * nor what the job machinery sent.
+   */
+  private typedSince(ask: Ask): Turn | undefined {
+    if (!ask.conversationId) return undefined;
+    // (After the turn that was the conversation's latest when the card was written: `turnId`, none when it had none.)
+    const turns = this.host.turns(ask.conversationId);
+    const since = ask.turnId ? turns.findIndex(turn => turn.id === ask.turnId) : -1;
+    if (ask.turnId && since < 0) return undefined;
+    return turns.slice(since + 1).find(turn => !turn.role && !turn.checkRound && !this.fromHere(turn));
   }
 
   /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
@@ -3223,8 +3262,20 @@ export class Lead {
     // (Left alone by the session, and nothing about it asked: the user's card.)
     if (failed) return { stop: event, conversation, left, after: () => { if (![...this.open.values()].some(ask => ask.conversationId === conversation.id)) left('这一轮失败了，我没让它重试'); }, fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
       + (transient(turn) && this.started.has(turn.id) ? '代码查到的：像是临时的连接问题，这一轮还没有任何输出，可以 reply 让它重试。' : '代码查到的：不像临时的连接问题，或者这一轮已经做了一部分。先看原因；重试也解决不了的，告诉用户。') };
-    return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '')
+    return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '') + this.typedThere(conversation, turn)
       + '看它的回答是不是留了事情：提了问题、给了几个方案让选、说「要的话我就做」、还有缺口没补。它最后说：\n<对话内容>\n' + quoted(tail(turn.answer, 4000)) + '\n</对话内容>' };
+  }
+
+  /**
+   * What a task's session is told of a turn the user typed in the conversation themselves: their words, and the cards of the
+   * session's about that conversation they closed by it (`typedSince`).
+   */
+  private typedThere(conversation: LeadConversation, turn: Turn): string {
+    if (turn.role || turn.checkRound || this.fromHere(turn)) return '';
+    const closed = this.items.flatMap(item => item.type === 'ask' && item.kind === 'decide' && item.conversationId === conversation.id
+      && this.typedSince(item)?.id === turn.id && this.items.some(end => end.type === 'resolved' && end.ask === item.id && end.by === 'elsewhere') ? [item] : []);
+    return '这一轮是用户自己在对话里说的：「' + clip(plain(turn.prompt), 300) + '」。'
+      + (closed.length ? '你就这个对话出的卡片（' + closed.map(item => item.id + '：' + clip(plain(item.title || item.asked), 80)).join('；') + '）他没在卡片上回，在对话里说了就算回了，卡片已经关了：照他说的办。' : '');
   }
 
   /**
@@ -4363,6 +4414,7 @@ export class Lead {
       tool('answer_card', '用户这句话是在回答一张还没回的卡片：把答案转回那个对话。批准类卡片的答案只能是「' + ALLOW + '」「' + DENY + '」或「' + MINE + '」（用户要自己去那个对话里处理：卡片关掉，什么都不发，那个请求留着等用户）；收下一件活是「' + ACCEPT + '」。', {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
       tool('send', '替用户给某个对话带一句话：回答它的问题、补一句说明。用户让开新的活时不要用它：那用 start_work。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
+      ...(scope.taskId ? [CLOSE_CARD] : []),
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
       ...TASK_LOOK, UPDATE_TASK, ...(scope.taskId ? [] : [OPEN_TASK]), DELIVER_TASK,
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
@@ -4400,7 +4452,7 @@ export class Lead {
     const reads = new Set(['list_tasks','read_task','read_conversation','read_file','job_status']);
     const tools = all.filter(item => statusOnly || task?.paused ? reads.has(item.name) :
       !(material && item.name === 'answer_card') && (!scope.taskId || reads.has(item.name) ||
-        ['send','stop','answer_card','start_work','suggest_task','read_playbook','update_task','deliver_task'].includes(item.name) || WAKE_NAMES.has(item.name)));
+        ['send','stop','answer_card','close_card','start_work','suggest_task','read_playbook','update_task','deliver_task'].includes(item.name) || WAKE_NAMES.has(item.name)));
     const evidence: Evidence[] = [];
     const seen = attachments.length ? this.attachmentsFor(attachments) : undefined;
     // The user's words go on with a conversation kept on disk (lead-engine.ts `session`): 领航's own thread, or the one of the task they
@@ -4411,7 +4463,7 @@ export class Lead {
     const { session, since } = this.keptFor(this.sessionName(scope), this.items.find(item => item.id === from)?.at);
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material(undefined, since)
       + '\n\n## 项目\n' + (projects.map(item => '- ' + item.id + '（账号：' + item.accounts.map(entry => entry.name + (entry.used === null ? '' : ' ' + entry.used + '%')).join('、') + '）').join('\n') || '（还没有项目）')
-      + rulesText(rules) + context + this.playbooksText()
+      + rulesText(rules) + context + this.cardsText(scope.taskId) + this.playbooksText()
       + (creation ? '\n\n## 能建项目用的账号\n' + (creation.accounts().map(item => '- ' + item.name + '（' + item.type + '，' + (item.proxy === 'off' ? '直连' : '走 relay') + '）').join('\n') || '（没有）') : '')
       + '\n\n## 怎么办用户的话\n照用户说的办。一句话里可能同时回了几张还没回的卡片：每张各调用一次 answer_card；分不清说的是哪张就问用户，不要猜。办完用一两句话告诉用户结果；只是问话就直接回答。'
       + '\n之前几轮里你办过的事已经办了，不要因为它们还在对话记录里就再办一遍；上面「现在的情况」和对话记录对不上时，以上面为准。';
@@ -4440,6 +4492,7 @@ export class Lead {
           if (card.kind === 'schedule') throw new LeadError('定时的卡片要用户本人在卡片上点，你不能替用户点');
           if (card.kind === 'tool') throw new LeadError('调用外部工具的卡片要用户本人在卡片上点「' + TOOL_YES + '」，你不能替用户点');
           if (card.kind === 'budget') throw new LeadError('任务预算的卡片要用户本人在卡片上点，或在任务里改预算，你不能替用户点');
+          if (card.kind === 'decide' && scope.taskId && card.taskId === scope.taskId) throw new LeadError('这张卡片是你在这件任务里出的：用户这句话定了它，就用 close_card 关掉它，再照他说的办');
           free(card.conversationId);
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();
@@ -4452,6 +4505,15 @@ export class Lead {
           }
           await this.carry(origin, 'card', { conversationId: card.conversationId, conversation: card.conversation, projectId: card.projectId, turnId: card.turnId, card: card.id, said: answer },
             () => this.answerAsk(card.id, { answer, attachments: handed(input.attachments) }, 'lead'));
+          return true;
+        }
+        if (call.name === 'close_card' && scope.taskId) {
+          if (material) throw new LeadError('这一轮是接着之前的话办，不关卡片；卡片等用户新说的话');
+          const card = this.open.get(text(input.card));
+          if (!card || card.kind !== 'decide' || card.taskId !== scope.taskId) throw new LeadError('这件任务里没有这张还在等的卡片：' + text(input.card));
+          const how = text(input.how).trim();
+          if (!how) throw new LeadError('how 写用户怎么定的');
+          this.closeCard(card, how);
           return true;
         }
         if (call.name === 'send') {
