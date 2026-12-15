@@ -77,7 +77,7 @@
     --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 10px 30px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
     --soft-block: #262a33;
-    --soft-raised: #454b58;
+    --soft-raised: #393e4a;
     --ember: #ff8a50;
     --ember-ink: #ff9a6a;
     --ember-soft: rgba(255, 138, 80, 0.16);
@@ -1388,6 +1388,14 @@ input[type=time], input[type=number] {
 .job-origin { display: flex; align-items: center; gap: 6px; }
 
 /* 领航: its row in the sidebar, its thread, and its marks in a conversation. */
+/* 柔卡 inks: on 领航's pages small text sits on grey blocks, so the secondary grey and the status colors are a step stronger
+   there than in the rest of the App, enough for 4.5:1 on --soft-block and on the tinted rows. */
+@media (prefers-color-scheme: light) {
+  :where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet, body:has(.lead-chat) > .menu) { --text-3: #656b7a; --accent: #4058e0; --green: #13773a; --red: #c9272d; }
+}
+@media (prefers-color-scheme: dark) {
+  :where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet, body:has(.lead-chat) > .menu) { --text-3: #9aa1ae; --red: #ff8a8e; }
+}
 .lead-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: var(--text-3); margin-left: 6px; }
 .lead-tag.live { color: var(--accent); }
 .lead-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
@@ -1408,7 +1416,7 @@ input[type=time], input[type=number] {
 .lead-more dd { margin: 1px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lead-more code { font: 12.5px var(--mono); color: var(--text); }
 .lead-more code::before { content: '$ '; color: var(--text-3); }
-.lead-more pre { margin: 2px 0 6px; font: 12px/1.5 var(--mono); color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.lead-more pre { margin: 2px 0 6px; font: 12px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .lead-pd { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
 .lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 9px; border-radius: 999px; background: var(--fill); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; max-width: 100%; }
 .lead-ref:hover { background: var(--active); }
@@ -1795,6 +1803,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-tabs button:hover { color: var(--text); }
 .lead-tabs button.on { background: var(--soft-raised); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
 .lead-tabs small { margin-left: 5px; font-size: 11px; color: var(--text-3); }
+.lead-tabs button.on small { color: var(--text-2); }
 .lead-rules-lede { margin: 0 0 6px; font-size: 12.5px; color: var(--text-3); }
 /* 授权格子: project × kind of thing; 直接办 green, 先问你 plain; a click opens a small control under the words. */
 .lead-grant-grid { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; }
@@ -1851,7 +1860,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-playbook .why { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); }
 .lead-play-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--text-3); }
 .lead-play-foot .spacer { flex: 1; }
-.lead-tool-server.off { opacity: .75; }
+.lead-tool-server.off > .head .name { color: var(--text-2); }
 /* 工具: outside tools (MCP servers), each tool a row with its tier (关 / 可查 / 每次问); 接入 below. */
 .lead-tool-where { margin: 4px 0 0; font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-tool-error { margin: 6px 0 0; font-size: 12.5px; color: var(--red); overflow-wrap: anywhere; }
