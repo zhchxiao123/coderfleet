@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MINE } from '../dist/lead.js';
 import { until } from './helpers.mjs';
-import { later, rig, ruleId, sleep } from './lead-world.mjs';
+import { later, rig, sleep } from './lead-world.mjs';
 
 const UNCONFIRMED = 'The reply was delivered but not confirmed yet. It will not be resent.';
 const HELPER_DOWN = '机器助手没有在运行，到设置里启动它';
