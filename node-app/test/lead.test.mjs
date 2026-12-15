@@ -1205,8 +1205,8 @@ test('a conversation\'s files reach 领航: listed when it reads the conversatio
     const seen = await until(() => items('seen'), value => value.length === 2, 'both turns seen');
     assert.deepEqual(seen.find(item => item.conversationId === ids.made).files, ['out/report.txt', 'link.txt', '../secret.txt']);
     assert.deepEqual(seen.find(item => item.conversationId === ids.given).files, [rel(picture), rel(notes)]);
-    // In the run about the turn that made files, another conversation is not looked at, nor its files read.
-    assert.deepEqual(other.map(result => /只能看这个对话自己的/.test(result)), [true, true]);
+    // In the run about the turn that made files (its task's session), another task's conversation is not looked at, nor its files read.
+    assert.deepEqual(other.map(result => /请只查看当前任务或频道关联的对话/.test(result)), [true, true]);
 
     const before = (await items('lead')).length;
     await env.post('lead/messages', { text: '看看文件' });
@@ -1451,19 +1451,22 @@ test('停止 while 领航 is looking into a project: the look is its last step',
 // The model writes slowly and then acts in the same message: stopped while it writes, the action must never happen.
 const slowly = '我先把它要做的事想清楚，再决定要不要替你答应。'.repeat(6);
 // Stops the run 领航 is on for an event whose key starts with `prefix` (as the page lists it in `going`), once the model has been asked about it (`about`); returns that run's key.
-const stopEvent = async (env, llm, prefix, about) => {
-  const going = body => body.going.find(item => item.run.startsWith(prefix));
-  const view = await until(() => env.get('lead'), value => going(value.body) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + prefix);
+const stopEvent = async (env, llm, conversation, about) => {
+  // The run of the task's session, while it is on that conversation alone.
+  const going = body => body.going.find(item => item.conversationId === conversation);
+  const view = await until(() => env.get('lead'), value => going(value.body) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + conversation);
   // An event's run is not the one on the user's words: the box's 停止 does not name it.
   assert.equal(view.body.run, null);
   const { run } = going(view.body);
+  assert.match(run, /^k:/);
   assert.deepEqual((await env.post('lead/stop', { run })).body, { stopped: true });
   return run;
 };
-// What a stopped event run leaves: the card for the user, nothing done, no note, and nothing more asked of the model.
-const stoppedCard = async (env, llm, items, conversation, run) => {
+// What a stopped event run leaves: the card for the user (for what the conversation stopped on, `key`), nothing done, no note,
+// and nothing more asked of the model.
+const stoppedCard = async (env, llm, items, conversation, run, key) => {
   const card = await until(async () => (await items('ask')).find(item => item.conversationId === conversation), value => value, 'the card for ' + conversation);
-  assert.equal(card.key, run);
+  assert.ok(card.key.startsWith(key), card.key);
   assert.equal(card.why, '你让我停下了，这件你来');
   assert.equal(card.lean, '');
   assert.equal(card.resolved, null);
@@ -1477,9 +1480,10 @@ const stoppedCard = async (env, llm, items, conversation, run) => {
 test('停止 while 领航 is on an approval, a question or a finished turn: the user gets the card, and the run goes no further', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup(prompt => {
     const about = event(prompt);
-    if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { text: '接着做', reason: '规矩里说了可以' }]] };
-    if (/选择题/.test(about)) return { text: slowly, calls: [['answer_question', { rule: 'test-choice', answers: { 'Pick one?': 'A' }, reason: '规矩里说了选 A' }]] };
-    return { text: slowly, calls: [['approve', { rule: 'r1', reason: '只是列目录' }]] };
+    const conversation = conversationIn(prompt);
+    if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { conversation, text: '接着做', reason: '规矩里说了可以' }]] };
+    if (/提了选择题/.test(about)) return { text: slowly, calls: [['answer_question', { conversation, answers: { 'Pick one?': 'A' }, reason: '技术上的，选 A' }]] };
+    return { text: slowly, calls: [['approve', { conversation, reason: '只是列目录' }]] };
   }, { finished: true, pace: 100 });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -1487,8 +1491,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // Waiting for approval.
     const approval = await talk('tool');
     const waiting = await until(() => lastTurn(env, approval), value => value.permission, 'approval');
-    const first = await stopEvent(env, llm, 'p:' + waiting.id + ':', /等批准/);
-    const card = await stoppedCard(env, llm, items, approval, first);
+    const first = await stopEvent(env, llm, approval, /等批准/);
+    const card = await stoppedCard(env, llm, items, approval, first, 'p:' + waiting.id + ':');
     assert.equal(card.kind, 'approval');
     assert.deepEqual(card.options, ['批准', '拒绝', '我去看']);
     assert.match(card.asked, /Bash：ls/);
@@ -1500,8 +1504,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // Waiting for an answer.
     const question = await talk('ask');
     const asking = await until(() => lastTurn(env, question), value => value.permission, 'question');
-    const second = await stopEvent(env, llm, 'p:' + asking.id + ':', /选择题/);
-    const answer = await stoppedCard(env, llm, items, question, second);
+    const second = await stopEvent(env, llm, question, /提了选择题/);
+    const answer = await stoppedCard(env, llm, items, question, second, 'p:' + asking.id + ':');
     assert.equal(answer.kind, 'question');
     assert.equal(answer.questions[0].question, 'Pick one?');
     assert.equal((await lastTurn(env, question)).permission?.id, asking.permission.id);
@@ -1509,8 +1513,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // A turn that ended, read for what it leaves to the user.
     const finished = await talk('要的话我就做');
     const ended = await until(() => lastTurn(env, finished), value => value.status === 'done', 'finished turn');
-    const third = await stopEvent(env, llm, 't:' + ended.id, /这一轮结束了/);
-    const read = await stoppedCard(env, llm, items, finished, third);
+    const third = await stopEvent(env, llm, finished, /这一轮结束了/);
+    const read = await stoppedCard(env, llm, items, finished, third, 't:' + ended.id);
     assert.equal(read.kind, 'finished');
     assert.equal(read.quote, ended.answer.trim());
     assert.deepEqual(read.options, ['我去看']);
@@ -1530,8 +1534,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
 });
 
 test('停止 while 领航 settles a job that passed its review: the user gets the card, and nothing is accepted', { timeout: 120_000 }, async () => {
-  const llm = await systemModel(prompt => /等用户收下/.test(event(prompt))
-    ? { text: slowly, calls: [['accept_job', { reason: '复审通过，只加了一个文件' }]] } : [['nothing', {}]], { pace: 100 });
+  const llm = await systemModel(prompt => /做完了，独立复审通过/.test(event(prompt))
+    ? { text: slowly, calls: [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] } : [['nothing', {}]], { pace: 100 });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
     projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
@@ -1548,8 +1552,8 @@ test('停止 while 领航 settles a job that passed its review: the user gets th
     const conversation = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
     await env.put('conversations/' + conversation + '/lead', { follow:true, allowMerge:true });
     await env.post('conversations/' + conversation + '/turns', { prompt: 'write port.txt 8080', job: true });
-    const run = await stopEvent(env, llm, 'j:' + conversation + ':', /等用户收下/);
-    const card = await stoppedCard(env, llm, items, conversation, run);
+    const run = await stopEvent(env, llm, conversation, /做完了，独立复审通过/);
+    const card = await stoppedCard(env, llm, items, conversation, run, 'j:' + conversation + ':');
     assert.equal(card.kind, 'job');
     assert.match(card.asked, /做完了（1 个文件，\+1 −0），可以合并吗？/);
     assert.deepEqual(card.options, ['收下并合并', '我去看']);
