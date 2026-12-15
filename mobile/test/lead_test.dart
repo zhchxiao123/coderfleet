@@ -2617,7 +2617,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box; no 你在聊 row anywhere', (tester) async {
+  testWidgets('lines an older version wrote stay as history (an offer it left, a reply the user took back with 改口), with nothing to tap on them; no 你在聊 row anywhere', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!, port = named['port']!;
       final at = currentTime().toUtc().toIso8601String();
@@ -2625,12 +2625,12 @@ void main() {
         ..clear()
         ..add({'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '我回了它', 'at': '', 'turn': 'tk2'});
       Map<String, dynamic> did(String id, String action, Map<String, dynamic> of, Map<String, dynamic> more) => {'id': id, 'type': 'did', 'action': action, 'conversationId': of['id'], 'conversation': of['name'],
-        'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'undone': false, 'evidence': <Map<String, dynamic>>[], 'amend': true, ...more};
+        'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'undone': false, 'evidence': <Map<String, dynamic>>[], 'undo': '', ...more};
       backend.leadItems
         ..clear()
         ..addAll([
-          did('k1', 'skip', port, {'asked': '把结论整理成评审意见', 'said': '', 'reason': '现在没人等着看', 'undo': ''}),
-          did('k2', 'reply', login, {'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读的核对', 'undo': 'stop'}),
+          did('k1', 'skip', port, {'asked': '把结论整理成评审意见', 'said': '', 'reason': '现在没人等着看'}),
+          did('k2', 'reply', login, {'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读的核对', 'amended': '不用查了，收尾吧'}),
         ]);
     });
     // The row of the conversation 领航 replied in: it runs (no word, no account), what 领航 did under the title, 停下; no 你在聊 anywhere.
@@ -2645,37 +2645,15 @@ void main() {
     expect(find.widgetWithText(OutlinedButton, '停下'), findsOneWidget);
     await tester.tapAt(const Offset(500, 20));
     await settle(tester);
-    // An offer it left alone: said as such, taken up with one tap, and then the line says so.
-    expect(find.text('它提议把结论整理成评审意见，我没接，也没让它多跑一轮'), findsOneWidget);
-    await tester.tap(find.text('还是要做'));
-    await settle(tester);
-    expect(posts(backend, 'lead/amend/k1').single['body'], {'text': ''});
-    expect(find.text('还是要做'), findsNothing);
-    expect(find.textContaining('我没接，也没让它多跑一轮（你改口了：还是要做）', findRichText: true), findsOneWidget);
-    // A reply of its own: 改口 turns the box into what the user meant instead; empty, nothing is sent.
-    expect(find.text('我回它：接着查'), findsOneWidget);
-    expect(find.byKey(const ValueKey('amending')), findsNothing);
-    await tester.tap(find.text('改口'));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('amending')), findsOneWidget);
-    expect(find.textContaining('「接着查」不算，改成', findRichText: true), findsOneWidget);
-    expect(find.text('你本来想说的'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('amendSend')));
-    await settle(tester);
-    expect(posts(backend, 'lead/amend/k2'), isEmpty);
-    await tester.enterText(find.byType(TextField).last, '不用查了，收尾吧');
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('amendSend')));
-    await settle(tester);
-    expect(posts(backend, 'lead/amend/k2').single['body'], {'text': '不用查了，收尾吧'});
-    // Taken back: the box is 领航's again. Neither line can be taken back twice, so both are settled and fold into one sentence;
-    // unfolded, the reply says what the user said instead.
-    expect(find.byKey(const ValueKey('amending')), findsNothing);
-    expect(find.text('改口'), findsNothing);
+    // Both are settled: they fold into one sentence; unfolded, each says what it was, and neither can be taken up or taken back.
     await tester.tap(find.textContaining('答了 1 个提问，没接 1 个提议', findRichText: true));
     await tester.pump();
-    expect(find.textContaining('（你改口了：不用查了，收尾吧）', findRichText: true), findsOneWidget);
+    expect(find.textContaining('它提议把结论整理成评审意见，我没接，也没让它多跑一轮', findRichText: true), findsOneWidget);
+    expect(find.textContaining('我回它：接着查（你改口了：不用查了，收尾吧）', findRichText: true), findsOneWidget);
+    expect(find.text('还是要做'), findsNothing);
+    expect(find.text('改口'), findsNothing);
     expect(find.text('撤回'), findsNothing);
+    expect(backend.requests.where((request) => request['path'].toString().contains('lead/amend')), isEmpty);
     await teardown(tester);
   });
 
@@ -2759,30 +2737,6 @@ void main() {
     expect(find.byKey(const ValueKey('card:p1')), findsOneWidget);
     expect(find.byKey(const ValueKey('followAll')), findsNothing);
     expect(posts(backend, 'lead/asks/p1'), isEmpty);
-    await teardown(tester);
-  });
-
-  testWidgets('改口 lets go of its line once the conversation has gone on: the box says so, is 领航\'s again, and keeps the words', (tester) async {
-    final (backend, _) = await openLead(tester, prepare: (backend, named) {
-      final login = named['login']!;
-      backend.leadItems
-        ..clear()
-        ..add({'id': 'k2', 'type': 'did', 'action': 'reply', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': 'reminis-app', 'turnId': 'tk2',
-          'at': currentTime().toUtc().toIso8601String(), 'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'amend': true});
-    });
-    await tester.tap(find.text('改口'));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('amending')), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, '改成别的');
-    await tester.pump();
-    // Meanwhile the user said something there: the line can no longer be taken back.
-    backend.leadItems.single.remove('amend');
-    backend.changed();
-    await settle(tester);
-    expect(find.byKey(const ValueKey('amending')), findsNothing);
-    expect(find.text('这个对话已经往下走了，直接到对话里说'), findsOneWidget);
-    expect(find.text('改成别的'), findsOneWidget);
-    expect(posts(backend, 'lead/amend/k2'), isEmpty);
     await teardown(tester);
   });
 
