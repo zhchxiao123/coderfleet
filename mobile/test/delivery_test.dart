@@ -79,6 +79,23 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('复审 is a step of the task on its branch: each review with its verdict and version, and its own conversation to open', (tester) async {
+    final b = FakeBackend()..seedLead();
+    final reviewer = b.conversation('web', '复审：项目页去重');
+    b.lead!['board'] = backendWith(task({...delivery('review-failed', '复审要改，交回执行对话', note: '复审要改就不出合并决定'), 'reviews': [
+      {'conversation': reviewer['id'], 'account': 'claude-b', 'state': 'changes', 'label': '复审要改', 'version': sha.substring(0, 12), 'tests': 'npm test 1 failed', 'reasons': '结论：要改', 'by': 'rule', 'at': '2026-12-15T07:00:00Z'},
+    ]})).lead!['board'];
+    await openTask(tester, b);
+    final row = find.byKey(ValueKey('review:${reviewer['id']}'));
+    await reveal(tester, row);
+    expect(find.textContaining('复审要改，交回执行对话', findRichText: true), findsOneWidget);
+    expect(find.textContaining('复审 复审要改 · 版本 cb52e15 · claude-b · 测试：npm test 1 failed', findRichText: true), findsOneWidget);
+    await tester.tap(row);
+    await settle(tester);
+    expect(find.text('复审：项目页去重'), findsWidgets);
+    await teardown(tester);
+  });
+
   testWidgets('merged: the real result (target, commit, where the target is now); what the branch sent opens from the archive', (tester) async {
     final b = backendWith(task(delivery('merged', '已合入 main', merged: true), archived: true, phase: 'accept'));
     b.archivedFiles['4bd973a3b8ea/48aca227/verify.log'] = utf8.encode('npm test\n7 passed\n');

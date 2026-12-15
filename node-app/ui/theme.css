@@ -2357,6 +2357,13 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-stage.wait b::before { background:var(--orange, #d98a1f); }
 .pn-stage.fail b::before { background:var(--red); }
 .pn-stage small { color:var(--text-2); }
+.pn-reviews { display:flex; flex-direction:column; gap:4px; }
+.pn-review { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:13px; }
+.pn-review b::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; vertical-align:1px; background:var(--accent); }
+.pn-review.done b::before { background:var(--green); }
+.pn-review.wait b::before { background:var(--orange, #d98a1f); }
+.pn-review.fail b::before { background:var(--red); }
+.pn-review small { color:var(--text-2); }
 .pn-merged { display:flex; align-items:center; gap:4px; color:var(--green); }
 .pn-merged code { color:var(--text); }
 .pn-landing summary { cursor:pointer; list-style:none; display:flex; align-items:baseline; gap:4px; flex-wrap:wrap; }

@@ -669,14 +669,27 @@ class WorkerDelivery {
         stage = _text(data['stage']), stageLabel = _text(data['stageLabel']), note = _text(data['note']),
         landing = data['landing'] is Map ? Landing.fromJson(_map(data['landing'])) : null,
         loose = _strings(data['loose']), pending = _strings(data['pending']),
+        reviews = _maps(data['reviews']).map(BranchReview.fromJson).toList(),
         merged = data['merged'] is Map ? (target: _text(_map(data['merged'])['target']), head: _text(_map(data['merged'])['head']), commit: _text(_map(data['merged'])['commit'])) : null;
   final String branch, start, base, checkout, target, from, fromLabel, note;
-  /// working / stopped / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
+  /// working / reviewing / stopped / review-failed / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
   final String stage, stageLabel;
+  /// 复审: its reviews, oldest first, each a step of the task done by a conversation of its own.
+  final List<BranchReview> reviews;
   final Landing? landing;
   /// Changed in the worktree but not landing (not committed: screenshots, scripts), and tracked files changed but not committed.
   final List<String> loose, pending;
   final ({String target, String head, String commit})? merged;
+}
+
+/// 复审 of a 领航-dispatched branch: the reviewer's conversation (to open), its account, its verdict on the version it looked at.
+class BranchReview {
+  BranchReview.fromJson(Map<String, dynamic> data)
+      : conversation = _text(data['conversation']), account = _text(data['account']), state = _text(data['state']), label = _text(data['label']),
+        version = _text(data['version']), tests = _text(data['tests']), reasons = _text(data['reasons']), by = _text(data['by']);
+  /// running / pass / changes / unclear / failed / void.
+  final String state;
+  final String conversation, account, label, version, tests, reasons, by;
 }
 
 /// 统一交付, on a job's merge card: the one decision (target, candidate, range) and what it would land.

@@ -283,9 +283,15 @@
     h('span.lb-tile-name',h('b.pn-mono',f.name),h('small',f.by+(f.source==='lead'?' 写的':' 发的')+(f.at?' · '+CF.shortTime(f.at):'')
       +(f.archive?' · 已归档'+(f.version?' · '+f.version.slice(0,7):''):''))),
     CF.icon('chevron',14));
-  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, what lands apart from what
+  // 复审: a review of the branch, a step of the task done by a conversation of its own (opened from here), its verdict on
+  // the version it looked at.
+  const REVIEW_TONE = {pass:'done', changes:'fail', failed:'fail', void:'fail', unclear:'wait'};
+  const reviewRow = (r,w) => h('div.pn-review.'+(REVIEW_TONE[r.state]||'run'),{dataset:{at:'review-'+(r.conversation||r.at)}},
+    h('span','复审 '),h('b',r.label),h('small',' · 版本 '+r.version.slice(0,7)+(r.account?' · '+r.account:'')+(r.tests?' · 测试：'+r.tests:'')),
+    r.conversation ? h('button.link',{type:'button',title:'打开复审对话',on:{click:e=>CF.busy(e.currentTarget,()=>openWorker({id:r.conversation,project:w.project}))}},'打开复审对话') : null);
+  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, its reviews, what lands apart from what
   // stays out of git, and the real merge. The one place its merge is decided is its card (处理决定), never here.
-  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', incomplete:'fail'};
+  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', 'review-failed':'fail', incomplete:'fail'};
   function delivery(w) {
     const d = w.delivery;
     if (!d) return null;
@@ -295,6 +301,7 @@
         h('small',d.fromLabel+(d.checkout && d.checkout!==d.target?'；项目检出的是 '+d.checkout+'，不动它':''))),
       // Merged: the real result says it (target, commit, where the target is now), not the stage again.
       d.merged ? null : h('div.pn-stage.'+(STAGE_TONE[d.stage]||'run'),h('b',d.stageLabel),d.note?h('small',d.note):null),
+      (d.reviews||[]).length ? h('div.pn-reviews',d.reviews.map(r=>reviewRow(r,w))) : null,
       d.merged ? h('div.pn-merged',CF.icon('check',12),'已合入 ',h('b',d.merged.target),'：提交 ',h('code',d.merged.head.slice(0,7)),'，',d.merged.target,' 现在在 ',h('code',d.merged.commit.slice(0,7))) : null,
       d.landing ? h('details.pn-landing',{dataset:{at:'landing-'+w.id}},
         h('summary',h('b',(d.stage==='merged'?'已入库 ':'入库 ')+d.landing.count+' 个文件'),h('span.add',' +'+d.landing.added),h('span.del',' −'+d.landing.removed),

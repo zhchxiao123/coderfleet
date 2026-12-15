@@ -361,6 +361,30 @@ test('a just dispatched worker opens by id before the conversation poll catches 
   assert.deepEqual(result,['fresh','fresh']);
 });
 
+test('复审 is a step of the task on its branch: each review with its verdict and version, opened as a conversation of its own', {skip:!binary}, () => {
+  const result = checkBoard(() => {
+    const {CF,document}=window;
+    const delivery={branch:'cf/j1',start:'main',base:'b0',checkout:'main',target:'main',from:'user',fromLabel:'你指定的',stage:'review-failed',stageLabel:'复审要改，交回执行对话',note:'',
+      loose:[],pending:[],reviews:[{conversation:'rev1',account:'b',state:'changes',label:'复审要改',version:'abcdef1234567',tests:'npm test 1 failed',reasons:'',by:'rule',at:'x'}]};
+    const worker={id:'work',project:'app',state:'wait',name:'统一时区',delivery};
+    CF.state.lead={board:{tasks:[{id:'task',title:'统一时区',workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
+      steps:[],deliverables:[],history:[],budget:12,rounds:0}],channels:[]},items:[]};
+    CF.state.backendId='local';
+    CF.state.conversations=[{id:'rev1',projectId:'app'}];
+    CF.state.archived=[];
+    const boardNode=CF.h('div.lb-host');
+    document.body.append(boardNode);
+    let said=[];
+    CF.app={rerender(){},go(view){ if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([...said,view.conversationId]); }};
+    CF.leadBoard.navigate({section:'任务',taskId:'task'});
+    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    const row=boardNode.querySelector('.pn-review');
+    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent];
+    row.querySelector('button').click();
+  });
+  assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话','rev1']);
+});
+
 test('成果 is one list on the task: what 领航 wrote opens from its directory, what a conversation sent from its turn; nothing is grouped by its name', {skip:!binary}, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
