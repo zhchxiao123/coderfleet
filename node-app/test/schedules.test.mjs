@@ -251,10 +251,11 @@ test('what a schedule does and may do: shown in one summary, confirmed by the us
   const facts = { accountType: 'Codex', keepsFixedRules: true, fallbackAccount: '', next: '12-07 12:00', zone: 'Asia/Shanghai' };
   const lines = summary(item, facts);
   assert.deepEqual(lines.slice(0, 3), ['什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）', '要做的事：审查 PR', '在哪做：项目 web，账号 codex-a（Codex）']);
-  assert.match(lines.join('\n'), /领航不自己合并，每次都等你定/);
+  // A 定时's branch is the user's own: it stops there until they say in its conversation to merge or drop it.
+  assert.match(lines.join('\n'), /做完停在分支上[\s\S]*领航不合并；你在那个对话里说合并或丢掉，它照办/);
   assert.match(lines.join('\n'), /固定规矩点名的操作.*仍会停下来等批准/);
   assert.match(lines.at(-1), /反复触发/);
-  assert.match(summary({ ...item, merge: true }, facts).join('\n'), /领航可以自己收下并合并/);
+  assert.match(summary({ ...item, merge: true }, facts).join('\n'), /领航不合并/);
   assert.match(summary({ ...item, job: false }, { ...facts, accountType: 'OpenCode', keepsFixedRules: false }).join('\n'), /不开分支[\s\S]*没有合并这一步[\s\S]*不会停下来问/);
   assert.match(summary({ ...item, account: '' }, { ...facts, fallbackAccount: 'codex-a' }).join('\n'), /没指定（旧定时），用项目当时用的账号，现在是 codex-a/);
   assert.match(summary(item, { ...facts, accountType: '' }).join('\n'), /已经不在这个项目里/);
@@ -267,6 +268,10 @@ test('what a schedule does and may do: shown in one summary, confirmed by the us
   assert.deepEqual(scopeChanges({ ...saved, merge: true }, { job: false }), ['在独立分支上做', '领航自己合并']);
   assert.deepEqual(runOutcome({ at: '', result: 'failed', note: '容器没有启动起来' }), { text: '没开始：容器没有启动起来', tone: 'bad', dot: 'failed', link: false });
   assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done' }), { text: '做完了', tone: '', dot: 'running', link: true });
+  // A run's branch: open, it reads as its conversation does; closed, how.
+  assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done', job: 'open' }), { text: '做完了', tone: '', dot: 'running', link: true });
+  assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done', job: 'merged' }), { text: '分支已合并', tone: '', dot: '', link: true });
+  assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done', job: 'dropped' }), { text: '分支已丢掉', tone: '', dot: '', link: true });
 });
 
 test('creating, or changing what a schedule does or may do, needs the user\'s confirmation; the phone does it as the App does', { timeout: 120_000 }, async () => {

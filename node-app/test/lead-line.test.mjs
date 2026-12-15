@@ -118,7 +118,7 @@ test('what 领航 does by itself reaches only the conversations of its task it w
     handed(lead, other);
     r.w.turn(kept, { status: 'running', permission: { id: 'pk', title: 'Bash', details: JSON.stringify({ command: 'ls' }), allow: true } });
     r.w.turn(other, { status: 'running', permission: { id: 'po', title: 'AskUserQuestion', details: '', questions: [{ question: '选哪个', header: '', multiSelect: false, options: [{ label: 'A', description: '' }] }] } });
-    r.w.jobs[kept.id] = { job: { id: 'jk', conversationId: kept.id, state: 'review', title: '调研', review: { verdict: 'pass' }, directory: '/w/jk' } };
+    r.w.branch(kept, { owner: { taskId: task } });
     ended(r, mine, '登录页改好了');
     const calls = [
       ['reply', { conversation: kept.id, text: '接着查', reason: '没查完' }],
@@ -156,17 +156,18 @@ test('what is the user\'s becomes a card and the work goes on: words that cannot
     await r.settle(lead);
     assert.match(shown[0], /回不了头的事，不能替用户说：用 ask_user 交给用户/);
     nothingSent(r);
-    // A job whose merge the task was not given: the user's card is there before the model is asked, and it cannot merge.
-    const j = r.w.conv('首页改版', { job: 'review' });
-    handed(lead, j);
-    r.w.jobs[j.id] = { job: { id: 'j1', conversationId: j.id, state: 'review', title: '首页改版', review: { verdict: 'pass' }, directory: '/w/j1' } };
+    // A branch whose merge the task was not given: once its check passed, the user's one card is out, and it cannot merge.
+    const j = r.w.conv('首页改版');
+    r.w.branch(j, { owner: { taskId: handed(lead, j) } });
+    r.w.check = [['assess_task', { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果' }]];
     ended(r, j, '做完了');
     let merged;
-    r.w.script = ({ event, results }) => { if (results) { merged = results; return ''; } return /首页改版/.test(event) ? [['accept_job', { conversation: j.id, reason: '复审通过' }]] : ''; };
-    await r.settle(lead);
+    r.w.script = ({ event, results }) => { if (results) { merged = results; return ''; } return /首页改版/.test(event) ? [['accept_job', { conversation: j.id, reason: '核对通过' }]] : ''; };
+    await r.scans(lead, 20);
+    r.w.check = undefined;
     assert.match(merged[0], /^没做成：这件活的合并由用户定（合并需要你确认）：你不能自己合，卡片已经出了，等用户/);
     const card = asks(lead).find(item => item.conversationId === j.id);
-    assert.deepEqual([card.kind, card.options], ['job', [ACCEPT, MINE]]);
+    assert.deepEqual([card.kind, card.options, card.delivery.binding.target], ['job', [ACCEPT, MINE], 'main']);
     assert.equal(r.w.counts.accept, 0);
     // A budget used up: what stops there next is not put to the model; one card asks the user.
     lead.boardAction({ action: 'budget', id: task, budget: 1 });

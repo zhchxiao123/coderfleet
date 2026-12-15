@@ -49,12 +49,14 @@ const ACTIONS = {
   accept_job: {
     action: 'accept', event: true,
     setup(w) {
-      const c = w.conv('首页改版', { job: 'review' });
+      // (A branch of 领航's, its candidate read and its check passed: 做完直接合 lets 领航 take it in.)
+      const c = w.conv('首页改版');
+      const job = w.branch(c);
+      w.jobs[c.id].job = { ...job, candidate: w.candidate(c.id) };
       const t = w.turn(c, { status: 'done', answer: '做完了' });
-      w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '首页改版', review: { verdict: 'pass' }, directory: '/w/j1' } };
-      return { c, origin: ['j', c.id, 'j1', 'review', '', t.id].join(':') };
+      return { c, origin: ['j', c.id, job.id, 'back', t.id, w.candidate(c.id).key.slice(0, 12)].join(':') };
     },
-    script: ({ event, results }) => results ? '' : /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '复审过了，改动小' }]] : '没事',
+    script: ({ event, results }) => results ? '' : /可以 accept_job/.test(event) ? [['accept_job', { conversation: about(event), reason: '核对过了，改动小' }]] : '没事',
   },
   send: {
     action: 'send', event: false, words: '告诉它先别动数据库迁移',

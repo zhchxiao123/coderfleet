@@ -1,6 +1,6 @@
 // 定时 through 领航: what it proposes (a new 定时, a change of what one does or may do, a delete) waits on a card only the user
 // confirms; a new time, on/off and 立即跑一次 are done at once, with what the 定时 was confirmed for. A run that does not start
-// becomes a card; a 定时 that does not let 领航 merge keeps every run's branch for the user.
+// becomes a card; a 定时's branch is the user's own: it waits for their word in its conversation.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -52,7 +52,7 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     assert.match(card.asked, /什么时候：每天 12:00，下次 /);
     assert.match(card.asked, /要做的事：审查打开的 PR，列出问题/);
     assert.match(card.asked, /项目 web，账号 codex-a（Codex CLI）/);
-    assert.match(card.asked, /独立分支[\s\S]*领航不自己合并，每次都等你定[\s\S]*固定规矩点名的操作[\s\S]*反复触发/);
+    assert.match(card.asked, /独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉[\s\S]*领航不合并[\s\S]*固定规矩点名的操作[\s\S]*反复触发/);
     assert.equal((await env.get('lead')).body.waiting, 1);
     assert.deepEqual(await list(), []);
 
@@ -157,42 +157,6 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
     assert.equal(conversation.lead,false);
     await env.put('conversations/'+run.conversationId+'/lead',{follow:true});
     await until(() => llm.requests.filter(request => request.prompt.includes('（ID ' + run.conversationId + '）') && /这一轮结束了/.test(request.prompt)).length, count => count === 1, 'lead read the run');
-  } finally { await env.close(); await llm.close(); }
-});
-
-test('a 定时 that does not let 领航 merge: a run\'s branch that passed its review waits for the user; one that does: 领航 takes it in', { timeout: 180_000 }, async () => {
-  const llm = await systemModel((prompt, results) => {
-    const about = prompt.split('## 现在要你处理的事\n')[1] ?? '';
-    const conversation = /对话「[^」]*」（ID ([\w-]+)）/.exec(about)?.[1];
-    // A branch done and reviewed: a look at it, then (where merging is the task's to do) accept_job, then the run ends.
-    if (/独立分支上做的活[\s\S]*做完了/.test(about)) return !results ? [['job_status', { conversation }]] : /"state":"review"/.test(results.join()) ? [['accept_job', { conversation, reason: '复审通过' }]] : '';
-    if (prompt.includes(CHECKING)) return results ? '核对完了' : [['assess_task', { verdict: 'ready', summary: '核对过了', evidence: '读过交回的结果' }]];
-    return results ? '' : [['nothing', {}]];
-  });
-  const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
-    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
-    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
-  });
-  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
-  try {
-    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
-    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
-    writeFileSync(join(env.project, 'readme.md'), 'one\n');
-    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
-    await env.put('lead/settings', { enabled: true });
-    const kept = (await env.post('schedules', { projectId: 'web', prompt: 'write port.txt 8080', rule: RULE, job: true, confirmed: true })).body;
-    const first = (await env.post('schedules/' + kept.id + '/run')).body.conversationId;
-    await env.put('conversations/'+first+'/lead',{follow:true});
-    const card = await until(async () => (await env.get('lead')).body.items.find(item => item.type === 'ask' && item.kind === 'job' && item.conversationId === first), Boolean, 'job card', 600);
-    assert.match(card.why, /定时开的，那个定时没让我自己合并/);
-    assert.equal(card.limits, undefined);
-    assert.equal((await env.get('lead')).body.items.filter(item => item.type === 'did' && item.action === 'accept').length, 0);
-    assert.equal((await env.get('conversations/' + first + '/job')).body.job.state, 'review');
-    // Confirmed to let 领航 merge: the next run's branch is taken in by 领航 after its look.
-    assert.equal((await env.put('schedules/' + kept.id, { merge: true, confirmed: true })).body.merge, true);
-    const second = (await env.post('schedules/' + kept.id + '/run')).body.conversationId;
-    await until(async () => (await env.get('lead')).body.items.filter(item => item.type === 'did' && item.action === 'accept' && item.conversationId === second), value => value.length === 1, 'accepted', 600);
   } finally { await env.close(); await llm.close(); }
 });
 

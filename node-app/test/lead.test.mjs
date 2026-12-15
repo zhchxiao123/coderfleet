@@ -12,6 +12,7 @@ import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, jobCodex } from './fakes.mjs';
 import { CHECKING } from './lead-world.mjs';
+import { risky } from '../dist/jobs.js';
 
 test('the fixed rules send deleting, pushing, publishing and secrets to the user', () => {
   const card = (details, id = 'p1', title = 'Bash') => mustAsk({ id, title, details: JSON.stringify(details) });
@@ -51,34 +52,36 @@ test('how work 领航 starts is done is said outright on the dispatch tool: its 
   assert.deepEqual(workMode({ deliverable: 'answer', branch: false }, true), { job: false, answer: true, why: '只要结论，只读着答，不开分支' });
 });
 
-test('a job is 领航\'s to accept only when an independent review passed and it is small and deletes nothing', () => {
+test('a job is 领航\'s to merge only when no review is missing and it is small and deletes nothing', () => {
   const small = { files: [{ path: 'a.ts', added: 5, removed: 1, status: 'modified' }], added: 5, removed: 1 };
-  const reviewed = verdict => ({ review: { account: 'b', verdict, turnId: 't', at: '' } });
-  assert.deepEqual(mergeBlockers(reviewed('pass'), small), []);
-  // Without a passing review it is the user's, each with its own reason.
-  assert.deepEqual(mergeBlockers({}, small), ['没有复审的记录']);
-  assert.deepEqual(mergeBlockers(reviewed('changes'), small), ['复审认为要改']);
-  assert.deepEqual(mergeBlockers(reviewed('unclear'), small), ['复审没有给出结论']);
-  assert.deepEqual(mergeBlockers({ review: { ...reviewed('failed').review, error: 'container stopped' } }, small), ['复审没跑成（container stopped）']);
+  assert.deepEqual(mergeBlockers('', small), []);
+  // Without the review it needs it is the user's, for that reason.
+  assert.deepEqual(mergeBlockers('改动较大，没有复审', small), ['改动较大，没有复审']);
   const big = { files: Array.from({ length: 11 }, (_, index) => ({ path: index + '.ts', added: 50, removed: 0, status: index ? 'modified' : 'deleted' })), added: 550, removed: 0 };
-  assert.equal(mergeBlockers(reviewed('pass'), big).length, 3);
-  assert.equal(mergeBlockers(reviewed('changes'), big).length, 4);
+  assert.equal(mergeBlockers('', big).length, 3);
+  assert.equal(mergeBlockers('没有复审', big).length, 4);
+});
+
+test('a change is risky (wants a review) by its size, a deleted file or what it touches', () => {
+  const small = { files: [{ path: 'src/label.ts', status: 'modified', added: 2, removed: 1 }], added: 2, removed: 1 };
+  assert.equal(risky(small), false);
+  for (const change of [{ added: 101 }, { files: [{ path: 'src/auth.ts', status: 'modified' }] }, { files: [{ path: 'file', status: 'deleted' }] },
+    { files: Array.from({ length: 5 }, (_, index) => ({ path: 'f' + index, status: 'modified' })) }, { files: [{ path: 'package.json', status: 'modified' }] }])
+    assert.equal(risky({ ...small, ...change }), true, JSON.stringify(change));
 });
 
 test('a job held back by its size alone may raise the project\'s limits: to the first step that holds it, never past the last', () => {
-  const pass = { review: { verdict: 'pass' } };
   const sized = (files, lines, status = 'modified') => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status, added: 0, removed: 0 })), added: lines, removed: 0 });
-  assert.equal(raisedLimits(pass, sized(3, 100)), undefined, 'within the limits: nothing to raise');
-  assert.deepEqual(raisedLimits(pass, sized(13, 556)), { files: 20, lines: 800 });
-  assert.deepEqual(raisedLimits(pass, sized(5, 900)), { files: 40, lines: 1600 }, 'the first step that holds both numbers');
-  assert.equal(raisedLimits(pass, sized(60, 100)), undefined, 'past the last step the user decides each time');
+  assert.equal(raisedLimits('', sized(3, 100)), undefined, 'within the limits: nothing to raise');
+  assert.deepEqual(raisedLimits('', sized(13, 556)), { files: 20, lines: 800 });
+  assert.deepEqual(raisedLimits('', sized(5, 900)), { files: 40, lines: 1600 }, 'the first step that holds both numbers');
+  assert.equal(raisedLimits('', sized(60, 100)), undefined, 'past the last step the user decides each time');
   // Anything else in the way, and the size is not what the card is about.
-  assert.equal(raisedLimits({ review: { verdict: 'unclear' } }, sized(13, 556)), undefined);
-  assert.equal(raisedLimits({ review: { verdict: 'changes' } }, sized(13, 556)), undefined);
-  assert.equal(raisedLimits(pass, sized(13, 556, 'deleted')), undefined);
+  assert.equal(raisedLimits('没有复审', sized(13, 556)), undefined);
+  assert.equal(raisedLimits('', sized(13, 556, 'deleted')), undefined);
   // Raised once already: the next step, and the job is 领航's when it fits.
-  assert.deepEqual(mergeBlockers(pass, sized(13, 556), { files: 20, lines: 800 }), []);
-  assert.deepEqual(raisedLimits(pass, sized(30, 700), { files: 20, lines: 800 }), { files: 40, lines: 1600 });
+  assert.deepEqual(mergeBlockers('', sized(13, 556), { files: 20, lines: 800 }), []);
+  assert.deepEqual(raisedLimits('', sized(30, 700), { files: 20, lines: 800 }), { files: 40, lines: 1600 });
 });
 
 test('a turn\'s files: what the user attached, with its message or while it ran, and what its AI sent outside code', () => {
@@ -144,13 +147,6 @@ const answered = prompt => (now => /用户回了你出的卡片/.test(now) ? { c
 const conversationIn = prompt => /对话「[^」]*」（ID ([\w-]+)）/.exec(event(prompt))?.[1] ?? '';
 /** What the overall check of a task finds when a test has nothing else to say of it: it passed. */
 const CHECKED = [['assess_task', { verdict: 'ready', summary: '核对过了', evidence: '读过交回的结果' }]];
-/** 领航 follows the conversation, in a task of its own with 做完直接合 on: its branch may be taken in once the task is checked. */
-const followMerging = async (env, conversation) => {
-  await env.put('conversations/' + conversation + '/lead', { follow: true });
-  const task = (await env.get('lead')).body.board.tasks.find(item => item.conversations.includes(conversation));
-  assert.equal((await env.post('lead/board', { action: 'autoMerge', id: task.id, on: true })).status, 200);
-};
-
 test('规矩、记忆、打法 over HTTP: read whole, saved against the version edited, a stale save refused in words; 记住？ and 记住： write the texts', { timeout: 120_000 }, async () => {
   const judgment = '派发只读调查时明确交代只查不改。';
   const { env, llm, items, close } = await setup((prompt, results) => {
@@ -625,73 +621,6 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
   } finally { await close(); }
 });
 
-test('我知道了 on a job: done and waiting to be accepted, failed, or held back by its review', { timeout: 120_000 }, async () => {
-  const llm = await systemModel(prompt => {
-    const about = event(prompt);
-    if (prompt.includes(CHECKING)) return CHECKED;
-    if (/做完了，独立复审通过/.test(about)) return '这次你来收';
-    return [['nothing', {}]];
-  });
-  const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
-    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
-    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
-  });
-  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
-  const lead = async () => (await env.get('lead')).body;
-  try {
-    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
-    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
-    writeFileSync(join(env.project, 'readme.md'), 'one\n');
-    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
-    await env.put('lead/settings', { enabled: true });
-    const done = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
-    await followMerging(env, done);
-    await env.post('conversations/' + done + '/turns', { prompt: 'write port.txt 8080', job: true });
-    const view = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked)), 'done job card', 600);
-    const card = view.items.find(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked));
-    assert.equal(card.kind, 'job');
-    // The task's session did not settle it (it only said something): the card is the user's. 按建议办 is not for a card that gives an
-    // answer of its own: sent as words, it would close the card without merging anything.
-    assert.deepEqual([card.free, card.why, card.options], [true, '这件我没定下来，合不合由你定', ['收下并合并', '我去看']]);
-    assert.ok(view.items.some(item => item.type === 'lead' && item.text === '这次你来收'));
-    assert.equal((await env.post('lead/asks/' + card.id, { follow: true })).status, 409);
-    assert.equal((await lead()).items.find(item => item.id === card.id).resolved, null);
-    assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
-    await env.post('lead/dismiss', { conversation: done, reminder: card.key });
-    assert.equal((await lead()).watching.some(item => item.id === done), false);
-    assert.equal((await env.get('conversations')).body.find(item => item.id === done).attention, false);
-
-    const failed = (await env.post('conversations', { projectId: 'web', name: '失败' })).body.id;
-    await followMerging(env, failed);
-    await env.post('conversations/' + failed + '/turns', { prompt: 'fail', job: true });
-    const stopped = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'failed job card', 600);
-    assert.ok(stopped.watching.find(item => item.id === failed).reminder);
-
-    // A job its reviewer wants changed: the user gets the card with the reviewer's reasons at once, written by code; the task's
-    // session is told the card is out (it may only have the author fill a gap), and nothing goes back to the author by itself.
-    // The user may say it needs nothing more from them as well.
-    const asks = (await env.post('conversations', { projectId: 'web', name: '要改' })).body.id;
-    await followMerging(env, asks);
-    await env.post('conversations/' + asks + '/turns', { prompt: 'write state.txt bad', job: true });
-    const question = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === asks), 'job review card', 600);
-    const ask = question.items.find(item => item.type === 'ask' && item.conversationId === asks);
-    assert.equal(ask.kind, 'job');
-    assert.match(ask.why, /^复审认为要改，这次合不合由你定。复审说：结论：要改 - state.txt 第 1 行应该是 good$/);
-    assert.equal(ask.review, '结论：要改\n- state.txt 第 1 行应该是 good');
-    assert.equal(ask.lean, '');
-    assert.deepEqual((await env.get('conversations/' + asks + '/turns')).body.map(turn => turn.role), [undefined, 'review']);
-    assert.ok(llm.requests.some(({ prompt }) => event(prompt).includes(asks) && /合并进主分支要用户定：卡片已经出了/.test(event(prompt))));
-    assert.equal(question.watching.find(item => item.id === asks).reminder, ask.key);
-    assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, ask.key);
-    assert.deepEqual((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).body, { dismissed: true });
-    const rested = await lead();
-    assert.equal(rested.watching.some(item => item.id === asks), false);
-    // Still answerable in the thread, without 我知道了 any more.
-    assert.deepEqual((({ resolved, dismissed, reminder }) => [resolved, dismissed, reminder])(rested.items.find(item => item.id === ask.id)), [null, true, undefined]);
-  } finally { await env.close(); await llm.close(); }
-});
-
 test('领航 starts new work as the account it is told, and says which one when that fails', { timeout: 120_000 }, async () => {
   const { env, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
@@ -772,6 +701,7 @@ test('a conversation 领航 opens is named short until its title is written, and
 
 test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the dispatch says not this time (branch: false)', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
+    if (prompt.includes(CHECKING)) return results ? '核对完了' : CHECKED;
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (!said) return [['nothing', {}]];
     if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
@@ -836,20 +766,20 @@ test('领航 opens work in its own branch by default, in the project when only a
     assert.match(branch.reason, /^在独立分支上做，按风险复审/);
     const job = await jobOf(branch.conversationId);
     assert.ok(job && job.branch.startsWith('cf/'));
-    // Open from the start (working, or already past its turn into review): never closed, never missing.
-    assert.ok(['working', 'review', 'waiting'].includes(job.state), job.state);
+    // Open from the start: never closed, never missing.
+    assert.equal(job.state, 'open');
     const opened = JSON.parse((await first(branch.conversationId)).answer.split('\n')[0]);
     assert.equal(opened.preamble, true);
     assert.notEqual(opened.cwd, env.project);
-    // Settled by the job (reviewed) before the service is closed.
-    const stopped = await until(() => jobOf(branch.conversationId), value => value.state !== 'working', 'job settled', 600);
-    assert.match(stopped.reviewSkipped,/小范围/);
-    assert.equal(stopped.review,undefined);
+    // Handed back, it stays open on its branch: no review of its own, nothing merged.
+    assert.equal((await jobOf(branch.conversationId)).state, 'open');
+    assert.deepEqual((await env.get('conversations/' + branch.conversationId + '/turns')).body.map(turn => turn.role), [undefined]);
     const task = (await env.get('lead')).body.board.tasks.find(t=>t.conversations.includes(branch.conversationId));
     assert.equal(task.workers[0].part.environment.id,job.id);
     // Failure to start the new account must leave the original checkout intact.
     const handoff = {action:'handoff',id:task.id,conversation:branch.conversationId,account:'claude-b'};
-    await env.post('lead/board',handoff);
+    // (Once the task's overall check, which comes by itself when the branch is handed back, is out of the way.)
+    await until(async () => (await env.post('lead/board',handoff)).status, status => status === 200, 'handoff asked');
     await until(async()=> (await env.get('lead')).body.board.tasks.find(t=>t.id===task.id),
       t=>!t.arranging && t.history.some(h=>h.text.includes('交接未完成')),'refused handoff');
     assert.equal((await jobOf(branch.conversationId)).id,job.id);
@@ -1549,45 +1479,6 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
   } finally { await close(); }
 });
 
-test('停止 while 领航 settles a job that passed its review: the user gets the card, and nothing is accepted', { timeout: 120_000 }, async () => {
-  const llm = await systemModel(prompt => prompt.includes(CHECKING) ? CHECKED : /做完了，独立复审通过/.test(event(prompt))
-    ? { text: slowly, calls: [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] } : [['nothing', {}]], { pace: 100 });
-  const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
-    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
-    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
-  });
-  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
-  const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
-  try {
-    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
-    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
-    writeFileSync(join(env.project, 'readme.md'), 'one\n');
-    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
-    await env.put('lead/settings', { enabled: true });
-    const conversation = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
-    await followMerging(env, conversation);
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'write port.txt 8080', job: true });
-    const run = await stopEvent(env, llm, conversation, /做完了，独立复审通过/);
-    const card = await stoppedCard(env, llm, items, conversation, run, 'j:' + conversation + ':');
-    assert.equal(card.kind, 'job');
-    assert.match(card.asked, /做完了（1 个文件，\+1 −0），可以合并吗？/);
-    assert.deepEqual(card.options, ['收下并合并', '我去看']);
-    // The reviewer's reasons go with it.
-    assert.equal(card.review, '结论：通过\n- 改动和要做的事对得上');
-    // The job still waits to be taken in; no turn was sent to it and nothing was merged.
-    await new Promise(resolve => setTimeout(resolve, 2500));
-    const job = (await env.get('conversations/' + conversation + '/job')).body.job;
-    assert.deepEqual([job.state, job.review.verdict], ['review', 'pass']);
-    assert.equal((await env.get('conversations/' + conversation + '/turns')).body.length, 2);
-    assert.equal(existsSync(join(env.project, 'port.txt')), false);
-    // (The task's overall check, which the branch waited for under 做完直接合, and the run that was stopped.)
-    assert.equal(llm.requests.length, 2);
-    assert.equal((await items('ask')).length, 1);
-    assert.deepEqual(await items('did'), []);
-  } finally { await env.close(); await llm.close(); }
-});
-
 test('a tool\'s images reach a model the catalog says takes images; any other model is told in words one was left out', { timeout: 60_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'cf-engine-'));
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -1672,50 +1563,6 @@ test('the model is reached through the model proxy, an OpenAI-style one too, and
     for (const server of [proxy, openai]) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     rmSync(directory, { recursive: true, force: true });
   }
-});
-
-test('领航 accepts a job once an independent review passed, after a look at what it changed', { timeout: 120_000 }, async () => {
-  const llm = await systemModel((prompt, results) => {
-    const about = event(prompt);
-    if (prompt.includes(CHECKING)) return CHECKED;
-    if (/做完了，独立复审通过/.test(about)) {
-      if (!results) return [['job_status', { conversation: conversationIn(prompt) }]];
-      return /port\.txt/.test(results[0]) ? [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] : '';
-    }
-    return results ? '' : [['nothing', {}]];
-  });
-  const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
-    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
-    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
-  });
-  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
-  try {
-    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
-    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
-    writeFileSync(join(env.project, 'readme.md'), 'one\n');
-    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
-    await env.put('lead/settings', { enabled: true });
-    const conversation = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
-    await followMerging(env, conversation);
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'write port.txt 8080', job: true });
-    // The author writes it; the review passes; 领航 looks and accepts; the author merges.
-    await until(async () => (await env.get('conversations/' + conversation + '/job')).body, value => value.earlier?.some(job => job.state === 'accepted') || value.job?.state === 'accepted', 'accepted job', 600);
-    assert.equal(readFileSync(join(env.project, 'port.txt'), 'utf8'), '8080\n');
-    const dids = (await env.get('lead')).body.items.filter(item => item.type === 'did');
-    assert.deepEqual(dids.map(item => item.action), ['accept']);
-    // What 领航 was given to decide on: the reviewer's verdict and reasons, fenced as material, and that every condition of a merge holds.
-    const asked = llm.requests.find(request => /做完了，独立复审通过/.test(event(request.prompt)));
-    assert.match(event(asked.prompt), /做完了，独立复审通过。\n<对话内容>\n复审的理由：结论：通过\n- 改动和要做的事对得上/);
-    assert.match(event(asked.prompt), /合并的条件都满足/);
-    // It looked at what the job changed before accepting. (Whether it may merge at all is the code's: `mergeHeld`, asked again at accept_job.)
-    assert.match(llm.requests.find(request => request.results && /做完了，独立复审通过/.test(event(request.prompt))).results[0], /port\.txt/);
-    assert.deepEqual(dids[0].evidence, []);
-    assert.match(dids[0].asked, /做完了，复审通过/);
-    const turns = (await env.get('conversations/' + conversation + '/turns')).body;
-    assert.deepEqual(turns.map(turn => [turn.role ?? '', Boolean(turn.lead?.prompt)]), [['', false], ['review', false], ['accept', true]]);
-    assert.equal((await env.get('lead')).body.items.filter(item => item.type === 'ask').length, 0);
-  } finally { await env.close(); await llm.close(); }
 });
 
 test('what an event\'s run did shows step by step with the line it wrote, on the page and after a restart; nothing of a call\'s input or output is in it', { timeout: 120_000 }, async () => {

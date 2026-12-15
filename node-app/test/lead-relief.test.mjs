@@ -174,17 +174,19 @@ test('what 领航 says by itself after a finished turn: with how far to go on it
   } finally { await r.close(); }
 });
 
-test('a job too big for 领航 alone: the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000 }, async () => {
+// TODO(task-one-owner step 2): every change past the limits is one that wants a review (jobs.ts `risky`), so until the
+// review comes back as the task's step nothing is held back by its size alone and no card offers to raise the limits.
+test('a job too big for 领航 alone: the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000, skip: 'the review comes back in step 2 of task-one-owner' }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
     const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'src/f' + index + '.ts', status: 'modified', added: 1, removed: 0 })), added: lines, removed: 0 });
     const job = (name, id, changes) => {
-      const c = r.w.conv(name, { job: 'review' });
-      ended(r.w, c, 0, { answer: '做完了' });
-      r.w.jobs[c.id] = { job: { id, conversationId: c.id, state: 'review', title: name, review: { verdict: 'pass' }, directory: '/w/' + id } };
+      const c = r.w.conv(name);
+      r.w.branch(c, { id });
       (r.w.changes ??= {})[c.id] = changes;
+      ended(r.w, c, 0, { answer: '做完了' });
       return c;
     };
     const refusals = [];
@@ -316,18 +318,17 @@ test('accepted but not merged: the conversation is told once to finish what is i
   try {
     r.seed(null, on);
     const lead = r.lead();
-    const c = r.w.conv('冷启动空白', { job: 'waiting' });
+    const c = r.w.conv('冷启动空白');
     const stuck = (answer) => {
       const turn = ended(r.w, c, 0, { answer, role: 'accept' });
-      r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'waiting', reason: 'merge', mergeError: '工作目录里还有没提交的东西：a.png', title: '冷启动空白', review: { verdict: 'pass' }, directory: '/w/j1' } };
-      c.job = 'waiting';
+      r.w.branch(c, { id: 'j1', approved: { target: 'main', head: 'h1', key: 'k1' }, mergeError: '工作目录里还有没提交的东西：a.png' });
       return turn;
     };
     stuck('合并前发现有没提交的文件');
     let seen = '';
     let refused = '';
     r.w.script = ({ event, results }) => {
-      if (!/收下了但没合进去/.test(event)) return '没事';
+      if (!/确认了合并但没合进去/.test(event)) return '没事';
       if (results) { refused = results[0]; return ''; }
       seen = event;
       return [['accept_job', { conversation: c.id, reason: '没提交的改动它自己能处理' }]];
@@ -348,7 +349,7 @@ test('accepted but not merged: the conversation is told once to finish what is i
     assert.equal(r.w.counts.accept, 1);
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.options], ['job', [MINE]]);
-    assert.match(card.why, /收下了但没合进去/);
+    assert.match(card.why, /确认了合并但没合进去/);
   } finally { await r.close(); }
 });
 
@@ -417,27 +418,28 @@ test('what cannot be taken back is read widely; a project named like an object\'
     assert.equal(outward(words), true, words);
   for (const words of ['接着查', '接着查 dropdown 的样式', '先不整理', '看一下崩溃报告', '接着做手机端', '查一下 tagline 的文案'])
     assert.equal(outward(words), false, words);
-  const pass = { review: { verdict: 'pass' } };
   const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status: 'modified', added: 0, removed: 0 })), added: lines, removed: 0 });
-  assert.deepEqual(raisedLimits(pass, sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
+  assert.deepEqual(raisedLimits('', sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
   const r = await rig({delegated:true});
   try {
     r.seed(null, { ...on, limits: { other: { files: 99, lines: 9999 } } });
     const lead = r.lead();
     r.host.projects=()=>[{id:'app',accounts:[],defaultAccount:''},{id:'constructor',accounts:[],defaultAccount:''}];
-    const c = r.w.conv('大活', { job: 'review', projectId: 'constructor' });
-    ended(r.w, c, 0, { answer: '做完了' });
-    r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '大活', review: { verdict: 'pass' }, directory: '/w/j1' } };
+    const c = r.w.conv('大活', { projectId: 'constructor' });
+    r.w.branch(c);
     (r.w.changes ??= {})[c.id] = sized(300, 90000);
+    ended(r.w, c, 0, { answer: '做完了' });
     r.w.script = ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '在门槛内' }]] : '没事';
     await r.settle(lead);
     assert.equal(r.w.counts.accept, 0);
     assert.equal(asks(lead)[0].kind, 'job');
     assert.throws(() => lead.resetLimits('constructor'), /没有调过/);
     // An answer named at the start of a longer thought is not that answer.
-    const d = r.w.conv('另一件', { job: 'review' });
+    // (A small change that touches auth: it wants a review, so the merge is the user's, with no view.)
+    const d = r.w.conv('另一件');
+    r.w.branch(d);
+    (r.w.changes ??= {})[d.id] = { files: [{ path: 'src/auth.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 };
     ended(r.w, d, 0, { answer: '做完了' });
-    r.w.jobs[d.id] = { job: { id: 'j2', conversationId: d.id, state: 'review', title: '另一件', review: { verdict: 'unclear' }, directory: '/w/j2' } };
     await r.settle(lead);
     const card = asks(lead).find(item => item.conversationId === d.id);
     assert.equal(card.advised, undefined, 'no view: nothing to answer at once');

@@ -1,6 +1,7 @@
 // A stand-in backend for 领航, kept in memory: the conversations, turns and jobs it sees and what it did to them, a scripted model,
 // and a state directory a new Lead can be started on (a restart). Used by the tests that drive a Lead directly.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +38,26 @@ export function world() {
     conversation.last = { id: turn.id, finishedAt: turn.finishedAt ?? '' };
     conversation.status = running ? 'running' : turn.status;
     return turn;
+  };
+  /**
+   * A branch 领航 dispatched for a task, open and delivering to main (统一交付): the only kind of branch 领航 takes up. What it
+   * hands back is `w.changes[conversation id]` (host `delivery`); `extra` overrides any field (`approved`, `mergeError`, ...).
+   */
+  w.branch = (conversation, extra = {}) => {
+    const id = 'j' + conversation.id;
+    w.jobs[conversation.id] = { job: { id, conversationId: conversation.id, projectId: conversation.projectId, title: conversation.name, branch: 'cf/' + id,
+      directory: '/w/' + id, base: 'b0', baseBranch: 'main', dirtyAtStart: false, state: 'open', owner: { taskId: 'task' }, target: 'main', targetFrom: 'user',
+      createdAt: '', updatedAt: '', ...extra } };
+    conversation.job = 'open';
+    return w.jobs[conversation.id].job;
+  };
+  w.changesOf = id => w.changes?.[id] ?? { files: [{ path: 'src/a.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 };
+  /** What a delivery job hands back as it stands: `w.changes[id]` landing, `w.pending[id]` left uncommitted. */
+  w.candidate = id => {
+    const landing = w.changesOf(id);
+    const pending = w.pending?.[id] ?? [];
+    const key = 'k' + createHash('sha256').update(JSON.stringify([id, landing, pending])).digest('hex').slice(0, 12);
+    return { target: w.jobs[id].job.target, head: 'h' + key, mergeBase: w.jobs[id].job.base, landing, loose: [], pending, tree: 'tree', key, at: '' };
   };
   w.find = id => Object.values(w.turns).flat().find(turn => turn.id === id);
   w.byId = id => w.conversations.find(item => item.id === id);
@@ -98,7 +119,14 @@ export function hostOf(w, port) {
     liveTurns: () => Object.values(w.turns).flat().filter(turn => turn.status === 'running' || turn.status === 'starting'),
     job: id => w.jobs[id],
     // (`w.changes[conversation id]`: what a job there changed, when a test says so.)
-    changes: async id => w.changes?.[id] ?? { files: [{ path: 'src/a.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 },
+    changes: async id => w.changesOf(id),
+    // 统一交付: a delivery job's candidate as it stands, kept on the job (server.ts candidateNow); `w.pending[id]`: files left uncommitted.
+    delivery: async id => {
+      const candidate = w.candidate(id);
+      const job = w.jobs[id].job;
+      if (job.candidate?.key !== candidate.key) w.jobs[id] = { ...w.jobs[id], job: { ...job, candidate } };
+      return candidate;
+    },
     answer: (turnId, input) => w.gate('answer', () => { const turn = w.find(turnId); delete turn.permission; turn.decided = input; }),
     send: (id, text) => w.gate('send', () => {
       const conversation = w.byId(id);
@@ -106,10 +134,12 @@ export function hostOf(w, port) {
       if (w.sendMode === 'queued') { w.queued.push({ id, text }); return ''; }
       return w.turn(conversation, { prompt: text, status: 'running' }).id;
     }),
-    accept: id => w.gate('accept', () => {
+    // The task's one merge decision: recorded on the job, and a turn that merges it (server.ts mergeJob).
+    accept: (id, automatic, binding) => w.gate('accept', () => {
       const turn = w.turn(w.byId(id), { role: 'accept', status: 'running' });
-      w.jobs[id] = { ...w.jobs[id], job: { ...w.jobs[id].job, state: 'working' } };
-      w.byId(id).job = 'working';
+      const job = w.jobs[id].job;
+      const approved = binding ?? job.approved ?? { target: job.target, head: job.candidate?.head ?? '', key: job.candidate?.key ?? '' };
+      w.jobs[id] = { ...w.jobs[id], job: { ...job, approved, mergeError: undefined } };
       return turn.id;
     }),
     stop: turnId => w.gate('stop', () => { w.find(turnId).cancelRequested = true; }),

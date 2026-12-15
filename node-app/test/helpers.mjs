@@ -202,7 +202,7 @@ export async function until(operation, matches, label, attempts = 200) {
  * A temporary workspace, project directory, fake binaries and a running
  * service. `bins` maps executable names to script sources.
  */
-export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off' } = {}) {
+export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off', branchCheckMs = undefined } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'coderfleet-node-test-'));
   const workspace = join(root, 'workspace');
   const project = join(root, 'project');
@@ -226,7 +226,7 @@ export async function environment({ accounts = '', projects = (project) => '', b
   const servicePort = await port();
   await writeFile(config, JSON.stringify({ token, port: servicePort, dockerPath: join(bin, 'docker'), workspace: 'workspace', stateDirectory: 'state' }));
   // (领航 puts a task's events to its session at once: the few seconds it gathers them for are lead-session.test.mjs's to test.)
-  let server = await serve(config, { leadGatherMs: 0 });
+  let server = await serve(config, { leadGatherMs: 0, branchCheckMs });
   const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + servicePort + '/v1/';
   // No keep-alive: a restarted service must not see requests on a socket the old one closed.
@@ -267,7 +267,7 @@ export async function environment({ accounts = '', projects = (project) => '', b
     delete: path => call('DELETE', path),
     put: (path, value) => call('PUT', path, value),
     del: path => call('DELETE', path),
-    async restart() { await stop(); server = await serve(config, { leadGatherMs: 0 }); },
+    async restart() { await stop(); server = await serve(config, { leadGatherMs: 0, branchCheckMs }); },
     async close() {
       await stop();
       // Detached workers may still be finishing in the project directory.

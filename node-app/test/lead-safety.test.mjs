@@ -180,16 +180,16 @@ test('a card code writes without the model is written while the day\'s spend is 
   } finally { await s.close(); }
 });
 
-/** A task with 做完直接合 on, its conversation's branch done and its review passed. */
+/** A task with 做完直接合 on, its conversation's branch (a small change: no review wanted) handed back. */
 async function held(r) {
   r.seed(null, on);
   const lead = r.lead();
   const c = r.w.conv('登录页');
   const task = handed(lead, c);
   lead.boardAction({ action: 'autoMerge', id: task, on: true });
+  r.w.branch(c, { owner: { taskId: task } });
   r.w.turn(c, { status: 'done', answer: '做完了', finishedAt: later() });
-  r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '登录页', review: { verdict: 'pass', reasons: 'ok' }, directory: '/w/j1' } };
-  r.w.script = ({ event, results }) => results ? '' : /做完了，独立复审通过/.test(event) ? [['accept_job', { conversation: c.id, reason: '都过了' }]] : '';
+  r.w.script = ({ event, results }) => results ? '' : /可以 accept_job/.test(event) ? [['accept_job', { conversation: c.id, reason: '都过了' }]] : '';
   return { lead, c, task };
 }
 const jobCards = lead => open(lead).filter(item => item.kind === 'job');
@@ -212,25 +212,25 @@ test('做完直接合 merges after a check that passed with nothing unconfirmed;
   } finally { await s.close(); }
 });
 
-test('a branch held for 做完直接合 gets its card when the check ends blocked, and when the switch is turned off', { timeout: 60_000 }, async () => {
+test('a branch held for 做完直接合 is never merged nor put to a decision before its check passed: a check that ends blocked, or none, holds it', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.w.check = [['assess_task', { verdict: 'blocked', summary: '要你定用哪个文案', evidence: '读过交回的结果' }]];
-    const { lead, c } = await held(r);
+    const { lead, task } = await held(r);
     await r.settle(lead); await r.scans(lead, 10);
     assert.equal(r.w.counts.accept, 0);
-    assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
+    assert.equal(jobCards(lead).some(item => item.delivery), false);
+    assert.match(lead.view().board.tasks.find(item => item.id === task).summary, /要你定用哪个文案/);
   } finally { await r.close(); }
   const s = await rig();
   try {
-    // The check does not come to a conclusion: the branch waits for it, with no card.
-    const { lead, c, task } = await held(s);
+    // The check does not come to a conclusion: the branch waits for it, with no decision, also once the switch is off.
+    const { lead, task } = await held(s);
     await s.settle(lead); await s.scans(lead, 5);
-    assert.equal(jobCards(lead).length, 0);
     lead.boardAction({ action: 'autoMerge', id: task, on: false });
     await s.settle(lead); await s.scans(lead, 10);
     assert.equal(s.w.counts.accept, 0);
-    assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
+    assert.equal(jobCards(lead).some(item => item.delivery), false);
   } finally { await s.close(); }
 });
 

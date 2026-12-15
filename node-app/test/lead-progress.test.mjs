@@ -370,31 +370,6 @@ test('an interface is recorded as looked at only by a run that opened a screensh
   assert.equal(r.w.counts.send+r.w.counts.accept,0);
 });
 
-test('review policy and explicit merge authority are separate decisions',async t=>{
-  const {reviewSkip}=await import('../dist/jobs.js');
-  const owner={taskId:'a',reviewPolicy:'auto'};
-  const small={files:[{path:'src/label.ts',status:'modified'}],added:2,removed:1};
-  assert.match(reviewSkip(owner,small),/小范围/);
-  for (const change of [{added:101},{files:[{path:'src/auth.ts'}]},{files:[{path:'file',status:'deleted'}]}])
-    assert.equal(reviewSkip(owner,{...small,...change}),undefined);
-  assert.equal(reviewSkip({...owner,reviewPolicy:'required'},small),undefined);
-  assert.equal(reviewSkip(undefined,small),undefined);
-  const r=await rig(); t.after(r.close);
-  const lead=r.lead(); lead.setEnabled(true);
-  const c=r.w.conv('改文案',{job:'review'});
-  lead.boardAction({action:'convert',conversation:c.id,delegate:true});
-  r.w.turn(c,{answer:'完成'});
-  r.w.jobs[c.id]={job:{id:'j',conversationId:c.id,state:'review',title:c.name,review:{verdict:'pass'}}};
-  // (The overall check that comes by itself once the branch stopped passes: the merge is still the user's, 做完直接合 is off.)
-  const merge=once([['accept_job',{conversation:c.id,reason:'复审通过'}]]);
-  r.w.script=args=>args.prompt.includes(CHECKING) ? overall('ready') : merge(args);
-  await r.settle(lead);
-  assert.equal(r.w.counts.accept,0);
-  assert.match(r.llm.requests.findLast(entry=>!entry.prompt.includes(CHECKING)).results.join(),/合并由用户定/);
-  assert.ok(lead.view().items.some(i=>i.kind==='job' && i.why.includes('合并需要你确认')));
-  assert.match(lead.view().items.findLast(i=>i.type==='lead').text,/整体核对过了，分支合并等你定/);
-});
-
 test('pausing during an approval check invalidates the in-flight decision and leaves the question actionable',async t=>{
   const r=await rig(); t.after(r.close);
   const lead=r.lead(); lead.setEnabled(true);
