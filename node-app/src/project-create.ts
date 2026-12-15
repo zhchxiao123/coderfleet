@@ -9,7 +9,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { expandHome, loadConfig, NAME, parseConf, projectAccounts, SETTINGS, WorkspaceError } from './conf.js';
+import { assertConfPath, expandHome, loadConfig, NAME, parseConf, projectAccounts, projectNameTaken, SETTINGS, WorkspaceError } from './conf.js';
 
 export type CreateMode = 'existing' | 'clone' | 'init';
 export const CREATE_MODES: readonly CreateMode[] = ['existing', 'clone', 'init'];
@@ -122,7 +122,7 @@ export function planProject(workspace: string, input: CreateProjectInput): Proje
   if (!CREATE_MODES.includes(mode)) throw new WorkspaceError('不支持的建法：' + String(mode));
   const name = input.name.trim();
   if (!NAME.test(name)) throw new WorkspaceError('项目名只能包含字母、数字和连字符');
-  if (parseConf(join(workspace, 'projects.conf')).some(record => record.NAME === name)) throw new WorkspaceError('项目 ' + name + ' 已存在，换个名字');
+  if (projectNameTaken(workspace, name)) throw new WorkspaceError('项目 ' + name + ' 已存在（项目名不分大小写），换个名字');
   const accounts = projectAccounts(workspace, input.accounts).map(account => account.name);
   const url = mode === 'clone' ? cloneAddress(input.url ?? '') : '';
   const given = (input.path ?? '').trim();
@@ -132,6 +132,7 @@ export function planProject(workspace: string, input: CreateProjectInput): Proje
   const path = resolve(chosen);
   // docker-compose.yml mounts it as `<path>:/workspace`.
   if (path.includes(':') && !/^[A-Za-z]:[\\/]/.test(path)) throw new WorkspaceError('项目目录里不能有冒号：' + path);
+  assertConfPath(path);
   assertProjectDirectory(workspace, path);
   const there = existsSync(path);
   if (there && !statSync(path).isDirectory()) throw new WorkspaceError(path + ' 不是目录');

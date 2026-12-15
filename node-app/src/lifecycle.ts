@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { generateCompose, imageName, LEAD_TOOLS_CONTAINER, LEAD_TOOLS_PROFILE, LEAD_TOOLS_RELAY, LEAD_TOOLS_SERVICE, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
-import { addProject, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
+import { addProject, archiveProjectFiles, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
 import { VERSION } from './version.js';
 
 const run = promisify(execFile);
@@ -407,15 +407,29 @@ export class Lifecycle {
     });
   }
 
+  /** The project's containers (its own and its IDE's) that Docker has running, restarting or paused. */
+  private async upContainers(projects: readonly WorkspaceProject[]): Promise<string[]> {
+    const containers = await this.containers();
+    return projects.flatMap(project => [project.container, 'coderfleet-ide-' + project.name])
+      .filter(name => ['running', 'restarting', 'paused'].includes(containers.get(name)?.state ?? ''));
+  }
+
+  /**
+   * Stops the project's containers by name, not through docker-compose.yml: a disabled project has no service
+   * there once the file is written again, and its container may still be running.
+   */
   public stopProject(name: string): Operation {
     const project = this.project(name);
-    return this.start('stop', name, async (_log, exec) => {
-      await exec([...this.compose(), 'stop', ...this.services(project)]);
+    return this.start('stop', name, async (log, exec) => {
+      const up = await this.upContainers([project]);
+      if (up.length) await exec(['stop', ...up]);
+      else log('容器没有在运行。\n');
     });
   }
 
   public restartProject(name: string): Operation {
     const project = this.project(name);
+    if (!project.active) throw new WorkspaceError('项目已停用，请先启用');
     return this.start('restart', name, async (log, exec) => {
       // Before stopping, so the container is not down while the image downloads.
       await this.prepare(log, this.services(project));
@@ -438,6 +452,9 @@ export class Lifecycle {
     if (!existsSync(join(this.workspace, 'docker-compose.yml'))) throw new WorkspaceError('还没有启动过容器');
     return this.start('stop', ALL_CONTAINERS, async (_log, exec) => {
       await exec([...this.compose(), '--profile', LEAD_TOOLS_PROFILE, 'stop']);
+      // Disabled projects are not in the file, and their containers may still run.
+      const left = await this.upContainers(readWorkspace(this.workspace).projects.filter(item => item.account.runtime === 'container'));
+      if (left.length) await exec(['stop', ...left]);
     });
   }
 
@@ -477,8 +494,14 @@ export class Lifecycle {
         }
       }
       removeProject(this.workspace, name);
-      if (readWorkspace(this.workspace).projects.some(item => item.active && item.account.runtime === 'container')) await this.writeCompose();
       log('已从 projects.conf 移除；项目目录和账号数据保留。\n');
+      // So that a new project of the same name does not get its environment variables, Dockerfile or IDE data.
+      const kept = archiveProjectFiles(this.workspace, name);
+      if (kept) log('它的环境变量、Dockerfile 和 IDE 数据移到了 ' + kept + '。\n');
+      // The removal is done: another project's broken settings must not make it fail.
+      try {
+        if (readWorkspace(this.workspace).projects.some(item => item.active && item.account.runtime === 'container')) await this.writeCompose();
+      } catch (error) { log('docker-compose.yml 这次没有重写（' + (error instanceof Error ? error.message : String(error)) + '），下次启动容器时再写。\n'); }
     });
   }
 }

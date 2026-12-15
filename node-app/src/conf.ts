@@ -284,8 +284,9 @@ export function addProject(workspace: string, input: NewProject): void {
   const path = expandHome(input.path.trim());
   if (!isAbsolute(path)) throw new WorkspaceError('项目目录必须是绝对路径');
   if (!existsSync(path)) throw new WorkspaceError('项目目录不存在：' + path);
+  assertConfPath(path);
   const conf = join(workspace, 'projects.conf');
-  if (parseConf(conf).some(record => record.NAME === input.name)) throw new WorkspaceError('项目 ' + input.name + ' 已存在');
+  if (projectNameTaken(workspace, input.name)) throw new WorkspaceError('项目 ' + input.name + ' 已存在（项目名不分大小写）');
   appendConf(conf, { NAME: input.name, ACCOUNT: account.name, PATH: path, ...(others.length ? { SECONDARY_ACCOUNTS: others.map(item => item.name).join(',') } : {}) });
 }
 
@@ -306,6 +307,30 @@ export function setProjectAccounts(workspace: string, name: string, names: reado
 
 export function removeProject(workspace: string, name: string): void {
   if (!rewriteConf(join(workspace, 'projects.conf'), 'NAME', name, () => null)) throw new WorkspaceError('项目不存在');
+}
+
+/**
+ * Moves what the workspace keeps for a removed project (projects/<name>: env, Dockerfile; ide-data/<name>) to
+ * removed/<name>-<time>/, so a new project of the same name starts clean and nothing is lost. Returns that
+ * directory, or '' when there was nothing to move.
+ */
+export function archiveProjectFiles(workspace: string, name: string): string {
+  const sources = ['projects', 'ide-data'].filter(parent => existsSync(join(workspace, parent, name)));
+  if (!sources.length) return '';
+  const target = join(workspace, 'removed', name + '-' + new Date().toISOString().replace(/[:.]/g, '-'));
+  mkdirSync(target, { recursive: true });
+  for (const parent of sources) renameSync(join(workspace, parent, name), join(target, parent));
+  return target;
+}
+
+/** Whether projects.conf has a project of this name; case is ignored, as macOS and Windows ignore it in the files named after it. */
+export function projectNameTaken(workspace: string, name: string): boolean {
+  return parseConf(join(workspace, 'projects.conf')).some(record => (record.NAME ?? '').toLowerCase() === name.toLowerCase());
+}
+
+/** projects.conf separates its fields with spaces: a path with whitespace in it would be cut short there. */
+export function assertConfPath(path: string): void {
+  if (/\s/.test(path)) throw new WorkspaceError('项目目录的路径里不能有空格：' + path + '。换一个没有空格的目录，或建一个没有空格的符号链接指向它');
 }
 
 export function setProjectActive(workspace: string, name: string, active: boolean): void {
