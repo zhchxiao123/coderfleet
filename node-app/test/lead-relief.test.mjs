@@ -1,6 +1,6 @@
-// 领航 as the user's stand-in, where it keeps out and where it acts: a finished turn is taken up as soon as it ends, never a turn
-// still running nor a conversation the user keeps, once per turn; what it says by itself after a finished turn is narrow, carries how far the conversation may go on it, and can be
-// taken back (改口); an offer it does not take up costs no turn; a project's merge limits are raised on the card; several cards are
+// 领航 as the user's stand-in, where it keeps out and where it acts: a finished turn is taken up by its task's session as soon as it
+// ends, never a turn still running nor a conversation the user keeps, once per turn; what it says by itself after a finished turn is
+// narrow and carries how far the conversation may go on it; a project's merge limits are raised on the card; several cards are
 // answered as advised at once. The backend is the in-memory stand-in (lead-world.mjs).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -16,6 +16,8 @@ const ended = (w, c, ms, extra = {}) => { const turn = w.turn(c, { status: 'done
 const row = (lead, c) => lead.view().watching.find(item => item.id === c.id);
 const dids = lead => lead.view().items.filter(item => item.type === 'did');
 const asks = lead => lead.view().items.filter(item => item.type === 'ask');
+/** The conversation a task session's event is about, as the facts name it. */
+const about = event => /对话「[^」]*」（ID ([\w-]+)）/.exec(event)?.[1] ?? '';
 
 test('a finished turn is taken up as soon as it ends, the user\'s own included: going on where the rules allow it, a card where it needs the user; once per turn', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
@@ -55,12 +57,12 @@ test('a finished turn is taken up as soon as it ends, the user\'s own included: 
   } finally { await r.close(); }
 });
 
-test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval and a failed turn are the user\'s cards at once', { timeout: 60_000 }, async () => {
+test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval is the user\'s card at once, a failed turn the task session\'s', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '接着做', reason: '交代过' }]] : '没事';
+    r.w.script = ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '接着做', reason: '交代过' }]] : '没事';
     // A turn still running: nothing to take up, its row says it runs (the mark) with no words of its own.
     const busy = r.w.conv('还在跑');
     const live = r.w.turn(busy, { status: 'running', prompt: '修一下' });
@@ -82,7 +84,9 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
     assert.equal(row(lead, kept), undefined);
     assert.deepEqual(asks(lead).filter(item => item.conversationId === push.id).map(item => item.kind), ['approval']);
     assert.equal(asking.decided, undefined, 'nothing approved on the user\'s behalf');
-    assert.deepEqual(asks(lead).filter(item => item.conversationId === broken.id).map(item => item.kind), ['failed']);
+    // A failed turn goes to its task's session (a transient one may be retried there); left alone, its row says it failed.
+    assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + broken.id + '）的这一轮失败了')), true);
+    assert.equal(row(lead, broken).status, 'failed');
     // Handed back: an old turn stays theirs; the running one, once it ends, is taken up at once.
     lead.setFollow(kept.id, true);
     Object.assign(live, { status: 'done', answer: '修好了，要我接着把测试补上吗？', finishedAt: later() });
@@ -107,14 +111,17 @@ test('the user typing there while 领航 thinks wins: its reply is not put into 
     const c = r.w.conv('TestFlight 核查');
     ended(r.w, c, 0, { prompt: '帮我查下 TestFlight 为什么没出包' });
     let theirs;
+    let refused = '';
     // The model decides to go on; meanwhile the user has typed the next message there and its turn runs.
-    r.w.script = ({ event }) => {
+    r.w.script = ({ event, results }) => {
       if (!/这一轮结束了/.test(event)) return '没事';
+      if (results) { refused = results[0]; return ''; }
       theirs ??= r.w.turn(c, { status: 'running', prompt: '先别查了，我看到原因了' });
-      return [['reply', { text: '接着查', reason: '只读，接着查' }]];
+      return [['reply', { conversation: c.id, text: '接着查', reason: '只读，接着查' }]];
     };
     await r.settle(lead);
     assert.ok(theirs, 'the model was asked');
+    assert.match(refused, /它还在跑，不往里插话/, 'the model hears why');
     assert.equal(r.w.counts.send, 0, 'nothing sent into the conversation');
     assert.deepEqual(theirs.blocks, []);
     assert.equal(dids(lead).some(item => item.action === 'reply'), false);
@@ -129,7 +136,7 @@ test('the user typing there while 领航 thinks wins: its reply is not put into 
   } finally { await r.close(); }
 });
 
-test('what 领航 says by itself after a finished turn: with how far to go on it, never what cannot be taken back; 改口 takes it back once, while it is the last move', { timeout: 60_000 }, async () => {
+test('what 领航 says by itself after a finished turn: with how far to go on it, never what cannot be taken back; that goes to the user on a card, and the work goes on', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
@@ -139,72 +146,29 @@ test('what 领航 says by itself after a finished turn: with how far to go on it
     let refused = '';
     r.w.script = ({ event, results }) => {
       if (!/这一轮结束了/.test(event)) return '没事';
-      // First it tries to settle a merge by itself: refused, and told to hand it over.
-      if (/发布吗/.test(event)) { if (!results) return [['reply', { text: '发布吧', reason: '看着没问题' }]]; refused = results[0]; return [['ask_user', { question: '要不要发布', lean: '先别发' }]]; }
-      return [['reply', { text: '接着查', reason: '只读的核对' }]];
+      // First it tries to settle a release by itself: refused, and told to hand it over.
+      if (/发布吗/.test(event)) {
+        if (!results) return [['reply', { conversation: about(event), text: '发布吧', reason: '看着没问题' }]];
+        if (!refused) { refused = results[0]; return [['ask_user', { question: '要不要发布', lean: '先别发', conversation: about(event) }]]; }
+        return '';
+      }
+      return results ? '' : [['reply', { conversation: about(event), text: '接着查', reason: '只读的核对' }]];
     };
     await r.settle(lead);
     const sent = r.w.turns[c.id].at(-1);
     assert.equal(sent.prompt, '接着查\n' + REPLY_BOUNDARY, 'the conversation is told how far it may go');
-    let [did] = dids(lead);
-    assert.deepEqual([did.action, did.said, did.undo, did.amend], ['reply', '接着查', 'stop', true], 'the record keeps 领航\'s words alone, and can be taken back');
+    const [did] = dids(lead);
+    assert.deepEqual([did.action, did.said, did.undo, did.sentAs], ['reply', '接着查', 'stop', '接着查\n' + REPLY_BOUNDARY], 'the record keeps 领航\'s words, and the turn it started can be stopped');
+    assert.equal(did.amend, undefined, '改口 is gone');
     assert.equal(lead.marks(sent.id).prompt, true);
-    // 改口 needs the user's words; then the turn it started is stopped and their words go there as their own.
-    await assert.rejects(lead.amend(did.id, '  '), /写上你本来想说的/);
-    await lead.amend(did.id, '不用查了，收尾吧');
-    assert.equal(sent.cancelRequested, true);
-    const own = r.w.turns[c.id].at(-1);
-    assert.equal(own.prompt, '刚才那句「接着查」是领航替我回的，不算。我的意思是：不用查了，收尾吧');
-    assert.equal(lead.marks(own.id), undefined, 'what the user said instead is theirs, not 领航\'s');
-    [did] = dids(lead);
-    assert.deepEqual([did.amended, did.amend], ['不用查了，收尾吧', undefined]);
-    await assert.rejects(lead.amend(did.id, '再改一次'), /已经改过口了/);
-    assert.equal(r.w.counts.send, 2);
-    // What it was corrected on is in what the model reads from then on.
-    Object.assign(own, { status: 'done', answer: '好。那现在可以发布吗', finishedAt: later() });
-    c.status = 'done'; c.last = { id: own.id, finishedAt: own.finishedAt };
-    await r.settle(lead);
-    assert.match(r.llm.requests.at(-1).prompt, /用户改口【TestFlight 核查】：你替他回的「接着查」不算，他说的是「不用查了，收尾吧」/);
     // A reply about publishing is not sent: the model hears why, and the user gets the card.
-    assert.match(refused, /回不了头的事，不能替用户回/);
-    assert.equal(r.w.counts.send, 2);
-    assert.deepEqual(asks(lead).map(item => [item.asked, item.lean]), [['要不要发布', '先别发']]);
-    // Once the conversation has gone on, an old line is no longer taken back from here.
-    const d = r.w.conv('旧的');
-    ended(r.w, d, 0);
+    Object.assign(sent, { status: 'done', answer: '查完了。那现在可以发布吗', finishedAt: later() });
+    c.status = 'done'; c.last = { id: sent.id, finishedAt: sent.finishedAt };
     await r.settle(lead);
-    const old = dids(lead).find(item => item.conversationId === d.id);
-    assert.equal(old.amend, true);
-    r.w.turns[d.id].at(-1).status = 'done';
-    r.w.turn(d, { status: 'done', prompt: '我自己说', answer: '好' });
-    assert.equal(dids(lead).find(item => item.id === old.id).amend, undefined);
-    await assert.rejects(lead.amend(old.id, '晚了'), /已经往下走了/);
+    assert.match(refused, /回不了头的事，不能替用户说/);
+    assert.equal(r.w.counts.send, 1);
+    assert.deepEqual(asks(lead).map(item => [item.kind, item.conversationId, item.asked, item.lean]), [['decide', c.id, '要不要发布', '先别发']]);
     assert.equal(t.id !== sent.id, true);
-  } finally { await r.close(); }
-});
-
-test('an offer 领航 does not take up costs no turn: nothing is sent, the line says what was offered, and 还是要做 sends it on', { timeout: 60_000 }, async () => {
-  const r = await rig({delegated:true});
-  try {
-    r.seed(null, on);
-    const lead = r.lead();
-    const c = r.w.conv('改动审查');
-    const t = ended(r.w, c, 0, { answer: '审查做完了。要不要把结论整理成评审意见？' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['skip', { offer: '把结论整理成评审意见', reason: '现在没人等着看' }]] : '没事';
-    await r.settle(lead);
-    assert.equal(r.w.counts.send, 0);
-    assert.equal(r.w.turns[c.id].length, 1);
-    let [did] = dids(lead);
-    assert.deepEqual([did.action, did.asked, did.said, did.turnId, did.amend], ['skip', '把结论整理成评审意见', '', t.id, true]);
-    assert.equal(lead.marks(t.id), undefined, 'the turn it read is not one it started');
-    assert.equal(row(lead, c), undefined, 'the conversation is at rest');
-    // 还是要做: the conversation is told to go ahead, as the user's own words.
-    await lead.amend(did.id, '');
-    const go = r.w.turns[c.id].at(-1);
-    assert.equal(go.prompt, '你刚才提议的这件事，做吧：把结论整理成评审意见');
-    assert.equal(lead.marks(go.id), undefined);
-    [did] = dids(lead);
-    assert.deepEqual([did.amended, did.amend], ['还是要做', undefined]);
   } finally { await r.close(); }
 });
 
@@ -221,11 +185,17 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
       (r.w.changes ??= {})[c.id] = changes;
       return c;
     };
-    let accepted = 0;
-    r.w.script = ({ event }) => { if (!/等用户收下并合并/.test(event)) return '没事'; accepted += 1; return [['accept_job', { reason: '在门槛内' }]]; };
+    const refusals = [];
+    r.w.script = ({ event, results }) => {
+      if (!/在独立分支上做的活/.test(event)) return '没事';
+      if (results) { refusals.push(results[0]); return ''; }
+      return [['accept_job', { conversation: about(event), reason: '在门槛内' }]];
+    };
     const big = job('统一时区', 'j1', sized(13, 556));
     await r.settle(lead);
-    assert.equal(accepted, 0, 'over the limits: the model is not asked');
+    // Over the limits: the card is written by code at once, and the model cannot merge it.
+    assert.equal(r.w.counts.accept, 0);
+    assert.match(refusals[0], /合并由用户定.*改了 13 个文件/);
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.limits, card.options], ['job', { files: 20, lines: 800 }, [ACCEPT, MINE]]);
     assert.match(card.why, /改了 13 个文件，超过 10 个；改了 556 行，超过 400 行/);
@@ -242,11 +212,11 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
     // The next one that size is 领航's to accept; one past the raised limits asks again, offering the next step.
     job('再来一个', 'j2', sized(15, 600));
     await r.settle(lead);
-    assert.equal(accepted, 1);
-    assert.match(r.llm.requests.at(-1).prompt, /项目 app 的合并门槛，用户调到了 20 个文件、800 行/);
+    assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并门槛，用户调到了 20 个文件、800 行/);
     assert.equal(r.w.counts.accept, 2);
     job('更大的', 'j3', sized(30, 900));
     await r.settle(lead);
+    assert.equal(r.w.counts.accept, 2);
     assert.deepEqual(asks(lead).at(-1).limits, { files: 40, lines: 1600 });
     // Back to the default: said in the thread, and gone from the view.
     lead.resetLimits('app');
@@ -256,7 +226,7 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
   } finally { await r.close(); }
 });
 
-test('这几件都按建议办: the cards whose view names an answer are answered with it, one by one; an approval is never among them', { timeout: 60_000 }, async () => {
+test('这几件都按建议办: the cards whose view names an answer are answered with it, one by one, and each answer goes back to its task; an approval is never among them', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
@@ -272,10 +242,13 @@ test('这几件都按建议办: the cards whose view names an answer are answere
     ended(r.w, d, 0, { answer: '你想怎么做？' });
     const e = r.w.conv('推送');
     const pushing = r.w.turn(e, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'git push origin main' }), allow: true, toolId: 'tool1' } });
-    r.w.script = ({ event }) => !/这一轮结束了/.test(event) ? '没事'
-      : /手机端/.test(event) ? [['ask_user', { question: '手机端要不要也修', lean: '另开任务修，两端要一起改' }]]
-        : /两处/.test(event) ? [['ask_user', { question: '两处要你定', questions: [{ question: '缓存', options: [{ label: '清掉' }, { label: '留着' }], lean: '清掉' }, { question: '日志', options: [{ label: '保留 7 天' }, { label: '保留 30 天' }], lean: '7 天够了' }] }]]
-          : [['ask_user', { question: '你想怎么做' }]];
+    r.w.script = ({ event, results }) => results ? ''
+      // The user's answer comes back to the session that asked: it passes it on.
+      : /用户回了你出的卡片/.test(event) ? [['reply', { conversation: /对话 ID ([\w-]+)/.exec(event)[1], text: /<用户的回答>\n([\s\S]*)\n<\/用户的回答>/.exec(event)[1], reason: '用户定的' }]]
+      : !/这一轮结束了/.test(event) ? '没事'
+      : /手机端/.test(event) ? [['ask_user', { conversation: about(event), question: '手机端要不要也修', lean: '另开任务修，两端要一起改' }]]
+        : /两处/.test(event) ? [['ask_user', { conversation: about(event), question: '两处要你定', questions: [{ question: '缓存', options: [{ label: '换新的' }, { label: '留着' }], lean: '换新的' }, { question: '日志', options: [{ label: '保留 7 天' }, { label: '保留 30 天' }], lean: '7 天够了' }] }]]
+          : [['ask_user', { conversation: about(event), question: '你想怎么做' }]];
     await r.settle(lead);
     const cards = asks(lead);
     const of = c => cards.find(item => item.conversationId === c.id);
@@ -284,67 +257,59 @@ test('这几件都按建议办: the cards whose view names an answer are answere
     const result = await lead.followAll([of(a).id, of(b).id, of(d).id, of(e).id, 'gone']);
     assert.deepEqual(result.done, [of(a).id, of(b).id]);
     assert.deepEqual(result.left.map(item => [item.id, item.error]), [[of(d).id, '这张卡片没有可以直接照办的建议'], [of(e).id, '这张卡片没有可以直接照办的建议'], ['gone', '这张卡片已经处理过了']]);
-    assert.equal(r.w.turns[a.id].at(-1).prompt, '按这个建议办：另开任务修，两端要一起改');
-    assert.equal(r.w.turns[b.id].at(-1).prompt, '缓存：清掉\n日志：保留 7 天');
     const after = asks(lead);
-    assert.deepEqual([after.find(item => item.id === of(a).id).resolved.follow, after.find(item => item.id === of(b).id).resolved.answer], [true, '清掉；保留 7 天']);
+    assert.deepEqual([after.find(item => item.id === of(a).id).resolved.follow, after.find(item => item.id === of(b).id).resolved.answer], [true, '缓存：换新的\n日志：保留 7 天']);
+    // Each answer is put to its task's session, which passes it on.
+    await r.settle(lead);
+    assert.equal(r.w.turns[a.id].at(-1).prompt, '按这个建议办：另开任务修，两端要一起改\n' + REPLY_BOUNDARY);
+    assert.equal(r.w.turns[b.id].at(-1).prompt, '缓存：换新的\n日志：保留 7 天\n' + REPLY_BOUNDARY);
     assert.equal(pushing.permission.id, 'perm1', 'the approval still waits');
-    assert.equal(after.find(item => item.id === of(e).id).resolved, null);
+    assert.equal(asks(lead).find(item => item.id === of(e).id).resolved, null);
     await lead.answerAsk(of(e).id, { answer: ALLOW });
   } finally { await r.close(); }
 });
 
-test('where the user did not do as advised is what the model reads next; a kind of thing settled the same way often is offered as a rule, kept only with their answer', { timeout: 60_000 }, async () => {
+test('where the user did not do as advised is what the model reads next, and is offered to keep in 记忆, kept only with their say', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
-    r.w.script = ({ event }) => !/这一轮结束了/.test(event) ? '没事'
-      : /第四次/.test(event) ? [['ask_user', { question: '旧问题要不要修', lean: '修，你前三次都这么定', rule: '干活时顺手发现的小问题：直接让它修' }]]
-        : /可以发布了吗/.test(event) ? [['ask_user', { question: '要不要发', lean: '先别发', rule: '以后直接发布' }]]
-          : [['ask_user', { question: '旧问题要不要修', lean: '先不修，不影响这次改动' }]];
-    // Three times it advised 先不修: once the user answered on the card, once in the conversation, once as advised.
+    r.w.script = ({ event, results }) => results || !/这一轮结束了/.test(event) ? ''
+      : /第四次/.test(event) ? [['ask_user', { conversation: about(event), question: '旧问题要不要修', lean: '修，你前三次有两次这么定' }]]
+        : [['ask_user', { conversation: about(event), question: '旧问题要不要修', lean: '先不修，不影响这次改动' }]];
+    // Three times it advised 先不修: twice the user answered otherwise on the card, once as advised.
     const a = r.w.conv('列表改版'); ended(r.w, a, 0, { answer: '发现一个旧问题，修吗' });
-    const b = r.w.conv('详情页'); const asked = ended(r.w, b, 0, { answer: '有个旧问题，修吗' });
+    const b = r.w.conv('详情页'); ended(r.w, b, 0, { answer: '有个旧问题，修吗' });
     const c = r.w.conv('设置页'); ended(r.w, c, 0, { answer: '还有个旧问题，修吗' });
     await r.settle(lead);
     // (Each conversation works for a task of its own, so the three are looked at at once: their cards come in any order.)
     const [first, second, third] = [a, b, c].map(conversation => asks(lead).find(item => item.conversationId === conversation.id));
     await lead.answerAsk(first.id, { answer: '要修复的' });
-    r.w.turns[a.id].at(-1).status = 'done';
-    const typed = r.w.turn(b, { status: 'running', prompt: '修吧，顺手的事' });
+    await lead.answerAsk(second.id, { answer: '修吧，顺手的事' });
     await lead.answerAsk(third.id, { follow: true });
-    r.w.turns[c.id].at(-1).status = 'done';
-    await r.scans(lead, 5);
-    assert.deepEqual([asks(lead).find(item => item.id === second.id).resolved.by, asks(lead).find(item => item.id === second.id).resolved.answer], ['elsewhere', ''], 'answered in the conversation: closed without words');
-    assert.equal(asked.id !== typed.id, true);
-    // The fourth time, the model is shown the two times they went the other way (not the one done as advised), and offers the rule.
+    await r.settle(lead);
+    // Each answer against its advice is offered as a line of 记忆; nothing is written until the user keeps it.
+    const offered = lead.view().remembering;
+    assert.deepEqual(offered.map(item => item.from).sort(), [first.id, second.id].sort());
+    assert.match(offered[0].text, /像「旧问题要不要修」这类事，照「(要修复的|修吧，顺手的事)」来/);
+    assert.equal(r.home('memory.md').includes('旧问题要不要修'), false);
+    // The model is shown the two times they went the other way (not the one done as advised).
     const d = r.w.conv('第四次'); ended(r.w, d, 0, { answer: '第四次：又一个旧问题，修吗' });
     await r.settle(lead);
-    assert.doesNotMatch(r.llm.requests.at(-1).prompt,/【列表改版】旧问题/);
+    assert.doesNotMatch(r.llm.requests.at(-1).prompt, /【列表改版】旧问题/, 'another task\'s are not in this task\'s session');
     lead.say('全局回顾'); await r.settle(lead);
     const prompt = r.llm.requests.at(-1).prompt;
     assert.match(prompt, /## 用户最近没照你的建议办的事/);
     assert.match(prompt, /【列表改版】旧问题要不要修｜你建议：先不修，不影响这次改动｜用户说：要修复的/);
     assert.match(prompt, /【详情页】旧问题要不要修｜你建议：先不修，不影响这次改动｜用户说：修吧，顺手的事/);
     assert.doesNotMatch(prompt.split('## 用户最近没照你的建议办的事')[1].split('## 所有对话现在的状态')[0], /【设置页】/);
-    const card = asks(lead).at(-1);
-    assert.equal(card.rule, '干活时顺手发现的小问题：直接让它修');
-    // Kept only by the user, with an answer of theirs.
-    await assert.rejects(lead.answerAsk(card.id, { answer: MINE, rule: true }), /回答这件事的时候/);
-    await assert.rejects(lead.answerAsk(card.id, { answer: '修', rule: true }, 'lead'), /回答这件事的时候/);
-    await lead.answerAsk(card.id, { answer: '修', rule: true });
-    assert.equal(r.rules().at(-1), '干活时顺手发现的小问题：直接让它修');
-    assert.match(r.lines().at(-1).text, /记下了一条规矩：干活时顺手发现的小问题：直接让它修/);
-    // A rule about what cannot be taken back is not offered on such a card.
-    const e = r.w.conv('版本'); ended(r.w, e, 0, { answer: '可以发布了吗' });
-    r.w.turns[d.id].at(-1).status = 'done';
-    await r.settle(lead);
-    assert.equal(asks(lead).at(-1).rule, undefined);
+    // Kept only with the user's say.
+    lead.settleRemember(offered[0].id, { action: 'save' });
+    assert.match(r.home('memory.md'), /旧问题要不要修/);
   } finally { await r.close(); }
 });
 
-test('accepted but not merged: the conversation is told once to finish what is in its way; the second time, or when the model is unsure, the user gets the card', { timeout: 60_000 }, async () => {
+test('accepted but not merged: the conversation is told once to finish what is in its way; the second time the merge is the user\'s card', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
@@ -358,7 +323,13 @@ test('accepted but not merged: the conversation is told once to finish what is i
     };
     stuck('合并前发现有没提交的文件');
     let seen = '';
-    r.w.script = ({ event }) => { if (!/已经收下了，但没合进去/.test(event)) return '没事'; seen = event; return [['accept_job', { reason: '没提交的改动它自己能处理' }]]; };
+    let refused = '';
+    r.w.script = ({ event, results }) => {
+      if (!/收下了但没合进去/.test(event)) return '没事';
+      if (results) { refused = results[0]; return ''; }
+      seen = event;
+      return [['accept_job', { conversation: c.id, reason: '没提交的改动它自己能处理' }]];
+    };
     await r.settle(lead);
     assert.match(seen, /工作目录里还有没提交的东西：a\.png/);
     assert.equal(r.w.counts.accept, 1);
@@ -369,9 +340,9 @@ test('accepted but not merged: the conversation is told once to finish what is i
     r.w.turns[c.id].at(-1).status = 'done';
     c.status = 'done';
     stuck('还是合不进去：有冲突');
-    const requests = r.llm.requests.length;
     await r.settle(lead);
-    assert.equal(r.llm.requests.length, requests);
+    assert.match(seen, /合并由用户定/, 'the session is told it is the user\'s now');
+    assert.match(refused, /已经催过一次了/);
     assert.equal(r.w.counts.accept, 1);
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.options], ['job', [MINE]]);
@@ -379,23 +350,27 @@ test('accepted but not merged: the conversation is told once to finish what is i
   } finally { await r.close(); }
 });
 
-test('what was sent from 领航\'s page is taken up as any turn: an answer on a card (按建议办) and a queued reply are read once they end', { timeout: 60_000 }, async () => {
+test('what was sent from 领航\'s page or its sessions is taken up as any turn: a reply on the user\'s card answer (按建议办) and a queued message are read once they end', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
     const done = (c, answer = '查完了，还有别的吗？') => { const turn = r.w.turns[c.id].at(-1); Object.assign(turn, { status: 'done', answer, finishedAt: later() }); c.status = 'done'; c.last = { id: turn.id, finishedAt: turn.finishedAt }; return turn; };
-    const read = c => r.llm.requests.filter(request => request.prompt.includes('（ID ' + c.id + '）') && /这一轮结束了/.test(request.prompt)).length;
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? (/手机端/.test(event) ? [['ask_user', { question: '手机端要不要也修', lean: '另开任务修' }]] : [['nothing', {}]]) : '没事';
-    // A card answered on 领航's page.
+    const read = c => r.llm.requests.filter(request => !request.results && request.prompt.includes('（ID ' + c.id + '）') && /这一轮结束了/.test(request.prompt)).length;
+    r.w.script = ({ event, results }) => results ? ''
+      : /用户回了你出的卡片/.test(event) ? [['reply', { conversation: /对话 ID ([\w-]+)/.exec(event)[1], text: '另开任务修', reason: '用户定的' }]]
+      : /这一轮结束了/.test(event) ? (/手机端/.test(event) ? [['ask_user', { conversation: about(event), question: '手机端要不要也修', lean: '另开任务修' }]] : [['nothing', {}]]) : '没事';
+    // A card answered on 领航's page: the session passes it on, and the turn that starts is read once it ends.
     const c = r.w.conv('冷启动');
     ended(r.w, c, 0, { answer: '手机端要不要也修？' });
     await r.settle(lead);
     const [card] = asks(lead);
     await lead.answerAsk(card.id, { follow: true });
+    await r.settle(lead);
+    assert.equal(r.w.turns[c.id].at(-1).prompt, '另开任务修\n' + REPLY_BOUNDARY);
     done(c);
     await r.settle(lead);
-    assert.equal(read(c), 2, 'the turn 按建议办 started is read at once');
+    assert.equal(read(c), 2, 'the turn the answer started is read at once');
     // Words passed on while a turn ran were queued: the turn that starts with them is 领航's when it comes.
     const d = r.w.conv('队列');
     r.w.sendMode = 'queued';
@@ -416,47 +391,22 @@ test('a card answered while 领航 looks the other way is not closed under the a
   try {
     r.seed(null, on);
     const lead = r.lead();
-    const c = r.w.conv('列表改版');
-    ended(r.w, c, 0, { answer: '有个旧问题，修吗' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['ask_user', { question: '旧问题要不要修', lean: '先不修', rule: '顺手发现的小问题：先不修' }]] : '没事';
+    const c = r.w.conv('依赖');
+    // An approval 领航 is unsure of: it hands it to the user on that turn's own card, with a rule to keep.
+    const turn = r.w.turn(c, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'npm install left-pad' }), allow: true, toolId: 'tool1' } });
+    r.w.script = ({ event, results }) => results || !/等批准/.test(event) ? '' : [['ask_user', { conversation: c.id, question: '要装一个新依赖', lean: '可以装', rule: '装开发依赖：直接批' }]];
     await r.settle(lead);
     const [card] = asks(lead);
-    // The backend's loop looks while the turn the answer starts is being made (createTurn, then docker exec).
-    const send = r.host.send;
-    r.host.send = async (...args) => { const turn = await send(...args); lead.scan(); return turn; };
-    await lead.answerAsk(card.id, { follow: true, rule: true });
-    r.host.send = send;
+    assert.deepEqual([card.kind, card.rule], ['approval', '装开发依赖：直接批']);
+    // The backend's loop looks while the answer is being delivered: the card is no longer waiting before the answer returns.
+    const answer = r.host.answer;
+    r.host.answer = async (...args) => { const done = await answer(...args); lead.scan(); return done; };
+    await lead.answerAsk(card.id, { answer: ALLOW, rule: true });
+    r.host.answer = answer;
+    assert.deepEqual(turn.decided, { id: 'perm1', decision: 'allow' });
     const [after] = asks(lead);
-    assert.deepEqual([after.resolved.by, after.resolved.follow], ['user', true]);
-    assert.equal(r.rules().at(-1), '顺手发现的小问题：先不修');
-    // Done as advised: not among what the user did otherwise.
-    r.w.turns[c.id].at(-1).status = 'done';
-    ended(r.w, c, 0, { answer: '修好了，还有吗' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
-    await r.settle(lead);
-    assert.doesNotMatch(r.llm.requests.at(-1).prompt, /用户最近没照你的建议办的事/);
-  } finally { await r.close(); }
-});
-
-test('改口 once, also when asked twice at the same moment; stopped but not sent, the thread says so and it can be tried again', { timeout: 60_000 }, async () => {
-  const r = await rig({delegated:true});
-  try {
-    r.seed(null, on);
-    const lead = r.lead();
-    const c = r.w.conv('核查');
-    ended(r.w, c, 0);
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '接着查', reason: '只读' }]] : '没事';
-    await r.settle(lead);
-    const [did] = dids(lead);
-    r.w.throws.send = 'docker exec failed';
-    await assert.rejects(lead.amend(did.id, '收尾吧'), /docker exec failed/);
-    assert.match(r.lines().at(-1).text, /改口时我先让「核查」停下了那一轮，但你的话没发出去：docker exec failed/);
-    assert.equal(dids(lead)[0].amend, true);
-    delete r.w.throws.send;
-    const sends = r.w.counts.send;
-    const results = await Promise.allSettled([lead.amend(did.id, '收尾吧'), lead.amend(did.id, '收尾吧')]);
-    assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
-    assert.equal(r.w.counts.send, sends + 1);
+    assert.deepEqual([after.resolved.by, after.resolved.answer], ['user', ALLOW]);
+    assert.equal(r.rules().at(-1), '装开发依赖：直接批');
   } finally { await r.close(); }
 });
 
@@ -492,28 +442,25 @@ test('what cannot be taken back is read widely; a project named like an object\'
   } finally { await r.close(); }
 });
 
-test('what the user took back (改口) stays in what the model reads, with what was said for them and what they said', { timeout: 60_000 }, async () => {
+test('the user\'s own answer on a card reaches the conversation, also when it names what 领航 may not say by itself', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
-    const c = r.w.conv('核查');
-    ended(r.w, c, 0, { answer: '要我接着查吗？' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '接着查', reason: '只读' }]] : '没事';
+    const c = r.w.conv('缓存');
+    ended(r.w, c, 0, { answer: '旧缓存要清掉吗？' });
+    const results = [];
+    r.w.script = ({ event, results: got }) => {
+      if (got) { results.push(got[0]); return ''; }
+      if (/用户回了你出的卡片/.test(event)) return [['reply', { conversation: c.id, text: /<用户的回答>\n([\s\S]*)\n<\/用户的回答>/.exec(event)[1], reason: '用户定的' }]];
+      return /这一轮结束了/.test(event) ? [['ask_user', { conversation: c.id, question: '旧缓存要不要清掉', lean: '清掉' }]] : '';
+    };
     await r.settle(lead);
-    await lead.amend(dids(lead)[0].id, '不用查了');
-    // Many lines later the model still reads it.
-    for (let index = 0; index < 40; index += 1) lead.say('第 ' + index + ' 句');
-    r.w.script = ({ said, results }) => said ? '好' : '没事';
+    const [card] = asks(lead);
+    await lead.answerAsk(card.id, { answer: '清掉吧' });
     await r.settle(lead);
-    const d = r.w.conv('另一个');
-    ended(r.w, d, 0, { answer: '要我接着查吗？' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '好';
-    await r.settle(lead);
-    assert.doesNotMatch(r.llm.requests.at(-1).prompt,/【核查】要我接着查/);
-    lead.say('全局回顾'); await r.settle(lead);
-    const prompt = r.llm.requests.at(-1).prompt;
-    assert.match(prompt.split('## 用户最近没照你的建议办的事')[1] ?? '', /【核查】要我接着查吗？｜你建议：替他回了「接着查」｜用户说：不用查了/);
+    // 领航 by itself never says 清掉 there (`outward`); the user did, on the card: it is theirs to have said.
+    assert.equal(r.w.counts.send, 1, 'the user\'s answer was passed on: ' + results.at(-1));
+    assert.match(r.w.turns[c.id].at(-1).prompt, /^清掉吧/);
   } finally { await r.close(); }
 });
-
