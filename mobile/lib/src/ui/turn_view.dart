@@ -719,7 +719,9 @@ class SystemLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final (head, rest) = switch (turn.role) {
+    // 统一交付: the merge decided on the task, of one commit into one target (jobs.ts deliveryPrompt).
+    final decided = turn.role == 'accept' ? RegExp(r'^合并已经确认：把分支 \S+ 的提交 ([0-9a-f]{7})[0-9a-f]* 合并进 (\S+) 分支').firstMatch(turn.prompt) : null;
+    final (head, rest) = decided != null ? ('合并已确认', '让它把提交 ${decided[1]} 合进 ${decided[2]}，只合这一个目标') : switch (turn.role) {
       'review' => ('复审', '另一个会话只读复看改动并跑测试'),
       'accept' => ('你收下了', '已经让它把改动合并回去；拿不准合并到哪个分支，它会先问你'),
       'review-feedback' => ('复审意见', '交回给它'),

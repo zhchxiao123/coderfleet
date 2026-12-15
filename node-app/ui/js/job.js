@@ -46,6 +46,9 @@
      */
     systemLine(turn) {
       if (turn.role === 'review') return h('div.job-divider', h('span', h('b', '复审'), '另一个会话只读复看改动并跑测试'));
+      // 统一交付: the merge decided on the task, of one commit into one target (jobs.ts deliveryPrompt).
+      const decided = turn.role === 'accept' && /^合并已经确认：把分支 \S+ 的提交 ([0-9a-f]{7})[0-9a-f]* 合并进 (\S+) 分支/.exec(turn.prompt || '');
+      if (decided) return h('div.job-divider', h('span', h('b', '合并已确认'), '让它把提交 ' + decided[1] + ' 合进 ' + decided[2] + '，只合这一个目标'));
       if (turn.role === 'accept') return h('div.job-divider', h('span', h('b', '你收下了'), '已经让它把改动合并回去；拿不准合并到哪个分支，它会先问你'));
       if (turn.role === 'review-feedback') return h('div.job-divider', h('span', h('b', '复审意见'), '交回给它'));
       return h('div.job-divider', h('span', h('b', '接着做'), '系统让它接着做'));
@@ -82,6 +85,8 @@
       host.append(node);
       let job = null;
       let earlier = [];
+      // 统一交付: its merge is the task's one decision (领航 follows it): no 收下 here.
+      let taskDecides = false;
       let changes = null;
       let changesAt = 0;
       let showFiles = false;
@@ -133,7 +138,10 @@
         const next = JSON.stringify([job, changes, showFiles, hidden, elapsed(job)]);
         if (next === signature || busy) return;
         signature = next;
-        const accept = h('button.btn.primary.small', { on: { click: event => act('accept', event.currentTarget) } }, '收下');
+        const accept = taskDecides ? null : h('button.btn.primary.small', { on: { click: event => act('accept', event.currentTarget) } }, '收下');
+        // Where a branch of 领航's goes (统一交付), and that its merge is decided on the task.
+        const route = job.target ? h('div.job-hint.job-origin', CF.icon('fork', 12), '交付到 ' + job.target + '（从 ' + job.baseBranch + '@' + String(job.base).slice(0, 7) + ' 起'
+          + (job.checkout && job.checkout !== job.target ? '，项目检出的 ' + job.checkout + ' 不受影响' : '') + '）' + (taskDecides && !closed(job) ? '；合并在任务页的合并决定里确认' : '')) : null;
         const discard = h('button.btn.small.danger-text', { on: { click: event => act('discard', event.currentTarget) } }, '丢弃');
         const files = changes && showFiles ? h('div.job-files',
           changes.files.slice(0, 40).map(file => h('div.job-file', { title: file.path },
@@ -155,6 +163,7 @@
             h('span.job-time', elapsed(job)),
             h('button.icon-btn.job-close', { title: '收起', on: { click: () => controller.toggle(false) } }, CF.icon('x', 12))),
           CF.findConversation(conversationId)?.schedule ? h('div.job-hint.job-origin', CF.icon('clock', 12), '定时开的：' + CF.findConversation(conversationId).schedule) : null,
+          route,
           job.state === 'waiting' ? h('div.job-ask',
             h('strong', job.reason === 'stopped' ? '你把它停下了' : job.reason === 'merge' ? '收下了，还没有合并' : job.reason === 'failed' ? '这一轮出错了' : '停下来等你'),
             job.error ? h('p', job.error) : null,
@@ -175,9 +184,10 @@
           }) } }, CF.icon('file', 14), '查看代码差异') : null,
           reviewRow,
           reasons,
-          job.state === 'review' ? [h('div.job-hint', review?.verdict === 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'
+          job.state === 'review' ? [h('div.job-hint', taskDecides ? '领航核对后，在任务页给出唯一的合并决定（写明目标和入库的改动）。想再改，直接在下面说。' : review?.verdict === 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'
             : '复审没有通过：照上面的意见让它改（在下面说），或者照现在的样子收下、丢弃。'), h('div.job-actions', accept, discard)] : null,
           job.state === 'waiting' ? h('div.job-actions', count && job.reason !== 'merge' ? accept : null, discard) : null,
+          job.state === 'accepted' && job.merge ? h('div.job-hint', '已合入 ' + job.merge.target + '：提交 ' + job.merge.head.slice(0, 7) + '，' + job.merge.target + ' 现在在 ' + job.merge.commit.slice(0, 7)) : null,
         ].flat().filter(Boolean));
       };
 
@@ -199,6 +209,7 @@
             const found = await CF.get('conversations/' + conversationId + '/job');
             next = found.job;
             earlier = found.earlier || [];
+            taskDecides = Boolean(found.taskDecides);
           } catch { return; }
           if (!alive) return;
           // A closed job can be followed by a new one in the same conversation.

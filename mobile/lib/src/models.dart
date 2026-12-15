@@ -493,7 +493,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '',
-    this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool,
+    this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
@@ -513,7 +513,10 @@ class LeadItem {
         tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
         target: json['target'] is String ? json['target'] as String : 'memory',
         project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']),
-        tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null);
+        tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null,
+        delivery: json['delivery'] is Map ? DeliveryCard.fromJson(_map(json['delivery'])) : null);
+  /// `ask` of kind `job` on a 领航 branch (统一交付): the merge decision it is, null on any other card.
+  final DeliveryCard? delivery;
   final String id, channel, taskId, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
@@ -654,10 +657,60 @@ class TaskStep {
 class TaskDeliverable {
   TaskDeliverable.fromJson(Map<String, dynamic> data)
       : name = _text(data['name']), path = _text(data['path']), source = _text(data['source']), by = _text(data['by']),
-        turn = _text(data['turn']), project = _text(data['project']), at = DateTime.tryParse(_text(data['at']))?.toLocal();
+        turn = _text(data['turn']), project = _text(data['project']), at = DateTime.tryParse(_text(data['at']))?.toLocal(),
+        archive = _text(data['archive']), branch = _text(data['branch']), version = _text(data['version']);
   final String name, path, source, by, turn, project;
+  /// 统一交付: its copy in the task's archive (read with GET lead/archive, also after the worktree is gone), and the branch and
+  /// version it was archived from; '' when not archived.
+  final String archive, branch, version;
   final DateTime? at;
   bool get mine => source == 'lead';
+}
+
+/// One changed file of a branch: added / modified / deleted, and its lines.
+({String path, String status, int added, int removed}) _changed(Map<String, dynamic> f) =>
+    (path: _text(f['path']), status: _text(f['status']), added: f['added'] is int ? f['added'] as int : 0, removed: f['removed'] is int ? f['removed'] as int : 0);
+
+/// What lands in git (入库差异): the files and their lines, counted apart from what does not (screenshots, logs, scripts).
+class Landing {
+  Landing.fromJson(Map<String, dynamic> data)
+      : files = _maps(data['files']).map(_changed).toList(), added = data['added'] is int ? data['added'] as int : 0,
+        removed = data['removed'] is int ? data['removed'] as int : 0, count = data['count'] is int ? data['count'] as int : _maps(data['files']).length;
+  final List<({String path, String status, int added, int removed})> files;
+  final int added, removed, count;
+}
+
+/// 统一交付: where a 领航-dispatched branch goes and how far it got (`workers[].delivery` on the task page).
+class WorkerDelivery {
+  WorkerDelivery.fromJson(Map<String, dynamic> data)
+      : branch = _text(data['branch']), start = _text(data['start']), base = _text(data['base']), checkout = _text(data['checkout']),
+        target = _text(data['target']), from = _text(data['from']), fromLabel = _text(data['fromLabel']),
+        stage = _text(data['stage']), stageLabel = _text(data['stageLabel']), note = _text(data['note']),
+        review = data['review'] is Map ? (label: _text(_map(data['review'])['label']), verdict: _text(_map(data['review'])['verdict']), tests: _text(_map(data['review'])['tests']), version: _text(_map(data['review'])['version'])) : null,
+        landing = data['landing'] is Map ? Landing.fromJson(_map(data['landing'])) : null,
+        loose = _strings(data['loose']), pending = _strings(data['pending']),
+        merged = data['merged'] is Map ? (target: _text(_map(data['merged'])['target']), head: _text(_map(data['merged'])['head']), commit: _text(_map(data['merged'])['commit'])) : null;
+  final String branch, start, base, checkout, target, from, fromLabel, note;
+  /// working / reviewing / stopped / review-failed / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
+  final String stage, stageLabel;
+  final ({String label, String verdict, String tests, String version})? review;
+  final Landing? landing;
+  /// Changed in the worktree but not landing (not committed: screenshots, scripts), and tracked files changed but not committed.
+  final List<String> loose, pending;
+  final ({String target, String head, String commit})? merged;
+}
+
+/// 统一交付, on a job's merge card: the one decision (target, candidate, range) and what it would land.
+class DeliveryCard {
+  DeliveryCard.fromJson(Map<String, dynamic> data)
+      : target = _text(_map(data['binding'])['target']), head = _text(_map(data['binding'])['head']),
+        branch = _text(data['branch']), start = _text(data['start']), base = _text(data['base']), review = _text(data['review']),
+        only = data['only'] == true, landing = Landing.fromJson(_map(data['landing'])), loose = _strings(data['loose']);
+  final String target, head, branch, start, base, review;
+  /// Nothing lands in git: the results are archived and the branch closed.
+  final bool only;
+  final Landing landing;
+  final List<String> loose;
 }
 
 class TaskWorker {
@@ -670,8 +723,13 @@ class TaskWorker {
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
-        files = _strings(data['files']);
+        files = _strings(data['files']),
+        target = _text(_map(_map(data['part'])['environment'])['target']),
+        delivery = data['delivery'] is Map ? WorkerDelivery.fromJson(_map(data['delivery'])) : null;
   final String id, name, project, state, question, result, check, failure, account;
+  /// 统一交付: the target its branch goes to ('' when it has none), and where its delivery stands.
+  final String target;
+  final WorkerDelivery? delivery;
   final List<String> steps;
   final TaskAssessment? assessment;
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
@@ -1049,13 +1107,22 @@ class ScheduleFailure {
 /// 在独立分支上做: a conversation's job, as `GET conversations/<id>/job` gives it (the App's job card reads the same).
 class Job {
   Job({required this.id, required this.state, required this.branch, this.phase = '', this.accepting = false, this.reason = '', this.error = '',
-      this.mergeError = '', this.mergedInto = '', this.reviewSkipped = '', this.verdict = '', this.reasons = ''});
+      this.mergeError = '', this.mergedInto = '', this.reviewSkipped = '', this.verdict = '', this.reasons = '',
+      this.target = '', this.start = '', this.base = '', this.checkout = '', this.taskDecides = false, this.merged});
   factory Job.fromJson(Map<String, dynamic> json) {
     final review = _map(json['review']);
     return Job(id: _text(json['id']), state: _text(json['state']), branch: _text(json['branch']), phase: _text(json['phase']), accepting: json['accepting'] == true,
         reason: _text(json['reason']), error: _text(json['error']), mergeError: _text(json['mergeError']), mergedInto: _text(json['mergedInto']),
-        reviewSkipped: _text(json['reviewSkipped']), verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']));
+        reviewSkipped: _text(json['reviewSkipped']), verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']),
+        target: _text(json['target']), start: _text(json['baseBranch']), base: _text(json['base']), checkout: _text(json['checkout']), taskDecides: json['taskDecides'] == true,
+        merged: json['merge'] is Map ? (target: _text(_map(json['merge'])['target']), head: _text(_map(json['merge'])['head']), commit: _text(_map(json['merge'])['commit'])) : null);
   }
+  /// 统一交付 (a branch 领航 dispatched): where it goes ([target], '' for any other job), the branch and commit it started from, and
+  /// what the project has checked out (untouched). [taskDecides]: its merge is the task's one decision, not this card's 收下.
+  final String target, start, base, checkout;
+  final bool taskDecides;
+  /// Merged into its target: the commit taken and where the target stands now.
+  final ({String target, String head, String commit})? merged;
   /// working / waiting / review; accepted / discarded once closed.
   final String id, state, branch;
   /// `reviewing` while the independent review runs.

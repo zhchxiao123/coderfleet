@@ -12,16 +12,38 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'nod
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
+import { delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
+import { archived, archiveRoot } from './lead-archive.js';
 
 export class BoardError extends Error {}
 export interface Scope { channel?: string; taskId?: string; targetProject?: string; verify?: boolean; transfer?: { from: string; turn?: string; account: string; checkout?: string } }
 interface Channel { pinned?: boolean; id: string; name: string; purpose: string; projects: string[]; defaultProject: string }
+/**
+ * A delivery job's progress as both task pages show it (统一交付): where it started and goes, where it stands (`stage`, in
+ * words `stageLabel`), its review (verdict, version, tests), what lands (入库差异) apart from what stays out of git, and the
+ * real merge once it happened.
+ */
+export interface WorkerDelivery {
+  branch: string; start: string; base: string; checkout: string; target: string; from: string; fromLabel: string;
+  stage: 'working' | 'reviewing' | 'stopped' | 'review-failed' | 'incomplete' | 'checking' | 'decide' | 'merging' | 'not-merged' | 'merged' | 'delivered' | 'closed';
+  stageLabel: string;
+  review?: { verdict: string; label: string; tests: string; version: string; reasons: string };
+  landing?: { count: number; added: number; removed: number; files: { path: string; status: string; added: number; removed: number }[] };
+  loose: string[]; pending: string[];
+  merged?: { target: string; head: string; commit: string; at: string };
+  note: string;
+}
+/** What a delivery job came to once closed, kept on its task (the job's own record keeps no worktree): merged, or results only. */
+interface Delivered { key: string; target: string; head: string; commit: string; landing: Changes; loose: string[]; only: boolean; at: string; branch: string }
 interface Worker {
+  delivery?: WorkerDelivery;
   branchPending?: boolean; delegated?: boolean; reviewSkipped?: string; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
   /** The turn its work stands at: its last one that is neither the independent review nor the merge, which change nothing of it. */
   work?: string;
   /** The conversation itself waits for an approval or an answer. */
   attention?: boolean;
+  /** A delivery job's candidate, as the task's version counts it ('#<key>'; '' for any other). */
+  mark?: string;
   id: string; name: string; project?: string; account?: string; state: string; running: boolean;
   question?: string; at: string; result: string; files: string[]; fileTurns: Record<string,string>;
 }
@@ -34,6 +56,10 @@ interface Task extends Progress {
   /** Written by the conversation 领航 keeps for the task (`record`): what it comes to so far, what comes next, its steps. */
   summary?: string; next?: string; steps?: Step[];
   snapshot?: Worker[]; handedOff?: Record<string,Worker>; overall?: Review;
+  /** 统一交付: the target the user named for this task's branches (start_work `target`), used again without asking. */
+  target?: string;
+  /** What each delivery job of it came to, by conversation: merged into its target (the real result), or results only. */
+  deliveries?: Record<string, Delivered>;
   id: string; channel: string; title: string; goal: string; project: string; conversations: string[];
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
   history: { at: string; text: string; evidence?: string; kind?: NoteKind }[];
@@ -58,6 +84,8 @@ export interface BoardFacts {
   readonly manual: ReadonlySet<string>;
   /** Why 领航 advances nothing just now ('' when it does): switched off, or today's spend at the cap. */
   readonly idle: string;
+  /** Conversations whose delivery decision card (the one merge decision of a branch) is open. */
+  readonly deciding?: ReadonlySet<string>;
   /**
    * Why the overall check of a task as it stands (`version`) will not come by itself ('' when it will): it was tried and
    * left no result, or its conversations stopped before 领航 was switched on.
@@ -75,6 +103,11 @@ export interface Deliverable {
   /** Who wrote it, as the page says it: 领航, or the conversation's name. */
   readonly by: string;
   readonly at: string; readonly size?: number; readonly turn?: string; readonly project?: string; readonly conversation?: string;
+  /**
+   * Archived (统一交付): where its copy is in the task's archive (read with GET lead/archive?path=…, after the worktree is
+   * gone too), and the branch and version it was archived from.
+   */
+  readonly archive?: string; readonly branch?: string; readonly version?: string;
 }
 /** How many files of a task's own directory are listed, and how deep. */
 const DELIVERABLES_SHOWN = 40;
@@ -206,7 +239,8 @@ export class LeadBoard {
     }
     if (!t.conversations.includes(conversation.id)) t.conversations.push(conversation.id);
     const job = this.host.job(conversation.id)?.job;
-    const environment = job?.owner?.taskId === key ? {id:job.id,branch:job.branch,directory:job.directory} : undefined;
+    const environment = job?.owner?.taskId === key ? {id:job.id,branch:job.branch,directory:job.directory,
+      ...(delivers(job) ? { start: job.baseBranch, base: job.base, checkout: job.checkout ?? '', target: job.target, from: job.targetFrom } : {})} : undefined;
     (t.assignments ??= {})[conversation.id] = {...part, environment};
     if (replace) {
       (t.retired ??= []).push(replace.id);
@@ -307,7 +341,58 @@ export class LeadBoard {
     const t = this.task(key);
     if (!t) return '';
     const byId = new Map(this.host.conversations().map(c => [c.id, c]));
-    return versionOf(currentIds(t), id => { const c = byId.get(id); return c && (this.output(c).work || c.last?.id); });
+    return versionOf(currentIds(t), id => { const c = byId.get(id); return c && this.stampOf(c); });
+  }
+  /**
+   * Where a conversation's work stands, as a check is bound to it: the turn its work is at, and for a delivery job the
+   * candidate it handed back (`Candidate.key`): a check, and a merge decided after it, hold for that candidate only.
+   */
+  private stampOf(c: LeadConversation): string {
+    return (this.output(c).work || c.last?.id || '') + this.markOf(c.id, this.linked(c.id));
+  }
+  /**
+   * A delivery job's candidate as a task's version counts it: the open job's, else (closed: merged or results only) the one
+   * it was delivered on, so that closing it is no new version to check. '' for any other conversation.
+   */
+  private markOf(id: string, t: Task | undefined): string {
+    const job = this.host.job(id)?.job;
+    if (job) return delivers(job) && job.candidate ? '#' + job.candidate.key.slice(0, 12) : '';
+    const done = t?.deliveries?.[id];
+    return done?.key ? '#' + done.key.slice(0, 12) : '';
+  }
+  /** The task's overall check, when it holds for how the task stands now (undefined otherwise). */
+  checkOf(key: string) {
+    const t = this.task(key);
+    return t?.overall && t.overall.turn === this.version(key) ? t.overall : undefined;
+  }
+  /** The target the user named for this task's branches ('' when none). */
+  targetOf(key: string) { return this.task(key)?.target ?? ''; }
+  /** The user named where this task's branches go: later ones go there too without asking again. */
+  setTarget(key: string, target: string) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || !target || t.target === target) return;
+    t.target = target;
+    log(t, '交付目标定为 ' + target + '（你指定的），这件任务后面的分支也交到这里', undefined, 'you');
+    this.write(data);
+  }
+  /**
+   * A delivery job of the task closed (统一交付): merged into its target (the real result: the commit it landed as), or
+   * closed with its results only, nothing in git. Kept for both pages after the job's worktree is gone; a line of 决定与更新.
+   */
+  delivered(key: string, conversation: string, job: Job) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t) return;
+    const merge = job.merge;
+    const landing = merge?.landing ?? job.merged ?? { files: [], added: 0, removed: 0 };
+    const only = !merge;
+    (t.deliveries ??= {})[conversation] = { key: job.approved?.key ?? job.candidate?.key ?? '', target: merge?.target ?? job.target ?? '', head: merge?.head ?? job.candidate?.head ?? '', commit: merge?.commit ?? '',
+      landing: { ...landing, files: landing.files.slice(0, 60) }, loose: [...job.candidate?.loose ?? []].slice(0, 40), only, at: merge?.at ?? job.closedAt ?? new Date().toISOString(), branch: job.branch };
+    log(t, only ? '只交成果，不入库：分支 ' + job.branch + ' 已关闭，成果已归档'
+      : '已合入 ' + merge.target + '：提交 ' + merge.head.slice(0, 12) + '，' + merge.target + ' 现在在 ' + merge.commit.slice(0, 12) + '；入库 ' + landing.files.length + ' 个文件 +' + landing.added + ' −' + landing.removed,
+      landing.files.slice(0, 20).map(f => f.path).join('、') || undefined, 'lead');
+    this.write(data);
   }
   // Bind a task-wide assessment to the exact set of per-worker results. One that passed is what the task comes to: its summary.
   overall(key: string, result: Review) {
@@ -485,7 +570,7 @@ export class LeadBoard {
     return checked.flatMap(t => {
       const ids = currentIds(t);
       if (ids.some(id => !latest.get(id)?.finishedAt)) return [];
-      const version = versionOf(ids, id => { const c = byId.get(id); return c && (this.output(c).work || c.last?.id); });
+      const version = versionOf(ids, id => { const c = byId.get(id); return c && this.stampOf(c); });
       const result = t.overall as Review;
       return result.turn === version ? [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids}] : [];
     });
@@ -527,13 +612,59 @@ export class LeadBoard {
       const question = questions.get(id);
       const job = this.host.job(id)?.job;
       const branchPending = job?.state === 'review' && !!(job.reviewSkipped || job.review?.verdict === 'pass');
+      const mark = this.markOf(id, t);
+      const delivery = this.deliveryOf(t, id, job, questions);
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : this.host.job(id) ? 'wait' : c.status === 'done' ? 'review' : 'wait';
       return {id, branchPending, reviewSkipped:job?.reviewSkipped, delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
         canHandoff: !previous && !t.paused && !output.running && !permission && !c.attention && (!this.host.job(id) || !!this.checkout(t,id)),
         attention: c.attention || permission,
-        name:c.name, project:c.projectId, account:c.account, state, question, ...output};
+        name:c.name, project:c.projectId, account:c.account, state, question, ...output, ...(mark ? { mark } : {}), ...(delivery ? { delivery } : {})};
     });
+  }
+  /** Where a facts' set of open delivery decisions is kept for `workers` (set by `view` for the call). */
+  private deciding: ReadonlySet<string> = new Set();
+  /**
+   * A conversation's delivery (统一交付) as the pages show it: only for a conversation 领航 started in its own branch with a
+   * target recorded (`environment.target`); undefined for any other (manual branch work, older jobs, no branch).
+   */
+  private deliveryOf(t: Task, id: string, job: Job | undefined, questions: ReadonlyMap<string,string>): WorkerDelivery | undefined {
+    const env = t.assignments?.[id]?.environment;
+    const done = t.deliveries?.[id];
+    if (!env?.target && !done) return undefined;
+    const own = job && delivers(job) && job.id === env?.id ? job : undefined;
+    const target = own?.target ?? done?.target ?? env?.target ?? '';
+    const from = (own?.targetFrom ?? env?.from ?? '') as TargetFrom | '';
+    const count = (changes: Changes) => ({ count: changes.files.length, added: changes.added, removed: changes.removed,
+      files: changes.files.slice(0, 40).map(f => ({ path: f.path, status: f.status, added: f.added, removed: f.removed })) });
+    const candidate = own?.candidate;
+    const review = own?.review;
+    const verdicts: Record<string, string> = { pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' };
+    const passed = !!own && (review?.verdict === 'pass' || !!own.reviewSkipped);
+    const overall = t.overall;
+    let stage: WorkerDelivery['stage'];
+    let stageLabel: string;
+    let note = '';
+    if (done) { stage = done.only ? 'delivered' : 'merged'; stageLabel = done.only ? '只交成果，不入库' : '已合入 ' + done.target; }
+    else if (!own) { stage = 'closed'; stageLabel = '分支已关闭'; }
+    else if (own.accepting && own.state === 'working') { stage = 'merging'; stageLabel = '正在合并到 ' + target; }
+    else if (own.state === 'waiting' && own.reason === 'merge') { stage = 'not-merged'; stageLabel = '还没合进 ' + target; note = own.mergeError ?? ''; }
+    else if (own.state === 'working') { stage = own.phase === 'reviewing' ? 'reviewing' : 'working'; stageLabel = own.phase === 'reviewing' ? '在独立复审' : '在分支里做'; }
+    else if (own.state === 'waiting') { stage = 'stopped'; stageLabel = '停下了'; note = own.error ?? ''; }
+    else if (!passed) { stage = 'review-failed'; stageLabel = '复审' + (verdicts[review?.verdict ?? ''] ?? '没有记录') + '，交回执行者'; note = '复审不通过不出合并决定'; }
+    else if (candidate?.pending.length) { stage = 'incomplete'; stageLabel = '成果没齐'; note = '有改了没提交的文件：' + candidate.pending.slice(0, 5).join('、'); }
+    else if (this.deciding.has(id) || (questions.has(id) && overall?.verdict === 'ready' && !overall.unconfirmed?.trim())) { stage = 'decide'; stageLabel = candidate && !candidate.landing.files.length ? '等你决定：只交成果' : '等你决定合到 ' + target; }
+    else { stage = 'checking'; stageLabel = '等领航核对'; note = overall?.unconfirmed?.trim() ? '核对有未确认的部分，补齐、核对通过后才出合并决定' : '核对通过后才出合并决定'; }
+    return {
+      branch: own?.branch ?? done?.branch ?? env?.branch ?? '', start: own?.baseBranch ?? env?.start ?? '', base: (own?.base ?? env?.base ?? '').slice(0, 12),
+      checkout: own?.checkout ?? env?.checkout ?? '', target, from, fromLabel: from ? TARGET_FROM[from] : '',
+      stage, stageLabel, note,
+      ...(own && (review || own.reviewSkipped) ? { review: { verdict: review?.verdict ?? 'skipped', label: own.reviewSkipped ? '未复审（' + own.reviewSkipped + '）' : verdicts[review?.verdict ?? ''] ?? '',
+        tests: review?.tests ?? '', version: (review?.head ?? candidate?.head ?? '').slice(0, 12), reasons: (review?.reasons ?? review?.error ?? '').slice(0, 600) } } : {}),
+      ...(candidate ? { landing: count(candidate.landing) } : done ? { landing: count(done.landing) } : {}),
+      loose: [...candidate?.loose ?? done?.loose ?? []], pending: [...candidate?.pending ?? []],
+      ...(done && !done.only ? { merged: { target: done.target, head: done.head.slice(0, 12), commit: done.commit.slice(0, 12), at: done.at } } : {}),
+    };
   }
   /**
    * The files 领航 wrote for each task under its home's deliverables/, newest first; only the tasks that have any. Links are
@@ -573,6 +704,7 @@ export class LeadBoard {
    * task's 成果, 领航's own files and those its conversations sent, in one list.
    */
   view(list: LeadConversation[], facts: BoardFacts = NO_FACTS) {
+    this.deciding = facts.deciding ?? new Set();
     const byId = new Map(list.map(c => [c.id,c]));
     const last = new Map(this.lastMessage);
     const unfinished = new Set<string>();
@@ -595,7 +727,7 @@ export class LeadBoard {
       const active = t.state === 'active';
       const arranging = facts.arranging.has(t.id);
       const running = current.filter(w => w.running).length;
-      const version = versionOf(current.map(w => w.id), id => { const w = current.find(w => w.id === id); return w?.work || w?.turn; });
+      const version = versionOf(current.map(w => w.id), id => { const w = current.find(w => w.id === id); return w && ((w.work || w.turn || '') + (w.mark ?? '')); });
       const assessment = snapshot ? overall : overall?.turn === version ? overall : undefined;
       // Handed back: every conversation stopped on a finished turn (or on a branch that passed its review), nothing pending in it.
       const back = current.every(w => (w.state === 'review' || (w.branchPending && !w.running)) && !!w.turn);
@@ -636,13 +768,28 @@ export class LeadBoard {
       const steps = plan.map((step, index) => ({ text: step.text, by: step.by, who: step.by === 'lead' ? '领航' : step.by === 'user' ? '你' : names.get(step.by) ?? '对话已移除',
         state: states[index], label: STEP_LABELS[states[index] ?? 'todo'], note: step.note ?? '' }));
       const sent = new Set<string>();
+      // (Archived copies, 统一交付: what a delivery job sent, kept after its worktree is gone; matched to the file as it was sent.)
+      const kept = archived(archiveRoot(this.directory), t.id);
+      const used = new Set<string>();
+      const copyOf = (path: string, turn: string, conversation: string) => {
+        const source = path.replace(/^\/workspace\//, '');
+        // Its copy from that send; else the latest copy of the same file from the same conversation (archived when its
+        // worktree went, the file as it last was): never the worktree path, which no longer opens.
+        const found = kept.findLast(item => item.source === source && (!turn || item.turn === turn))
+          ?? kept.findLast(item => item.source === source && item.conversation === conversation);
+        if (!found) return {};
+        used.add(found.file);
+        return { archive: found.file, branch: found.branch, version: found.head.slice(0, 12) };
+      };
       const deliverables: Deliverable[] = [...written.get(t.id) ?? [], ...current.flatMap(w => w.files.flatMap(path => {
         const turn = w.fileTurns[path] ?? '';
         const key = (turn || w.id) + '\n' + path;
         if (sent.has(key)) return [];
         sent.add(key);
-        return [{ name: path.split('/').pop() || path, path, source: 'conversation' as const, by: w.name, at: w.at, turn, conversation: w.id, ...(w.project ? { project: w.project } : {}) }];
+        return [{ name: path.split('/').pop() || path, path, source: 'conversation' as const, by: w.name, at: w.at, turn, conversation: w.id, ...(w.project ? { project: w.project } : {}), ...copyOf(path, turn, w.id) }];
       }))];
+      for (const item of kept) if (!used.has(item.file)) deliverables.push({ name: item.name, path: item.source, source: 'conversation', by: byId.get(item.conversation)?.name ?? '已归档',
+        at: item.at, turn: item.turn, conversation: item.conversation, archive: item.file, branch: item.branch, version: item.head.slice(0, 12) });
       const summary = t.summary || assessment?.summary || '';
       // One line for the list: what waits for the user, else what comes next, else what it comes to, else the latest of its log.
       const line = (phase === 'ask' ? asked : phase === 'held' ? why : '') || t.next || summary || t.history[0]?.text || '';

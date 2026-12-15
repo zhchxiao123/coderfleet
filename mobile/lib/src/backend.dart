@@ -362,7 +362,7 @@ class BackendClient {
   /// The conversation's job (null when it never had one), as the App's job card reads it.
   Future<Job?> job(String conversationId) async {
     final data = asMap(await _call('GET', 'conversations/$conversationId/job'));
-    return data['job'] is Map ? Job.fromJson(asMap(data['job'])) : null;
+    return data['job'] is Map ? Job.fromJson({...asMap(data['job']), 'taskDecides': data['taskDecides'] == true}) : null;
   }
 
   /// What the conversation's job changed in its branch.
@@ -451,6 +451,15 @@ class BackendClient {
 
   /// A file 领航 wrote in its own directory (a task's 成果, `deliverables/<task id>/…`), as the file view shows it.
   Future<FilePreview> leadFilePreview(String path) => _preview('lead/files?path=${Uri.encodeQueryComponent(path)}&preview');
+
+  /// A file of a task's archive (统一交付: what a branch sent, kept after its worktree is gone), by its `archive` path.
+  Future<FilePreview> archivedPreview(String path) => _preview('lead/archive?path=${Uri.encodeQueryComponent(path)}&preview');
+
+  /// Such an archived file whole, to save on the phone.
+  Future<({String name, Uint8List bytes})> archivedFile(String path) async {
+    final data = asMap(await _call('GET', 'lead/archive?path=${Uri.encodeQueryComponent(path)}&raw=1', timeout: const Duration(seconds: 300)));
+    return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
+  }
 
   /// Such a file whole (up to 50 MB), to save on the phone.
   Future<({String name, Uint8List bytes})> leadFile(String path) async {

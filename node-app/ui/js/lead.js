@@ -342,6 +342,8 @@
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
   const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
+  /** A job's card offers a merge (收下并合并) or 只交成果 only when it is that decision; one that offers neither (领航 holds the merge until its check, the review wants changes, the work stopped) asks the user to look. */
+  const kindOf = item => item.kind === 'job' && !(item.options || []).some(option => option === '收下并合并' || option === '归档成果并关闭分支') ? '要你看一眼' : KINDS[item.kind];
   const MINE = '我去看';
   // ── 每次问 outside tools: a card only the user approves (批准调用 / 取消), and a line for every call made (lead-mcp.ts). ──
   /** What a tool card asks, in one line (null for any other card). */
@@ -383,7 +385,23 @@
   const quoteOf = item => legacy(item) ? item.asked : item.quote || '';
   const whyOf = item => legacy(item) ? '' : item.why;
   // A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…'); the card already names the conversation, so it says only what happened.
-  const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$/;
+  const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下|合到 [^？\s]+？.*|只交成果，不入库：.*|核对还有没确认的部分.*|成果没齐.*|[^」]*，等你定怎么往下走)$/;
+  /**
+   * 统一交付: what a branch's one merge decision is for, on its card: the target and where it started, the candidate version,
+   * the review, what lands (入库差异) and what stays out of git. Answering decides exactly that; a change voids it.
+   */
+  const deliveryBlock = item => {
+    const d = item.delivery;
+    if (!d) return null;
+    return h('div.lead-delivery',
+      h('div.route', h('span', d.only ? '只交成果，不入库' : '合并到'), d.only ? null : h('b', d.binding.target), h('small', '分支 ' + d.branch + ' 从 ' + d.start + '@' + String(d.base).slice(0, 7) + ' 起')),
+      h('div.meta', h('span', '候选版本 '), h('code', String(d.binding.head).slice(0, 7)), h('span', ' · ' + d.review)),
+      d.only ? null : h('div.meta', h('b', '入库 ' + d.landing.files.length + ' 个文件'), h('span.add', ' +' + d.landing.added), h('span.del', ' −' + d.landing.removed)),
+      d.only ? null : h('div.files', d.landing.files.slice(0, 12).map(f => h('div', h('code', f.path), h('span.add', ' +' + f.added), h('span.del', ' −' + f.removed))),
+        d.landing.files.length > 12 ? h('small', '还有 ' + (d.landing.files.length - 12) + ' 个') : null),
+      d.loose.length ? h('div.meta.loose', h('span', '不入库（留在工作目录，发出的已归档）：'), d.loose.map(p => h('code', p))) : null,
+      h('small.bound', '只对这个目标、这个版本、这些改动有效；有变化这张卡作废，核对后再给新的。'));
+  };
   /** What a card says without the job's prompt prefix (the drawer keeps it whole). */
   const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && /^「/.test(asked) ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
   /** Clean single-line card summary: strips raw `[name](conv:id)` markdown and redundant leading self-name. */
@@ -552,7 +570,7 @@
     const foldBtn = item.title && !ownAsk(item) && item.kind !== 'tool' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
-        item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
+        item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (kindOf(item) || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
         item.kind === 'project' ? h('span.end', '新项目') : item.kind === 'schedule' ? h('button.link.end', { on: { click: () => CF.app.go({ name: 'schedules' }) } }, '定时') : ref(item, item.conversation)),
       // A 定时 card is confirmed on what it says: all of it, not clipped.
       item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', toolSaid(item) || item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
@@ -591,7 +609,7 @@
       h('span.r-sum', summaryOf(item)),
       item.archived ? h('span.lead-tag-k.done', '对话已归档')
         : item.dismissed ? h('span.lead-tag-k.done', '已收起')
-        : h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')),
+        : h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (kindOf(item) || '待你确认')),
       stamp(item.at));
     button.dataset.ask = item.id;
     return button;
@@ -660,7 +678,7 @@
       if (result?.left?.length) CF.fail(new Error(result.left.length + ' 件没办成：' + result.left[0].error));
     }) } }, '这 ' + ready.length + ' 件都按建议办') : null;
   const drawerQueueRow = (item, active) => h('button.lead-dq-row' + (active ? '.on' : ''), { on: { click: () => openPending(item.id) } },
-    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : ''));
+    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : ''));
 
   /** A part of a card kept folded until asked for. */
   function panelFold(item, key, title, body) {
@@ -682,7 +700,7 @@
     const given = givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const card = h('div.lead-panel-card',
       h('div.body',
-        h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
+        h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
         // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
         toolSaid(item) ? h('div.headline', toolSaid(item)) : item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
         toolArgs(item, renderDrawer),
@@ -694,6 +712,7 @@
         questions.length ? questionList(item, renderDrawer) : null,
         item.title && !ownAsk(item) && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
         quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
+        deliveryBlock(item),
         // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
         item.review ? h('div.lead-review', h('b', '复审意见'), h('div.quote', CF.markdown(item.review))) : null,
         item.evidence?.length ? panelFold(item, 'evidence', '我看了项目里 ' + item.evidence.length + ' 处', () => h('dl.lead-more', evidence(item.evidence))) : null,
@@ -720,7 +739,7 @@
     return [
       h('div.dh',
         h('div.tags',
-          h('span.lead-tag-k' + (resolved ? '.done' : '.wait'), resolved ? '已处理' : KINDS[item.kind] || '等你'),
+          h('span.lead-tag-k' + (resolved ? '.done' : '.wait'), resolved ? '已处理' : kindOf(item) || '等你'),
           ref(item, item.conversation),
           resolved && pendingCount ? h('button.lead-wait.mini', { on: { click: () => openPending() } }, '还有 ' + pendingCount + ' 条等你') : null,
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
@@ -732,6 +751,7 @@
         ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
         quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
+        item.delivery ? section(resolved ? '当时的合并决定' : '合并决定', deliveryBlock(item)) : null,
         item.review ? section('复审意见', h('div.quote', CF.markdown(item.review))) : null,
         item.evidence?.length ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
@@ -1092,7 +1112,7 @@
   function quickCard(item) {
     const lean = plain(item.lean ?? '');
     const card = h('div.lead-quick' + (item.kind === 'failed' ? '.bad' : ''),
-      h('div.head', dot(item.projectId), h('span.conv', item.conversation || '领航'), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
+      h('div.head', dot(item.projectId), h('span.conv', item.conversation || '领航'), h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
       h('div.said', clip(summaryOf(item), 160)),
       lean ? h('div.lean', h('b', '建议'), h('span', clip(lean, 160))) : null,
       h('div.acts', controls(item, false), h('button.lead-link.lead-other', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, '其他回法 ›')));

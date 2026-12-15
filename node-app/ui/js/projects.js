@@ -289,6 +289,25 @@
     },
 
     /**
+     * 统一交付: the project's default integration branch (MERGE_BRANCH), where 领航's branch work is merged when the user
+     * names no target. Empty: its main line, and 领航 asks first when something else is checked out.
+     */
+    mergeBranch(project) {
+      const input = h('input.mono', { value: project.mergeBranch || '', placeholder: '例如 main；空着就按主线', spellcheck: false, autocomplete: 'off' });
+      const sheet = CF.sheet({ title: project.name + ' · 默认集成分支', subtitle: '领航派的独立分支任务，你没说合到哪时就合到这里。空着：项目检出的是主线就合到主线，检出别的分支时领航先问你。' }, () => [input]);
+      const save = async () => {
+        sheet.error('');
+        try { await CF.api('PUT', 'projects/' + project.id + '/merge-branch', { branch: input.value.trim() }); } catch (error) { sheet.error(error); return; }
+        sheet.close();
+        await CF.app.refreshProjects();
+        CF.toast(input.value.trim() ? '以后领航的分支任务默认合到 ' + input.value.trim() : '已清除，按主线；有歧义时先问你');
+      };
+      const button = h('button.btn.primary', { on: { click: () => CF.busy(button, save) } }, '保存');
+      sheet.foot(h('button.btn.ghost', { on: { click: () => sheet.close() } }, '取消'), button);
+      input.focus();
+    },
+
+    /**
      * Edits the extra host directories in the project's container (EXTRA_MOUNTS in
      * projects.conf, shared with the old Web UI). Like the environment, they reach the
      * container when it is recreated.
@@ -415,6 +434,7 @@
           { label: '挂载目录…', icon: 'folder', run: () => CF.projects.mounts(project) },
           project.runtime === 'container' ? { label: '镜像…', icon: 'box', run: () => CF.projects.image(project) } : null,
           { label: project.helper === 'command' ? '关闭机器操作' : '允许机器操作…', icon: 'terminal', run: () => CF.projects.helper(project) },
+          { label: '默认集成分支…' + (project.mergeBranch ? '（' + project.mergeBranch + '）' : ''), icon: 'fork', run: () => CF.projects.mergeBranch(project) },
           { label: project.active ? '停用项目' : '启用项目', run: () => CF.busy(null, async () => {
             await CF.api('POST', 'projects/' + project.id + '/' + (project.active ? 'disable' : 'enable'));
             await CF.app.refreshProjects();

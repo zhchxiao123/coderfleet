@@ -555,7 +555,10 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   void _openDeliverable(TaskDeliverable file) {
     final client = widget.feed.client;
-    if (file.mine) {
+    // Archived (统一交付): the task's own copy, which still opens once the branch's worktree is gone.
+    if (file.archive.isNotEmpty) {
+      openFile(context, name: file.name, load: () => client.archivedPreview(file.archive), read: () => client.archivedFile(file.archive));
+    } else if (file.mine) {
       openFile(context, name: file.name, load: () => client.leadFilePreview(file.path), read: () => client.leadFile(file.path));
     } else if (file.turn.isNotEmpty) {
       openFile(context, name: file.name, load: () => client.sentFilePreview(file.turn, file.path), read: () => client.sentFile(file.turn, file.path));
@@ -591,11 +594,57 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     dense: true,
     leading: _kind(RegExp(r'\.(png|jpe?g|webp|gif|avif)$', caseSensitive: false).hasMatch(file.name) ? Icons.image_outlined : Icons.description_outlined),
     title: Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-    subtitle: Text([file.mine ? '${file.by} 写的' : '${file.by} 发的', if (file.at != null) relativeTime(file.at!)].join(' · '),
+    // Archived first: a long sender's name must not push it out of the one line.
+    subtitle: Text([if (file.archive.isNotEmpty) '已归档${file.version.isEmpty ? '' : ' · ${file.version}'}', file.mine ? '${file.by} 写的' : '${file.by} 发的', if (file.at != null) relativeTime(file.at!)].join(' · '),
       maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: const Icon(Icons.chevron_right, size: 18),
     onTap: () => _openDeliverable(file),
   );
+
+  /// 统一交付: one branch's route (start → target, and the checkout it leaves alone), its stage, the review it had, what landed or
+  /// would land (入库, counted apart from what stays out of git) and the real merge once there is one.
+  Widget _delivery(TaskWorker w) {
+    final d = w.delivery!, p = context.palette;
+    final small = TextStyle(fontSize: 12.5, color: p.text2, height: 1.45);
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    final tone = switch (d.stage) { 'merged' || 'delivered' || 'closed' => p.green, 'review-failed' || 'not-merged' || 'stopped' || 'incomplete' => p.red, 'decide' => p.amber, _ => p.accent };
+    final landing = d.landing;
+    return Container(
+      key: ValueKey('delivery:${w.id}'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+          Text('${d.start}${d.base.isEmpty ? '' : '@${d.base.substring(0, d.base.length < 7 ? d.base.length : 7)}'}', style: mono.copyWith(color: p.text2)),
+          Icon(Icons.arrow_forward, size: 14, color: p.text3),
+          Text(d.target, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ]),
+        Text([d.fromLabel, if (d.checkout.isNotEmpty && d.checkout != d.target) '项目检出的是 ${d.checkout}，不动它'].join('；'), style: small),
+        const SizedBox(height: 6),
+        // Merged: the real result says it (target, commit, where the target is now), not the stage again.
+        if (d.merged == null) Text.rich(TextSpan(children: [
+          TextSpan(text: d.stageLabel, style: TextStyle(fontWeight: FontWeight.w700, color: tone)),
+          if (d.note.isNotEmpty) TextSpan(text: '　${d.note}'),
+        ]), style: small),
+        if (d.review case final r?) Text(['复审 ${r.label}', if (r.version.isNotEmpty) '版本 ${r.version.substring(0, r.version.length < 7 ? r.version.length : 7)}', if (r.tests.isNotEmpty) '测试：${r.tests}'].join(' · '), style: small),
+        if (d.merged case final m?) Padding(padding: const EdgeInsets.only(top: 4), child: Text('已合入 ${m.target}：提交 ${m.head.substring(0, 7)}，${m.target} 现在在 ${m.commit.substring(0, 7)}',
+            key: ValueKey('merged:${w.id}'), style: small.copyWith(color: p.green, fontWeight: FontWeight.w600))),
+        if (landing != null) Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent), child: ExpansionTile(
+          key: ValueKey('landing:${w.id}'), tilePadding: EdgeInsets.zero, childrenPadding: const EdgeInsets.only(bottom: 4), dense: true,
+          title: Text.rich(TextSpan(children: [
+            TextSpan(text: '${d.stage == 'merged' || d.stage == 'delivered' ? '已入库' : '入库'} ${landing.count} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
+            TextSpan(text: ' +${landing.added}', style: TextStyle(color: p.green)), TextSpan(text: ' −${landing.removed}', style: TextStyle(color: p.red)),
+            if (d.loose.isNotEmpty) TextSpan(text: '　不入库 ${d.loose.length} 个（截图、脚本等）', style: TextStyle(color: p.text3, fontSize: 12)),
+          ]), style: const TextStyle(fontSize: 13)),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final f in landing.files) Text('${f.path}  +${f.added} −${f.removed}', style: mono),
+            if (d.loose.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('不入库：${d.loose.join('、')}', style: small)),
+            if (d.pending.isNotEmpty) Text('改了没提交：${d.pending.join('、')}', style: small.copyWith(color: p.red)),
+          ],
+        )),
+      ]),
+    );
+  }
 
   Widget _worker(LeadTask t, TaskWorker w) {
     final ask = widget.feed.view?.items.where((i) => i.waiting && i.conversationId == w.id).firstOrNull;
@@ -850,6 +899,12 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               if (actions.isNotEmpty) ...[const SizedBox(height: 10), Wrap(alignment: WrapAlignment.end, spacing: 8, children: actions)],
             ])),
           const SizedBox(height: 18),
+          if (t.workers.any((w) => !w.previous && w.delivery != null)) ...[
+            Text('交付', style: heading),
+            const SizedBox(height: 8),
+            for (final w in t.workers.where((w) => !w.previous && w.delivery != null)) _delivery(w),
+            const SizedBox(height: 10),
+          ],
           Text('成果', style: heading),
           const SizedBox(height: 8),
           if (t.deliverables.isNotEmpty) _box([for (final file in t.deliverables) _deliverable(file)])
