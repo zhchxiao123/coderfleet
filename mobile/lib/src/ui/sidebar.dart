@@ -2,121 +2,367 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../backend.dart';
 import '../models.dart';
 import '../state.dart';
 import 'glass.dart';
 import 'theme.dart';
 
-enum Destination { compose, history, search, lead, tasks, channels, schedules, archive, projects, accounts, settings, servers }
+enum Destination {
+  compose,
+  history,
+  search,
+  lead,
+  tasks,
+  channels,
+  schedules,
+  archive,
+  projects,
+  accounts,
+  settings,
+  servers,
+}
 
-class WorkspaceDrawer extends StatelessWidget {
-  const WorkspaceDrawer({super.key, required this.feed, required this.select, required this.openChannel,
-    this.board, this.active = Destination.history});
-  final ConversationFeed feed;
-  final ValueChanged<Destination> select;
-  final ValueChanged<String> openChannel;
-  final Destination active;
-  final LeadBoard? board;
+enum LayoutClass { compact, medium, expanded }
+
+/// Only the available window matters, including when the app shares the screen.
+LayoutClass layoutClassOf(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  if (width >= 900) return LayoutClass.expanded;
+  if (width >= 600) return LayoutClass.medium;
+  return LayoutClass.compact;
+}
+
+/// Pure-icon rail appears on tablets (iPad mini portrait 744pt and landscape 1133pt).
+bool hasRail(BuildContext context) => MediaQuery.sizeOf(context).width >= 600;
+
+/// Context list docks side-by-side at >= 900pt (iPad mini landscape 1133pt).
+bool dockSidebar(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
+
+Color railColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF12141A) : const Color(0xFFF1F3F7);
+
+Color listPaneColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF16181F) : const Color(0xFFF7F8FA);
+
+Color chatCanvasColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF0F1115) : Colors.white;
+
+/// BottomSheet on compact phones (<600pt); centered bounded Dialog on tablets (>=600pt).
+Future<T?> showAdaptiveSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool isScrollControlled = false,
+  bool useSafeArea = false,
+  bool showDragHandle = true,
+  double maxWidth = 480,
+  double maxHeight = 620,
+}) {
+  if (!hasRail(context)) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: isScrollControlled,
+      useSafeArea: useSafeArea,
+      showDragHandle: showDragHandle,
+      builder: builder,
+    );
+  }
+  return showDialog<T>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: dialogContext.palette.surface,
+      surfaceTintColor: Colors.transparent,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: builder(dialogContext),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Top-level workspace layout:
+/// - `< 600`: single column (drawer lives inside [WorkspaceScaffold]).
+/// - `600..899`: 54pt pure-icon rail + main pane + optional 286pt slide-over context list.
+/// - `>= 900`: 54pt pure-icon rail + optional 264pt docked context list + main pane.
+class WorkspaceLayout extends StatefulWidget {
+  const WorkspaceLayout({
+    super.key,
+    required this.rail,
+    this.contextList,
+    required this.child,
+    this.onSearch,
+    this.onCompose,
+  });
+
+  final Widget rail;
+  final Widget? contextList;
+  final Widget child;
+  final VoidCallback? onSearch;
+  final VoidCallback? onCompose;
+
+  static void closeOverlayOf(BuildContext context) {
+    context.getInheritedWidgetOfExactType<_SidebarScope>()?.closeOverlay();
+  }
+
+  static bool hasContextListOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SidebarScope>()?.hasContextList ?? false;
 
   @override
-  Widget build(BuildContext context) => board != null ? _drawer(context, board) : _DrawerData(
-    feed: feed, builder: _drawer,
-  );
+  State<WorkspaceLayout> createState() => _WorkspaceLayoutState();
+}
 
-  Widget _drawer(BuildContext context, LeadBoard? data) {
-    final p = context.palette;
-    final manage = feed.client.canManage;
-    final width = (MediaQuery.sizeOf(context).width * .88).clamp(0.0, 370.0);
-    void go(Destination to) {
-      Navigator.pop(context);
-      select(to);
+class _WorkspaceLayoutState extends State<WorkspaceLayout> {
+  bool expanded = true;
+  bool overlayOpen = false;
+
+  void _toggle(LayoutClass layout) {
+    if (widget.contextList == null) return;
+    if (layout == LayoutClass.expanded) {
+      setState(() => expanded = !expanded);
+    } else if (layout == LayoutClass.medium) {
+      setState(() => overlayOpen = !overlayOpen);
     }
+  }
 
-    final pending = data?.tasks.where((t) => t.status == 'wait').length ?? 0;
-    final pins = data?.channels.where((c) => c.pinned).toList() ?? [];
-    Widget link(IconData icon, String name, Destination to) => ListTile(
-      minTileHeight: 46,
-      selected: active == to,
-      selectedColor: p.accent,
-      selectedTileColor: p.accent.withValues(alpha: .10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      leading: Icon(icon, size: 21),
-      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w500)),
-      trailing: to == Destination.tasks && pending > 0
-          ? Badge(backgroundColor:p.amber.withValues(alpha:.15), textColor:p.amber, label:Text('$pending')) : null,
-      onTap: () => go(to),
+  void _closeOverlay() {
+    if (overlayOpen) setState(() => overlayOpen = false);
+  }
+
+  @override
+  void didUpdateWidget(WorkspaceLayout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.contextList == null && overlayOpen) overlayOpen = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = layoutClassOf(context);
+    final hasList = widget.contextList != null;
+    if (layout != LayoutClass.medium && overlayOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && overlayOpen) setState(() => overlayOpen = false);
+      });
+    }
+    final scope = _SidebarScope(
+      layout: layout,
+      expanded: expanded,
+      overlayOpen: overlayOpen,
+      hasContextList: hasList,
+      toggle: () => _toggle(layout),
+      closeOverlay: _closeOverlay,
+      child: _buildBody(context, layout, hasList),
     );
-    return Drawer(
-      width: width,
-      elevation: 0,
-      backgroundColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(32))),
-      clipBehavior: Clip.antiAlias,
-      child: Glass(
-        radius: 0,
-        raised: false,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      const SidebarButton(close: true),
-                      const SizedBox(width: 4),
-                      const Expanded(
-                        child: Text(
-                          'CoderFleet',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '搜索对话',
-                        onPressed: () => go(Destination.search),
-                        icon: const Icon(CupertinoIcons.search),
-                      ),
-                    ],
+    final bindings = <ShortcutActivator, VoidCallback>{
+      if (layout != LayoutClass.compact && hasList) ...{
+        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () => _toggle(layout),
+        const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _toggle(layout),
+      },
+      if (widget.onSearch != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
+      },
+      if (widget.onCompose != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
+      },
+      if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeOverlay,
+    };
+    return bindings.isEmpty ? scope : CallbackShortcuts(bindings: bindings, child: scope);
+  }
+
+  Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
+    final showRail = layout != LayoutClass.compact;
+    final showDocked = layout == LayoutClass.expanded && hasList;
+    final showOverlay = layout == LayoutClass.medium && overlayOpen && hasList;
+    // Keep widget.child at one stable tree depth across compact <-> medium <-> expanded
+    // so open conversations never lose drafts, scroll position or focus on resize.
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Offstage(
+          offstage: !showRail,
+          child: ExcludeFocus(
+            excluding: !showRail,
+            child: SizedBox(width: 54, child: showRail ? widget.rail : null),
+          ),
+        ),
+        Offstage(
+          offstage: !showDocked || !expanded,
+          child: ExcludeFocus(
+            excluding: !showDocked || !expanded,
+            child: SizedBox(width: 264, child: showDocked ? widget.contextList : null),
+          ),
+        ),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              if (showOverlay) ...[
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _closeOverlay,
+                  child: ColoredBox(color: Colors.black.withValues(alpha: 0.22)),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 286,
+                    child: Material(
+                      elevation: 14,
+                      shadowColor: Colors.black38,
+                      color: listPaneColor(context),
+                      child: widget.contextList,
+                    ),
                   ),
                 ),
-                Expanded(child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  children: [
-                    link(Icons.auto_awesome_outlined, '领航', Destination.lead),
-                    link(CupertinoIcons.bubble_left_bubble_right, '对话', Destination.history),
-                    link(Icons.checklist_rounded, '任务', Destination.tasks),
-                    link(Icons.tag, '频道', Destination.channels),
-                    if (manage) ...[
-                      const Divider(height: 32),
-                      link(CupertinoIcons.cube, '项目', Destination.projects),
-                      link(CupertinoIcons.person_2, '账号', Destination.accounts),
-                      link(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
-                    ],
-                    if (pins.isNotEmpty) ...[
-                      const Divider(height: 32),
-                      Padding(padding: const EdgeInsets.all(14), child: Text('置顶频道',style: TextStyle(color:p.text3,fontSize:13))),
-                      for (final c in pins) ListTile(
-                        leading: Icon(c.automatic ? CupertinoIcons.folder : Icons.tag, size:20),
-                        title: Text(c.name, maxLines:1, overflow: TextOverflow.ellipsis),
-                        onTap: () { Navigator.pop(context); openChannel(c.id); },
-                      ),
-                    ],
-                  ],
-                )),
-                const Divider(),
-                ListTile(
-                  leading: Icon(CupertinoIcons.rectangle_stack, color: p.text),
-                  title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(manage ? '完整管理' : '仅对话', style: TextStyle(color: p.text2, fontSize: 12)),
-                  trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
-                  onTap: () => go(Destination.servers),
-                ),
               ],
-            ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SidebarScope extends InheritedWidget {
+  const _SidebarScope({
+    required this.layout,
+    required this.expanded,
+    required this.overlayOpen,
+    required this.hasContextList,
+    required this.toggle,
+    required this.closeOverlay,
+    required super.child,
+  });
+
+  final LayoutClass layout;
+  final bool expanded;
+  final bool overlayOpen;
+  final bool hasContextList;
+  final VoidCallback toggle;
+  final VoidCallback closeOverlay;
+
+  bool get listVisible => layout == LayoutClass.expanded ? expanded : overlayOpen;
+
+  @override
+  bool updateShouldNotify(_SidebarScope oldWidget) =>
+      layout != oldWidget.layout ||
+      expanded != oldWidget.expanded ||
+      overlayOpen != oldWidget.overlayOpen ||
+      hasContextList != oldWidget.hasContextList;
+}
+
+/// Toggles the contextual list pane (docked on >=900pt, slide-over on 600..899pt).
+class SidebarToggle extends StatelessWidget {
+  const SidebarToggle({super.key});
+
+  /// Returns a [SidebarToggle] only when the current section has a context list.
+  static Widget? maybe(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
+    if (scope == null || scope.layout == LayoutClass.compact || !scope.hasContextList) return null;
+    return const SidebarToggle();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
+    if (scope == null || !scope.hasContextList) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: scope.listVisible ? '收起侧栏' : '打开侧栏',
+      icon: Icon(
+        CupertinoIcons.sidebar_left,
+        size: 21,
+        color: scope.layout == LayoutClass.medium && scope.overlayOpen ? context.palette.accent : context.palette.text,
+      ),
+      onPressed: scope.toggle,
+    );
+  }
+}
+
+class WorkspaceScaffold extends StatefulWidget {
+  const WorkspaceScaffold({
+    super.key,
+    this.drawer,
+    required this.appBar,
+    required this.body,
+    this.onDrawerChanged,
+    this.extendBodyBehindAppBar = false,
+    this.backgroundColor,
+    this.maxWidth = 760,
+  });
+
+  final Widget? drawer;
+  final AppBar Function(bool rail) appBar;
+  final Widget body;
+  final ValueChanged<bool>? onDrawerChanged;
+  final bool extendBodyBehindAppBar;
+  final Color? backgroundColor;
+  final double maxWidth;
+
+  @override
+  State<WorkspaceScaffold> createState() => _WorkspaceScaffoldState();
+}
+
+/// AppBar leading button for [WorkspaceScaffold] when a workspace rail is shown:
+/// renders [SidebarToggle] when the current section has a context list, otherwise
+/// hides cleanly without occupying width.
+class RailLeading extends StatelessWidget {
+  const RailLeading({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
+    if (scope == null || scope.layout == LayoutClass.compact || !scope.hasContextList) {
+      return const SizedBox.shrink();
+    }
+    return const SidebarToggle();
+  }
+}
+
+class _WorkspaceScaffoldState extends State<WorkspaceScaffold> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+
+  @override
+  Widget build(BuildContext context) {
+    final rail =
+        hasRail(context) && context.getInheritedWidgetOfExactType<_SidebarScope>() != null;
+    // Removing an open drawer leaves Scaffold's open flag set. Let it close
+    // first, including its local history entry and the chat feed callback.
+    final closing = rail && _scaffold.currentState?.isDrawerOpen == true;
+    if (closing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.closeDrawer());
+    }
+    return Scaffold(
+      key: _scaffold,
+      backgroundColor: widget.backgroundColor,
+      drawer: closing
+          ? const SizedBox.shrink()
+          : rail
+          ? null
+          : widget.drawer,
+      drawerEnableOpenDragGesture: !rail,
+      drawerScrimColor: Colors.black.withValues(alpha: closing ? 0 : .22),
+      onDrawerChanged: (open) {
+        if (closing && !open) setState(() {});
+        widget.onDrawerChanged?.call(open);
+      },
+      extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
+      appBar: widget.appBar(rail),
+      body: Padding(
+        padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width >= 600 ? 20 : 0),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: widget.maxWidth),
+            child: SizedBox(width: double.infinity, height: double.infinity, child: widget.body),
           ),
         ),
       ),
@@ -124,18 +370,409 @@ class WorkspaceDrawer extends StatelessWidget {
   }
 }
 
-// Outside the lead screen read once when the drawer opens. Keep navigation usable offline.
-class _DrawerData extends StatefulWidget {
-  const _DrawerData({required this.feed, required this.builder});
+/// 54pt pure-icon navigation rail shared across iPad mini portrait and landscape.
+class WorkspaceRail extends StatefulWidget {
+  const WorkspaceRail({
+    super.key,
+    required this.feed,
+    required this.select,
+    this.board,
+    this.active = Destination.history,
+  });
+
   final ConversationFeed feed;
-  final Widget Function(BuildContext, LeadBoard?) builder;
+  final ValueChanged<Destination> select;
+  final LeadBoard? board;
+  final Destination active;
+
   @override
-  State<_DrawerData> createState() => _DrawerDataState();
+  State<WorkspaceRail> createState() => _WorkspaceRailState();
 }
-class _DrawerDataState extends State<_DrawerData> {
-  late final data = widget.feed.client.leadChanges('',wait:Duration.zero).then((value)=>value?.view.board);
+
+class _WorkspaceRailState extends State<WorkspaceRail> {
+  LeadBoard? board;
+
   @override
-  Widget build(BuildContext context) => FutureBuilder<LeadBoard?>(
-    future:data, builder:(context,snapshot)=>widget.builder(context,snapshot.data),
-  );
+  void initState() {
+    super.initState();
+    board = widget.board;
+    if (board == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final result = await widget.feed.client.leadChanges('', wait: Duration.zero);
+      if (mounted && board == null) setState(() => board = result?.view.board);
+    } on BackendError {
+      // Navigation stays available offline and with older backends.
+    }
+  }
+
+  @override
+  void didUpdateWidget(WorkspaceRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.board != null) board = widget.board;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final manage = widget.feed.client.canManage;
+    final pendingTasks = board?.tasks.where((t) => t.status == 'wait').length ?? 0;
+
+    return Material(
+      color: railColor(context),
+      shape: Border(right: BorderSide(color: p.line, width: .5)),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          right: false,
+          child: ListenableBuilder(
+            listenable: widget.feed,
+            builder: (context, _) {
+              final waitingConvs = widget.feed.conversations.where((c) => c.waits).length;
+              final offline = widget.feed.loaded && widget.feed.error != null;
+              final profileName = widget.feed.client.profile.name.trim();
+              final avatar = profileName.isEmpty ? 'C' : String.fromCharCode(profileName.runes.first);
+
+              Widget railItem(IconData icon, String label, Destination to, {Key? key, int badge = 0}) {
+                final selected =
+                    widget.active == to || (to == Destination.history && widget.active == Destination.compose);
+                return SizedBox(
+                  width: 54,
+                  height: 44,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (selected)
+                        Positioned(
+                          left: 0,
+                          top: 11,
+                          bottom: 11,
+                          child: Container(
+                            width: 3,
+                            decoration: BoxDecoration(
+                              color: p.accent,
+                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(2)),
+                            ),
+                          ),
+                        ),
+                      Tooltip(
+                        message: label,
+                        child: Semantics(
+                          button: true,
+                          selected: selected,
+                          label: label,
+                          child: Material(
+                            color: selected ? p.accent.withValues(alpha: .12) : Colors.transparent,
+                            borderRadius: BorderRadius.circular(11),
+                            child: InkWell(
+                              key: key,
+                              borderRadius: BorderRadius.circular(11),
+                              onTap: () => widget.select(to),
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Icon(icon, size: 20, color: selected ? p.accent : p.text2),
+                                    if (badge > 0)
+                                      Positioned(
+                                        top: 3,
+                                        right: 3,
+                                        child: Container(
+                                          constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                          padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                                          decoration: BoxDecoration(
+                                            color: p.amber,
+                                            borderRadius: BorderRadius.circular(99),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            badge > 9 ? '9+' : '$badge',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.1,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              Widget divider() => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 15),
+                    child: Divider(height: .5, thickness: .5, color: p.line),
+                  );
+
+              return Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(10)),
+                    alignment: Alignment.center,
+                    child: Text(
+                      'CF',
+                      style: TextStyle(color: p.inkText, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  railItem(CupertinoIcons.search, '搜索对话', Destination.search),
+                  divider(),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        children: [
+                          railItem(CupertinoIcons.sparkles, '领航', Destination.lead),
+                          railItem(CupertinoIcons.bubble_left_bubble_right, '对话', Destination.history, badge: waitingConvs),
+                          railItem(CupertinoIcons.checkmark_square, '任务', Destination.tasks, badge: pendingTasks),
+                          railItem(CupertinoIcons.number, '频道', Destination.channels),
+                          railItem(CupertinoIcons.clock, '定时', Destination.schedules, key: const ValueKey('schedules')),
+                          if (manage) ...[
+                            divider(),
+                            railItem(CupertinoIcons.cube, '项目', Destination.projects),
+                            railItem(CupertinoIcons.person_2, '账号', Destination.accounts),
+                            railItem(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Tooltip(
+                    message: '切换服务器 · ${widget.feed.client.profile.name}',
+                    child: Semantics(
+                      button: true,
+                      label: '切换服务器',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => widget.select(Destination.servers),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: p.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: p.line, width: .8),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(avatar, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w700)),
+                            ),
+                            Positioned(
+                              right: -2,
+                              bottom: -2,
+                              child: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: offline ? p.amber : p.green,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: railColor(context), width: 1.8),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact phone glass drawer (<600pt).
+class WorkspaceDrawer extends StatefulWidget {
+  const WorkspaceDrawer({
+    super.key,
+    required this.feed,
+    required this.select,
+    required this.openChannel,
+    this.board,
+    this.channel = '',
+    this.active = Destination.history,
+  });
+  final ConversationFeed feed;
+  final ValueChanged<Destination> select;
+  final ValueChanged<String> openChannel;
+  final Destination active;
+  final String channel;
+  final LeadBoard? board;
+
+  @override
+  State<WorkspaceDrawer> createState() => _WorkspaceDrawerState();
+}
+
+class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
+  LeadBoard? board;
+
+  @override
+  void initState() {
+    super.initState();
+    board = widget.board;
+    if (board == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final result = await widget.feed.client.leadChanges('', wait: Duration.zero);
+      if (mounted && board == null) setState(() => board = result?.view.board);
+    } on BackendError {
+      // Navigation stays available offline and with older backends.
+    }
+  }
+
+  @override
+  void didUpdateWidget(WorkspaceDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.board != null) board = widget.board;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = board, feed = widget.feed;
+    final active = widget.active;
+    final p = context.palette;
+    final manage = feed.client.canManage;
+    void go(Destination to) {
+      Navigator.pop(context);
+      widget.select(to);
+    }
+
+    final pending = data?.tasks.where((t) => t.status == 'wait').length ?? 0;
+    final pins = data?.channels.where((c) => c.pinned).toList() ?? [];
+    final selectedPin = active == Destination.lead && pins.any((c) => c.id == widget.channel);
+    Widget link(IconData icon, String name, Destination to, {String? channel}) => ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      minLeadingWidth: 24,
+      horizontalTitleGap: 12,
+      minTileHeight: 46,
+      selected: selectedPin ? channel == widget.channel : channel == null && active == to,
+      selectedColor: p.accent,
+      selectedTileColor: p.accent.withValues(alpha: .10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      leading: SizedBox(width: 24, child: Icon(icon, size: 21)),
+      title: Text(
+        name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+      ),
+      trailing: to == Destination.tasks && pending > 0
+          ? Badge(backgroundColor: p.amber.withValues(alpha: .15), textColor: p.amber, label: Text('$pending'))
+          : null,
+      onTap: () {
+        if (channel == null) return go(to);
+        Navigator.pop(context);
+        widget.openChannel(channel);
+      },
+    );
+    final content = SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  const SidebarButton(close: true),
+                  const SizedBox(width: 4),
+                  const Expanded(
+                    child: Text(
+                      'CoderFleet',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '搜索对话',
+                    onPressed: () => go(Destination.search),
+                    icon: const Icon(CupertinoIcons.search),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                primary: false,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                children: [
+                  link(CupertinoIcons.sparkles, '领航', Destination.lead),
+                  link(CupertinoIcons.bubble_left_bubble_right, '对话', Destination.history),
+                  link(CupertinoIcons.checkmark_square, '任务', Destination.tasks),
+                  link(CupertinoIcons.number, '频道', Destination.channels),
+                  link(CupertinoIcons.clock, '定时', Destination.schedules),
+                  if (manage) ...[
+                    const Divider(height: 32),
+                    link(CupertinoIcons.cube, '项目', Destination.projects),
+                    link(CupertinoIcons.person_2, '账号', Destination.accounts),
+                    link(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
+                  ],
+                  if (pins.isNotEmpty) ...[
+                    const Divider(height: 32),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Text('置顶频道', style: TextStyle(color: p.text3, fontSize: 13)),
+                    ),
+                    for (final c in pins)
+                      link(
+                        c.automatic ? CupertinoIcons.folder : CupertinoIcons.number,
+                        c.name,
+                        Destination.lead,
+                        channel: c.id,
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+              minLeadingWidth: 24,
+              horizontalTitleGap: 12,
+              leading: Icon(CupertinoIcons.rectangle_stack, color: p.text),
+              title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(manage ? '完整管理' : '仅对话', style: TextStyle(color: p.text2, fontSize: 12)),
+              trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
+              onTap: () => go(Destination.servers),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Drawer(
+      width: (MediaQuery.sizeOf(context).width * .88).clamp(0.0, 370.0),
+      elevation: 0,
+      backgroundColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(32))),
+      clipBehavior: Clip.antiAlias,
+      child: Glass(radius: 0, raised: false, child: content),
+    );
+  }
 }

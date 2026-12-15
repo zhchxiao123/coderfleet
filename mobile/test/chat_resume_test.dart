@@ -110,6 +110,9 @@ void main() {
   });
 
   testWidgets('switch in place, preserve draft and scroll, restart at last opened thread', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
     final fake = FakeBackend();
     final a = fake.conversation('coderfleet', '修改布局')['id'] as String;
     for (var i = 0; i < 10; i++) {

@@ -349,7 +349,6 @@ class UserMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final width = MediaQuery.of(context).size.width * 0.8;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -364,10 +363,10 @@ class UserMessage extends StatelessWidget {
         // The words; a long press selects some and offers 复制整条 too. The button that copies them whole goes right of the time under
         // them (as under an answer); a message without a time has it beside the bubble, on its left.
         if (text.isNotEmpty)
-          Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          LayoutBuilder(builder: (_, box) => Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (time == null) CopyButton(text: text),
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width),
+              constraints: BoxConstraints(maxWidth: box.maxWidth * .8),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                 decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18)),
@@ -375,7 +374,7 @@ class UserMessage extends StatelessWidget {
                     contextMenuBuilder: (context, state) => copyMenu(context, state, text)),
               ),
             ),
-          ]),
+          ])),
         if (footer != null)
           // The time at the line's end: the line gives way (its name is cut), the time never.
           Row(mainAxisSize: MainAxisSize.min, children: [
@@ -663,17 +662,17 @@ class _ToolRowState extends State<ToolRow> {
     final row = InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: tool, turn: widget.turn, client: widget.client)),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: LayoutBuilder(builder: (_, box) => Row(children: [
         ToolGlyph(status: tool.status),
         const SizedBox(width: 8),
         // Some agents put the whole command in the title: it is cut to the row, and next to a detail it keeps most of the row.
         if (tool.detail.isEmpty) Expanded(child: title) else ...[
-          ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.5), child: title),
+          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * .5), child: title),
           const SizedBox(width: 8),
           Expanded(child: Text(tool.detail.replaceFirst(RegExp(r'^/workspace/'), ''), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(color: palette.text3, fontSize: 12))),
         ],
         if (tool.status != ToolStatus.completed) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: _toolLabels[tool.status]!, color: pillColor)),
-      ])),
+      ]))),
     );
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
     final children = widget.turn.children(tool.id);

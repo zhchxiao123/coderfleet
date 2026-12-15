@@ -28,6 +28,9 @@ Future<void> openMenu(WidgetTester tester) async {
 
 void main() {
   testWidgets('chat-only workspace opens on the composer, drafts follow project selection without sending', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
     final fake = FakeBackend()..seedDemo();
     await pumpApp(tester, fake, openHistory: false);
     expect(find.byType(NavigationBar), findsNothing);
@@ -361,9 +364,29 @@ void main() {
     expect(find.text('Docker 不可用'), findsNothing);
     expect(find.text('设备与配对'), findsNothing);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/manage.png');
+
+    // Rotate while in settings; pure-icon rail stays mounted across management pages and context list stays collapsed.
+    tester.view.physicalSize = const Size(2266, 1488);
+    await settle(tester);
+    final railLead = tester.element(find.byTooltip('领航'));
+    await tester.tap(find.byTooltip('账号'));
+    await settle(tester);
+    expect(tester.element(find.byTooltip('领航')), same(railLead));
+    expect(find.byTooltip('添加账号'), findsOneWidget);
+    expect(find.byTooltip('收起侧栏'), findsNothing);
+    await tester.tap(find.byTooltip('项目'));
+    await settle(tester);
+    expect(tester.element(find.byTooltip('领航')), same(railLead));
+    expect(find.byTooltip('创建项目'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('选择项目'), findsOneWidget);
     await teardown(tester);
   });
   testWidgets('same device fixture as desktop: failed save keeps the multi-account project form', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
     await loadFonts();
     SharedPreferences.setMockInitialValues({});
     final data = jsonDecode(File('test/fixtures/management.json').readAsStringSync());

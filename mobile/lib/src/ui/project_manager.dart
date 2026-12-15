@@ -16,7 +16,7 @@ extension _Projects on _WorkbenchState {
     );
     return [
       if (overview['initialized'] == false || image['exists'] == false || !dockerReady(overview['docker']))
-        group([row(Icons.warning_amber, '检查工作区与开发镜像', () => widget.selectTab(4))]),
+        group([row(Icons.warning_amber, '检查工作区与开发镜像', () => widget.sidebar.select(Destination.settings))]),
       if (stopped.isNotEmpty || missing.isNotEmpty)
         group([
           row(
@@ -408,7 +408,7 @@ extension _Projects on _WorkbenchState {
   Future<void> newProject() async {
     final options = projectAccounts;
     if (options.isEmpty) {
-      widget.selectTab(3);
+      widget.sidebar.select(Destination.accounts);
       showMessage(context, '先添加一个容器账号');
       return;
     }

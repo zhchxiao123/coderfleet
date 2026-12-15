@@ -288,6 +288,8 @@ void main() {
   });
 
   testWidgets('a project with several accounts asks which one the new conversation is with', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    addTearDown(tester.view.reset);
     final backend = FakeBackend()..seedDemo();
     backend.projects.first.addAll({'defaultAccount': 'claude-work', 'accounts': [
       {'name': 'claude-work', 'type': 'claude', 'typeLabel': 'Claude Code', 'chat': true, 'signedIn': true, 'used': 82},

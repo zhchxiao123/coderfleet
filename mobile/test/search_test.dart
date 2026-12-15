@@ -20,10 +20,15 @@ List<String> _asked(FakeBackend backend, String path) =>
     [for (final item in backend.queries) if (item.path == '/v1/$path') item.query];
 
 Future<void> _search(WidgetTester tester, String text) async {
-  await tester.tap(find.byIcon(Icons.search));
+  await tester.tap(find.byTooltip('搜索对话').first);
   await settle(tester, 2);
   await tester.enterText(find.byType(TextField), text);
   await settle(tester);
+}
+
+void _phone(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1179, 2556);
+  addTearDown(tester.view.reset);
 }
 
 /// The marked parts of every text on screen.
@@ -32,6 +37,7 @@ Iterable<String?> _marked(WidgetTester tester) => tester.widgetList<Text>(find.b
 
 void main() {
   testWidgets('a search lists the backend\'s results only, names and messages marked; a hit far back opens at its turn, the rest a page per tap', (tester) async {
+    _phone(tester);
     final backend = FakeBackend();
     final long = backend.conversation('coderfleet', '长对话')['id'] as String;
     for (var index = 1; index <= 60; index++) {
@@ -139,6 +145,7 @@ void main() {
   });
 
   testWidgets('a search keeps to the project picked and, with 含已归档, finds archived conversations too', (tester) async {
+    _phone(tester);
     final backend = FakeBackend();
     for (final (project, name) in [('coderfleet', '部署 A'), ('reminis-app', '部署 B')]) {
       backend.conversation(project, name);
@@ -167,6 +174,7 @@ void main() {
   });
 
   testWidgets('a search says when history is still being read, and when nothing matches; more pages on request', (tester) async {
+    _phone(tester);
     final backend = FakeBackend()..searchIndexing = (3, 9)..searchPage = 1;
     for (final name in ['甲', '乙']) {
       final id = backend.conversation('coderfleet', name)['id'] as String;
@@ -193,6 +201,7 @@ void main() {
   });
 
   testWidgets('a hit whose turn is gone opens the conversation at its end and says so', (tester) async {
+    _phone(tester);
     final backend = FakeBackend();
     final chat = backend.conversation('coderfleet', '长对话')['id'] as String;
     for (var index = 1; index <= 15; index++) {

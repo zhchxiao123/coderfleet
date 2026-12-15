@@ -555,10 +555,10 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: settled('领航转过去', relayed)), findsOneWidget);
     // The user's: said on the card's line, with no bubble of its own.
     expect(find.descendant(of: find.byKey(const ValueKey('mine')), matching: settled('你说', relayed)), findsOneWidget);
-    final width = tester.getSize(find.byType(LeadScreen)).width;
+    final pane = tester.getRect(find.byType(LeadScreen));
     final passedText = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
-    expect(passedText.left, lessThan(width / 4));
-    expect(passedText.right, lessThan(width - 40));
+    expect(passedText.left, inExclusiveRange(pane.left, pane.left + pane.width / 4));
+    expect(passedText.right, lessThan(pane.right - 40));
     await teardown(tester);
   });
 
@@ -1432,7 +1432,7 @@ void main() {
 
   testWidgets('leaving the page stops following 领航', (tester) async {
     final (backend, _) = await openLead(tester);
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await settle(tester);
     int polls() => backend.queries.where((url) => url.path == '/v1/lead/changes').length;
     final before = polls();
@@ -1853,6 +1853,7 @@ void main() {
     });
     Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
     Rect rect(Finder finder) => tester.getRect(finder);
+    final thread = rect(find.descendant(of: find.byType(LeadScreen), matching: find.byType(ListView)));
     // A row of what is over (a card settled by the user, one 领航 passed the answer to): its time ends the row's first line, after the conversation's name.
     for (final (key, minute) in [('a2', 6), ('a3', 8)]) {
       final time = inRow(key, find.text(stamp(minute)));
@@ -1860,7 +1861,7 @@ void main() {
       final name = inRow(key, find.text('补文档')).first;
       expect((rect(time).center.dy - rect(name).center.dy).abs(), lessThan(4), reason: key);
       expect(rect(time).left, greaterThanOrEqualTo(rect(name).right), reason: key);
-      expect(rect(time).right, greaterThan(900), reason: key);
+      expect(rect(time).right, greaterThan(thread.right - 100), reason: key);
     }
     // Messages of several lines on 领航's side (a line 领航 did that can be taken back, a passed-on answer): the time sits at bottom-left, aligned with the row's left edge.
     final rowLeft = rect(inRow('l1', find.byKey(const ValueKey('messageTime')))).left;
@@ -1895,7 +1896,7 @@ void main() {
     expect(user, findsOneWidget);
     final userWords = rect(inRow('u1', find.text('现在都在忙什么')));
     expect(rect(user).top, greaterThanOrEqualTo(userWords.bottom));
-    expect(rect(user).right, greaterThan(900));
+    expect(rect(user).right, greaterThan(thread.right - 100));
     // The user's answer to a card is on the card's line: no row of its own, so no second time.
     expect(find.byKey(const ValueKey('answer:a2')), findsNothing);
     // 领航's passed-on answer: the 回复… line still the last thing, under its bubble.
@@ -1997,13 +1998,13 @@ void main() {
         for (final row in ['a5', 'led', 'd2', 's1']) row: dotLeft(ValueKey(row)),
       };
       expect(lefts.values.toSet().length, 1, reason: '$width: $lefts');
-      expect(lefts['l1'], lessThan(24));
+      final thread = tester.getRect(find.descendant(of: find.byType(LeadScreen), matching: find.byType(ListView)));
+      expect(lefts['l1']! - thread.left, inInclusiveRange(0, 23));
       // The words, the passed-on bubble and the card's bar start at that edge too.
       expect(tester.getRect(find.byKey(const ValueKey('relayed'))).left, lefts['l1']);
       expect(tester.getRect(find.descendant(of: find.byKey(const ValueKey('l1')), matching: find.byType(Answer))).left, lefts['l1']);
       // The user's own words stay on the right.
-      final screen = tester.getSize(find.byType(LeadScreen)).width;
-      expect(tester.getRect(find.ancestor(of: find.text('现在都在忙什么').first, matching: find.byType(UserMessage)).first).right, greaterThan(screen - 40));
+      expect(tester.getRect(find.ancestor(of: find.text('现在都在忙什么').first, matching: find.byType(UserMessage)).first).right, greaterThan(thread.right - 40));
       expect(tester.takeException(), isNull);
       await teardown(tester);
     }

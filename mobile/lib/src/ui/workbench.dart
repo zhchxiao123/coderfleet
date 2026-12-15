@@ -17,6 +17,7 @@ import 'operation_screen.dart';
 import 'terminal_screen.dart';
 import 'theme.dart';
 import 'glass.dart';
+import 'sidebar.dart';
 
 part 'workspace_settings.dart';
 part 'project_manager.dart';
@@ -37,18 +38,16 @@ Future<List<String>> projectPins(BackendClient client) async {
 class Workbench extends StatefulWidget {
   const Workbench({
     super.key,
-    required this.tab,
+    required this.sidebar,
     required this.feed,
     required this.servers,
     required this.schedules,
     required this.openChat,
-    required this.selectTab,
   });
-  final int tab;
+  final WorkspaceDrawer sidebar;
   final ConversationFeed feed;
   final VoidCallback servers, schedules;
   final ValueChanged<Project> openChat;
-  final ValueChanged<int> selectTab;
   @override
   State<Workbench> createState() => _WorkbenchState();
 }
@@ -326,31 +325,37 @@ class _WorkbenchState extends State<Workbench> {
 
   @override
   Widget build(BuildContext context) {
-    final tab = widget.tab;
+    final projectsTab = widget.sidebar.active == Destination.projects;
+    final accountsTab = widget.sidebar.active == Destination.accounts;
     final ios = iosGlass(context);
-    return Scaffold(
-      extendBodyBehindAppBar: ios,
-      appBar: AppBar(
-        titleSpacing: 0,
-        backgroundColor: ios ? Colors.transparent : null,
-        flexibleSpace: ios ? glassBar : null,
+    final rail = hasRail(context);
+    return WorkspaceScaffold(
+      drawer: null,
+      extendBodyBehindAppBar: ios && !rail,
+      appBar: (hasWorkspaceRail) => AppBar(
+        automaticallyImplyLeading: !hasWorkspaceRail,
+        leading: hasWorkspaceRail ? SidebarToggle.maybe(context) : null,
+        titleSpacing: hasWorkspaceRail ? 16 : 0,
+        backgroundColor: !hasWorkspaceRail && ios ? Colors.transparent : null,
+        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
         scrolledUnderElevation: 0,
+        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: context.palette.line, width: .5)) : null,
         title: Text(
-          tab == 2
+          projectsTab
               ? '项目'
-              : tab == 3
+              : accountsTab
               ? '账号'
-              : '管理',
-          style: TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
+              : '设置',
+          style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
         ),
         actions: [
-          if (tab == 2)
+          if (projectsTab)
             IconButton(
               tooltip: '全部容器',
               onPressed: containersBusy || loading || busy || error != null ? null : containers,
               icon: Icon(ios ? CupertinoIcons.cube : Icons.view_in_ar),
             ),
-          if (tab == 2)
+          if (projectsTab)
             IconButton(
               tooltip: '搜索项目',
               onPressed: () async {
@@ -364,12 +369,12 @@ class _WorkbenchState extends State<Workbench> {
             icon: Icon(ios ? CupertinoIcons.refresh : Icons.refresh),
             onPressed: busy ? null : load,
           ),
-          if (tab != 4)
+          if (projectsTab || accountsTab)
             IconButton.filled(
-              tooltip: tab == 2 ? '创建项目' : '添加账号',
+              tooltip: projectsTab ? '创建项目' : '添加账号',
               onPressed: busy || loading || error != null
                   ? null
-                  : tab == 2
+                  : projectsTab
                   ? newProject
                   : addAccount,
               icon: Icon(Icons.add, color: context.palette.inkText),
@@ -384,7 +389,7 @@ class _WorkbenchState extends State<Workbench> {
               child: ListView(
                 padding: EdgeInsets.fromLTRB(
                   15,
-                  10 + (ios ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
+                  10 + (ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
                   15,
                   24 + MediaQuery.paddingOf(context).bottom,
                 ),
@@ -396,8 +401,8 @@ class _WorkbenchState extends State<Workbench> {
                     OutlinedButton(onPressed: load, child: const Text('重试')),
                     TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
                   ] else ...[
-                    if (tab != 3) banner(),
-                    if (tab == 2) ...projectList() else if (tab == 3) ...accountList() else ...settings(),
+                    if (!accountsTab) banner(),
+                    if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
                   ],
                 ],
               ),

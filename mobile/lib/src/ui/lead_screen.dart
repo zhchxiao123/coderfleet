@@ -15,6 +15,8 @@ import 'dart:math';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide Thumb;
 
 import '../backend.dart';
@@ -139,7 +141,7 @@ String leadTally(Iterable<LeadItem> list) {
 
 /// 领航's pages, in 柔卡 ([softTheme]): the page and every sheet and dialog it opens; the side menu keeps the App's own look.
 class LeadScreen extends StatelessWidget {
-  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
+  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.onWorkspace, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
   /// The conversation list: a conversation opened from here is looked up in it, and the chat page reads its projects.
@@ -147,6 +149,7 @@ class LeadScreen extends StatelessWidget {
   final Destination initialPage;
   final String initialChannel;
   final ValueChanged<Destination>? select;
+  final void Function(Destination active, LeadBoard? board, Widget? contextList)? onWorkspace;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -196,7 +199,219 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         input.text=_drafts[channel] ?? '';
       }
     });
+    _updateSidebar();
   }
+
+  Destination get _activeDestination =>
+      _tab == '任务' ? Destination.tasks : _tab == '频道' ? Destination.channels : Destination.lead;
+
+  WorkspaceDrawer get _sidebar => WorkspaceDrawer(
+    feed: widget.feed, board: lead.view?.board, select: _select, channel: _channel,
+    active: _activeDestination,
+    openChannel: (id) => _navigate('对话', channel: id),
+  );
+
+  String _selectedTask = '';
+
+  Widget? _contextList() {
+    final board = lead.view?.board;
+    if (board == null || _tab == '频道') return null;
+    if (_tab == '任务') return _tasksContextList(board);
+    return _channelsContextList(board);
+  }
+
+  Widget _channelsContextList(LeadBoard board) {
+    final pendingTasks = board.tasks.where((t) => t.status == 'wait').toList();
+    final channels = [
+      ...board.channels.where((c) => c.pinned),
+      ...board.channels.where((c) => !c.pinned && !c.automatic),
+    ];
+    return Theme(
+      data: widget.app,
+      child: Builder(builder: (ctx) {
+        final p = ctx.palette;
+        Widget row(IconData icon, String name, {required bool selected, int count = 0, VoidCallback? onTap}) =>
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+              child: Material(
+                color: selected ? p.surface : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    WorkspaceLayout.closeOverlayOf(ctx);
+                    onTap?.call();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    child: Row(children: [
+                      Icon(icon, size: 17, color: selected ? p.accent : p.text2),
+                      const SizedBox(width: 9),
+                      Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13.5, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: selected ? p.accent : p.text))),
+                      if (count > 0) Text('$count', style: TextStyle(fontSize: 11.5, color: p.text3)),
+                    ]),
+                  ),
+                ),
+              ),
+            );
+        return Material(
+          color: listPaneColor(ctx),
+          shape: Border(right: BorderSide(color: p.line, width: .5)),
+          child: SafeArea(
+            right: false,
+            child: Column(children: [
+              Container(
+                height: kToolbarHeight,
+                padding: const EdgeInsets.only(left: 14, right: 6),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                child: Row(children: [
+                  Expanded(child: Text('领航频道', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
+                  IconButton(tooltip: '管理频道', icon: Icon(CupertinoIcons.slider_horizontal_3, size: 18, color: p.text2), onPressed: () {
+                    WorkspaceLayout.closeOverlayOf(ctx);
+                    _navigate('频道');
+                  }),
+                ]),
+              ),
+              Expanded(child: ListView(
+                primary: false,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                children: [
+                  row(CupertinoIcons.sparkles, '全部频道', selected: _channel.isEmpty, count: board.tasks.length, onTap: () => _navigate('对话', channel: '')),
+                  for (final c in channels)
+                    row(c.automatic ? CupertinoIcons.folder : CupertinoIcons.number, c.name, selected: _channel == c.id,
+                      count: board.tasks.where((t) => t.channel == c.id).length,
+                      onTap: () => _navigate('对话', channel: c.id)),
+                  if (pendingTasks.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 14, 6),
+                      child: Text('待你拍板 · ${pendingTasks.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: p.amber)),
+                    ),
+                    for (final t in pendingTasks)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            WorkspaceLayout.closeOverlayOf(ctx);
+                            _showTask(t.id);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Row(children: [
+                                Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: p.amber, shape: BoxShape.circle)),
+                                const SizedBox(width: 6),
+                                Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.text))),
+                              ]),
+                              Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
+                                child: Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
+                            ]),
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
+              )),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _tasksContextList(LeadBoard board) {
+    final tasks = board.tasks.where((t) => _channel.isEmpty || t.channel == _channel).toList();
+    final activeId = _selectedTask.isNotEmpty && tasks.any((t) => t.id == _selectedTask)
+        ? _selectedTask
+        : (tasks.isNotEmpty ? tasks.first.id : '');
+    const order = [('wait', '等你'), ('held', '停着'), ('run', '正在做'), ('suggested', '领航建议'), ('later', '稍后'), ('done', '已完成')];
+    return Theme(
+      data: widget.app,
+      child: Builder(builder: (ctx) {
+        final p = ctx.palette;
+        Color dotColor(String status) => switch (status) {
+          'wait' => p.amber,
+          'run' => p.accent,
+          'done' => p.green,
+          _ => p.text3,
+        };
+        return Material(
+          color: listPaneColor(ctx),
+          shape: Border(right: BorderSide(color: p.line, width: .5)),
+          child: SafeArea(
+            right: false,
+            child: Column(children: [
+              Container(
+                height: kToolbarHeight,
+                padding: const EdgeInsets.only(left: 14, right: 6),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                child: Row(children: [
+                  Expanded(child: Text('任务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
+                  IconButton(tooltip: '定时任务', icon: Icon(CupertinoIcons.clock, size: 19, color: p.text2), onPressed: () {
+                    WorkspaceLayout.closeOverlayOf(ctx);
+                    _select(Destination.schedules);
+                  }),
+                ]),
+              ),
+              Expanded(child: tasks.isEmpty
+                  ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('暂无任务', style: TextStyle(color: p.text3, fontSize: 13))))
+                  : ListView(
+                      primary: false,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      children: [
+                        for (final (status, label) in order) ...[
+                          if (tasks.where((t) => t.status == status).toList() case final group when group.isNotEmpty) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 14, 4),
+                              child: Text('$label · ${group.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700,
+                                color: status == 'wait' ? p.amber : status == 'run' ? p.accent : p.text3)),
+                            ),
+                            for (final t in group)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                                child: Material(
+                                  color: t.id == activeId ? p.surface : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () {
+                                      WorkspaceLayout.closeOverlayOf(ctx);
+                                      setState(() => _selectedTask = t.id);
+                                      _panel.currentState?.selectTask(t.id);
+                                      _updateSidebar();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                        Row(children: [
+                                          Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dotColor(t.status), shape: BoxShape.circle)),
+                                          const SizedBox(width: 6),
+                                          Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 13.5, fontWeight: t.id == activeId ? FontWeight.w600 : FontWeight.w500, color: p.text))),
+                                        ]),
+                                        Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
+                                          child: Text([
+                                            if (board.channel(t.channel) case final ch?) '# ${ch.name}',
+                                            if (t.updated != null) relativeTime(t.updated!),
+                                          ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
+                                      ]),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ],
+                    )),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+
+  void _updateSidebar() => widget.screen.onWorkspace?.call(_activeDestination, lead.view?.board, _contextList());
 
   void _select(Destination page) {
     switch (page) {
@@ -233,6 +448,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         input.text = _drafts[_channel] ?? '';
       }
     });
+    _updateSidebar();
   }
 
   final _drafts = <String, String>{};
@@ -299,6 +515,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     input.addListener(() => setState(() {}));
+    if (widget.screen.onWorkspace != null) {
+      lead.addListener(_updateSidebar);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateSidebar();
+      });
+    }
   }
 
   @override
@@ -667,7 +889,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// and 工具. Under 规矩: the rules that are code and the raised merge limits.
   void _rules(LeadView shown, {String? tab}) {
     if (tab != null) _rulesTab = tab;
-    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _knowledgeTick]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
+    showAdaptiveSheet<void>(context: context, isScrollControlled: true, maxWidth: 520, maxHeight: 640, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _knowledgeTick]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
           // (It follows the thread: a limit put back or a 记住？ settled leaves the list at once.)
           final palette = sheet.palette, view = lead.view ?? shown, known = _knowledge;
           // The texts changed (the view says so), or were never read: read them, after this frame.
@@ -912,15 +1134,15 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     return ListenableBuilder(listenable: lead, builder: (context, _) {
       final view = lead.view;
       final board=view?.board;
-      return Scaffold(
-        drawer: board==null ? null : Theme(data: widget.app, child: WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
-          active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
-          openChannel:(id)=>_navigate('对话',channel:id))),
-        appBar: AppBar(
-          leading:board==null?null:const SidebarButton(),
-          titleSpacing:0,
-          flexibleSpace: iosGlass(context) ? glassBar : null,
-          backgroundColor: iosGlass(context) ? Colors.transparent : null,
+      return WorkspaceScaffold(
+        drawer: board == null ? null : Theme(data: widget.app, child: _sidebar),
+        appBar: (rail) => AppBar(
+          automaticallyImplyLeading: !rail,
+          leading: rail ? const RailLeading() : board == null ? null : const SidebarButton(),
+          titleSpacing: 0,
+          flexibleSpace: !rail && iosGlass(context) ? glassBar : null,
+          backgroundColor: !rail && iosGlass(context) ? Colors.transparent : null,
+          shape: rail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children:[
               Text(board==null || _tab=='对话'?'领航':_tab),
@@ -944,7 +1166,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 _runButton(palette, view.watching.where((item) => item.status == 'running').length),
               ] else if (_tab=='对话' && view.enabled)
                 IconButton(tooltip:'处理记录',icon:const Icon(Icons.history_rounded),onPressed:_openLedger)
-              else if (_tab=='任务')
+              else if (_tab=='任务' && !dockSidebar(context))
                 IconButton(tooltip:'定时任务',icon:const Icon(Icons.alarm),onPressed:()=>_select(Destination.schedules)),
               IconButton(key: const ValueKey('leadMore'), tooltip: '模型和规矩', onPressed: () => _rules(view), icon: Icon(Icons.more_horiz, color: palette.text2)),
               const SizedBox(width: 4),
@@ -953,6 +1175,11 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         ),
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
           key: _panel, feed: lead, channel: _channel, tab: _tab, initialTask: _target, open: openConversation, decide: _openPanel,
+          masterDetail: dockSidebar(context),
+          onSelectTask: (id) {
+            _selectedTask = id;
+            _updateSidebar();
+          },
           onChannel:(id)=>_navigate(_tab,channel:id),
           openChannel:(id)=>_navigate('对话',channel:id),
           showTask:_showTask,
@@ -1482,6 +1709,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   void _startReply(LeadItem item, BuildContext sheet) {
     Navigator.of(sheet).pop();
     setState(() { _tab = '对话'; _replyTo = item.id; });
+    _updateSidebar();
     inputFocus.requestFocus();
   }
 
