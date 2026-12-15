@@ -37,7 +37,7 @@
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
   const drafts = new Map();
-  const draftOf = () => { const key = JSON.stringify([CF.state.backendId, CF.leadBoard?.channel()]); let draft = drafts.get(key); if (!draft) drafts.set(key, draft = { text: '', files: {}, revision: 0, sending: false, reply: '', amend: '' }); return draft; };
+  const draftOf = () => { const key = JSON.stringify([CF.state.backendId, CF.leadBoard?.channel()]); let draft = drafts.get(key); if (!draft) drafts.set(key, draft = { text: '', files: {}, revision: 0, sending: false, reply: '' }); return draft; };
   // The project 等你 / 在跑's drawer is narrowed to (`only`), and the single conversation the thread is narrowed to (`onlyConv`, 只看它).
   let only = '';
   let onlyConv = '';
@@ -89,18 +89,6 @@
     // A card waved off with 我知道了 no longer counts as waiting, but is still answered.
     const item = (state?.items ?? []).find(entry => entry.id === draft.reply && entry.type === 'ask' && !entry.resolved && entry.free);
     if (!item && state) draft.reply = '';
-    return item ?? null;
-  };
-  /**
-   * The line of 领航's the box takes back (`draft.amend`, 改口), while it still can be. Once it cannot (the conversation went on, or it
-   * was taken back elsewhere) the box is 领航's again and says so; what was typed stays in it.
-   */
-  const amendTarget = () => {
-    const draft = draftOf();
-    if (!draft.amend) return null;
-    const state = view();
-    const item = (state?.items ?? []).find(entry => entry.id === draft.amend && entry.type === 'did' && entry.amend);
-    if (!item && state) { draft.amend = ''; CF.toast?.('这个对话已经往下走了，直接到对话里说'); }
     return item ?? null;
   };
   const clip = (text, size) => text.length > size ? text.slice(0, size) + '…' : text;
@@ -181,13 +169,13 @@
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation), '→') : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.
-  /** 改口, said on the line it took back: what the user said there instead. */
+  /** (Lines an older version wrote.) What the user said instead of a line of 领航's (改口), shown as history. */
   const amendedSaid = item => item.amended ? '（你改口了：' + clip(item.amended, 40) + '）' : '';
   const DID = {
     approve: item => ['both', '要做的操作我批了：' + clip(item.asked, 80)],
     answer: item => ['both', '问的我答了：' + clip(item.said, 80)],
     reply: item => ['out', '我回它：' + clip(item.said, 80) + amendedSaid(item)],
-    // An offer it did not take up: nothing was sent, so the conversation ran no further turn.
+    // (Lines an older version wrote.) An offer it did not take up: nothing was sent, so the conversation ran no further turn.
     skip: item => ['in', '它提议' + clip(item.asked, 60) + '，我没接，也没让它多跑一轮' + amendedSaid(item)],
     accept: () => ['both', '我收下了，让它合并'],
     stop: () => ['out', '我让它停下了'],
@@ -347,23 +335,9 @@
         item.undone ? h('span.lead-tag', '已撤回') : null,
         link(open ? '收起' : '查了什么', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
         link('打开对话', () => openConversation(item)),
-        item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null,
-        // 改口 (`amend`): what it said for the user does not count; the box below takes what they meant instead. An offer it left is taken up at once.
-        item.amend ? link(item.action === 'skip' ? '还是要做' : '改口', async () => {
-          if (item.action === 'skip') { await CF.api('POST', 'lead/amend/' + item.id, { text: '' }); await CF.lead.refresh(); return; }
-          startAmend(item);
-        }) : null], process(item)),
+        item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null], process(item)),
       open ? stored(item) : null);
     return node;
-  }
-
-  /** 改口 on a reply: the one box below takes what the user meant instead, until sent or let go (as 打字回它 does for a card). */
-  function startAmend(item) {
-    const draft = draftOf();
-    draft.amend = item.id;
-    draft.reply = '';
-    parts?.updateSend();
-    parts?.textarea.focus();
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
@@ -548,7 +522,7 @@
     return wrap;
   }
 
-  /** A card that is 领航's own question (授权, a task's 预算), not something a conversation was going to do. */
+  /** A card that is 领航's own question (a task's 预算; 授权 on lines an older version wrote), not something a conversation was going to do. */
   const ownAsk = item => item.kind === 'grant' || item.kind === 'budget';
   /** Such a card's own words (what the numbers are, what the user said, what each answer does), open under its title: there is nothing else it was going to do. */
   const grantSaid = item => ownAsk(item) && item.asked ? h('p.lead-grant-said', plain(item.asked)) : null;
@@ -669,7 +643,6 @@
   function startReply(item) {
     CF.leadBoard?.showChat();
     draftOf().reply = item.id;
-    draftOf().amend = '';
     closeDrawer();
     parts?.updateSend();
     parts?.textarea.focus();
@@ -873,7 +846,7 @@
   }
 
   // ── Folding: settled lines + consecutive resolved-elsewhere cards ────────────
-  const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undo && !item.undone && !item.amend);
+  const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undo && !item.undone);
   // A card dealt with in its own conversation folds whether or not its turn had files: the user saw them there, and the folded line says how many came back.
   const resolvedElsewhere = item => Boolean(item) && item.type === 'ask' && item.resolved?.by === 'elsewhere';
   const foldable = item => quiet(item) || resolvedElsewhere(item);
@@ -1122,9 +1095,7 @@
       h('div.head', dot(item.projectId), h('span.conv', item.conversation || '领航'), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
       h('div.said', clip(summaryOf(item), 160)),
       lean ? h('div.lean', h('b', '建议'), h('span', clip(lean, 160))) : null,
-      // A 授权 card is answered on the card itself, read whole: here only the way to it.
-      item.kind === 'grant' ? h('div.acts', h('button.lead-link.lead-look', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '看看 ›'))
-        : h('div.acts', controls(item, false), h('button.lead-link.lead-other', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, '其他回法 ›')));
+      h('div.acts', controls(item, false), h('button.lead-link.lead-other', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, '其他回法 ›')));
     card.dataset.ask = item.id;
     return card;
   }
@@ -1188,7 +1159,7 @@
     textarea.focus?.();
   }
 
-  // ── 规矩: 规矩、记忆、打法 as three texts the user edits (lead-files.ts), with 授权格子 under 规矩, then the outside tools. ──
+  // ── 规矩: 规矩、记忆、打法 as three texts the user edits (lead-files.ts), with the projects' raised merge limits under 规矩, then the outside tools. ──
   let rulesTab = 'rules';
   /** Draws the open sheet again (null when it is closed). */
   let rulesRedraw = null;
@@ -1241,7 +1212,6 @@
     const draw = () => {
       const state = view();
       if (!state) return;
-      if (grantEdit && !(state.grantCells ?? []).some(row => row.cells.some(cell => cellKey(row.project, cell.type) === grantEdit.key))) grantEdit = null;
       if ((state.knowledge ?? null) !== knowledge.stamp || (!knowledge.data && !knowledge.error)) loadKnowledge();
       const offered = target => (state.remembering ?? []).filter(item => (item.target ?? 'memory') === target);
       const tabs = [['rules', '规矩', offered('rules').length], ['memory', '记忆', offered('memory').length], ['playbooks', '打法', knowledge.data?.playbooks?.length ?? 0], ['tools', '工具', (state.tools ?? []).length]];
@@ -1270,7 +1240,7 @@
     const wait = part('wait', always, () => knowledge.error
       ? h('p.lead-mem-empty', '没读到：' + knowledge.error + ' ', h('button.lead-link', { on: { click: () => { knowledge.error = ''; loadKnowledge(); } } }, '再读一次'))
       : h('p.lead-mem-empty', '正在读…'));
-    if (!data) return rulesTab === 'rules' ? [wait, part('grants', always, () => grantsTab(state, close, draw))] : [wait];
+    if (!data) return rulesTab === 'rules' ? [wait, part('limits', always, () => limitsPart(state, close))] : [wait];
     if (rulesTab === 'memory') return [
       lede('它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
       offers('memory'),
@@ -1288,12 +1258,12 @@
       ].filter(Boolean);
     }
     return [
-      lede('你对它的要求，用自己的话写，一行一条。写明「直接批」「直接回」的，它才不问你就办；别的都先问你。'),
+      lede('你对它的要求，用自己的话写，一行一条，它照着办。合并、推送、发布、删除这类回不了头的事，它照样先问你。'),
       offers('rules'),
       data.rules.outside ? part('outside', 0, () => h('p.lead-know-warn', '这份规矩在 App 外面被改过，领航暂时不照它办。看一遍，没问题就点保存。')) : null,
       ...textEditor(part, draw, { key: 'rules', read: () => knowledge.data.rules, limit: data.rules.limit, rows: 8, path: 'lead/knowledge/rules', force: () => knowledge.data.rules.outside === true }),
       part('built-in', (data.builtIn ?? []).join('\n'), () => [h('p.lead-rules-lede', '固定的，改不了：'), h('ul.lead-rules', (data.builtIn ?? []).map(line => h('li', line)))]),
-      part('grants', always, () => grantsTab(state, close, draw)),
+      part('limits', always, () => limitsPart(state, close)),
     ].filter(Boolean);
   }
 
@@ -1373,67 +1343,9 @@
     return [head, ...textEditor(part, draw, { key, read, limit, rows: 10, path: 'lead/knowledge/playbook', body: { slug }, more: remove })];
   }
 
-  // ── 授权格子: what 领航 does by itself, project × kind of thing. 直接办 (L2): it does it, leaves a line, the user may 改口; 先问你 (L1): a card. ──
-  /** The cell whose small control is open, and the days typed there so far (kept across redraws). */
-  let grantEdit = null;
-  const cellKey = (project, type) => project + '|' + type;
-  /** Changes a cell; the sheet is drawn again from the view that comes back. A refusal is said as other errors are, and the control stays open. */
-  const changeGrant = (button, body, draw) => CF.busy(button, async () => {
-    accept(await CF.api('POST', 'lead/grants', body));
-    grantEdit = null;
-    draw();
-    render(true);
-  });
-
-  /** One cell: where it stands in plain words and its numbers; a click opens 授权 (for some days, or for good), 收回, 跟所有项目. */
-  function grantCell(state, row, cell, draw) {
-    const key = cellKey(row.project, cell.type);
-    const open = grantEdit?.key === key;
-    const own = Boolean(row.project) && (cell.from === 'own' || cell.expired !== undefined);
-    const held = Boolean(row.project) && cell.from === 'own' && cell.level === 'L1';
-    const notes = [
-      cell.total > 0 ? '一致 ' + cell.agree + '/' + cell.total : '',
-      cell.lastUsed ? '上次用到 ' + day(cell.lastUsed) : '',
-      cell.expires ? '到 ' + day(cell.expires) : '',
-      cell.declined === 'never' ? '你说过这类别提' : cell.declined ? day(cell.declined) + ' 前先不提' : '',
-    ].filter(Boolean);
-    const why = cell.source === 'downgrade' && cell.reason ? cell.reason : cell.expired !== undefined ? '已过期' : held ? '这个项目单独收回了' : '';
-    const node = h('div.lead-grant-cell.' + cell.level + (open ? '.open' : ''), { dataset: { cell: key, ...(cell.from === 'own' && cell.grant ? { ref: cell.grant } : {}) } },
-      h('button.lead-grant-main', { 'aria-expanded': String(open), title: (row.project ? projectName(row.project) : '所有项目') + ' ×「' + (state.grantTypes?.[cell.type] ?? cell.type) + '」',
-        on: { click: () => { grantEdit = open ? null : { key, days: '' }; draw(); } } },
-        h('span.lv', cell.level === 'L2' ? '直接办' : '先问你', cell.from === 'all' && row.project ? h('small', '跟所有项目') : null),
-        notes.length ? h('span.nums', notes.join(' · ')) : null,
-        why ? h('span.why' + (cell.source === 'downgrade' || cell.expired !== undefined ? '.warn' : ''), why) : null),
-      cell.offered ? h('button.lead-link.lead-grant-offer', { title: '看那张卡片', on: { click: () => { close(); jumpToAsk(cell.offered); } } }, '等你点授权') : null,
-      open ? h('div.lead-grant-edit',
-        h('label.lead-grant-days', h('input', { type: 'number', min: '1', max: '365', placeholder: '一直', value: grantEdit.days, dataset: { keep: 'grant:' + key + ':days' },
-          on: { input: event => { grantEdit.days = event.target.value; } } }), h('span', '天')),
-        h('button.btn.small.primary', { on: { click: event => {
-          const days = String(grantEdit.days ?? '').trim();
-          changeGrant(event.currentTarget, { action: 'grant', project: row.project, type: cell.type, ...(days ? { days: Number(days) } : {}) }, draw);
-        } } }, '授权'),
-        cell.level === 'L2' ? h('button.btn.ghost.small', { on: { click: event => changeGrant(event.currentTarget, { action: 'revoke', project: row.project, type: cell.type }, draw) } }, '收回') : null,
-        own ? h('button.btn.ghost.small', { on: { click: event => changeGrant(event.currentTarget, { action: 'reset', project: row.project, type: cell.type }, draw) } }, '跟所有项目') : null) : null);
-    return node;
-    function close() { rulesRedraw?.close?.(); }
-  }
-
-  /** The grid: a column for each kind of thing (the view names them), a row for 所有项目 and one for each project. */
-  function grantGrid(state, draw) {
-    const rows = state.grantCells ?? [];
-    if (!rows.length) return null;
-    const types = Object.keys(state.grantTypes ?? {});
-    const grid = h('div.lead-grant-grid', { style: '--n:' + types.length },
-      h('div.lead-grant-row.head', h('span'), types.map(type => h('span.lead-grant-type', state.grantTypes[type]))),
-      rows.map(row => h('div.lead-grant-row', h('span.lead-grant-project', { title: row.project || '所有项目' }, projectName(row.project)),
-        types.map(type => { const cell = row.cells.find(entry => entry.type === type); return cell ? grantCell(state, row, cell, draw) : h('span'); }))));
-    return [h('p.lead-rules-lede', '直接办：它自己办，留一行，你可以改口。先问你：它给你一张卡片。'), grid];
-  }
-
-  /** Under the rules: the grid, and the projects whose merge limits the user raised. */
-  function grantsTab(state, close, draw = () => {}) {
+  /** Under the rules: the projects whose merge limits the user raised (on a job card), each with 改回默认. */
+  function limitsPart(state, close) {
     return [
-      grantGrid(state, draw),
       (state.limits ?? []).length ? h('ul.lead-rules', state.limits.map(item => h('li.limit', '项目 ' + item.projectId + ' 的合并门槛：' + item.files + ' 个文件、' + item.lines + ' 行（默认 ' + state.mergeLimits.files + ' 个、' + state.mergeLimits.lines + ' 行）',
         h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { accept(await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId))); close(); render(true); }) } }, '改回默认')))) : null,
     ];
@@ -1933,30 +1845,26 @@
         if (sendButton.dataset.stopping && sendButton.dataset.stopping !== run) delete sendButton.dataset.stopping;
         const content = Boolean(textarea.value.trim()) || attach.count() > 0;
         const stopping = Boolean(run) && !content && !draft.sending;
-        // The box answers a card, takes back a line of 领航's (改口), or talks to 领航.
-        const fixing = amendTarget();
-        const target = fixing ?? replyTarget();
-        if (replying !== (target ? (fixing ? 'a:' : 'r:') + target.id : '')) {
-          replying = target ? (fixing ? 'a:' : 'r:') + target.id : '';
+        // The box answers a card, or talks to 领航.
+        const target = replyTarget();
+        if (replying !== (target ? 'r:' + target.id : '')) {
+          replying = target ? 'r:' + target.id : '';
           composer.classList.toggle('replying', Boolean(target));
           replyRow.hidden = !target;
-          replyRow.replaceChildren(...(fixing ? [
-            h('span.to', '改口 ', dot(fixing.projectId), h('span.name', h('b', fixing.conversation), '：「' + clip(fixing.said, 40) + '」不算，改成')),
-            h('button.x', { title: '不改了，照常跟领航说', 'aria-label': '不改了', on: { click: () => { draft.amend = ''; updateSend(); textarea.focus(); } } }, '✕')]
-            : target ? [
+          replyRow.replaceChildren(...(target ? [
               h('button.to', { title: '看这件事', on: { click: () => openPending(target.id) } }, '回复 ', dot(target.projectId), h('span.name', h('b', target.conversation), '：' + clip(summaryOf(target), 60))),
               h('button.x', { title: '不回这件了，照常跟领航说', 'aria-label': '不回这件了', on: { click: () => { draft.reply = ''; updateSend(); textarea.focus(); } } }, '✕')] : []));
-          textarea.setAttribute('placeholder', fixing ? '你本来想说的' : target ? '回复「' + target.conversation + '」…' : PLACEHOLDER);
+          textarea.setAttribute('placeholder', target ? '回复「' + target.conversation + '」…' : PLACEHOLDER);
         }
         sendButton.classList.toggle('stop', stopping);
         sendButton.classList.toggle('reply', Boolean(target) && !stopping);
-        sendButton.replaceChildren(stopping ? h('span.stop-mark') : target ? h('span.reply-label', fixing ? '改口' : '回它') : CF.icon('send', 16));
+        sendButton.replaceChildren(stopping ? h('span.stop-mark') : target ? h('span.reply-label', '回它') : CF.icon('send', 16));
         sendButton.disabled = stopping ? Boolean(sendButton.dataset.stopping) : (target ? !textarea.value.trim() : !content) || attach.uploading() || draft.sending || !state?.configured;
-        sendButton.title = draft.sending ? '发送中…' : stopping ? (sendButton.dataset.stopping ? '正在停止…' : '停止（Esc）') : fixing ? '改口（Enter）' : target ? '回复「' + target.conversation + '」（Enter）' : '发送（Enter）';
+        sendButton.title = draft.sending ? '发送中…' : stopping ? (sendButton.dataset.stopping ? '正在停止…' : '停止（Esc）') : target ? '回复「' + target.conversation + '」（Enter）' : '发送（Enter）';
         sendButton.setAttribute('aria-label', sendButton.title);
         hint.textContent = draft.sending ? '发送中…' : sendButton.dataset.stopping ? '正在停止…'
           : stopping ? (state.working === '你的话' ? '领航正在回复' : '领航正在处理') + ' · Esc 停止，也可以继续输入'
-          : fixing ? 'Enter 改口' : target ? 'Enter 回它' : run ? '发送会排在这一轮之后' : 'Enter 发送';
+          : target ? 'Enter 回它' : run ? '发送会排在这一轮之后' : 'Enter 发送';
       };
       const stop = async () => {
         const run = view()?.run;
@@ -1973,20 +1881,13 @@
       const send = async () => {
         const text = textarea.value.trim();
         const attachments = attach.paths();
-        const fixing = amendTarget();
-        const target = fixing ? null : replyTarget();
-        if ((!text && !attachments.length) || ((target || fixing) && !text) || draft.sending || attach.uploading()) return;
+        const target = replyTarget();
+        if ((!text && !attachments.length) || (target && !text) || draft.sending || attach.uploading()) return;
         draft.sending = true;
         updateSend();
         const typed = textarea.value, revision = draft.revision;
         try {
-          if (fixing) {
-            // (Files stay in the box: 改口 takes words only.)
-            await CF.api('POST', 'lead/amend/' + fixing.id, { text });
-            if (draft.amend === fixing.id) draft.amend = '';
-            await CF.lead.refresh();
-            if (parts?.transcript.isConnected) parts.transcript.scrollTop = parts.transcript.scrollHeight;
-          } else if (target) {
+          if (target) {
             await CF.api('POST', 'lead/asks/' + target.id, ruled(target, { answer: text, ...(attachments.length ? { attachments } : {}) }));
             if (draft.reply === target.id) draft.reply = '';
             await CF.lead.refresh();
@@ -1997,7 +1898,7 @@
             const box = parts?.draft === draft ? parts : { textarea, autosize };
             if (box.textarea.value === typed) { box.textarea.value = ''; box.autosize(); }
           }
-          if (!fixing) attach.clear(attachments);
+          attach.clear(attachments);
         } catch (error) { CF.fail(error); }
         finally { draft.sending = false; (parts?.draft === draft ? parts.updateSend : updateSend)(); }
       };
