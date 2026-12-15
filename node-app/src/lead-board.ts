@@ -665,10 +665,6 @@ export class LeadBoard {
       .sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a))
         || (last.get(b) ?? 0) - (last.get(a) ?? 0) || a.localeCompare(b, 'zh-CN') || (a < b ? -1 : a > b ? 1 : 0));
     const accounts = Object.fromEntries(projects.map(p => [p.id,p.accounts.map(a => a.name)]));
-    // What is the user's: a card first, then a result to accept, then what 领航 suggests.
-    const brief = tasks.filter(t => t.status === 'wait' || t.status === 'suggested')
-      .sort((a,b) => Number(a.status === 'suggested') - Number(b.status === 'suggested') || Number(a.ready)-Number(b.ready))
-      .map(t => t.id);
-    return { channels, projectShortcuts, tasks, brief, accounts };
+    return { channels, projectShortcuts, tasks, accounts };
   }
 }

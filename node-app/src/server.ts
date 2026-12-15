@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { imageName, projectMounts } from './compose.js';

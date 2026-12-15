@@ -40,7 +40,6 @@ test('ordinary conversations can be converted and linked without starting or dup
   const stopped=lead.view().board.tasks[0];
   assert.deepEqual([stopped.status,stopped.phase,stopped.label,stopped.ready],['held','held','停着',false]);
   assert.match(stopped.guide,/只是关联，领航不替你跟/);
-  assert.deepEqual(lead.view().board.brief,[]);
   assert.equal(stopped.canFinish,true);
   lead.boardAction({action:'done',id});
   assert.deepEqual(r.lead().view().board.tasks[0].workers[0].files,['report.md']);

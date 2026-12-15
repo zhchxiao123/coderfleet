@@ -313,7 +313,7 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
       state:'active',ready:true,canFinish:true,canVerify:true,line:'登录页改好了',next:'',budget:12,rounds:2,autoMerge:false,
       steps:[{text:'改登录页',by:'work',who:'修登录页',state:'done',label:'做完',note:''},{text:'你验收',by:'user',who:'你',state:'todo',label:'还没到',note:''}],
       deliverables:[],history:[],workers:[worker],conversations:['work']};
-    CF.state.lead={board:{channels:[],tasks:[task],brief:['task']},items:[]};
+    CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
     CF.state.backendId='local';
     const sent=[];
     CF.api=async (method,path,body)=>{ sent.push([path,body]); return { id:'task' }; };
@@ -405,7 +405,7 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
     const task = { id: 'task', title: '登录检查', summary: '', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
       budget: 12, rounds: 5, spent: false, cost: '$0.42', autoMerge: false, steps: [], deliverables: [], history: [], workers: [worker], conversations: ['work'] };
-    CF.state.lead = { board: { channels: [], tasks: [task], brief: [] }, items: [] };
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [] };
     CF.state.backendId = 'local';
     const sent = [];
     CF.api = async (method, path, body) => { sent.push([method, path, body]); return { id: 'task' }; };
@@ -445,7 +445,7 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
       assessment: { verdict: 'ready', summary: '方案 B 最省事', unconfirmed: '没跑过性能测试' },
       steps: [{ text: '读三个方案', by: 'lead', who: '领航', state: 'done', label: '做完', note: '' }, { text: '写对比表', by: 'lead', who: '领航', state: 'todo', label: '还没到', note: '' }],
       deliverables: [], history: [{ at: new Date().toISOString(), text: '只要对比，不要改代码', kind: 'you' }], workers: [], conversations: [] };
-    CF.state.lead = { board: { channels: [], tasks: [task], brief: [] }, items: [{ id: 'u1', type: 'user', taskId: 'task', text: '只要对比，不要改代码', at: new Date().toISOString() }],
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [{ id: 'u1', type: 'user', taskId: 'task', text: '只要对比，不要改代码', at: new Date().toISOString() }],
       run: 'u:u1', draft: '好，我只写对比', step: '' };
     CF.state.backendId = 'local';
     const sent = [];

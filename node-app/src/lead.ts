@@ -59,7 +59,7 @@ import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK,
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
-import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, type CarriedNotes, type KnowledgeKind } from './lead-files.js';
+import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, type KnowledgeKind } from './lead-files.js';
 import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 
