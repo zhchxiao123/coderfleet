@@ -174,9 +174,9 @@ test('what 领航 says by itself after a finished turn: with how far to go on it
   } finally { await r.close(); }
 });
 
-// TODO(task-one-owner step 2): every change past the limits is one that wants a review (jobs.ts `risky`), so until the
-// review comes back as the task's step nothing is held back by its size alone and no card offers to raise the limits.
-test('a job too big for 领航 alone: the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000, skip: 'the review comes back in step 2 of task-one-owner' }, async () => {
+// Every change past the limits is risky (jobs.ts `risky`): the rule has it reviewed first (复审), and only once that passed for
+// the version handed back is it held back by its size alone.
+test('a job too big for 领航 alone: once its review passed, the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     r.seed(null, on);
@@ -195,8 +195,19 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
       if (results) { refusals.push(results[0]); return ''; }
       return [['accept_job', { conversation: about(event), reason: '在门槛内' }]];
     };
+    // (Each review the rule arranged passes: its turn ends with the verdict line.)
+    const reviewed = async () => {
+      await r.scans(lead, 10);
+      for (const review of r.w.reviews.filter(item => item.turn.status === 'running')) {
+        Object.assign(review.turn, { status: 'done', answer: '看过了。\n结论：通过\n- 对得上\n测试：npm test 3 passed', finishedAt: later() });
+        review.conversation.last = { id: review.turn.id, finishedAt: review.turn.finishedAt };
+      }
+      await r.settle(lead);
+      await r.scans(lead, 10);
+    };
     const big = job('统一时区', 'j1', sized(13, 556));
-    await r.settle(lead);
+    await reviewed();
+    assert.equal(r.w.counts.review, 1, 'the rule had it reviewed, once');
     // Over the limits: the card is written by code at once, and the model cannot merge it.
     assert.equal(r.w.counts.accept, 0);
     assert.match(refusals[0], /合并由用户定.*改了 13 个文件/);
@@ -215,11 +226,11 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
     assert.match(r.lines().at(-1).text, /项目 app 的合并门槛调到了 20 个文件、800 行/);
     // The next one that size is 领航's to accept; one past the raised limits asks again, offering the next step.
     job('再来一个', 'j2', sized(15, 600));
-    await r.settle(lead);
+    await reviewed();
     assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并门槛，用户调到了 20 个文件、800 行/);
     assert.equal(r.w.counts.accept, 2);
     job('更大的', 'j3', sized(30, 900));
-    await r.settle(lead);
+    await reviewed();
     assert.equal(r.w.counts.accept, 2);
     assert.deepEqual(asks(lead).at(-1).limits, { files: 40, lines: 1600 });
     // Back to the default: said in the thread, and gone from the view.

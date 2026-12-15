@@ -593,7 +593,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const candidateNow = async (job: Job, target: WorkspaceProject, binding?: Binding): Promise<Candidate> => {
     let fresh: Candidate;
     try { fresh = await jobs.candidate(target, job); } catch (error) { throw new LeadError('没能读出这件活现在的改动：' + message(error)); }
-    if (fresh.key !== job.candidate?.key) jobs.patch(job.conversationId, ['open'], { candidate: fresh });
+    if (fresh.key !== job.candidate?.key || fresh.tree !== job.candidate?.tree) jobs.patch(job.conversationId, ['open'], { candidate: fresh });
     if (binding && !sameBinding(binding, fresh)) {
       const what = binding.target !== fresh.target ? '交付目标变了（' + binding.target + ' → ' + fresh.target + '）'
         : binding.head !== fresh.head ? '候选版本变了（' + binding.head.slice(0, 12) + ' → ' + fresh.head.slice(0, 12) + '）' : '实际合并范围变了';
@@ -650,8 +650,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const authorSession = (conversation: Conversation, turns: readonly Turn[]): string =>
     conversation.nativeSessionId || turns.findLast(turn => turn.sessionId && turn.role !== 'review')?.sessionId || '';
   /** Starts a new turn in a conversation that has none running. */
-  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean; automaticMerge?: string } = {}): Promise<Turn> => {
-    const system = Boolean(by.role);
+  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean; automaticMerge?: string; review?: string } = {}): Promise<Turn> => {
+    const system = Boolean(by.role || by.review);
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
     catch (error) { throw new HttpError(409, message(error)); }
@@ -690,7 +690,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
       status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
-      ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.role ? { role: by.role } : {}),
+      ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.role ? { role: by.role } : by.review ? { role: 'review' as const } : {}),
     };
     store.createTurn(turn, target.path);
     titles.observe(turn);
@@ -704,7 +704,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Only after a message of the user's own does the agent guess their next one (not after the service's own turns: accepting).
     const suggestions = !system;
     // A branch the user opened may be closed by its agent on the user's word (close_branch); 领航's are the task's.
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions, closeBranch: !job.owner } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, readOnly:true, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
+    // A branch's reviewer (复审): a conversation of its own, read-only in that branch's worktree, without CoderFleet's tools.
+    await runner.launch(turn, by.review ? { cwd: by.review, readOnly: true } : job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions, closeBranch: !job.owner } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, readOnly:true, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     return turn;
   };
 
@@ -972,6 +973,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { job, target } = jobOf(id);
       if (!delivers(job) || !jobOpen(job)) throw new LeadError('这件活没有交付目标');
       return candidateNow(job, target);
+    },
+    // 复审: a new conversation in the branch's project, its one turn reading the branch's worktree (the project's directory is
+    // mounted in every container of the project, worktrees included).
+    review: async (id, account, prompt, model) => {
+      const { job } = jobOf(id);
+      if (!delivers(job) || !jobOpen(job)) throw new LeadError('这件活没有开着的交付分支');
+      const target = chatProject(job.projectId, account);
+      if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
+      const conversation = newConversation(target, '复审：' + job.title);
+      try {
+        const turn = await startTurn(conversation, { text: prompt, images: [], model: model ?? '', auto: true }, { review: job.directory });
+        return { conversationId: conversation.id, turnId: turn.id };
+      } catch (error) {
+        store.deleteConversation(conversation.id);
+        throw error instanceof HttpError ? new LeadError(error.message) : error;
+      }
     },
     closeDelivered: async (id, binding) => {
       const { job, target } = jobOf(id);

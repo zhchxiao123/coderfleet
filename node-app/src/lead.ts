@@ -41,7 +41,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
-import { branchStand, delivers, risky, TARGET_FROM, type Candidate, type Changes, type Job } from './jobs.js';
+import { branchStand, delivers, TARGET_FROM, type Candidate, type Changes, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
@@ -55,7 +55,8 @@ import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.
 import { LeadBoard, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
-import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeBlockers, outward, planWork, raisedLimits, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
+import { handBack, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
+import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeBlockers, outward, planWork, raisedLimits, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
 import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -186,7 +187,7 @@ const FIXED_RULE_TEXT = '删掉整个项目或项目外的目录、强推或直�
 const DIRECT_RULE = '读文件、改文件、跑测试：直接批';
 /** The rules that are code, not text: said to the model and shown on the 规矩 page beside rules.md, never in it. */
 const BUILT_IN: readonly Rule[] = [
-  { id: 'r2', text: '合并：只有明确授权的任务，独立复审通过、改动不大（最多 ' + MERGE_LIMITS.files + ' 个文件、' + MERGE_LIMITS.lines + ' 行、不删文件）的，你来定' },
+  { id: 'r2', text: '合并：只有明确授权的任务，复审通过（小改动按规则不用复审）、改动不大（最多 ' + MERGE_LIMITS.files + ' 个文件、' + MERGE_LIMITS.lines + ' 行、不删文件）的，你来定' },
   { id: 'fixed', text: FIXED_RULE_TEXT, fixed: true },
 ];
 
@@ -353,6 +354,7 @@ const EVENT_LABELS: Record<Exclude<Event['type'], 'user' | 'task'>, string> = { 
 const TASK_GUIDE = [
   '先看清是怎么回事（read_conversation、read_task，有工作间就自己去看代码和改动），再办。',
   '这些对话是你派出去的、或用户交给你跟的，下面这些你自己办，不用问：回它问的技术问题（reply，选择题用 answer_question）、让它接着做、指出缺口让它补、临时失败让它重试、批准没有命中固定规矩的操作（approve）、按分工派下一步（start_work）、让一轮停下（stop）。核对过某个对话交回的东西，用 assess_task 记下结论和依据；有界面改动的照「' + UI_PLAYBOOK + '」打法核对（read_playbook 读它），没有证据的部分写进 unconfirmed。',
+  '在独立分支上做的活交回后，要不要独立复审由系统按规则排（用户说要复审，或改动有风险）：新开一个只读对话复审，结论会告诉你。不要用普通的 start_work 另开对话去复审；同一个版本要再复审一次（上次没跑成、没给结论或作废了）才用 start_work 的 review_of。复审要改：用 reply 把理由交回执行对话去改，改完交回会再复审。',
   '任务自己的内容由你来写：用 update_task 写摘要、下一步、步骤（每一步谁做），做了决定、情况变了记一行。对话都交回后整体核对会自己做，不用你催。',
   '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。',
   '过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。',
@@ -373,11 +375,6 @@ interface Told {
   readonly left: (why: string, stopped: boolean) => void; readonly after?: () => void; readonly done?: () => void;
 }
 /** Why everything of a conversation is the user's while a recheck card waits there. */
-/**
- * Why a branch has no review that lets it in without the user: a risky change wants one (jobs.ts `risky`), a small one by
- * the rule needs none. TODO(task-one-owner step 2): the review comes back as a step of the task.
- */
-const unreviewed = (changes: Changes): string => risky(changes) ? '改动较大或碰到敏感的地方，没有复审' : '';
 const PAUSED_WHY = '这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你';
 /** What the model is told when words it would send name something that cannot be taken back. */
 /** A conversation's name as a prompt says it: on one line, and not long. */
@@ -2085,7 +2082,9 @@ export class Lead {
   private jobKey(conversationId: string, job: Job, lastTurn: string): string {
     // (A delivery job's candidate is part of it: a decision is for that candidate, and a new one is a new event.)
     const stand = branchStand(job, this.host.turns(conversationId).at(-1));
-    return ['j', conversationId, job.id, stand, lastTurn, ...(delivers(job) && job.candidate ? [job.candidate.key.slice(0, 12)] : [])].join(':');
+    // (And its latest review, 复审: one that starts or ends is a new event, the step after it is taken up then.)
+    const review = delivers(job) ? this.board.reviewsOf(conversationId).at(-1) : undefined;
+    return ['j', conversationId, job.id, stand, lastTurn, ...(delivers(job) && job.candidate ? [job.candidate.key.slice(0, 12)] : []), ...(review ? ['r' + review.id + review.state] : [])].join(':');
   }
 
   /** The open branch 领航 dispatched in this conversation (it has an `owner`), with how it stands; undefined for any other. */
@@ -2182,6 +2181,8 @@ export class Lead {
       seen.add(key);
       this.enqueue({ key, type: 'answer', ask: ask.id, scope: { taskId: task.id, channel: task.channel } });
     }
+    // 复审: the reviews whose turn ended get their verdict (the branch's next event comes of it, `jobKey`).
+    this.settleReviews();
     this.queueChecks();
     // (What it does unasked never keeps what waits from being taken up.)
     try { this.comeBy(state, seen); } catch (error) { console.error('Lead patrol failed:', message(error)); }
@@ -2715,12 +2716,12 @@ export class Lead {
 
   /**
    * Every reason a job that waits to be taken in is not 领航's to have merged by itself: the task was not given that, there is
-   * no passing review, it is too big for its project's limits. None: it may (`accept_job`). Asked again when it is about to.
+   * no passing review where it needs one (`unreviewed`, lead-review.ts `ReviewStep.held`), it is too big for its project's limits. None: it may (`accept_job`). Asked again when it is about to.
    */
-  private mergeHeld(conversation: LeadConversation, job: Job, changes: Changes): string[] {
+  private mergeHeld(conversation: LeadConversation, changes: Changes, unreviewed: string): string[] {
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const held = [...(conversation.scheduled ? ['这件活是定时开的，合并由你定'] : []), ...mergeBlockers(unreviewed(changes), changes, limits)];
+    const held = [...(conversation.scheduled ? ['这件活是定时开的，合并由你定'] : []), ...mergeBlockers(unreviewed, changes, limits)];
     // (Under 做完直接合 a branch held back by its review or its size is the user's for that reason alone, not also for want of
     // the overall check.)
     const ask = !this.canAutoMerge(conversation.id) && !(held.length && this.board.mergeWaits(conversation.id));
@@ -2827,60 +2828,76 @@ export class Lead {
   }
 
   /**
-   * 统一交付: a branch 领航 dispatched, handed back, as the task's session is told it. The order is fixed, in code: 领航's
-   * overall check of the task for this very candidate (nothing until it passed with nothing unconfirmed), the deliverables
-   * complete (no tracked change left uncommitted), and only then one decision, bound to the target, the candidate commit and
-   * the range that lands (`DeliveryCard`): merged by 领航 where the task allows it and every gate holds (accept_job), else the
-   * user's one card. Nothing lands: the decision is to close the branch with its results archived (只交成果).
-   * TODO(task-one-owner step 2): the independent review comes back as a step of the task, before the check.
+   * 统一交付: a branch 领航 dispatched, handed back, as the task's session is told it. The order is fixed, in code: the
+   * independent review where the rule wants one (复审, lead-review.ts `reviewStep`: arranged here, a new read-only conversation;
+   * 要改 goes back to the author through the session, never to a merge decision), then 领航's overall check of the task for
+   * this very candidate (nothing until it passed with nothing unconfirmed), the deliverables complete (no tracked change left
+   * uncommitted), and only then one decision, bound to the target, the candidate commit and the range that lands
+   * (`DeliveryCard`): merged by 领航 where the task allows it and every gate holds (accept_job), else the user's one card.
+   * Nothing lands: the decision is to close the branch with its results archived (只交成果).
    */
   private async tellDelivery(event: Stop & { type: 'job' }, conversation: LeadConversation, job: Job, last: Turn,
     base: { key: string; turnId: string; kind: 'job'; free: boolean; evidence: Evidence[] }, head: string, here: () => boolean): Promise<Told | undefined> {
     const what = '「' + job.title + '」';
     const target = job.target as string;
-    const other = (asked: string, why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [MINE] }); };
+    const other = (asked: string, why: string, lean = '', reasons = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [MINE], ...(reasons ? { review: reasons } : {}) }); };
     if (!here()) return undefined;
     const linked = this.board.linked(conversation.id);
     if (this.paused(conversation.id)) { other(what + '交回了', PAUSED_WHY); return undefined; }
+    let candidate: Candidate;
+    try { candidate = await (this.host.delivery as NonNullable<LeadHost['delivery']>)(conversation.id); }
+    catch (error) { other(what + '交回了，等合并决定', '我没能读出它现在的改动：' + clip(message(error), 200)); return undefined; }
+    // Changed since it was handed back, or read for the first time: the event comes again for that candidate.
+    if (!job.candidate || candidate.key !== job.candidate.key || !here()) return undefined;
+    // 复审: by the rule, before anything else. Arranged once per hand-back; one that could not be opened is recorded as failed.
+    let step = this.reviewStepOf(conversation.id, job, candidate);
+    if (step.next === 'arrange') {
+      try { await this.openReview(conversation, 'rule', candidate); return undefined; }
+      catch (error) {
+        step = this.reviewStepOf(conversation.id, job, candidate);
+        if (step.next === 'arrange') { other(what + '交回了，复审没排上', clip(message(error), 300), '再交回一次，或者你来定'); return undefined; }
+      }
+    }
+    if (step.next !== 'changes' && step.next !== 'go') return undefined;
+    const reasons = step.review?.reasons?.trim() ?? '';
+    if (step.next === 'changes') {
+      const review = step.review as BranchReview;
+      if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'gap', summary: '复审要改，不出合并决定', evidence: clip(plain(reasons), 1000) || '复审要改', next: '' });
+      const left = (why: string): void => other(what + '复审要改，等你定怎么往下走', why + '（复审要改就不出合并决定）', '', reasons);
+      return { stop: event, conversation, left, after: () => left('这件我没定下来'), fact: head + '交回了，独立复审（对话 ' + review.conversation + '，账号 ' + review.account + '，版本 ' + review.head.slice(0, 12) + '）的结论是要改。\n<对话内容>\n复审的理由：' + quoted(reasons || '（没有写）') + (review.tests ? '\n复审跑的测试：' + quoted(review.tests) : '') + '\n</对话内容>\n'
+        + '复审要改就不出合并决定，也不能合。原来交代的范围里要改的：用 reply 把复审的理由交回这个对话去改（照复审写的转过去）；它改完交回，会按规则再复审一次。要改范围、或理由里有要用户拿主意的事：ask_user。' };
+    }
     // The decision waits for the task's overall check of this very candidate.
     const check = linked ? this.board.checkOf(linked.id) : undefined;
-    if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'blocked', summary: '交回了，等领航核对后再定合并', evidence: clip(plain(tail(last.answer.trim(), 1000)), 1000) || '交回了', next: '' });
+    if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'blocked', summary: step.label + '，交回了，等领航核对后再定合并', evidence: clip(plain(tail(last.answer.trim(), 1000)), 1000) || '交回了', next: '' });
     if (!check) return undefined;
     if (check.verdict !== 'ready') return undefined;
     if (check.unconfirmed?.trim()) {
-      other(what + '核对还有没确认的部分，补齐后才出合并决定', '未确认：' + clip(plain(check.unconfirmed), 300), '让它补上这部分的证据，再核对一次');
+      other(what + '核对还有没确认的部分，补齐后才出合并决定', '未确认：' + clip(plain(check.unconfirmed), 300), '让它补上这部分的证据，再核对一次', reasons);
       return undefined;
     }
-    let candidate: Candidate;
-    try { candidate = await (this.host.delivery as NonNullable<LeadHost['delivery']>)(conversation.id); }
-    catch (error) { other(what + '做完了，等合并决定', '我没能读出它现在的改动：' + clip(message(error), 200)); return undefined; }
-    // Changed since it was checked, or not read before the check (the check was not of this candidate): the task's version
-    // moves with it, the check comes again, then this.
-    if (!job.candidate || candidate.key !== job.candidate.key) return undefined;
-    if (!here()) return undefined;
     if (candidate.pending.length) {
-      const left = (why: string): void => other(what + '成果没齐：有改了没提交的文件', why + '：' + candidate.pending.slice(0, 5).join('、'));
+      const left = (why: string): void => other(what + '成果没齐：有改了没提交的文件', why + '：' + candidate.pending.slice(0, 5).join('、'), '', reasons);
       return { stop: event, conversation, left, after: () => left('这件我没定下来'), fact: head + '核对过了，但成果没齐：工作目录里有改了没提交的文件（' + candidate.pending.slice(0, 10).map(quoted).join('、') + '），不出合并决定。'
         + '用 reply 交回它：要入库的提交到分支，截图、日志、临时脚本不要提交（要给用户看的用 CF_SEND 发出来）。' };
     }
     const only = !candidate.landing.files.length;
-    const review = unreviewed(candidate.landing);
-    const verdict = review ? '未复审（' + review + '）' : '未复审（小改动，按规则不用复审）';
+    const verdict = step.label + (step.review?.tests && step.review.state === 'pass' ? '；测试：' + step.review.tests : '');
     const card: DeliveryCard = { binding: { target, head: candidate.head, key: candidate.key }, branch: job.branch, start: job.baseBranch, base: job.base, from: job.targetFrom ?? 'user',
       landing: { ...candidate.landing, files: candidate.landing.files.slice(0, 40) }, loose: candidate.loose.slice(0, 40), review: verdict, only };
     const size = candidate.landing.files.length + ' 个文件，+' + candidate.landing.added + ' −' + candidate.landing.removed;
     const outside = candidate.loose.length ? '；' + candidate.loose.length + ' 个文件不入库（' + candidate.loose.slice(0, 3).join('、') + (candidate.loose.length > 3 ? ' 等' : '') + '）' : '';
     if (only) {
       if (here()) this.ask(conversation, { ...base, asked: what + '只交成果，不入库：没有要合进 ' + target + ' 的改动，归档成果后关掉分支 ' + job.branch + '？', why: '核对通过；它交的是成果，不改代码' + outside,
-        lean: CLOSE_ONLY, options: [CLOSE_ONLY, MINE], delivery: card });
+        lean: CLOSE_ONLY, options: [CLOSE_ONLY, MINE], delivery: card, ...(reasons ? { review: reasons } : {}) });
       return undefined;
     }
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const raise = conversation.scheduled ? undefined : raisedLimits(review, candidate.landing, limits);
-    const held = this.mergeHeld(conversation, job, candidate.landing);
+    const raise = conversation.scheduled ? undefined : raisedLimits(step.held, candidate.landing, limits);
+    const held = this.mergeHeld(conversation, candidate.landing, step.held);
     const asked = what + '合到 ' + target + '？入库 ' + size + outside;
-    const decide = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], delivery: card, ...(raise ? { limits: raise } : {}) }); };
+    const decide = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], delivery: card, ...(raise ? { limits: raise } : {}), ...(reasons ? { review: reasons } : {}) }); };
     const facts = head + '交回了，' + verdict + '，整体核对通过。\n<对话内容>\n交付目标：' + target + '（' + TARGET_FROM[job.targetFrom ?? 'user'] + '），从 ' + job.baseBranch + ' 的 ' + job.base.slice(0, 12) + ' 分出来\n候选版本：' + candidate.head.slice(0, 12)
       + '\n入库差异：' + size + '\n' + candidate.landing.files.slice(0, 40).map(file => '- ' + quoted(file.path) + '（' + file.status + '，+' + file.added + ' −' + file.removed + '）').join('\n')
       + (candidate.loose.length ? '\n不入库（留在工作目录、归档发出的那些）：' + candidate.loose.slice(0, 20).map(quoted).join('、') : '') + '\n</对话内容>\n';
@@ -2889,7 +2906,110 @@ export class Lead {
       return { stop: event, conversation, left: () => undefined, fact: facts + '合并进 ' + target + ' 要用户定：唯一的合并决定卡片已经出了，不用你再问，也不用等。' };
     }
     return { stop: event, conversation, left: why => decide(why), after: () => decide('这件我没定下来，合不合由你定'),
-      fact: facts + '合并的条件都满足（这件任务开了「做完直接合」、整体核对过了、小改动按规则不用复审、改动不大）：可以 accept_job 让它合进 ' + target + '；还不能收就 reply 让它接着改。' };
+      fact: facts + '合并的条件都满足（这件任务开了「做完直接合」、整体核对过了、' + (step.review?.state === 'pass' ? '复审通过' : '小改动按规则不用复审') + '、改动不大）：可以 accept_job 让它合进 ' + target + '；还不能收就 reply 让它接着改。' };
+  }
+
+  /**
+   * start_work with `review_of`: 领航 asks for (another) review of a branch as it stands now; the same `openReview` the rule
+   * uses, so a version already reviewed or under review is refused. `ready`: called once it is about to start one.
+   */
+  private async askReview(conversation: LeadConversation, input: Record<string, unknown>, ready?: () => void): Promise<void> {
+    const current = this.host.job(conversation.id);
+    if (!current || !delivers(current.job)) throw new LeadError('review_of 只能写领航派的、在独立分支上做的对话：这个对话没有');
+    if (!this.host.delivery) throw new LeadError('这里开不了复审');
+    const version = await this.host.delivery(conversation.id);
+    const refused = reviewRefusal(this.board.reviewsOf(conversation.id), version);
+    if (refused) throw new LeadError(refused);
+    ready?.();
+    await this.openReview(conversation, 'lead', version, text(input.difficulty).trim());
+  }
+
+  /** Where the review of a delivery branch stands for `version` (its candidate as handed back), lead-review.ts `reviewStep`. */
+  private reviewStepOf(conversationId: string, job: Job, version: Candidate): ReviewStep {
+    return reviewStep(job.owner?.reviewPolicy ?? 'auto', version, this.board.reviewsOf(conversationId), handBack(this.host.turns(conversationId)));
+  }
+
+  /** Reviews being opened now (their conversation not started yet): one left so after a restart never started, and failed. */
+  private readonly opening = new Set<string>();
+  /** Reviews whose verdict is being read now. */
+  private readonly settlingReviews = new Set<string>();
+
+  /**
+   * 复审: opens a review of a branch 领航 dispatched, as it stands now: a new conversation in its project, read-only in its
+   * worktree, on an account picked by the dispatch rules and other than the author's where the project has one
+   * (lead-work.ts `reviewerPick`). The one way a review starts: by the rule when a branch is handed back (`by: 'rule'`,
+   * `tellDelivery`), or 领航's start_work `review_of` (`lead`). Refused while one of the same version runs or once one gave its
+   * verdict (the board checks it in the same write that records it). Throws why it could not; recorded as failed once begun.
+   */
+  private async openReview(conversation: LeadConversation, by: BranchReview['by'], version?: Candidate, difficulty = ''): Promise<BranchReview> {
+    const found = this.host.job(conversation.id);
+    const turns = this.host.turns(conversation.id);
+    const last = turns.at(-1);
+    if (!found || !delivers(found.job)) throw new LeadError('只有领航派的、还开着的独立分支才复审：这个对话没有');
+    const { job } = found;
+    if (!last || turns.some(active) || branchStand(job, last) !== 'back') throw new LeadError('它还没交回（在做、停下了或在合并）：交回后才复审');
+    const task = this.board.linked(conversation.id);
+    if (!task) throw new LeadError('这个对话不在任务里');
+    if (!this.host.review || !this.host.delivery) throw new LeadError('这里开不了复审');
+    const now = version ?? await this.host.delivery(conversation.id);
+    const project = this.host.projects().find(item => item.id === conversation.projectId);
+    const at = new Date().toISOString();
+    const review: BranchReview = { id: randomUUID().slice(0, 8), conversation: '', turn: '', account: '', head: now.head, tree: now.tree, after: handBack(turns), by, state: 'running', at };
+    try { this.board.addReview(task.id, conversation.id, review); } catch (error) { throw new LeadError(message(error)); }
+    this.opening.add(review.id);
+    try {
+      if (!project) throw new LeadError('项目 ' + conversation.projectId + ' 不在了');
+      const pick = reviewerPick(project, conversation.account ?? '', this.host.dispatchRules?.() ?? NO_RULES, difficulty);
+      await this.checkModel(project.id, pick);
+      const part = task.assignments?.[conversation.id];
+      const started = await this.host.review(conversation.id, pick.account, reviewPrompt(job, task.goal, { goal: part?.goal ?? '', check: part?.check ?? '' }), pick.model);
+      const opened = { ...review, conversation: started.conversationId, turn: started.turnId, account: pick.account };
+      this.board.settleReview(task.id, conversation.id, review.id, { conversation: started.conversationId, turn: started.turnId, account: pick.account });
+      this.board.reply(task.id, '「' + job.title + '」交回的版本 ' + now.head.slice(0, 12) + ' 开了复审（' + (by === 'rule' ? '按规则' : '领航要求') + '）：[复审对话](conv:' + started.conversationId + ')，账号 ' + pick.account + (pick.note ? '（' + pick.note + '）' : ''));
+      this.changedChat();
+      return opened;
+    } catch (error) {
+      this.board.settleReview(task.id, conversation.id, review.id, { state: 'failed', why: '没开成：' + clip(message(error), 300), done: new Date().toISOString() });
+      throw error;
+    } finally { this.opening.delete(review.id); }
+  }
+
+  /**
+   * The reviews whose conversation's turn ended, read once each (from `scan`): the verdict from its answer (`reviewVerdict`),
+   * bound to the version it looked at. Void when its turn changed the branch's worktree (no turn of the author's since it began,
+   * and the branch is not the version it started on) or the branch closed meanwhile; failed when its turn failed or its
+   * conversation is gone, or it was never started (the backend stopped while opening it).
+   */
+  private settleReviews(): void {
+    for (const conversation of this.host.conversations()) {
+      const task = this.board.linked(conversation.id);
+      for (const review of task ? this.board.reviewsOf(conversation.id) : []) {
+        if (review.state !== 'running' || this.opening.has(review.id) || this.settlingReviews.has(review.id) || !task) continue;
+        this.settlingReviews.add(review.id);
+        void this.settleReview(task.id, conversation, review).catch(error => console.error('Review not read:', review.id, message(error)))
+          .finally(() => this.settlingReviews.delete(review.id));
+      }
+    }
+  }
+  private async settleReview(taskId: string, author: LeadConversation, review: BranchReview): Promise<void> {
+    const done = new Date().toISOString();
+    const end = (change: Partial<BranchReview>): void => { this.board.settleReview(taskId, author.id, review.id, { ...change, done }); this.changedChat(); };
+    if (!review.conversation) { end({ state: 'failed', why: '复审对话没开起来' }); return; }
+    const turn = this.host.turns(review.conversation).find(item => item.id === review.turn);
+    if (!turn) { end({ state: 'failed', why: '复审对话不在了' }); return; }
+    if (active(turn)) return;
+    if (turn.status !== 'done') { end({ state: 'failed', why: turn.status === 'cancelled' ? '复审被停下了' : clip(turn.error || '复审这一轮失败了', 300) }); return; }
+    const verdict = reviewVerdict(turn.answer);
+    const said = { reasons: reviewReasons(turn.answer), ...(reviewTests(turn.answer) ? { tests: reviewTests(turn.answer) } : {}) };
+    if (!this.host.job(author.id) || !this.host.delivery) { end({ state: 'void', why: '复审结束时分支已经关了', ...said }); return; }
+    let now: Candidate;
+    try { now = await this.host.delivery(author.id); }
+    catch (error) { end({ state: 'void', why: '复审结束后读不出分支现在的样子：' + clip(message(error), 200), ...said }); return; }
+    // (The author went on meanwhile: what it said holds for the version it looked at, which is no longer the branch's.)
+    const authorSince = this.host.turns(author.id).some(item => item.createdAt > review.at && item.role !== 'accept');
+    if (!authorSince && (now.head !== review.head || now.tree !== review.tree))
+      { end({ state: 'void', why: '复审对话改了分支里的东西（' + (now.head !== review.head ? '提交变了' : '工作目录变了') + '），它的结论不算数', ...said }); return; }
+    end({ state: verdict, ...said });
   }
 
   /**
@@ -3056,9 +3176,9 @@ export class Lead {
         ...conversationField, answers: { type: 'object', description: '问题原文 → 选中的选项文字', additionalProperties: str }, ...reason }),
       tool('approve', '批准一个对话正等着的操作。固定规矩管的操作不会到你这里，已经直接出卡片给用户了。', { ...conversationField, ...reason }),
       tool('stop', '让一个对话正在跑的这一轮停下。', { ...conversationField, ...reason }),
-      tool('start_work', '按这件任务的分工派下一步：在任务的项目里开一个新对话去做。只做用户交代过的范围；要改范围、换项目，用 ask_user。你自己派的活只能在独立分支上做，或者只读。', {
+      tool('start_work', '按这件任务的分工派下一步：在任务的项目里开一个新对话去做。只做用户交代过的范围；要改范围、换项目，用 ask_user。你自己派的活只能在独立分支上做，或者只读。复审不要用它另开普通对话：系统会自动排，要再复审一次填 review_of。', {
         ...workSpec(rules), project: { ...str, description: '项目名：这件任务自己的项目；不写就是任务的项目' } }, ['text', ...workRequired(rules)]),
-      tool('accept_job', '让一个对话把独立分支合并回去。只有这件任务开了「做完直接合」、整体核对过了、小改动按规则不用复审（复审还没接上）、改动不大时才办得成；别的情况合并由用户定。', { ...conversationField, ...reason }),
+      tool('accept_job', '让一个对话把独立分支合并回去。只有这件任务开了「做完直接合」、整体核对过了、复审通过（小改动按规则不用复审）、改动不大时才办得成；别的情况合并由用户定。', { ...conversationField, ...reason }),
       tool('assess_task', '核对过一个对话交回的东西后，记下结论和具体依据。ready 有依据，gap 还缺原来范围里能补的工作（next 写要它补什么，会直接告诉它），blocked 要用户介入。', {
         ...conversationField, verdict: { type: 'string', enum: ['ready', 'gap', 'blocked'] }, ...CHECK_FIELDS, next: { ...str, description: '仅 gap 填写，只补原目标内的缺口，不扩展范围' },
       }, ['conversation', 'verdict', 'summary', 'evidence']),
@@ -3174,6 +3294,11 @@ export class Lead {
         });
         return true;
       }
+      if (call.name === 'start_work' && text(input.review_of).trim()) {
+        const conversation = mine(text(input.review_of).trim());
+        await this.askReview(conversation, input, () => { round('让人复审「' + conversation.name + '」交回的版本'); acting(); });
+        return true;
+      }
       if (call.name === 'start_work') {
         // Only in the task's own projects: another one is a change of what the user set.
         const projects = new Set([task.project, ...current.flatMap(id => listed.find(item => item.id === id)?.projectId ?? []), ...(this.board.channel(task.channel)?.projects ?? [])].filter(Boolean));
@@ -3196,6 +3321,7 @@ export class Lead {
         // 统一交付: only after the task's check of this candidate passed, on the candidate as it is now (its target, commit, range).
         let binding: { target: string; head: string; key: string } | undefined;
         let size: Changes | undefined;
+        let unreviewed = '';
         if (delivers(job) && !again && this.host.delivery) {
           const linked = this.board.linked(conversation.id);
           const check = linked ? this.board.checkOf(linked.id) : undefined;
@@ -3203,12 +3329,16 @@ export class Lead {
           const candidate = await this.host.delivery(conversation.id);
           if (candidate.pending.length || !candidate.landing.files.length) throw new LeadError(candidate.pending.length ? '成果没齐：有改了没提交的文件' : '没有要入库的改动：只交成果，不合并');
           if (job.candidate && candidate.key !== job.candidate.key) throw new LeadError('改动在核对之后变了：要重新核对');
+          // (The review where it needs one: passed for this very version, lead-review.ts `reviewStep`.)
+          const step = this.reviewStepOf(conversation.id, job, candidate);
+          if (step.next !== 'go') throw new LeadError(step.next === 'changes' ? '复审要改：先把理由交回它去改' : '还在等复审：复审有了结论才能合');
+          unreviewed = step.held;
           binding = { target: job.target as string, head: candidate.head, key: candidate.key };
           size = candidate.landing;
         }
         // Whether it may be merged without the user is asked of the job as it is now: the task's say, the review, the size.
         const held = again ? [...(!this.canAutoMerge(conversation.id, true) ? ['合并需要用户确认'] : []), ...(this.pushedMerge(conversation.id, job) ? ['已经催过一次了'] : [])]
-          : this.mergeHeld(conversation, job, size ?? await this.host.changes(conversation.id));
+          : this.mergeHeld(conversation, size ?? await this.host.changes(conversation.id), size ? unreviewed : '没有读出这个版本的复审');
         if (held.length) throw new LeadError('这件活的合并由用户定（' + held.join('；') + '）：你不能自己合' + (this.carded(this.jobKey(conversation.id, job, last.id)) ? '，卡片已经出了，等用户' : '，用 ask_user 告诉用户'));
         // (Asked again after the look at its changes: the task may have been paused, or the conversation taken back, meanwhile.)
         mine(conversation.id);
@@ -3743,7 +3873,9 @@ export class Lead {
       // 统一交付: where it goes, what lands (入库差异) apart from what stays out of git.
       ...(w.delivery ? { delivery: { target: w.delivery.target, start: w.delivery.start + '@' + w.delivery.base, stage: w.delivery.stageLabel,
         landing: w.delivery.landing ? { count: w.delivery.landing.count, added: w.delivery.landing.added, removed: w.delivery.landing.removed, files: w.delivery.landing.files.map(f => f.path) } : undefined,
-        notLanding: w.delivery.loose, uncommitted: w.delivery.pending } } : {}),
+        notLanding: w.delivery.loose, uncommitted: w.delivery.pending,
+        // (Its reviews, 复审: each its own conversation, the version it looked at, its verdict and tests.)
+        reviews: w.delivery.reviews.map(r => ({ conversation: r.conversation, account: r.account, verdict: r.label, version: r.version, ...(r.tests ? { tests: r.tests } : {}), ...(r.reasons ? { reasons: clip(r.reasons, 400) } : {}) })) } } : {}),
     }));
     const proof: Evidence[] = [];
     const home = WORKSPACE_HOME + '/deliverables/' + id + '/';
@@ -4042,7 +4174,7 @@ export class Lead {
       }, ['task']),
       tool('save_task', '用户要求先记下，不执行', { goal: str }, ['goal']),
       SUGGEST,
-      tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
+      tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
         project: { ...str, description: '项目名，必须是下面列出的之一' }, ...workSpec(rules), ...carry }, ['project', 'text', ...workRequired(rules)]),
       READ_PLAYBOOK,
       tool('write_playbook', '存一套新打法，或提议改一套已有的（同名就是改，写改完的全文；改已有的不会直接换掉，会出一行「存成打法？」给用户点）。只有用户这句话让你存或改打法时才用；你自己看出来的做法先问用户要不要存。打法只是做法，不给任何权限。', {
@@ -4168,6 +4300,12 @@ export class Lead {
         if (call.name === 'save_task' || call.name === 'suggest_task') {
           if (scope.taskId && call.name === 'save_task') throw new LeadError('这件任务已经记下了');
           this.boardAction({ action: call.name === 'save_task' ? 'create' : 'suggest', channel: scope.channel, goal: input.goal, source: words });
+          return true;
+        }
+        if (call.name === 'start_work' && text(input.review_of).trim()) {
+          const conversation = this.host.conversations().find(item => item.id === text(input.review_of).trim());
+          if (!conversation || !this.following(conversation.id)) throw new LeadError('review_of 要写领航在跟的、在独立分支上做的对话 ID');
+          await this.askReview(conversation, input);
           return true;
         }
         if (call.name === 'start_work' || call.name === 'start_saved_task') {

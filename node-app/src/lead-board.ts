@@ -14,6 +14,7 @@ import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
 import { branchStand, delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
 import { archived, archiveRoot } from './lead-archive.js';
+import { handBack, reviewLabel, reviewRefusal, reviewStep, type BranchReview } from './lead-review.js';
 
 export class BoardError extends Error {}
 export interface Scope { channel?: string; taskId?: string; targetProject?: string; verify?: boolean; transfer?: { from: string; turn?: string; account: string; checkout?: string } }
@@ -25,18 +26,22 @@ interface Channel { pinned?: boolean; id: string; name: string; purpose: string;
  */
 export interface WorkerDelivery {
   branch: string; start: string; base: string; checkout: string; target: string; from: string; fromLabel: string;
-  stage: 'working' | 'stopped' | 'incomplete' | 'checking' | 'decide' | 'merging' | 'not-merged' | 'merged' | 'delivered' | 'closed';
+  stage: 'working' | 'reviewing' | 'stopped' | 'review-failed' | 'incomplete' | 'checking' | 'decide' | 'merging' | 'not-merged' | 'merged' | 'delivered' | 'closed';
   stageLabel: string;
+  /** Its reviews (复审, a step of the task each), oldest first: each with its own conversation, the version it looked at and its verdict. */
+  reviews: ReviewShown[];
   landing?: { count: number; added: number; removed: number; files: { path: string; status: string; added: number; removed: number }[] };
   loose: string[]; pending: string[];
   merged?: { target: string; head: string; commit: string; at: string };
   note: string;
 }
+/** A review of a branch as both pages show it: its conversation (to open), account, verdict in words, version, tests, reasons. */
+export interface ReviewShown { conversation: string; account: string; state: BranchReview['state']; label: string; version: string; tests: string; reasons: string; by: BranchReview['by']; at: string }
 /** What a delivery job came to once closed, kept on its task (the job's own record keeps no worktree): merged, or results only. */
 interface Delivered { key: string; target: string; head: string; commit: string; landing: Changes; loose: string[]; only: boolean; at: string; branch: string }
 interface Worker {
   delivery?: WorkerDelivery;
-  branchPending?: boolean; delegated?: boolean; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
+  branchPending?: boolean; reviewing?: boolean; delegated?: boolean; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
   /** The turn its work stands at: its last one that is neither the independent review nor the merge, which change nothing of it. */
   work?: string;
   /** The conversation itself waits for an approval or an answer. */
@@ -59,6 +64,8 @@ interface Task extends Progress {
   target?: string;
   /** What each delivery job of it came to, by conversation: merged into its target (the real result), or results only. */
   deliveries?: Record<string, Delivered>;
+  /** 复审: the reviews of each of its branches, by the author's conversation, oldest first (lead-review.ts). */
+  branchReviews?: Record<string, BranchReview[]>;
   id: string; channel: string; title: string; goal: string; project: string; conversations: string[];
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
   history: { at: string; text: string; evidence?: string; kind?: NoteKind }[];
@@ -364,6 +371,39 @@ export class LeadBoard {
     const t = this.task(key);
     return t?.overall && t.overall.turn === this.version(key) ? t.overall : undefined;
   }
+  /** The reviews of a conversation's branch, on the task it is linked to (none: none). */
+  reviewsOf(conversation: string): BranchReview[] { return [...this.linked(conversation)?.branchReviews?.[conversation] ?? []]; }
+  /**
+   * A review of a branch begins (复审): kept on its task, unless one of the same version runs or gave its verdict (`reviewRefusal`,
+   * checked in the same write: two can never start for one version). Throws why not.
+   */
+  addReview(key: string, conversation: string, review: BranchReview) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state !== 'active' || this.linked(conversation)?.id !== key) throw new BoardError('这个对话不在这件任务里了');
+    const list = (t.branchReviews ??= {})[conversation] ??= [];
+    const refused = reviewRefusal(list, review);
+    if (refused) throw new BoardError(refused);
+    list.push(review);
+    t.branchReviews[conversation] = list.slice(-12);
+    if (review.state === 'failed') log(t, '复审没开成：' + (review.why ?? ''), undefined, 'lead');
+    this.write(data);
+  }
+  /** What became of a review: started (its conversation), or its verdict, failure or voiding. A line of 决定与更新 once it ends. */
+  settleReview(key: string, conversation: string, id: string, change: Partial<BranchReview>) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    const list = t?.branchReviews?.[conversation];
+    const at = list?.findIndex(item => item.id === id) ?? -1;
+    if (!t || !list || at < 0) return;
+    const before = list[at] as BranchReview;
+    const after = { ...before, ...change };
+    list[at] = after;
+    if (before.state === 'running' && after.state !== 'running')
+      log(t, reviewLabel(after) + '（版本 ' + after.head.slice(0, 12) + '）' + (after.reasons ? '：' + after.reasons.split('\n').filter(Boolean).slice(1, 3).join('；').slice(0, 200) : ''),
+        after.tests ? '测试：' + after.tests : undefined, 'check');
+    this.write(data);
+  }
   /** The target the user named for this task's branches ('' when none). */
   targetOf(key: string) { return this.task(key)?.target ?? ''; }
   /** The user named where this task's branches go: later ones go there too without asking again. */
@@ -610,17 +650,25 @@ export class LeadBoard {
       const {permission,...output} = this.output(c);
       const question = questions.get(id);
       const job = this.host.job(id)?.job;
-      // Its branch was handed back and is not merged yet (TODO(task-one-owner step 2): and its review, where it needs one, passed).
-      const branchPending = !!job && branchStand(job, this.host.turns(id).at(-1)) === 'back';
+      // Its branch was handed back and is not merged yet, and its review lets it on to the check and the merge card (none
+      // wanted, passed, or done without a usable verdict); `reviewing`: a review of it runs.
+      const step = this.stepOf(t, id, job);
+      const branchPending = !!job && branchStand(job, this.host.turns(id).at(-1)) === 'back' && (!delivers(job) || step?.next === 'go');
+      const reviewing = step?.next === 'wait' || step?.next === 'arrange';
       const mark = this.markOf(id, t);
       const delivery = this.deliveryOf(t, id, job, questions);
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : this.host.job(id) ? 'wait' : c.status === 'done' ? 'review' : 'wait';
-      return {id, branchPending, delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
+      return {id, branchPending, ...(reviewing && branchStand(job as Job, this.host.turns(id).at(-1)) === 'back' ? { reviewing: true } : {}), delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
         canHandoff: !previous && !t.paused && !output.running && !permission && !c.attention && (!this.host.job(id) || !!this.checkout(t,id)),
         attention: c.attention || permission,
         name:c.name, project:c.projectId, account:c.account, state, question, ...output, ...(mark ? { mark } : {}), ...(delivery ? { delivery } : {})};
     });
+  }
+  /** Where the review of a delivery branch stands for the candidate it handed back (lead-review.ts `reviewStep`); none without one. */
+  private stepOf(t: Task, id: string, job: Job | undefined) {
+    if (!job || !delivers(job) || !job.candidate) return undefined;
+    return reviewStep(job.owner?.reviewPolicy ?? 'auto', job.candidate, t.branchReviews?.[id] ?? [], handBack(this.host.turns(id)));
   }
   /** Where a facts' set of open delivery decisions is kept for `workers` (set by `view` for the call). */
   private deciding: ReadonlySet<string> = new Set();
@@ -639,6 +687,7 @@ export class LeadBoard {
       files: changes.files.slice(0, 40).map(f => ({ path: f.path, status: f.status, added: f.added, removed: f.removed })) });
     const candidate = own?.candidate;
     const stand = own ? branchStand(own, this.host.turns(id).at(-1)) : undefined;
+    const step = own ? this.stepOf(t, id, own) : undefined;
     const overall = t.overall;
     let stage: WorkerDelivery['stage'];
     let stageLabel: string;
@@ -649,13 +698,17 @@ export class LeadBoard {
     else if (stand === 'not-merged') { stage = 'not-merged'; stageLabel = '还没合进 ' + target; note = own.mergeError ?? ''; }
     else if (stand === 'working') { stage = 'working'; stageLabel = '在分支里做'; }
     else if (stand === 'failed' || stand === 'stopped') { stage = 'stopped'; stageLabel = '停下了'; note = stand === 'failed' ? this.host.turns(id).at(-1)?.error ?? '' : ''; }
+    else if (step?.next === 'wait' || step?.next === 'arrange') { stage = 'reviewing'; stageLabel = '复审中'; note = step.review?.account ? '账号 ' + step.review.account + ' 在只读复审这个版本' : '马上开一个对话复审'; }
+    else if (step?.next === 'changes') { stage = 'review-failed'; stageLabel = '复审要改，交回执行对话'; note = '复审要改就不出合并决定'; }
     else if (candidate?.pending.length) { stage = 'incomplete'; stageLabel = '成果没齐'; note = '有改了没提交的文件：' + candidate.pending.slice(0, 5).join('、'); }
     else if (this.deciding.has(id) || (questions.has(id) && overall?.verdict === 'ready' && !overall.unconfirmed?.trim())) { stage = 'decide'; stageLabel = candidate && !candidate.landing.files.length ? '等你决定：只交成果' : '等你决定合到 ' + target; }
     else { stage = 'checking'; stageLabel = '等领航核对'; note = overall?.unconfirmed?.trim() ? '核对有未确认的部分，补齐、核对通过后才出合并决定' : '核对通过后才出合并决定'; }
     return {
       branch: own?.branch ?? done?.branch ?? env?.branch ?? '', start: own?.baseBranch ?? env?.start ?? '', base: (own?.base ?? env?.base ?? '').slice(0, 12),
       checkout: own?.checkout ?? env?.checkout ?? '', target, from, fromLabel: from ? TARGET_FROM[from] : '',
-      stage, stageLabel, note,
+      stage, stageLabel, note: note || (step && stage !== 'merging' && stage !== 'working' ? step.label : ''),
+      reviews: (t.branchReviews?.[id] ?? []).map(review => ({ conversation: review.conversation, account: review.account, state: review.state, label: reviewLabel(review),
+        version: review.head.slice(0, 12), tests: review.tests ?? '', reasons: (review.reasons ?? '').slice(0, 600), by: review.by, at: review.at })),
       ...(candidate ? { landing: count(candidate.landing) } : done ? { landing: count(done.landing) } : {}),
       loose: [...candidate?.loose ?? done?.loose ?? []], pending: [...candidate?.pending ?? []],
       ...(done && !done.only ? { merged: { target: done.target, head: done.head.slice(0, 12), commit: done.commit.slice(0, 12), at: done.at } } : {}),
@@ -705,7 +758,7 @@ export class LeadBoard {
     const unfinished = new Set<string>();
     const written = this.written();
     const tasks = this.data.tasks.map(t => {
-      const {snapshot,handedOff,reviews,assignments,roundFor,retried,retired,overall,steps:planned,...fields} = t;
+      const {snapshot,handedOff,reviews,branchReviews,assignments,roundFor,retried,retired,overall,steps:planned,...fields} = t;
       // (An older version's note for the task: carried into 记忆, no longer the task's.)
       delete (fields as { note?: unknown }).note;
       const workers = this.workers(t, byId, facts.cards);
@@ -721,7 +774,8 @@ export class LeadBoard {
       }
       const active = t.state === 'active';
       const arranging = facts.arranging.has(t.id);
-      const running = current.filter(w => w.running).length;
+      // (A review of one of its branches runs in a conversation of its own: the task is at work meanwhile.)
+      const running = current.filter(w => w.running || w.reviewing).length;
       const version = versionOf(current.map(w => w.id), id => { const w = current.find(w => w.id === id); return w && ((w.work || w.turn || '') + (w.mark ?? '')); });
       const assessment = snapshot ? overall : overall?.turn === version ? overall : undefined;
       // Handed back: every conversation stopped on a finished turn (or on a branch that passed its review), nothing pending in it.
@@ -753,7 +807,7 @@ export class LeadBoard {
       const stepFacts = (id: string): StepFacts | undefined => {
         const w = current.find(w => w.id === id);
         if (!w || w.state === 'missing') return undefined;
-        return { running: w.running, card: !!w.question || (!!w.attention && !w.delegated),
+        return { running: w.running || !!w.reviewing, card: !!w.question || (!!w.attention && !w.delegated),
           // (A branch that passed its review carries a note of that, not a check that failed.)
           failed: !!w.failure || (!w.branchPending && !!w.assessment && w.assessment.verdict !== 'ready'),
           checked: assessment?.verdict === 'ready' || w.assessment?.verdict === 'ready', back: w.state === 'review' || !!w.branchPending };

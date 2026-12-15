@@ -113,7 +113,7 @@ export function raisedLimits(unreviewed: string, changes: Changes, limits: Merge
  * directory: its own branch, or read-only. Only the user's own run may start work there, when the user said so.
  */
 export function workMode(input: { branch?: unknown; review?: unknown; deliverable?: unknown }, own = false): WorkMode {
-  // TODO(task-one-owner step 2): `review` is recorded on the branch but not acted on yet; the review comes back as a step of the task.
+  // (What it says of the review is kept on the branch (`TaskWork.reviewPolicy`): the task arranges the review by it, lead-review.ts.)
   const review = input.review === true ? { reviewPolicy: 'required' as const } : input.review === false ? { reviewPolicy: 'skip' as const } : {};
   const reviewed = input.review === true ? '按要求独立复审' : input.review === false ? '按要求不做独立复审（没有复审记录，合并由你定）' : '按风险复审';
   if (input.branch === true) return { job: true, answer: false, ...review, why: '在独立分支上做，' + reviewed + '，合并需授权' };
@@ -169,6 +169,22 @@ export function planWork(project: LeadProject, input: { account?: string; model?
   }
   if (next) return { first: pick(next, head.name + ' 的额度用到 ' + head.used + '% 了，这件用 ' + next.name + '（' + next.used + '%）') };
   return { first: pick(head, head.name + ' 的额度用到 ' + head.used + '% 了，' + (rest.some(item => item.paid) ? '项目里别的账号可能按用量计费，不自动换，还是用它' : '项目里没有更空的账号，还是用它')) };
+}
+
+/**
+ * The account and model a branch's review starts on (复审): by the dispatch rules (`planWork`, at the work's 难度, 一般 when not
+ * said), among the project's accounts other than the author's that are not billed by use; none such: the whole project's.
+ */
+export function reviewerPick(project: LeadProject, author: string, rules: DispatchRules = NO_RULES, difficulty = ''): WorkPick {
+  const others = project.accounts.filter(item => item.name !== author && !item.paid);
+  const level = (DIFFICULTIES as readonly string[]).includes(difficulty) ? difficulty : '一般';
+  if (!others.length) {
+    const pick = planWork(project, { difficulty: level }, rules).first;
+    return { ...pick, note: '项目里没有别的账号可用，和执行者同一个账号' + (pick.note ? '；' + pick.note : '') };
+  }
+  const usual = others.some(item => item.name === project.defaultAccount) ? project.defaultAccount : (others[0] as { name: string }).name;
+  const pick = planWork({ ...project, accounts: others, defaultAccount: usual }, { difficulty: level }, rules).first;
+  return { ...pick, note: '和执行者（' + author + '）用不同的账号' + (pick.note ? '；' + pick.note : '') };
 }
 
 /** The account new work starts as: the project's usual one, or its least used when that one is nearly full. */

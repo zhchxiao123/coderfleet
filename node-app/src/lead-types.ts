@@ -271,6 +271,12 @@ export interface LeadHost {
    */
   readonly delivery?: (conversationId: string) => Promise<Candidate>;
   /**
+   * 复审: opens a new conversation in the delivery job's project on `account` and starts its read-only reviewer turn (role
+   * `review`, in the job's worktree, without CoderFleet's own tools), with `prompt` (lead-review.ts `reviewPrompt`). Answers with
+   * the conversation and the turn. Not given: this backend has no delivery jobs.
+   */
+  readonly review?: (conversationId: string, account: string, prompt: string, model?: string) => Promise<{ conversationId: string; turnId: string }>;
+  /**
    * 只交成果、不入库: a delivery job with nothing to merge is closed on the user's decision (`binding`, checked as for a
    * merge): what it sent is archived, then its worktree and branch are removed.
    */

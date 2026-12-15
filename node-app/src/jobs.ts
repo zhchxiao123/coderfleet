@@ -67,7 +67,7 @@ export function risky(changes: Changes): boolean {
 
 export interface TaskWork {
   taskId: string;
-  // TODO(task-one-owner step 2): the review is the task's step; this is what start_work was told, not acted on here.
+  /** What start_work was told of the review: the task arranges it by this (lead-review.ts `reviewStep`). */
   reviewPolicy?: 'auto' | 'required' | 'skip';
 }
 export interface Job {

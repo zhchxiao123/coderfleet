@@ -20,7 +20,7 @@ const runs = r => r.llm.requests.filter(entry => !entry.results && !entry.prompt
 const handed = (lead, c) => { lead.setFollow(c.id, true); return lead.view().board.tasks.find(task => task.conversations.includes(c.id)).id; };
 /** A finished turn in the conversation, as its newest. */
 const ended = (r, c, answer, extra = {}) => r.w.turn(c, { status: 'done', answer, finishedAt: later(), ...extra });
-const nothingSent = r => assert.deepEqual(r.w.counts, { answer: 0, send: 0, stop: 0, accept: 0, start: 0 });
+const nothingSent = r => assert.deepEqual(r.w.counts, { answer: 0, send: 0, stop: 0, accept: 0, start: 0, review: 0 });
 
 test('what a task\'s conversations stop on within the gathering window is one run of its session; another task\'s is a run of its own; what comes meanwhile waits for the next', { timeout: 60_000 }, async () => {
   let now = Date.now();

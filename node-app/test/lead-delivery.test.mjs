@@ -101,8 +101,16 @@ test('统一交付: target recorded at the start, check before the one decision,
     job = await r.jobOf(id);
     assert.deepEqual([job.candidate.head, job.candidate.landing.files.length, job.candidate.loose], [decision.delivery.binding.head, 6, ['scratch.sh', 'shots/project-page.png', 'verify.log']]);
     assert.match(decision.asked, /合到 main？入库 6 个文件，\+6 −0；3 个文件不入库/);
-    // (Six files: a change that wants a review, which this step does not run; the card says so, and the merge is the user's.)
-    assert.match(decision.delivery.review, /^未复审（改动较大/);
+    // (Six files, and the user asked for a review: a review conversation of its own ran first, read-only in the worktree, and
+    // passed this very version; the card says so.)
+    assert.match(decision.delivery.review, /^复审通过（账号 codex-a）；测试：npm test 12 passed/);
+    t = await r.task(id);
+    const [reviewed] = t.workers[0].delivery.reviews;
+    assert.deepEqual([reviewed.state, reviewed.by, reviewed.version, reviewed.account], ['pass', 'rule', decision.delivery.binding.head.slice(0, 12), 'codex-a']);
+    const reviewTurns = (await env.get('conversations/' + reviewed.conversation + '/turns')).body;
+    assert.deepEqual(reviewTurns.map(turn => turn.role), ['review']);
+    assert.match(reviewTurns[0].prompt, /^请复审另一个 AI 在这个目录里做的改动：\S+\.coderfleet-work\//);
+    assert.equal(t.conversations.includes(reviewed.conversation), false, 'the reviewer is no conversation of the task');
     assert.deepEqual([decision.delivery.binding.target, decision.delivery.landing.files.length, decision.delivery.loose.length, decision.options], ['main', 6, 3, ['收下并合并', '我去看']]);
     t = await r.task(id);
     assert.equal(t.workers[0].delivery.stage, 'decide');
@@ -163,23 +171,28 @@ test('统一交付: the explicitly named research branch is honoured; a small ch
   const r = await rig({ checks: [] });
   const { env, git } = r;
   try {
-    // Named the research branch: done as said, from its tip; handed back, checked, one decision bound to research.
+    // Named the research branch: done as said, from its tip; handed back and reviewed (asked for): the review says 要改, so no
+    // decision; the task's session is told to hand the reasons back, and left alone it is the user's card with them.
     await r.say('截图要修，合到 research');
     const [started] = await until(() => r.items('did'), value => value.length === 1, 'the start');
     assert.match(started.reason, /交付到 research（你指定的）/);
     const id = started.conversationId;
-    const first = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1, 'the first decision', 600))[0];
+    const first = (await until(async () => (await r.open()).filter(ask => ask.conversationId === id), value => value.length === 1, 'the review card', 600))[0];
+    assert.equal(first.delivery, undefined);
+    assert.match(first.asked, /复审要改/);
+    assert.match(first.review, /结论：要改[\s\S]*state\.txt 第 1 行应该是 good/);
     let job = await r.jobOf(id);
-    assert.deepEqual([job.target, job.base, job.state, first.delivery.binding.target], ['research', git('rev-parse', 'research'), 'open', 'research']);
+    assert.deepEqual([job.target, job.base, job.state], ['research', git('rev-parse', 'research'), 'open']);
     let t = await r.task(id);
-    assert.equal(t.workers[0].delivery.stage, 'decide');
+    assert.equal(t.workers[0].delivery.stage, 'review-failed');
+    assert.deepEqual(t.workers[0].delivery.reviews.map(review => review.state), ['changes']);
 
     // A small change of the task's own: no review by the rule; the card says it went unreviewed and why.
     await r.say('小改一下，合到 main');
     const second = await until(() => r.items('did'), value => value.length === 2, 'the second start');
     const other = second.at(-1).conversationId;
     const decision = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === other), value => value.length === 1, 'the decision', 600))[0];
-    assert.equal(decision.delivery.review, '未复审（小改动，按规则不用复审）');
+    assert.equal(decision.delivery.review, '未复审（小范围改动）');
     assert.equal((await env.get('conversations/' + other + '/turns')).body.some(turn => turn.role === 'review'), false);
     t = await r.task(other);
 
@@ -213,13 +226,14 @@ test('统一交付: the explicitly named research branch is honoured; a small ch
     assert.ok(t.deliverables.some(file => file.name === 'only.png' && file.archive));
     assert.ok((await r.items('lead')).some(item => /只交成果，不入库：分支 \S+ 已关闭/.test(item.text)));
 
-    // The research job, told what to fix, sends its screenshot again (changed) with the fix: the first card is void, a new
-    // decision comes for the new candidate; decided and merged into research.
+    // The research job, told what to fix, sends its screenshot again (changed) with the fix: a new version, reviewed again by
+    // the rule (passed), then a decision for the new candidate; decided and merged into research.
     // Its task lists the screenshot once, opening the archived copy of the latest send (no second entry pointing into the
     // worktree that is gone).
     assert.ok((await env.post('conversations/' + id + '/turns', { prompt: 'do state good;shot shots/r.png' })).status < 300);
-    const fixed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1 && value[0].id !== first.id, 'the decision after the fix', 900))[0];
-    assert.equal((await env.post('lead/asks/' + first.id, { answer: '收下并合并' })).status, 409);
+    const fixed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1, 'the decision after the fix', 900))[0];
+    assert.match(fixed.delivery.review, /^复审通过/);
+    assert.deepEqual((await r.task(id)).workers.find(w => w.id === id).delivery.reviews.map(review => review.state), ['changes', 'pass']);
     assert.equal(fixed.delivery.binding.target, 'research');
     assert.equal((await env.post('lead/asks/' + fixed.id, { answer: '收下并合并' })).status, 200);
     await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged into research', 900);

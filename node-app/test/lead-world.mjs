@@ -20,7 +20,8 @@ export function world() {
   let n = 0;
   const w = {
     conversations: [], turns: {}, jobs: {}, queued: [], frozen: [],
-    counts: { answer: 0, send: 0, stop: 0, accept: 0, start: 0 },
+    counts: { answer: 0, send: 0, stop: 0, accept: 0, start: 0, review: 0 },
+    reviews: [],
     crash: {}, throws: {}, sendMode: 'turn',
   };
   w.id = prefix => prefix + (++n);
@@ -30,6 +31,8 @@ export function world() {
     w.turns[conversation.id] = [];
     return conversation;
   };
+  // (Not followed by 领航, whatever a rig does to `w.conv`: a reviewer's conversation is no part of a task.)
+  w.plainConv = w.conv;
   w.turn = (conversation, extra = {}) => {
     const running = extra.status === 'running';
     const turn = { id: w.id('t'), origin: 'node', conversationId: conversation.id, projectId: 'app', prompt: 'p', status: 'done', answer: '', tools: [], blocks: [],
@@ -57,7 +60,7 @@ export function world() {
     const landing = w.changesOf(id);
     const pending = w.pending?.[id] ?? [];
     const key = 'k' + createHash('sha256').update(JSON.stringify([id, landing, pending])).digest('hex').slice(0, 12);
-    return { target: w.jobs[id].job.target, head: 'h' + key, mergeBase: w.jobs[id].job.base, landing, loose: [], pending, tree: 'tree', key, at: '' };
+    return { target: w.jobs[id].job.target, head: 'h' + key, mergeBase: w.jobs[id].job.base, landing, loose: [], pending, tree: w.trees?.[id] ?? 'tree', key, at: '' };
   };
   w.find = id => Object.values(w.turns).flat().find(turn => turn.id === id);
   w.byId = id => w.conversations.find(item => item.id === id);
@@ -124,7 +127,7 @@ export function hostOf(w, port) {
     delivery: async id => {
       const candidate = w.candidate(id);
       const job = w.jobs[id].job;
-      if (job.candidate?.key !== candidate.key) w.jobs[id] = { ...w.jobs[id], job: { ...job, candidate } };
+      if (job.candidate?.key !== candidate.key || job.candidate?.tree !== candidate.tree) w.jobs[id] = { ...w.jobs[id], job: { ...job, candidate } };
       return candidate;
     },
     answer: (turnId, input) => w.gate('answer', () => { const turn = w.find(turnId); delete turn.permission; turn.decided = input; }),
@@ -150,6 +153,13 @@ export function hostOf(w, port) {
     activity: turnId => w.find(turnId)?.activityAt ?? '',
     queued: id => w.waiting?.[id] ?? [],
     timeZone: () => 'UTC',
+    // 复审: a new conversation whose one turn reads the branch (role `review`), running until a test ends it (`w.reviews`: what each was given).
+    review: (id, account, prompt, model) => w.gate('review', () => {
+      const conversation = w.plainConv('复审：' + w.byId(id).name, { account });
+      const turn = w.turn(conversation, { prompt, status: 'running', role: 'review' });
+      w.reviews.push({ author: id, account, prompt, model, conversation, turn });
+      return { conversationId: conversation.id, turnId: turn.id };
+    }),
     start: (projectId, account, text) => w.gate('start', () => {
       const conversation = w.conv(text.slice(0, 12));
       const turn = w.turn(conversation, { prompt: text, status: 'running' });

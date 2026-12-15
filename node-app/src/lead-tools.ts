@@ -89,7 +89,8 @@ export function workSpec(rules: DispatchRules): Record<string, unknown> {
     text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },
     deliverable: { type: 'string', enum: ['change', 'answer'], description: '每次都填：这件事做完会不会在仓库里留下要合并的改动。会（改代码、写文档、加文件）写 change；只要一个结论或说明、什么文件都不改写 answer（那一轮只读）。不填按 change' },
     branch: { type: 'boolean', description: '要不要在独立分支上做。照用户的话填：他说要开分支填 true；他明说这次不用开分支、直接改，填 false。用户没说就不填（默认在独立分支上做）' },
-    review: { type: 'boolean', description: '要不要独立复审。照用户的话填：他说要复审填 true；他明说这次不用复审填 false。用户没说就不填（按改动大小和风险定）' },
+    review: { type: 'boolean', description: '要不要独立复审。照用户的话填：他说要复审填 true；他明说这次不用复审填 false。用户没说就不填（按改动大小和风险定）。复审由系统在分支交回时自动排（新开一个只读对话），不用你另开' },
+    review_of: { ...str, description: '只在要再复审一次时填：要复审的那个对话的 ID（领航派的、在独立分支上做、已经交回的）。填了就只开一个新对话只读复审它现在的版本，别的字段（text 写一句为什么）照常校验但不派活。同一个版本正在复审或已经有了结论会被拒绝；平时复审由系统按规则自动排，不要用普通的 start_work 另开对话去复审' },
     target: { ...str, description: '交付目标：做完合进哪个分支。只照用户的话填：他说了合到哪（如 main、某个研究分支）就填那个分支名；没说就不填（按项目配置的默认集成分支或主线；项目检出的不是主线又没配置时，会让你先问用户）' },
     playbook: { ...str, description: '照哪套打法做（「打法」里的名字）：整套打法会跟在第一条消息后面。用户让你按某套打法做时填；这件活会改界面时填「' + UI_PLAYBOOK + '」（还在的话）。都不是就不填' },
   };

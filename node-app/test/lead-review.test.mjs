@@ -1,0 +1,204 @@
+// 复审归任务: the independent review of a branch 领航 dispatched is a step of its task, arranged by the backend's rule when the
+// branch is handed back (the user asked for one, or the change is risky), done by a new read-only conversation, on an account
+// other than the author's where there is one; once per version (start_work `review_of` is the only other way, and is refused
+// for a version reviewed or under review); its verdict bound to the version it looked at, void when the reviewer changed the
+// branch; 要改 goes back to the author through the task's session, 通过 lets the merge rule take a risky change in. The backend
+// is the in-memory stand-in (lead-world.mjs).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { reviewRefusal, reviewStep, reviewVerdict } from '../dist/lead-review.js';
+import { reviewerPick } from '../dist/lead-work.js';
+import { later, rig } from './lead-world.mjs';
+
+const past = new Date(Date.now() - 3_600_000).toISOString();
+const on = { enabled: true, since: past, handled: [], rules: [], manual: [], dismissed: {}, pending: [] };
+const asks = lead => lead.view().items.filter(item => item.type === 'ask' && !item.resolved);
+const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'src/f' + index + '.ts', status: 'modified', added: 1, removed: 0 })), added: lines, removed: 0 });
+const about = event => /对话「[^」]*」（ID ([\w-]+)）/.exec(event)?.[1] ?? '';
+
+/** A rig with 领航 on, and a branch of its own handed back with `changes` (`owner` overrides what start_work was told). */
+async function branchRig({ changes = sized(6, 60), owner = {}, accounts } = {}) {
+  const r = await rig({ delegated: true });
+  r.seed(null, on);
+  if (accounts) r.w.accounts = accounts;
+  const lead = r.lead();
+  const c = r.w.conv('统一时区');
+  r.w.branch(c, { owner: { taskId: 'task', ...owner } });
+  (r.w.changes ??= {})[c.id] = changes;
+  r.w.turn(c, { status: 'done', answer: '做完了', createdAt: new Date(Date.now() - 5000).toISOString(), finishedAt: later() });
+  const reviews = () => JSON.parse(readFileSync(join(r.directory, 'lead', 'board.json'), 'utf8')).tasks.find(t => t.conversations.includes(c.id))?.branchReviews?.[c.id] ?? [];
+  /** Ends the running review turns with `answer` (and before that, `before` runs: a test changes the branch as the reviewer). */
+  const finish = async (answer, before = () => {}) => {
+    before();
+    for (const review of r.w.reviews.filter(item => item.turn.status === 'running')) {
+      Object.assign(review.turn, { status: 'done', answer, finishedAt: later() });
+      review.conversation.last = { id: review.turn.id, finishedAt: review.turn.finishedAt };
+    }
+    await r.scans(lead, 15);
+  };
+  return { r, lead, c, reviews, finish };
+}
+
+test('a risky branch handed back is reviewed by the rule: a new read-only conversation of its own, on another account, bound to the version', { timeout: 60_000 }, async () => {
+  const accounts = [{ name: 'a', type: 'claude', used: 0 }, { name: 'b', type: 'codex', used: 10 }];
+  const { r, lead, c, reviews, finish } = await branchRig({ accounts });
+  try {
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 15);
+    assert.equal(r.w.counts.review, 1, 'arranged once by the rule');
+    const [opened] = r.w.reviews;
+    assert.equal(opened.author, c.id);
+    assert.equal(opened.account, 'b', 'not the author\'s account where the project has another');
+    assert.match(opened.prompt, /^请复审另一个 AI 在这个目录里做的改动：\/w\/jc\d+（git 分支 cf\/jc\d+）/);
+    assert.match(opened.prompt, /`git diff b0`/);
+    assert.match(opened.prompt, /结论：通过/);
+    const [kept] = reviews();
+    assert.deepEqual([kept.state, kept.by, kept.account, kept.conversation, kept.tree], ['running', 'rule', 'b', opened.conversation.id, 'tree']);
+    // The reviewer's conversation is no conversation of the task, and the task is at work meanwhile.
+    const task = lead.view().board.tasks.find(t => t.conversations.includes(c.id));
+    assert.equal(task.conversations.includes(opened.conversation.id), false);
+    assert.equal(task.phase, 'work');
+    // Nothing to merge before its verdict.
+    assert.equal(asks(lead).filter(ask => ask.delivery).length, 0);
+    // Seen again (the loop looks every second, or after a restart): still one review.
+    await r.scans(r.lead(), 15);
+    assert.equal(r.w.counts.review, 1);
+
+    // Its verdict: passed, for that version; a line of the task's record.
+    await finish('看过了。\n结论：通过\n- 对得上\n测试：npm test 3 passed');
+    assert.deepEqual(reviews().map(item => [item.state, item.tests]), [['pass', 'npm test 3 passed']]);
+    const after = lead.view().board.tasks.find(t => t.conversations.includes(c.id));
+    assert.ok(after.history.some(note => /^复审通过（版本 hk/.test(note.text)));
+  } finally { await r.close(); }
+});
+
+test('none for a small change, none when the user said no review: the merge card says 未复审 and why; a risky one said so stays the user\'s', { timeout: 60_000 }, async () => {
+  const small = await branchRig({ changes: sized(1, 5) });
+  try {
+    small.r.w.script = () => [['nothing', {}]];
+    await small.r.scans(small.lead, 20);
+    assert.equal(small.r.w.counts.review, 0);
+    assert.deepEqual(small.reviews(), []);
+  } finally { await small.r.close(); }
+
+  const skip = await branchRig({ owner: { reviewPolicy: 'skip' } });
+  try {
+    const refusals = [];
+    skip.r.w.script = ({ event, results }) => {
+      if (results) { refusals.push(results[0]); return ''; }
+      return /可以 accept_job/.test(event) || /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '试试' }]] : [['nothing', {}]];
+    };
+    await skip.r.scans(skip.lead, 25);
+    assert.equal(skip.r.w.counts.review, 0, 'the user said no review: none');
+    const [card] = asks(skip.lead).filter(ask => ask.delivery);
+    assert.equal(card.delivery.review, '未复审（你说这次不用复审）');
+    assert.match(card.why, /你说这次不用复审，可改动较大/);
+    assert.equal(skip.r.w.counts.accept, 0, 'a risky change nobody reviewed is the user\'s to let in');
+  } finally { await skip.r.close(); }
+});
+
+test('one review per version: review_of is refused while it runs and once it gave its verdict; a new version is reviewed again by the rule', { timeout: 60_000 }, async () => {
+  const { r, lead, c, reviews, finish } = await branchRig();
+  try {
+    const results = [];
+    let ask = false;
+    r.w.script = ({ event, results: back }) => {
+      if (back) { results.push(back[0]); return ''; }
+      return ask && /在独立分支上做的活/.test(event) ? [['start_work', { text: '再复审一次', review_of: c.id }]] : [['nothing', {}]];
+    };
+    await r.scans(lead, 15);
+    assert.equal(r.w.counts.review, 1);
+    // Asked for while it runs: refused.
+    ask = true;
+    await finish('结论：要改\n- src/f1.ts 少了时区\n测试：npm test 1 failed', () => {});
+    assert.deepEqual(reviews().map(item => item.state), ['changes']);
+    assert.ok(results.some(text => /已经复审过了（结论：复审要改）/.test(text)), JSON.stringify(results));
+    assert.equal(r.w.counts.review, 1);
+    // The refusal itself, as both the rule and review_of read it.
+    assert.match(reviewRefusal(reviews(), { head: reviews()[0].head, tree: 'tree' }), /同一个版本只复审一次/);
+    assert.match(reviewRefusal([{ ...reviews()[0], state: 'running' }], { head: reviews()[0].head, tree: 'tree' }), /正在复审/);
+    assert.equal(reviewRefusal([{ ...reviews()[0], state: 'failed' }], { head: reviews()[0].head, tree: 'tree' }), '');
+
+    // The author hands back a new version: the rule reviews it again.
+    ask = false;
+    r.w.changes[c.id] = sized(7, 70);
+    r.w.turn(c, { status: 'done', answer: '改好了', finishedAt: later() });
+    await r.scans(lead, 20);
+    assert.equal(r.w.counts.review, 2);
+    assert.deepEqual(reviews().map(item => item.state), ['changes', 'running']);
+  } finally { await r.close(); }
+});
+
+test('要改: the task\'s session is told to hand the reasons back to the author; no merge decision for that version', { timeout: 60_000 }, async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    const told = [];
+    r.w.script = ({ event, results }) => {
+      if (results) return '';
+      if (/结论是要改/.test(event)) { told.push(event); return [['reply', { conversation: c.id, text: '复审说：src/f1.ts 少了时区，补上', reason: '复审要改' }]]; }
+      return [['nothing', {}]];
+    };
+    await r.scans(lead, 15);
+    await finish('看了 diff。\n结论：要改\n- src/f1.ts 少了时区\n测试：npm test 1 failed');
+    assert.equal(told.length, 1);
+    assert.match(told[0], /复审的理由：结论：要改\n- src\/f1\.ts 少了时区/);
+    assert.equal(r.w.counts.send, 1, 'the reasons went back to the author');
+    assert.equal(asks(lead).filter(ask => ask.delivery).length, 0);
+  } finally { await r.close(); }
+});
+
+test('a verdict is void when the reviewer\'s turn changed the branch: recorded with why, and the merge stays the user\'s', { timeout: 60_000 }, async () => {
+  const { r, lead, c, reviews, finish } = await branchRig();
+  try {
+    r.w.script = ({ event, results }) => results ? '' : /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '试试' }]] : [['nothing', {}]];
+    await r.scans(lead, 15);
+    await finish('结论：通过\n- 顺手修了一处', () => { r.w.trees = { [c.id]: 'tree-after-review' }; });
+    const [review] = reviews();
+    assert.equal(review.state, 'void');
+    assert.match(review.why, /复审对话改了分支里的东西（工作目录变了）/);
+    // Not arranged again by itself for the same hand-back; the one card says the review is void, and nothing merged.
+    await r.scans(lead, 15);
+    assert.equal(r.w.counts.review, 1);
+    const [card] = asks(lead).filter(ask => ask.delivery);
+    assert.match(card.delivery.review, /^复审作废/);
+    assert.equal(r.w.counts.accept, 0);
+  } finally { await r.close(); }
+});
+
+test('passed for the same version: 领航 merges a risky change within the limits under 做完直接合; before the verdict it cannot', { timeout: 60_000 }, async () => {
+  const { r, lead, finish } = await branchRig({ changes: sized(6, 60) });
+  try {
+    const refusals = [];
+    r.w.script = ({ event, results }) => {
+      if (results) { refusals.push(results[0]); return ''; }
+      return /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '条件都满足' }]] : [['nothing', {}]];
+    };
+    await r.scans(lead, 15);
+    assert.equal(r.w.counts.accept, 0, 'no merge while the review runs');
+    await finish('结论：通过\n- 对\n测试：ok');
+    assert.equal(r.w.counts.accept, 1, 'merged after the review passed');
+  } finally { await r.close(); }
+});
+
+test('the review rule, read alone: wanted by risk or by asking, once per hand-back, its verdict bound to the version', () => {
+  const risky = sized(6, 60), small = sized(1, 5);
+  const v = { head: 'h1', tree: 't1', landing: risky };
+  assert.deepEqual([reviewStep('auto', v, [], 'a1').next, reviewStep('auto', { ...v, landing: small }, [], 'a1').next, reviewStep('required', { ...v, landing: small }, [], 'a1').next, reviewStep('skip', v, [], 'a1').next],
+    ['arrange', 'go', 'arrange', 'go']);
+  const review = { id: 'r', conversation: 'c', turn: 't', account: 'b', head: 'h1', tree: 't1', after: 'a1', by: 'rule', at: '' };
+  assert.equal(reviewStep('auto', v, [{ ...review, state: 'running' }], 'a1').next, 'wait');
+  assert.equal(reviewStep('auto', v, [{ ...review, state: 'changes' }], 'a1').next, 'changes');
+  assert.deepEqual(reviewStep('auto', v, [{ ...review, state: 'pass' }], 'a1'), { next: 'go', wanted: true, review: { ...review, state: 'pass' }, label: '复审通过（账号 b）', held: '' });
+  // Void (or moved since) for this hand-back: not arranged again by itself; held for the user.
+  const moved = reviewStep('auto', { ...v, tree: 't2' }, [{ ...review, state: 'void', why: '复审对话改了' }], 'a1');
+  assert.deepEqual([moved.next, moved.held !== ''], ['go', true]);
+  // A new hand-back of a new version: arranged again.
+  assert.equal(reviewStep('auto', { ...v, head: 'h2' }, [{ ...review, state: 'changes' }], 'a2').next, 'arrange');
+  assert.deepEqual([reviewVerdict('结论：通过'), reviewVerdict('结论：**要改**'), reviewVerdict('说不好')], ['pass', 'changes', 'unclear']);
+  // The reviewer's account: another one than the author's, not one billed by use; none such: the author's own.
+  const project = { id: 'p', defaultAccount: 'a', accounts: [{ name: 'a', type: 'claude', used: 0 }, { name: 'k', type: 'codex', used: 0, paid: true }, { name: 'b', type: 'codex', used: 0 }] };
+  assert.equal(reviewerPick(project, 'a').account, 'b');
+  assert.equal(reviewerPick({ ...project, accounts: project.accounts.slice(0, 2) }, 'a').account, 'a');
+});
