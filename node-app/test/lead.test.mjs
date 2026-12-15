@@ -934,10 +934,10 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     // The finished turns cannot be taken back.
     assert.equal(dids[0].undo, '');
     assert.equal((await env.post('lead/undo/' + dids[0].id)).status, 409);
-    // The user's answer to the card goes back to the task's session, which passes it on (as 领航's, with how far to go on it).
+    // The user's answer to the card goes back to the task's session, which passes it on word for word: the user's, not 领航's.
     await env.post('lead/asks/' + ask.id, { answer: '停下，够了。' });
-    const last = await until(() => lastTurn(env, conversation), value => value.prompt.startsWith('停下，够了。\n') && value.status === 'done', 'the passed-on turn');
-    assert.equal(last.lead?.prompt, true);
+    const last = await until(() => lastTurn(env, conversation), value => value.prompt === '停下，够了。' && value.status === 'done', 'the passed-on turn');
+    assert.equal(last.lead?.prompt, undefined);
     assert.equal((await items('ask'))[1].resolved.answer, '停下，够了。');
     // That answer was read too, and left nothing to the user.
     await until(async () => read, value => value === 5, 'the last answer read');
@@ -986,7 +986,7 @@ test('several things handed over at once are questions on the card: each picked,
     const turn = await until(() => lastTurn(env, conversation), value => value.prompt !== '巡检结果：两件事等你定' && value.status === 'done', 'the picks sent');
     assert.ok(turn.prompt.startsWith('220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查'), turn.prompt);
     const [answered] = await items('ask');
-    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '先删明确没用的；我自己去查']);
+    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查']);
     assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '我自己去查' } })).status, 409);
   } finally { await close(); }
 });

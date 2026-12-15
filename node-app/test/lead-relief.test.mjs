@@ -84,9 +84,10 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
     assert.equal(row(lead, kept), undefined);
     assert.deepEqual(asks(lead).filter(item => item.conversationId === push.id).map(item => item.kind), ['approval']);
     assert.equal(asking.decided, undefined, 'nothing approved on the user\'s behalf');
-    // A failed turn goes to its task's session (a transient one may be retried there); left alone, its row says it failed.
+    // A failed turn goes to its task's session (a transient one may be retried there); left alone there, it is the user's card.
     assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + broken.id + '）的这一轮失败了')), true);
-    assert.equal(row(lead, broken).status, 'failed');
+    assert.deepEqual(asks(lead).filter(item => item.conversationId === broken.id).map(item => item.kind), ['failed']);
+    assert.equal(row(lead, broken).status, 'waiting');
     // Handed back: an old turn stays theirs; the running one, once it ends, is taken up at once.
     lead.setFollow(kept.id, true);
     Object.assign(live, { status: 'done', answer: '修好了，要我接着把测试补上吗？', finishedAt: later() });
@@ -259,10 +260,10 @@ test('这几件都按建议办: the cards whose view names an answer are answere
     assert.deepEqual(result.left.map(item => [item.id, item.error]), [[of(d).id, '这张卡片没有可以直接照办的建议'], [of(e).id, '这张卡片没有可以直接照办的建议'], ['gone', '这张卡片已经处理过了']]);
     const after = asks(lead);
     assert.deepEqual([after.find(item => item.id === of(a).id).resolved.follow, after.find(item => item.id === of(b).id).resolved.answer], [true, '缓存：换新的\n日志：保留 7 天']);
-    // Each answer is put to its task's session, which passes it on.
+    // Each answer is put to its task's session, which passes it on word for word: the user's answer, not 领航's words.
     await r.settle(lead);
-    assert.equal(r.w.turns[a.id].at(-1).prompt, '按这个建议办：另开任务修，两端要一起改\n' + REPLY_BOUNDARY);
-    assert.equal(r.w.turns[b.id].at(-1).prompt, '缓存：换新的\n日志：保留 7 天\n' + REPLY_BOUNDARY);
+    assert.equal(r.w.turns[a.id].at(-1).prompt, '按这个建议办：另开任务修，两端要一起改');
+    assert.equal(r.w.turns[b.id].at(-1).prompt, '缓存：换新的\n日志：保留 7 天');
     assert.equal(pushing.permission.id, 'perm1', 'the approval still waits');
     assert.equal(asks(lead).find(item => item.id === of(e).id).resolved, null);
     await lead.answerAsk(of(e).id, { answer: ALLOW });

@@ -3015,7 +3015,7 @@ export class Lead {
     return { stop: event, conversation, fact, left: why => {
       // (Still waiting, and still 领航's to look at: else the user has it in the conversation itself.)
       const now = this.host.liveTurns().find(item => item.id === turn.id)?.permission;
-      if (now?.id === permission.id && this.following(conversation.id)) this.permissionCard(conversation, turn, now, why);
+      if (now?.id === permission.id && this.following(conversation.id) && !this.paused(conversation.id)) this.permissionCard(conversation, turn, now, why);
     } };
   }
 
@@ -3037,7 +3037,7 @@ export class Lead {
     if (this.paused(conversation.id)) { left(PAUSED_WHY); return undefined; }
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）的这一轮';
     const part = task.assignments?.[conversation.id];
-    if (failed) return { stop: event, conversation, left, fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
+    if (failed) return { stop: event, conversation, left, after: () => left('这一轮失败了，我没让它重试'), fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
       + (transient(turn) && this.started.has(turn.id) ? '代码查到的：像是临时的连接问题，这一轮还没有任何输出，可以 reply 让它重试。' : '代码查到的：不像临时的连接问题，或者这一轮已经做了一部分。先看原因；重试也解决不了的，告诉用户。') };
     return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '')
       + '看它的回答是不是留了事情：提了问题、给了几个方案让选、说「要的话我就做」、还有缺口没补。它最后说：\n<对话内容>\n' + quoted(tail(turn.answer, 4000)) + '\n</对话内容>' };
@@ -3121,7 +3121,7 @@ export class Lead {
     const about = ask.conversationId ? '（你问的时候说的是对话 ID ' + ask.conversationId + '）' : '';
     return { stop: event, attachments, done: () => this.told(event.ask),
       fact: '用户回了你出的卡片。你问的是：' + clip(plain(ask.title || ask.asked), 300) + about + (ask.lean ? '\n你当时的建议：' + clip(plain(ask.lean), 300) : '')
-        + '\n他的回答（这是用户本人的决定，照着办；要告诉哪个对话就用 reply，把他的意思说清楚，别改他的意思）：\n<用户的回答>\n' + end.answer.replace(/<\/?\s*用户的回答/g, '‹用户的回答') + '\n</用户的回答>'
+        + '\n他的回答（这是用户本人的决定，照着办；要原样告诉哪个对话就用 reply 填 card: ' + event.ask + '，要补充说明就用 reply 写 text，别改他的意思）：\n<用户的回答>\n' + end.answer.replace(/<\/?\s*用户的回答/g, '‹用户的回答') + '\n</用户的回答>'
         + (attachments.length ? '\n他附了文件：' + attachments.join('、') + '（reply 时写进 attachments 就会一起交给那个对话）' : ''),
       // The model could not be asked, or the user stopped it: they are told their answer was not acted on (it stays in the thread), once.
       left: (why, stopped) => {
@@ -3238,9 +3238,10 @@ export class Lead {
     const one = about.length === 1 ? told.find(item => item.conversation)?.conversation : undefined;
     const conversationField = { conversation: { ...str, description: '对话 ID：这件任务里交给你跟的对话' } };
     const tools = [...LOOK, ...TASK_LOOK,
-      tool('reply', '给这件任务里的一个对话回一句话：回它问的技术问题、让它接着做、指出缺口让它补、失败了让它重试，或者把用户在卡片上定的事告诉它。那个对话要停着（没有回合在跑）。不能写合并、推送、发布、部署、删除或往外发东西这类回不了头的事：那些用 ask_user 交给用户。', {
-        ...conversationField, text: { ...str, description: '发给那个对话的话，像用户自己说的一样，写完整' },
-        attachments: { type: 'array', items: str, description: '用户在卡片上附的文件里要一起交给它的（照上面写的路径）；没有就不填' }, ...reason }, ['conversation', 'text', 'reason']),
+      tool('reply', '给这件任务里的一个对话回一句话：回它问的技术问题、让它接着做、指出缺口让它补、失败了让它重试，或者把用户在卡片上定的事告诉它。那个对话要停着（没有回合在跑）。你自己说的话不能写合并、推送、发布、部署、删除或往外发东西这类回不了头的事：那些用 ask_user 交给用户。用户在卡片上的回答要原样转过去时填 card，不用写 text。', {
+        ...conversationField, text: { ...str, description: '发给那个对话的话，像用户自己说的一样，写完整（填了 card 就不用写）' },
+        card: { ...str, description: '这次告诉你的、用户回了的卡片 ID：把用户的回答原样发给那个对话，算用户自己说的' },
+        attachments: { type: 'array', items: str, description: '用户在卡片上附的文件里要一起交给它的（照上面写的路径）；没有就不填' }, ...reason }, ['conversation', 'reason']),
       tool('answer_question', '替用户回答一个对话正等着的选择题：技术上的、你有把握的。要在产品方案里选、要改范围的，用 ask_user 交给用户。', {
         ...conversationField, answers: { type: 'object', description: '问题原文 → 选中的选项文字', additionalProperties: str }, ...reason }),
       tool('approve', '批准一个对话正等着的操作。固定规矩管的操作不会到你这里，已经直接出卡片给用户了。', { ...conversationField, ...reason }),
@@ -3262,7 +3263,7 @@ export class Lead {
         for (const item of told) {
           if (item.stop.type !== 'finished' || !item.conversation) continue;
           const last = this.host.turns(item.conversation.id).at(-1);
-          if (!last || last.id !== item.stop.turnId || last.status !== 'done' || this.touched.has(last.id)) continue;
+          if (!last || last.id !== item.stop.turnId || last.status !== 'done' || this.touched.get(last.id) === 'seen') continue;
           this.append({ ...this.stamp(), type: 'seen', conversationId: item.conversation.id, conversation: item.conversation.name, projectId: item.conversation.projectId, turnId: last.id, ...this.filesOf(item.conversation.id, last.id) });
         }
         return 'end';
@@ -3270,10 +3271,21 @@ export class Lead {
       if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope.channel, goal: input.goal, source: '任务「' + task.title + '」' }); return true; }
       if (call.name === 'reply') {
         const conversation = mine(text(input.conversation));
-        const words = text(input.text).trim();
+        // The user's own answer on a card, passed on as they wrote it: their words, not 领航's, so nothing of them is held back.
+        // (Named by its card, or written out word for word.)
+        const answers = new Map(told.flatMap(item => {
+          if (item.stop.type !== 'answer') return [];
+          const ask = item.stop.ask;
+          const end = this.items.findLast(line => line.type === 'resolved' && line.ask === ask);
+          return end?.type === 'resolved' && end.answer.trim() ? [[ask, end.answer.trim()] as const] : [];
+        }));
+        const card = text(input.card).trim();
+        if (card && !answers.has(card)) throw new LeadError('这次告诉你的情况里没有用户回了的这张卡片：' + card);
+        const words = card ? answers.get(card) as string : text(input.text).trim();
         if (!words) throw new LeadError('text 不能为空');
+        const relayed = [...answers.values()].includes(words);
         // What cannot be taken back with another message is never said for the user: the model is told, and hands it over.
-        if (outward(words)) throw new LeadError(OUTWARD_SAID);
+        if (!relayed && outward(words)) throw new LeadError(OUTWARD_SAID);
         const sent = Array.isArray(input.attachments) ? [...new Set(input.attachments.map(item => text(item)))] : [];
         const unknown = sent.find(path => !given.has(path));
         if (unknown !== undefined) throw new LeadError('没有这个附件：' + unknown + '（只能转交用户在卡片上附的文件）');
@@ -3281,7 +3293,23 @@ export class Lead {
         const last = turns.at(-1);
         if (!last) throw new LeadError('这个对话还没有开始过');
         if (turns.some(active)) throw new LeadError('它还在跑，不往里插话：等它停下（会再告诉你）；要它马上停就用 stop，等的是选择题就用 answer_question');
-        round('回了「' + conversation.name + '」：' + clip(plain(words), 120));
+        if (relayed) {
+          acting();
+          await this.carry(batch.key, 'send', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: '', said: words }, async key => {
+            const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
+            const turnId = await this.host.send(conversation.id, words, sent);
+            if (!turnId) this.noteSent(conversation.id, words, '');
+            // (Recorded as passed on: the conversation keeps the words as the user's, `index`.)
+            this.did(conversation, { action: 'send', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked: '', said: words, ...(sent.length ? { attachments: sent } : {}), reason: text(input.reason), evidence: [], undo: '', intent: key });
+          });
+          this.board.reply(task.id, '把你的回答转给了「' + conversation.name + '」');
+          return true;
+        }
+        // A dropped connection before any output is retried once per task: a second one is the user's.
+        if (last.status === 'failed' && transient(last)) {
+          if (!own) this.board.reply(task.id, '让「' + conversation.name + '」重试');
+          else if (!this.board.round(task.id, this.busy?.key ?? '', '让「' + conversation.name + '」重试：' + clip(plain(words), 120), true)) throw new LeadError('这件任务的临时失败已经重试过一次了（或者预算用完了）：不再重试，把情况告诉用户');
+        } else round('回了「' + conversation.name + '」：' + clip(plain(words), 120));
         acting();
         // (Its intent names the turn it answers, when this run was told of that turn's end: then that event is settled with it.)
         const origin = told.find(item => item.stop.type === 'finished' && item.stop.conversationId === conversation.id && item.stop.turnId === last.id)?.stop.key ?? batch.key;
