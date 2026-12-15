@@ -1738,7 +1738,6 @@ input[type=time], input[type=number] {
 .lead-quick .acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .lead-quick .acts .lead-actions { display: contents; }
 .lead-other { margin-left: auto; color: var(--text-2); }
-.lead-look { margin-left: auto; color: var(--text-2); }
 .lead-shelved { display: block; width: 100%; margin-top: 2px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
 .lead-shelved:hover { background: var(--hover); }
 .lead-shelved b { color: var(--text-2); font-weight: 600; }
@@ -1812,25 +1811,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-tabs small { margin-left: 5px; font-size: 11px; color: var(--text-3); }
 .lead-tabs button.on small { color: var(--text-2); }
 .lead-rules-lede { margin: 0 0 6px; font-size: 12.5px; color: var(--text-3); }
-/* 授权格子: project × kind of thing; 直接办 green, 先问你 plain; a click opens a small control under the words. */
-.lead-grant-grid { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; }
-.lead-grant-row { display: grid; grid-template-columns: 7em repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; align-items: stretch; }
-.lead-grant-row.head { align-items: end; }
-.lead-grant-type { font-size: 12px; color: var(--text-3); padding: 0 4px; }
-.lead-grant-project { align-self: center; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-grant-cell { display: flex; flex-direction: column; min-width: 0; border-radius: var(--soft-r-row); background: var(--soft-block); }
-.lead-grant-cell.L2 { background: var(--green-soft); }
-.lead-grant-main { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 8px 11px; border: 0; background: none; text-align: left; color: var(--text); border-radius: var(--soft-r-row); }
-.lead-grant-main:hover { background: var(--hover); }
-.lead-grant-main .lv { font-size: 13px; font-weight: 600; }
-.lead-grant-cell.L2 .lv { color: var(--green); }
-.lead-grant-main .lv small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-3); }
-.lead-grant-main .nums, .lead-grant-main .why { font-size: 11.5px; color: var(--text-3); }
-.lead-grant-main .why.warn { color: var(--ember-ink); }
-.lead-grant-offer { align-self: flex-start; margin: 0 11px 8px; font-size: 11.5px; color: var(--accent-ink); }
-.lead-grant-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 11px 10px; border-top: 1px solid var(--surface); }
-.lead-grant-days { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
-.lead-grant-days input { width: 4.5em; height: 30px; font: inherit; font-size: 12.5px; padding: 0 8px; border: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); color: var(--text); }
+/* What 领航 said with a budget card (the class name predates the card). */
 .lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .lead-spend-said { margin: 0 0 10px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
 /* One of a few to pick (a tool's tier, 网址 / 本地命令): pills in one track; the picked one is raised and heavier, and says so to a screen reader (aria-pressed). */
