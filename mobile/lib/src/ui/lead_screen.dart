@@ -909,13 +909,14 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     return ListenableBuilder(listenable: lead, builder: (context, _) {
       final view = lead.view;
       final board=view?.board;
-      return Scaffold(
+      return WorkspaceScaffold(
         drawer: board==null ? null : Theme(data: widget.app, child: WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
           active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
           openChannel:(id)=>_navigate('对话',channel:id))),
-        appBar: AppBar(
-          leading:board==null?null:const SidebarButton(),
-          titleSpacing:0,
+        appBar: (docked) => AppBar(
+          automaticallyImplyLeading: !docked,
+          leading: board == null || docked ? null : const SidebarButton(),
+          titleSpacing: docked ? 20 : 0,
           flexibleSpace: iosGlass(context) ? glassBar : null,
           backgroundColor: iosGlass(context) ? Colors.transparent : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

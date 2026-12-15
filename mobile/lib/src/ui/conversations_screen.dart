@@ -567,7 +567,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     ]);
   }
 
-  Widget _drawer(ConversationFeed current) => WorkspaceDrawer(
+  Widget _drawer(ConversationFeed current, {Destination active = Destination.history}) => WorkspaceDrawer(
+    active: active,
     feed:current, select:_select, openChannel:(id)=>_lead('',Destination.lead,id),
   );
 
@@ -608,12 +609,27 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       case Destination.accounts:
       case Destination.settings:
         if (!current.client.canManage) return;
-        var tab = destination == Destination.projects ? 2 : destination == Destination.accounts ? 3 : 4;
+        const tabs = {Destination.projects, Destination.accounts, Destination.settings};
+        var active = destination;
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => StatefulBuilder(
-          builder: (_, update) => Workbench(
-            key: ValueKey((current.client, tab)), tab: tab, feed: current, servers: _backends,
-            schedules: _schedules, openChat: _startChat, selectTab: (index) => update(() => tab = index),
-          ),
+          builder: (route, update) {
+            void select(Destination page) {
+              if (tabs.contains(page)) {
+                update(() => active = page);
+              } else {
+                if (page != Destination.servers) Navigator.of(route).popUntil((r) => r.isFirst);
+                _select(page);
+              }
+            }
+            return Workbench(
+              key: ValueKey((current.client, active)), feed: current, servers: _backends,
+              schedules: _schedules, openChat: _startChat,
+              sidebar: WorkspaceDrawer(feed: current, active: active, select: select, openChannel: (id) {
+                Navigator.of(route).popUntil((r) => r.isFirst);
+                _lead('', Destination.lead, id);
+              }),
+            );
+          },
         ))).then((_) {
           if (mounted && feed == current && current.client == widget.state.client) {
             unawaited(current.refreshProjects().then((_) {
@@ -653,13 +669,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       ));
     }
     final ios = iosGlass(context);
-    return Scaffold(
-      drawer: _drawer(current),
-      drawerScrimColor: Colors.black.withValues(alpha: .22),
+    return WorkspaceScaffold(
+      drawer: _drawer(current, active: Destination.compose),
       onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
-      appBar: AppBar(
-        leading: const SidebarButton(),
-        titleSpacing: 0,
+      appBar: (docked) => AppBar(
+        leading: docked ? null : const SidebarButton(),
+        titleSpacing: docked ? 20 : 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
         title: GestureDetector(
@@ -713,13 +728,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget _list(BuildContext context) {
     final palette = context.palette;
     final current = feed;
-    return Scaffold(
+    return WorkspaceScaffold(
       drawer: current == null ? null : _drawer(current),
-      appBar: AppBar(
-        leading: searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
+      appBar: (docked) => AppBar(
+        leading: searching || current == null ? BackButton(onPressed: _leaveHistory) : docked ? null : const SidebarButton(),
         flexibleSpace: iosGlass(context) ? glassBar : null,
         backgroundColor: iosGlass(context) ? Colors.transparent : null,
-        titleSpacing: 0,
+        titleSpacing: docked && !searching ? 20 : 0,
         title: searching
             ? TextField(controller: _searchText, autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
             : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [

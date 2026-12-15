@@ -344,6 +344,17 @@ void main() {
     expect(find.text('Docker 不可用'), findsNothing);
     expect(find.text('设备与配对'), findsNothing);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/manage.png');
+
+    // Rotate while in settings; changing management tabs should not stack routes.
+    tester.view.physicalSize = const Size(2266, 1488);
+    await settle(tester);
+    await tap('账号');
+    expect(find.byTooltip('添加账号'), findsOneWidget);
+    await tap('项目');
+    expect(find.byTooltip('创建项目'), findsOneWidget);
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.text('选择项目'), findsOneWidget);
     await teardown(tester);
   });
   testWidgets('same device fixture as desktop: failed save keeps the multi-account project form', (tester) async {

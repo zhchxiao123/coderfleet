@@ -15,6 +15,7 @@ import '../state.dart';
 import 'attachments.dart';
 import 'lead_board.dart';
 import 'steady_scroll.dart';
+import 'sidebar.dart';
 import 'theme.dart';
 import 'glass.dart';
 // ignore: deprecated_member_use
@@ -171,7 +172,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          DefaultTextStyle(
+          DefaultTextStyle.merge(
             style: TextStyle(fontSize: 12, color: p.text2, fontWeight: FontWeight.w400),
             child: Row(children: [
               if (alert.isNotEmpty)
@@ -523,9 +524,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final worker=task?.workers.where((w)=>w.id==conversationId).firstOrNull;
     final hasTask=task!=null || widget.conversation?.taskId.isNotEmpty==true;
     final inset = ios && !hasTask ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
-    return Scaffold(
+    return WorkspaceScaffold(
       drawer: widget.drawer?.call(conversationId),
-      drawerScrimColor: Colors.black.withValues(alpha: .22),
       onDrawerChanged: (open) {
         if (open) {
           widget.feed.start();
@@ -534,9 +534,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         }
       },
       extendBodyBehindAppBar: ios && !hasTask,
-      appBar: AppBar(
-        leading: widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
-        titleSpacing: 0,
+      appBar: (docked) => AppBar(
+        automaticallyImplyLeading: !docked,
+        leading: docked ? null : widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
+        titleSpacing: docked ? 20 : 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
         scrolledUnderElevation: 0,

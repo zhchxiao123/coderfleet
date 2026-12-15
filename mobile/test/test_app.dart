@@ -9,6 +9,7 @@ import 'package:coderfleet_mobile/main.dart';
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/notifications.dart';
 import 'package:coderfleet_mobile/src/state.dart';
+import 'package:coderfleet_mobile/src/ui/sidebar.dart';
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -62,12 +63,7 @@ Future<AppState> pumpApp(WidgetTester tester, FakeBackend backend, {bool signedI
   await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state, themeMode: mode, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK'], notifier: notifier)));
   await settle(tester);
   // Existing list and search scenarios start in the full conversation history.
-  if (signedIn && openHistory) {
-    await tester.tap(find.byTooltip('打开侧栏'));
-    await settle(tester);
-    await tester.tap(find.text('对话'));
-    await settle(tester);
-  }
+  if (signedIn && openHistory) await workspacePage(tester, '对话');
   return state;
 }
 
@@ -85,10 +81,13 @@ Future<void> teardown(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 2));
 }
 
-/// Exercise navigation through the same drawer used on a phone.
+/// Navigate through the workspace sidebar, opening it first on narrow windows.
 Future<void> workspacePage(WidgetTester tester, String name) async {
-  await tester.tap(find.byTooltip('打开侧栏'));
-  await settle(tester);
-  await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(name)));
+  final open = find.byTooltip('打开侧栏');
+  if (open.evaluate().isNotEmpty) {
+    await tester.tap(open);
+    await settle(tester);
+  }
+  await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text(name)));
   await settle(tester);
 }
