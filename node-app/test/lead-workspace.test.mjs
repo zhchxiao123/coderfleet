@@ -372,7 +372,7 @@ test('the user\'s own runs have the 工作间; what 领航 is told of it; a look
   } finally { await r.close(); }
 });
 
-test('a task\'s finished turn is looked into in the 工作间, in its project, and the card says what was looked at; a run that may grant something goes without', { timeout: 60_000 }, async () => {
+test('a task\'s finished turn is looked into in the 工作间, in its project, and the card says what was looked at; an approval there is the same session\'s, with the 工作间 too', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     const box = r.room(['app']);
@@ -380,25 +380,29 @@ test('a task\'s finished turn is looked into in the 工作间, in its project, a
     r.seed(null, { enabled: true, since: new Date(Date.now() - 3_600_000).toISOString(), handled: [], rules: [], manual: [], dismissed: {}, pending: [] });
     const lead = r.lead();
     const c = r.w.conv('改端口');
-    r.w.script = ({ event, results }) => /这一轮结束了/.test(event)
-      ? results ? [['ask_user', { question: '端口改成 8080 了，要不要合并', lean: '看着对' }]] : [['bash', { command: 'cat port.txt && pwd' }], ['grep', { pattern: '8080' }]]
-      : /Bash/.test(event) ? [['ask_user', { question: '要不要让它列目录' }]] : '没事';
+    // (The run ends once the card is written: what ask_user answers says so.)
+    r.w.script = ({ event, results }) => results?.some(result => /卡片出了/.test(result)) ? '' : /这一轮结束了/.test(event)
+      ? results ? [['ask_user', { question: '端口改成 8080 了，要不要合并', lean: '看着对', conversation: c.id }]] : [['bash', { command: 'cat port.txt && pwd' }], ['grep', { pattern: '8080' }]]
+      : /Bash/.test(event) ? [['ask_user', { question: '要不要让它列目录', conversation: c.id }]] : '没事';
     r.w.turn(c, { status: 'done', prompt: '把端口改成 8080', answer: '改好了，要合并吗？', createdAt: new Date(Date.now() - 1000).toISOString(), finishedAt: new Date().toISOString() });
     await r.settle(lead);
     const finished = r.llm.requests.find(request => /这一轮结束了/.test(request.prompt));
     assert.deepEqual(roomTools(finished), ROOM_TOOLS);
     assert.match(systemOf(finished), /# 工作间[\s\S]*这一轮说的对话在项目 \/projects\/app，命令从那里跑/);
     assert.deepEqual(box.calls.filter(call => /cat port/.test(call.command)).map(call => call.cwd), ['/projects/app']);
-    const card = lead.view().items.find(item => item.type === 'ask' && item.kind === 'finished');
+    const card = lead.view().items.find(item => item.type === 'ask' && item.kind === 'decide');
     assert.deepEqual(card.evidence, [{ command: 'cat port.txt && pwd', output: '8080\n/projects/app\n' }, { command: 'grep 8080', output: 'port.txt:1: 8080' }]);
-    // An approval in the same conversation: decided without it, and nothing of it in what the model is told.
+    // An approval in the same conversation is the task's session's too, the 工作间 with it: what may be approved is held by code
+    // (the fixed rules), not by what the model can look at. Handed to the user, the card is the turn's own approval.
     const before = r.llm.requests.length;
     r.w.turn(c, { status: 'running', permission: { id: 'p1', title: 'Bash', allow: true, details: JSON.stringify({ command: 'ls' }) } });
     await r.settle(lead);
     const approval = r.llm.requests.slice(before).find(request => /Bash/.test(request.prompt.split('## 现在要你处理的事\n')[1] ?? ''));
     assert.ok(approval, 'the approval was put to the model');
-    assert.deepEqual(roomTools(approval), []);
-    assert.doesNotMatch(systemOf(approval), /# 工作间/);
+    assert.deepEqual(roomTools(approval), ROOM_TOOLS);
+    assert.match(systemOf(approval), /# 工作间/);
+    const asked = lead.view().items.find(item => item.type === 'ask' && item.kind === 'approval');
+    assert.deepEqual([asked.conversationId, asked.permissionId, asked.why], [c.id, 'p1', '要不要让它列目录']);
   } finally { await r.close(); }
 });
 
@@ -422,7 +426,8 @@ test('a conversation on its own branch: 领航 is told where its checkout is, an
     r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, projectId: 'app', title: '改端口', branch: 'cf/port-j1', directory: '/workspace/.coderfleet-work/j1', base, baseBranch: 'main', state: 'working' } };
     r.w.script = ({ prompt, event, results }) => {
       if (!/这一轮结束了/.test(event)) return '没事';
-      if (results) return [['ask_user', { question: '端口改成 8080 了，要不要合并' }]];
+      if (results?.some(result => /卡片出了/.test(result))) return '';
+      if (results) return [['ask_user', { question: '端口改成 8080 了，要不要合并', conversation: c.id }]];
       return [['bash', { command: /连同没提交的改动一起看：(git --git-dir=\S+ --work-tree=\S+ diff \S+?)。/.exec(prompt)[1] }], ['read', { path: '/projects/app/.coderfleet-work/j1/port.txt' }]];
     };
     r.w.turn(c, { status: 'done', prompt: '把端口改成 8080', answer: '改好了，还没提交，要合并吗？', createdAt: new Date(Date.now() - 1000).toISOString(), finishedAt: new Date().toISOString() });
