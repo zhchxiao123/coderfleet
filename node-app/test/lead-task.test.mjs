@@ -244,3 +244,26 @@ test('the overall check is an event of the task\'s own lane: not while the task 
   for (let index = 0; index < 3; index += 1) await r.settle(lead);
   assert.equal(checks, 1);
 });
+
+test('the task\'s own session writes the task with update_task when one of its conversations stops; it cannot open another task there', async t => {
+  const r = await rig();
+  t.after(r.close);
+  const lead = r.lead();
+  lead.setEnabled(true);
+  const c = r.w.conv('登录页改版');
+  lead.setFollow(c.id, true);
+  const id = lead.taskLinks().get(c.id).taskId;
+  const results = [];
+  r.w.script = ({ prompt, results: back }) => {
+    if (prompt.includes(CHECKING)) return '';
+    if (back) { results.push(...back); return ''; }
+    return [['update_task', { summary: '桌面端改好了，手机端还没动', next: '派手机端', steps: [{ text: '改桌面端', by: c.id, done: true }, { text: '改手机端', by: 'lead' }] }], ['open_task', { goal: '另开一件' }]];
+  };
+  r.w.turn(c, { status: 'done', answer: '桌面端改好了', finishedAt: later() });
+  await r.settle(lead);
+  const task = lead.view().board.tasks.find(item => item.id === id);
+  assert.deepEqual([task.summary, task.next], ['桌面端改好了，手机端还没动', '派手机端']);
+  assert.deepEqual(task.steps.map(step => step.text), ['改桌面端', '改手机端']);
+  assert.equal(lead.view().board.tasks.length, 1);
+  assert.deepEqual(results, ['记下了', 'Tool open_task not found']);
+});
