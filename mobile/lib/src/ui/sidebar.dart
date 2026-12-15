@@ -100,6 +100,8 @@ class WorkspaceLayout extends StatefulWidget {
     required this.child,
     this.onSearch,
     this.onCompose,
+    this.section,
+    this.keepsListPlace = false,
   });
 
   final Widget rail;
@@ -107,6 +109,15 @@ class WorkspaceLayout extends StatefulWidget {
   final Widget child;
   final VoidCallback? onSearch;
   final VoidCallback? onCompose;
+
+  /// The rail page being shown. Choosing another one ends a dock or slide still in flight: the new
+  /// page's list is where it is going from its first frame, and only the page's own fade plays.
+  final Object? section;
+
+  /// This page shows a context list even before it has handed one over (领航 and 任务 build theirs once
+  /// they are on screen and their board is in): the column keeps its place, empty, instead of closing and
+  /// opening again.
+  final bool keepsListPlace;
 
   static void closeOverlayOf(BuildContext context) {
     context.getInheritedWidgetOfExactType<_SidebarScope>()?.closeOverlay();
@@ -135,8 +146,36 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   late final _slide = AnimationController(vsync: this)
     // Fully closed: the toolbar's own button takes over from the one floating above the overlay.
     ..addStatusListener((status) {
-      if (status == AnimationStatus.dismissed && mounted) setState(() {});
+      if (status != AnimationStatus.dismissed || !mounted) return;
+      final keyboard = _toggleHasFocus;
+      setState(() {});
+      if (keyboard) _focusToggle();
     });
+
+  Widget? get _list =>
+      widget.contextList ?? (widget.keepsListPlace ? ColoredBox(color: listPaneColor(context)) : null);
+
+  // Every toolbar and floating toggle under this layout, so the keyboard focus can follow the button
+  // from one copy to the other when the overlay comes or goes.
+  final _toggles = <_SidebarToggleState>{};
+
+  bool get _toggleHasFocus => _toggles.any((t) => t._focus.hasFocus);
+
+  /// After the next frame, puts the focus on the toggle that is showing then (the floating one while the
+  /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
+  /// from the chat input leaves the focus where it was.
+  void _focusToggle() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final floating = _overlayShown && layoutClassOf(context) == LayoutClass.medium;
+      for (final t in _toggles) {
+        if (t.mounted && t._visible && t.widget.floating == floating && t._focus.canRequestFocus) {
+          t._focus.requestFocus();
+          return;
+        }
+      }
+    });
+  }
 
   /// The portrait overlay is out, coming or going: its toggle floats above it, where the toolbar's was.
   bool get _overlayShown => overlayOpen || _slide.value > 0;
@@ -146,19 +185,24 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     final target = shown ? 1.0 : 0.0;
     if (duration == Duration.zero) {
       controller.value = target;
-    } else {
+    } else if (shown) {
       controller.animateTo(target, duration: duration, curve: Curves.easeOutCubic);
+    } else {
+      // Backwards, so reaching 0 reports `dismissed` (animateTo would report `completed` there).
+      controller.animateBack(target, duration: duration, curve: Curves.easeOutCubic);
     }
   }
 
   void _toggle(LayoutClass layout) {
-    if (widget.contextList == null) return;
+    if (_list == null) return;
     if (layout == LayoutClass.expanded) {
       setState(() => expanded = !expanded);
       _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
+      final keyboard = _toggleHasFocus;
       setState(() => overlayOpen = !overlayOpen);
       _drive(_slide, overlayOpen);
+      if (keyboard) _focusToggle();
     }
   }
 
@@ -171,9 +215,20 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   void didUpdateWidget(WorkspaceLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.contextList == null && overlayOpen) {
+    if (_list == null && overlayOpen) {
       overlayOpen = false;
       _slide.value = 0;
+    }
+    if (widget.section != oldWidget.section) {
+      // Another rail page: no list still narrowing or sliding beside it.
+      _dock
+        ..stop()
+        ..value = expanded ? 1 : 0;
+      // The portrait overlay was for the page left behind: it goes at once with it.
+      overlayOpen = false;
+      _slide
+        ..stop()
+        ..value = 0;
     }
   }
 
@@ -187,7 +242,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
-    final hasList = widget.contextList != null;
+    final hasList = _list != null;
     if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
       // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
       // (outside that width they are not built at all; the controller is reset for the way back).
@@ -196,6 +251,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         _slide.value = 0;
         if (overlayOpen) setState(() => overlayOpen = false);
       });
+      // The floating toggle goes with the overlay: a keyboard focus on it moves to the toolbar's.
+      if (_toggleHasFocus) _focusToggle();
     }
     final scope = _SidebarScope(
       layout: layout,
@@ -205,6 +262,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       hasContextList: hasList,
       toggle: () => _toggle(layout),
       closeOverlay: _closeOverlay,
+      state: this,
       child: _buildBody(context, layout, hasList),
     );
     final bindings = <ShortcutActivator, VoidCallback>{
@@ -270,7 +328,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
               ),
             );
           },
-          child: SizedBox(width: 264, child: showDocked ? widget.contextList : null),
+          child: SizedBox(width: 264, child: showDocked ? _list : null),
         ),
         Expanded(
           child: Stack(
@@ -333,7 +391,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                             child: MediaQuery.removePadding(
                               context: context,
                               removeTop: true,
-                              child: widget.contextList ?? const SizedBox.shrink(),
+                              child: _list ?? const SizedBox.shrink(),
                             ),
                           ),
                         ],
@@ -411,8 +469,11 @@ class _SidebarScope extends InheritedWidget {
     required this.hasContextList,
     required this.toggle,
     required this.closeOverlay,
+    required this.state,
     required super.child,
   });
+
+  final _WorkspaceLayoutState state;
 
   final LayoutClass layout;
   final bool expanded;
@@ -434,7 +495,7 @@ class _SidebarScope extends InheritedWidget {
 }
 
 /// Toggles the contextual list pane (docked on >=900pt, slide-over on 600..899pt).
-class SidebarToggle extends StatelessWidget {
+class SidebarToggle extends StatefulWidget {
   const SidebarToggle({super.key, this.floating = false});
 
   /// The copy [WorkspaceLayout] floats above the portrait overlay; the toolbar's own steps aside meanwhile.
@@ -448,17 +509,43 @@ class SidebarToggle extends StatelessWidget {
   }
 
   @override
+  State<SidebarToggle> createState() => _SidebarToggleState();
+}
+
+class _SidebarToggleState extends State<SidebarToggle> {
+  final _focus = FocusNode(debugLabel: 'SidebarToggle');
+  _WorkspaceLayoutState? _layout;
+  bool _visible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final layout = context.getInheritedWidgetOfExactType<_SidebarScope>()?.state;
+    if (layout == _layout) return;
+    _layout?._toggles.remove(this);
+    _layout = layout?.._toggles.add(this);
+  }
+
+  @override
+  void dispose() {
+    _layout?._toggles.remove(this);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
-    if (scope == null || !scope.hasContextList) return const SizedBox.shrink();
-    if (!floating && scope.overlayShown) return const SizedBox.shrink();
-    final open = scope.listVisible;
+    _visible = scope != null && scope.hasContextList && (widget.floating || !scope.overlayShown);
+    if (!_visible) return const SizedBox.shrink();
+    final open = scope!.listVisible;
     // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
     // button stays where it is and can be pressed again mid-way to turn the list back.
     final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
     return Semantics(
       toggled: open,
       child: IconButton(
+        focusNode: _focus,
         tooltip: open ? '收起侧栏' : '打开侧栏',
         icon: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),

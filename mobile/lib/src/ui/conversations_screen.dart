@@ -1028,19 +1028,24 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       valueListenable: _railState,
       child: mainStack,
       builder: (_, st, child) =>
-          SectionFade(section: st.active == Destination.compose ? Destination.history : st.active, child: child!),
+          SectionFade(section: _pageOf(st.active), child: child!),
     );
-    return ValueListenableBuilder<Widget?>(
-      valueListenable: _contextPane,
-      builder: (_, pane, _) => WorkspaceLayout(
+    return ListenableBuilder(
+      listenable: Listenable.merge([_contextPane, _railState]),
+      builder: (_, _) => WorkspaceLayout(
         rail: rail,
-        contextList: section == null ? _conversationsContextList(current) : pane,
+        contextList: section == null ? _conversationsContextList(current) : _contextPane.value,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
+        section: _pageOf(_railState.value.active),
+        keepsListPlace: section is LeadScreen && const {Destination.lead, Destination.tasks}.contains(_railState.value.active),
         child: content,
       ),
     );
   }
+
+  /// The page a rail destination shows: 对话 and 新对话 are one page.
+  static Destination _pageOf(Destination active) => active == Destination.compose ? Destination.history : active;
 
   Widget _content(BuildContext context, ConversationFeed current) {
     final active = _active;
