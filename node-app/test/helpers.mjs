@@ -268,12 +268,6 @@ export async function environment({ accounts = '', projects = (project) => '', b
     del: path => call('DELETE', path),
     async restart() { await stop(); server = await serve(config, { leadGatherMs: 0 }); },
     async close() {
-      // 领航 is switched off and let end what it is on: a run still going (an overall check it set off by itself) would read
-      // a workspace already taken away.
-      try {
-        await call('PUT', 'lead/settings', { enabled: false });
-        await until(() => call('GET', 'lead'), value => value.body?.working == null, '领航 idle', 200);
-      } catch {}
       await stop();
       // Detached workers may still be finishing in the project directory.
       if (process.env.KEEP_TEST_DIR) console.log('KEPT ' + root);

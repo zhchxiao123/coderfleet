@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { until } from './helpers.mjs';
-import { rig, sleep } from './lead-world.mjs';
+import { CHECKING, rig, sleep } from './lead-world.mjs';
 import { run } from '../dist/lead-engine.js';
 import { systemModel } from './helpers.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -328,4 +328,40 @@ test('the engine: words added while the model writes its last words get one more
     assert.deepEqual(taken, []);
     assert.equal(ending.requests.length, 1);
   } finally { await ending.close(); }
+});
+
+test('a run whose end finds the host failing (the workspace taken away under it) ends quietly: nothing is left unhandled, and its lane is free again', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const check = gate();
+  const unhandled = [];
+  const note = reason => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('登录页改版');
+    lead.setFollow(c.id, true);
+    ended(r.w, c);
+    // The task's session reads the finished turn and leaves it; the overall check that comes by itself is held.
+    r.w.script = ({ prompt, results }) => results ? '' : prompt.includes(CHECKING) ? check.hold('') : [['nothing', {}]];
+    lead.scan();
+    await check.held(1);
+    // While the check is with the model, the host can no longer list its conversations (its directory was deleted).
+    const conversations = r.host.conversations;
+    r.host.conversations = () => { throw new Error('ENOENT: no such file or directory'); };
+    check.go();
+    await sleep(300);
+    assert.deepEqual(unhandled, []);
+    r.host.conversations = conversations;
+    await idle(lead);
+    // The task's lane is free: the user's word in the task is answered.
+    r.w.script = ({ said, results }) => results ? '' : said ? '在，听着呢' : '';
+    lead.say('还在吗', [], { taskId: lead.taskLinks().get(c.id).taskId });
+    await idle(lead);
+    assert.ok(replies(lead).includes('在，听着呢'));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', note);
+    await r.close();
+  }
 });
