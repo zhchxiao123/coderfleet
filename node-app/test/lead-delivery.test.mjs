@@ -15,9 +15,11 @@ const CHECKING = '## 现在要你做的事：整体核对';
 const WORK = 'do commit src/p1.ts 1;commit src/p2.ts 2;commit src/p3.ts 3;commit src/p4.ts 4;commit src/p5.ts 5;commit src/p6.ts 6;'
   + 'shot shots/project-page.png;note verify.log 7 passed;loose scratch.sh echo';
 
+// `checks[0]` answers every overall check until the test empties `checks`: under load the check may run once more before
+// the candidate is recorded, and that run must not change the verdict the test is waiting for.
 async function rig({ checks }) {
   const llm = await systemModel((prompt, results) => {
-    if (prompt.includes(CHECKING)) return results ? '核对完了' : [['assess_task', checks.shift() ?? { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果和截图' }]];
+    if (prompt.includes(CHECKING)) return results ? '核对完了' : [['assess_task', checks[0] ?? { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果和截图' }]];
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     // A task's session told it may take the branch in (做完直接合, every gate held), or push a merge that did not land once.
     const event = prompt.split('## 现在要你处理的事\n')[1] ?? '';
@@ -92,6 +94,7 @@ test('统一交付: target recorded at the start, check before the one decision,
     assert.equal((await env.post('lead/asks/' + card.id, { answer: '我去看' })).status, 200);
 
     // Checked again, passing: one card, naming the target and what lands (the screenshot, log and script apart).
+    checks.length = 0;
     assert.equal((await env.post('lead/board', { action: 'verify', id: t.id })).status, 200);
     let decisions = await until(async () => (await r.open()).filter(ask => ask.delivery), asks => asks.length === 1, 'the one decision', 600);
     let decision = decisions[0];
