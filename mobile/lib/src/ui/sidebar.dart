@@ -182,6 +182,15 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   bool get _toggleHasFocus => _toggles.any((t) => t._focus.hasFocus);
 
+  /// The main pane, around [WorkspaceLayout.child]: tells whether one of its controls has the focus.
+  late final _mainPane = FocusNode(debugLabel: 'WorkspaceLayout main pane', canRequestFocus: false, skipTraversal: true);
+
+  bool get _coveredControlFocused {
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused == null || !_mainPane.hasFocus || focused == _mainPane) return false;
+    return focused.context?.findAncestorWidgetOfExactType<EditableText>() == null;
+  }
+
   /// After the next frame, puts the focus on the toggle that is showing then (the floating one while the
   /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
   /// from the chat input leaves the focus where it was.
@@ -226,9 +235,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
       final keyboard = _toggleHasFocus;
+      // A button of the page about to be covered (not the chat input, which keeps its focus and connection)
+      // hands its focus to the overlay's toggle, so a key pressed next never acts behind the scrim.
+      final covered = !overlayOpen && _coveredControlFocused;
       setState(() => overlayOpen = !overlayOpen);
       _drive(_slide, overlayOpen);
-      if (keyboard) _focusToggle();
+      if (keyboard || covered) _focusToggle();
     }
   }
 
@@ -301,6 +313,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_keyWithNothingFocused);
+    _mainPane.dispose();
     _dock.dispose();
     _slide.dispose();
     super.dispose();
@@ -418,11 +431,16 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
             children: [
               // While the overlay is out the page under the scrim stays as it is (a focused input keeps its focus
               // and its connection) but its controls leave the Tab order: Tab and Shift+Tab stay on what can be seen.
-              Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                descendantsAreTraversable: !(hasOverlay && overlayOpen),
-                child: widget.child,
+              // Nor can assistive technology reach them: the covered page leaves the semantics tree until it closes.
+              ExcludeSemantics(
+                excluding: hasOverlay && overlayOpen,
+                child: Focus(
+                  focusNode: _mainPane,
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  descendantsAreTraversable: !(hasOverlay && overlayOpen),
+                  child: widget.child,
+                ),
               ),
               if (hasOverlay)
                 AnimatedBuilder(

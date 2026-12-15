@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -1334,6 +1335,155 @@ void main() {
     }
   });
 
+  testWidgets('portrait: a focused background button hands its focus to the overlay; Space never opens its menu', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    await loadIcons();
+    final fake = FakeBackend();
+    await longChat(fake);
+    fake.conversation('reminis-app', '另一个对话');
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    BuildContext? focused() => FocusManager.instance.primaryFocus?.context;
+    bool onOptions() => focused()?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项';
+    bool inMain() => focused()?.findAncestorWidgetOfExactType<SectionFade>() != null;
+    bool onFloating() => focused()?.findAncestorWidgetOfExactType<SidebarToggle>()?.floating ?? false;
+    final menu = find.text('重命名');
+    Future<void> commandBackslash() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await frame(tester, 1);
+    }
+
+    // Tab to 对话选项, ⌘\, Space: the review's path.
+    for (var i = 0; i < 40 && !onOptions(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(onOptions(), isTrue, reason: 'Tab reaches 对话选项');
+    if (shots.isNotEmpty) await screenshot(tester, '$shots/options-focused-before.png');
+    await commandBackslash();
+    await frame(tester, 60, 'options-cmd-open-060ms');
+    expect(inMain(), isFalse, reason: 'the focus left the covered button as the overlay came');
+    expect(onFloating(), isTrue, reason: 'it went to the overlay\'s toggle');
+    await frame(tester, 300, 'options-cmd-open-done');
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(onFloating(), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await frame(tester, 1);
+    await frame(tester, 300, 'options-space-after');
+    expect(menu, findsNothing, reason: 'Space did not open the menu behind the scrim');
+    expect(find.text('交给领航'), findsNothing);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    // Space was on the overlay's toggle: it closed the overlay, the focus back on the toolbar's toggle.
+    expect(overlayPanel, findsNothing);
+    expect(focused()?.findAncestorWidgetOfExactType<SidebarToggle>()?.floating, isFalse);
+    // Closed: the main pane works as before, the menu opens from its button.
+    await tester.tap(find.byTooltip('对话选项'));
+    await settle(tester);
+    expect(menu, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(menu, findsNothing);
+
+    // The chat input focused before: it keeps the focus and the connection, typing goes on.
+    final field = find.byType(TextField);
+    await tester.tap(field.first);
+    await tester.pump();
+    tester.testTextInput.enterText('输入框里的草稿');
+    await tester.pump();
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    tester.testTextInput.enterText('输入框里的草稿，接着写');
+    await tester.pump();
+    expect(find.text('输入框里的草稿，接着写'), findsOneWidget);
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('portrait: while the overlay is out the covered main pane offers no semantics actions; the overlay does', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final fake = FakeBackend();
+    await longChat(fake);
+    fake.conversation('reminis-app', '另一个对话');
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    // A tooltip is the node's tooltip (or its label): match either.
+    SemanticsFinder named(Pattern name) => find.semantics.byPredicate((node) {
+          final data = node.getSemanticsData();
+          return name.allMatches(data.tooltip).isNotEmpty || name.allMatches(data.label).isNotEmpty;
+        }, describeMatch: (_) => 'semantics named $name');
+    final options = named('对话选项');
+    final menu = find.text('重命名');
+    final log = <String>[];
+    void note(String when) {
+      final nodes = options.evaluate().toList();
+      final actions = nodes.map((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).toList();
+      final overlayToggle = named('收起侧栏').evaluate().where((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).length;
+      final overlayRow = named('另一个对话').evaluate().where((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).length;
+      log.add('$when: 对话选项 nodes=${nodes.length} tap=$actions; 收起侧栏 tap nodes=$overlayToggle; overlay row 另一个对话 tap nodes=$overlayRow');
+    }
+
+    // Before: the button offers its tap.
+    note('before');
+    expect(options, findsOne);
+    expect(options.evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 60);
+    note('opening, 60ms');
+    expect(options, findsNothing, reason: 'covered: not in the semantics tree while the overlay comes');
+    await frame(tester, 300);
+    note('open');
+    expect(options, findsNothing, reason: 'covered: no semantics node, so no action to perform');
+    // The overlay's own controls stay accessible.
+    expect(named('收起侧栏'), findsOne);
+    expect(named('收起侧栏').evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    expect(named('另一个对话'), findsAtLeast(1));
+    // Any tap action left in the tree: none of them opens the menu behind the scrim.
+    for (final node in find.semantics.byAction(SemanticsAction.tap).evaluate().toList()) {
+      final data = node.getSemanticsData();
+      if ('${data.label} ${data.tooltip}'.contains('对话选项')) fail('对话选项 still offers a tap while covered');
+    }
+    // Close through the overlay's own accessible toggle.
+    tester.semantics.tap(named('收起侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    note('closed');
+    expect(options, findsOne);
+    expect(options.evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    // Closed: the action works again.
+    tester.semantics.tap(options);
+    await settle(tester);
+    expect(menu, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    if (shots.isNotEmpty) File('$shots/semantics-log.txt').writeAsStringSync('${log.join('\n')}\n');
+    debugPrint('SEMANTICS ${log.join(' | ')}');
+    semantics.dispose();
+    await teardown(tester);
+  });
+
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -1535,6 +1685,18 @@ void main() {
     await tester.pump();
     await recordMotion(tester, 'portrait-scroll-close', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
     await recordMotion(tester, 'portrait-scroll-reopen', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
+    await tester.tap(find.byType(SidebarToggle).hitTestable());
+    await settle(tester);
+
+    // Tab to 对话选项 (a button of the page), ⌘\ opens the overlay: the focus goes to the overlay's toggle;
+    // the Space that follows acts there (closes the overlay), never on the menu behind the scrim.
+    for (var i = 0; i < 40; i++) {
+      if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项') break;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await recordMotion(tester, 'portrait-options-cmd-open', commandBackslash);
+    await recordMotion(tester, 'portrait-options-space', () => tester.sendKeyEvent(LogicalKeyboardKey.space));
     await teardown(tester);
   }, skip: shots.isEmpty);
 
