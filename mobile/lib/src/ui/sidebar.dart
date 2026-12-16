@@ -228,29 +228,60 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     for (final region in _Region.values) {
       if (before[region]! && !_takesInput(region)) _letGo(region);
     }
+    _applyFocusRules();
+  }
+
+  /// Tab order follows the change at once (not the next frame): a region that no longer takes input leaves the
+  /// order, one that takes it now joins it and can be focused. (A region giving up input is made unfocusable by
+  /// the next build, once [_letGo] has moved the focus out: turning it off here, with the focus still inside,
+  /// would hand the focus to a control of the scope chosen by its history.)
+  void _applyFocusRules() {
+    for (final region in _Region.values) {
+      final node = _focusOf(region), takes = _takesInput(region);
+      node.descendantsAreTraversable = takes;
+      if (takes) node.descendantsAreFocusable = true;
+    }
   }
 
   /// [region] no longer takes input: a press or drag under way in it is cancelled (its release lands nowhere,
   /// a scroll stops where it is), and a control of it holding the focus lets go, the visible toggle taking the
   /// focus after the frame, so a key already on its way (Space, Enter) acts on nothing. The chat input is the
   /// exception: it keeps its focus and its connection (its own key commands wait, see [_earlyKey]).
-  void _letGo(_Region region) {
+  /// [global] is on the toolbar's toggle as last drawn. Until the frame that floats its copy above the overlay,
+  /// that button is still the one at its place, and a second press there must still turn the motion back.
+  bool _onToolbarToggle(Offset global) {
+    for (final t in _toggles) {
+      if (t.widget.floating || !t.mounted) continue;
+      final box = t.context.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize && (Offset.zero & box.size).contains(box.globalToLocal(global))) return true;
+    }
+    return false;
+  }
+
+  void _cancelHeld(_Region region) {
     for (final pointer in _held[region]!) {
       GestureBinding.instance.cancelPointer(pointer);
     }
     _held[region]!.clear();
+  }
+
+  void _letGo(_Region region) {
+    _cancelHeld(region);
     final focused = FocusManager.instance.primaryFocus;
     final node = _focusOf(region);
     if (focused == null || focused == node || !node.hasFocus) return;
     if (region == _Region.main && focused.context?.findAncestorWidgetOfExactType<EditableText>() != null) return;
+    // The toolbar's toggle is the button the overlay floats a copy of, at the same place: it keeps the focus, so
+    // the next Space turns the motion back at once; the copy takes the focus after the frame ([_toggle]).
+    if (region == _Region.main && focused.context?.findAncestorWidgetOfExactType<SidebarToggle>() != null) return;
     focused.unfocus();
-    _focusToggle(unclaimed: true);
+    _focusToggle();
   }
 
   /// [child] as [region]: hit only while the region takes input (read when the pointer lands), and its presses
   /// are known so [_letGo] can cancel them.
   Widget _region(_Region region, Widget child) => _InputGate(
-        open: () => _takesInput(region),
+        open: (global) => _takesInput(region) || (region == _Region.main && _onToolbarToggle(global)),
         child: Listener(
           onPointerDown: (event) => _held[region]!.add(event.pointer),
           onPointerUp: (event) => _held[region]!.remove(event.pointer),
@@ -263,12 +294,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
   /// from the chat input leaves the focus where it was.
   ///
-  /// Never behind a dialog or sheet opened meanwhile; with [unclaimed], only when nothing has taken the focus
-  /// since it was let go (it rests on a scope).
-  void _focusToggle({bool unclaimed = false}) {
+  /// Never behind a dialog or sheet opened meanwhile, and never over a focus the user has moved since.
+  void _focusToggle() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
-      if (unclaimed && FocusManager.instance.primaryFocus is! FocusScopeNode?) return;
+      // Only a focus nobody has moved since: still on a toggle, or let go (resting on a scope). One the user has
+      // Tabbed elsewhere in the meantime stays where they put it.
+      final now = FocusManager.instance.primaryFocus;
+      if (now is! FocusScopeNode? && !_toggleHasFocus) return;
       final floating = _overlayShown && layoutClassOf(context) == LayoutClass.medium;
       for (final t in _toggles) {
         if (t.mounted && t._visible && t.widget.floating == floating && t._focus.canRequestFocus) {
@@ -338,11 +371,11 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         _slide
           ..stop()
           ..value = 0;
-        // The docked list is another page's now: a press on the old one's rows ends here.
-        for (final pointer in _held[_Region.dock]!) {
-          GestureBinding.instance.cancelPointer(pointer);
+        // Another page in every region: a press still held on the old page (its send button, a list row, a
+        // drag) ends here, so its release or further moves act on nothing.
+        for (final region in _Region.values) {
+          _cancelHeld(region);
         }
-        _held[_Region.dock]!.clear();
       }
     });
   }
@@ -493,20 +526,17 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
             final shown = showDocked ? _dock.value : 0.0;
             return Offstage(
               offstage: shown == 0,
-              child: ExcludeFocus(
-                excluding: !dockShown,
-                child: IgnorePointer(
-                  ignoring: !dockShown,
-                  child: ClipRect(
-                    key: const ValueKey('context-dock'),
-                    child: SizedBox(
-                      width: 264 * shown,
-                      child: OverflowBox(
-                        alignment: Alignment.centerRight,
-                        minWidth: 264,
-                        maxWidth: 264,
-                        child: list,
-                      ),
+              child: IgnorePointer(
+                ignoring: !dockShown,
+                child: ClipRect(
+                  key: const ValueKey('context-dock'),
+                  child: SizedBox(
+                    width: 264 * shown,
+                    child: OverflowBox(
+                      alignment: Alignment.centerRight,
+                      minWidth: 264,
+                      maxWidth: 264,
+                      child: list,
                     ),
                   ),
                 ),
@@ -519,6 +549,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
               focusNode: _dockList,
               canRequestFocus: false,
               skipTraversal: true,
+              // Focus and Tab order follow [_takesInput] (applied at the change itself by [_applyFocusRules]).
+              descendantsAreFocusable: _takesInput(_Region.dock),
+              descendantsAreTraversable: _takesInput(_Region.dock),
               child: _region(_Region.dock, showDocked ? _list ?? const SizedBox.shrink() : const SizedBox.shrink()),
             ),
           ),
@@ -536,7 +569,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                   focusNode: _mainPane,
                   canRequestFocus: false,
                   skipTraversal: true,
-                  descendantsAreTraversable: !(hasOverlay && overlayOpen),
+                  descendantsAreTraversable: _takesInput(_Region.main),
                   child: _region(_Region.main, widget.child),
                 ),
               ),
@@ -558,9 +591,10 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                         enabled: !closed,
                         child: IgnorePointer(
                       ignoring: closing || closed,
-                      child: ExcludeFocus(
-                        excluding: closing || closed,
-                        child: Stack(
+                      // The scrim and the list together: a press held on either ends when the overlay gives up input.
+                      child: _region(
+                        _Region.overlay,
+                        Stack(
                           fit: StackFit.expand,
                           children: [
                             // Part of the chat input's tap region: a mouse click on the scrim closes the list
@@ -615,12 +649,13 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                                 focusNode: _overlayList,
                                 canRequestFocus: false,
                                 skipTraversal: true,
-                                child: _region(
-                                  _Region.overlay,
-                                  KeyedSubtree(
-                                    key: ValueKey(widget.section),
-                                    child: widget.contextList ?? const SizedBox.shrink(),
-                                  ),
+                                // Focus and Tab order follow [_takesInput] (applied at the change itself by
+                                // [_applyFocusRules]): rows can be reached from the open command on.
+                                descendantsAreFocusable: _takesInput(_Region.overlay),
+                                descendantsAreTraversable: _takesInput(_Region.overlay),
+                                child: KeyedSubtree(
+                                  key: ValueKey(widget.section),
+                                  child: widget.contextList ?? const SizedBox.shrink(),
                                 ),
                               ),
                             ),
@@ -652,12 +687,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 /// The parts of [WorkspaceLayout] that take input in turn.
 enum _Region { main, dock, overlay }
 
-/// Hit-tested only while [open] says so, asked when the pointer lands: between a change and the frame that
-/// shows it, a pointer already follows the change.
+/// Hit-tested only while [open] says so, asked (with the global position) when the pointer lands: between a
+/// change and the frame that shows it, a pointer already follows the change.
 class _InputGate extends SingleChildRenderObjectWidget {
   const _InputGate({required this.open, super.child});
 
-  final bool Function() open;
+  final bool Function(Offset global) open;
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderInputGate(open);
@@ -669,10 +704,11 @@ class _InputGate extends SingleChildRenderObjectWidget {
 class _RenderInputGate extends RenderProxyBox {
   _RenderInputGate(this.open);
 
-  bool Function() open;
+  bool Function(Offset global) open;
 
   @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) => open() && super.hitTest(result, position: position);
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      open(localToGlobal(position)) && super.hitTest(result, position: position);
 }
 
 /// The main pane's answer to choosing another page on the rail: the new page settles in with a short

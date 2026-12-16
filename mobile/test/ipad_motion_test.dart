@@ -403,7 +403,84 @@ final handoverCases = <HandoverCase>[
         await held!.up();
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
+  // Review of 1817cf92.
+  HandoverCase('portrait-toggle-space-space', '竖屏：Tab 到收展按钮 → 空格打开 → 同一帧再按空格', portrait,
+      setup: (t) async {
+        await tabTo(t, () => focusLabel() == 'toolbar toggle', 'the toolbar toggle');
+        return null;
+      },
+      act: (t, _) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      overlay: false, focus: 'toolbar toggle'),
+  HandoverCase('portrait-scrim-held-close-reopen', '竖屏：按住遮罩不放 → Escape 关闭 → 关闭动画走完 → ⌘\\ 再打开 → 松手', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return t.startGesture(const Offset(600, 700));
+      },
+      act: (t, held) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pump(const Duration(milliseconds: 1));
+        await t.pump(const Duration(milliseconds: 300));
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await t.pump(const Duration(milliseconds: 1));
+        await t.pump(const Duration(milliseconds: 300));
+        await held!.up();
+      },
+      overlay: true, focus: 'chat input'),
+  // Review of the working tree after 1817cf92.
+  HandoverCase('menu-send-held', '横屏：手指按住发送键 → 另一指点左轨「定时」→ 原地松手', landscape,
+      setup: (t) async => t.startGesture(t.getCenter(find.byTooltip('发送'))),
+      act: (t, held) async {
+        await rail(t, '定时');
+        await t.pump();
+        await held!.up();
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-transcript-drag', '横屏：手指拖着对话滚动 → 另一指点左轨「定时」→ 继续拖、松手', landscape,
+      setup: (t) async {
+        final held = await t.startGesture(t.getCenter(find.byType(ChatScreen)) - const Offset(0, 100));
+        await held.moveBy(const Offset(0, 40));
+        await t.pump(const Duration(milliseconds: 20));
+        await held.moveBy(const Offset(0, 40));
+        await t.pump(const Duration(milliseconds: 20));
+        return held;
+      },
+      act: (t, held) async {
+        await rail(t, '定时');
+        await t.pump();
+        await held!.moveBy(const Offset(0, 300));
+        await held.up();
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('portrait-floating-retap', '竖屏：点收展按钮打开 → 首帧后、下一帧前在同一位置再点', portrait,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.tapAt(at);
+        await t.pump();
+        await t.tapAt(at);
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-retap-before-frame', '竖屏：点收展按钮打开 → 首帧画出前在同一位置再点', portrait,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.tapAt(at);
+        await t.tapAt(at);
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-toggle-space-tab', '竖屏：Tab 到收展按钮 → 空格打开 → 下一帧前 Tab 走开', portrait,
+      setup: (t) async {
+        await tabTo(t, () => focusLabel() == 'toolbar toggle', 'the toolbar toggle');
+        return null;
+      },
+      act: (t, _) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      },
+      overlay: true, focus: 'overlay list'),
 ];
+
 
 void main() {
 
@@ -2045,7 +2122,9 @@ void main() {
         expect(after.draft, before.draft, reason: 'the draft');
       }
       if (!c.backToChat) expect(after.screen, same(before.screen), reason: 'the same chat screen, not reopened');
-      if (!c.backToChat) expect(after.transcript, closeTo(before.transcript!, 0.5), reason: 'the transcript scroll');
+      if (!c.backToChat || identical(after.screen, before.screen)) {
+        expect(after.transcript, closeTo(before.transcript!, 0.5), reason: 'the transcript scroll');
+      }
       if (c.sameList && before.list != null) expect(after.list, closeTo(before.list!, 0.5), reason: 'the list scroll');
       expect(after.sent, before.sent, reason: 'no turn sent');
       expect(after.overlay, c.overlay, reason: 'the overlay');

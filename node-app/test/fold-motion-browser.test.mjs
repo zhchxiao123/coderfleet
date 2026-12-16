@@ -208,6 +208,12 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await key('Enter', 'Enter', 13);
       await settled();
       assert.equal(await evaluate(COLUMNS), open);
+      // Space twice on the button with nothing between: the second press turns it back (the redrawn button already has the focus).
+      await key(' ', 'Space', 32);
+      await key(' ', 'Space', 32);
+      await settled();
+      assert.equal(await evaluate(COLUMNS), open, 'Space, Space: folded and back');
+      assert.equal(await evaluate(`document.activeElement?.classList.contains('sidebar-toggle')`), true);
       // ⌘\ from the draft: the same fold, the draft keeps the focus.
       await evaluate(`${DRAFT}.focus()`);
       await fold();
