@@ -252,6 +252,38 @@ Future<void> padGoOn(WidgetTester tester, Offset at) async {
   heldPad = null;
 }
 
+/// A fast scroll still under way at [at]: five moves 16ms apart (a finger, or two fingers on a trackpad), not
+/// lifted. Cancelled, it would end with that speed and fling on.
+Future<TestGesture?> flingHeld(WidgetTester tester, Offset at, {bool trackpad = false}) async {
+  if (trackpad) {
+    heldPad = TestPointer(43, PointerDeviceKind.trackpad);
+    await tester.sendEventToBinding(heldPad!.panZoomStart(at, timeStamp: Duration.zero));
+    for (var i = 1; i <= 5; i++) {
+      await tester.sendEventToBinding(heldPad!.panZoomUpdate(at, pan: Offset(0, -50.0 * i), timeStamp: Duration(milliseconds: 16 * i)));
+    }
+    return null;
+  }
+  final finger = await tester.createGesture();
+  await finger.down(at, timeStamp: Duration.zero);
+  for (var i = 1; i <= 5; i++) {
+    await finger.moveBy(const Offset(0, -50), timeStamp: Duration(milliseconds: 16 * i));
+  }
+  return finger;
+}
+
+/// After the switch: frames go by with no further move (the scroll must already be where it stays), then the
+/// finger or the trackpad lifts.
+Future<void> framesThenLift(WidgetTester tester, TestGesture? finger) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await finger?.up();
+  if (heldPad != null) {
+    await tester.sendEventToBinding(heldPad!.panZoomEnd());
+    heldPad = null;
+  }
+}
+
 /// The docked list is open (its toggle says 收起侧栏 and can be pressed).
 void dockOpen(WidgetTester tester) => expect(find.byTooltip('收起侧栏').hitTestable(), findsOneWidget, reason: 'the docked list stays open');
 
@@ -706,6 +738,67 @@ final handoverCases = <HandoverCase>[
         await padGoOn(t, dockListPoint);
       },
       overlay: false, focus: 'chat input'),
+  // Review of 4e71c3f9: a fast scroll under way when its region gives up input stops where it is (no fling).
+  HandoverCase('portrait-fling-chat-toggle', '竖屏：手指快速滑动对话未抬起 → 另一指点收展按钮打开浮层 → 不再移动', portrait,
+      setup: (t) => flingHeld(t, coveredTranscriptPoint),
+      act: (t, held) async {
+        await t.tap(find.byTooltip('打开侧栏'));
+        await framesThenLift(t, held);
+      },
+      overlay: true, focus: null),
+  HandoverCase('portrait-fling-list-scrim', '竖屏：手指快速滑动浮层列表未抬起 → 另一指点遮罩关闭 → 不再移动', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return flingHeld(t, dockListPoint);
+      },
+      act: (t, held) async {
+        await t.tapAt(const Offset(600, 700));
+        await framesThenLift(t, held);
+      },
+      overlay: false, focus: null),
+  HandoverCase('landscape-fling-list-toggle', '横屏：手指快速滑动列表未抬起 → 另一指点收展按钮收起 → 不再移动', landscape,
+      setup: (t) => flingHeld(t, dockListPoint),
+      act: (t, held) async {
+        await t.tap(find.byTooltip('收起侧栏'));
+        await framesThenLift(t, held);
+      },
+      overlay: false, focus: null),
+  for (final trackpad in [false, true]) ...[
+    HandoverCase('portrait-fling-chat-cmd-${trackpad ? 'trackpad' : 'finger'}',
+        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动对话未抬起 → ⌘\\ 打开浮层 → 不再移动', portrait,
+        setup: (t) => flingHeld(t, coveredTranscriptPoint, trackpad: trackpad),
+        act: (t, held) async {
+          await cmdKey(t, LogicalKeyboardKey.backslash);
+          await framesThenLift(t, held);
+        },
+        overlay: true, focus: null),
+    HandoverCase('landscape-fling-list-cmd-${trackpad ? 'trackpad' : 'finger'}',
+        '横屏：${trackpad ? '触控板' : '手指'}快速滑动列表未抬起 → ⌘\\ 收起 → 不再移动', landscape,
+        setup: (t) => flingHeld(t, dockListPoint, trackpad: trackpad),
+        act: (t, held) async {
+          await cmdKey(t, LogicalKeyboardKey.backslash);
+          await framesThenLift(t, held);
+        },
+        overlay: false, focus: null),
+    HandoverCase('portrait-fling-list-escape-${trackpad ? 'trackpad' : 'finger'}',
+        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动浮层列表未抬起 → Escape 收起 → 不再移动', portrait,
+        setup: (t) async {
+          await openOverlay(t);
+          return flingHeld(t, dockListPoint, trackpad: trackpad);
+        },
+        act: (t, held) async {
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+          await framesThenLift(t, held);
+        },
+        overlay: false, focus: null),
+  ],
+  HandoverCase('landscape-fling-chat-menu', '横屏：手指快速滑动对话未抬起 → 另一指点左轨「定时」→ 不再移动', landscape,
+      setup: (t) => flingHeld(t, const Offset(800, 400)),
+      act: (t, held) async {
+        await rail(t, '定时');
+        await framesThenLift(t, held);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
   HandoverCase('portrait-open-wheel-trackpad', '竖屏：浮层开着 → 在被遮的对话上滚滚轮、用触控板滑动', portrait,
       setup: (t) async {
         await openOverlay(t);

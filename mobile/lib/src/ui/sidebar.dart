@@ -1,3 +1,4 @@
+import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
@@ -254,6 +255,11 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// tree now, not with the next frame, so a tap from the reader (send, a list row) cannot reach a control that
   /// is covered or on the page left. Between frames (a pointer, a key, a reader action) the tree is updated on
   /// the spot; during a frame it is updated by that frame.
+  ///
+  /// The tree is read from layout, so it can only be updated on the spot while layout is clean. Between frames
+  /// what moves layout is a scroll (a drag, a trackpad, the chat following a streamed answer, [_scrolledSince]);
+  /// after one, the tree is updated by the frame that scroll has already asked for, so in that frame's time a
+  /// reader's tap can still reach the old controls.
   void _syncSemantics() {
     final owners = <PipelineOwner>{};
     for (final gate in _gates) {
@@ -261,10 +267,41 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       gate.markNeedsSemanticsUpdate();
       if (gate.owner != null) owners.add(gate.owner!);
     }
-    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) return;
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle || _scrolledSince) return;
     for (final owner in owners) {
+      if (_debugLayoutPending(owner)) continue;
       owner.flushSemantics();
     }
+  }
+
+  /// A scroll moved since the last frame, so layout waits for the next one.
+  bool _scrolledSince = false;
+
+  bool _noteScroll(ScrollUpdateNotification _) {
+    if (!_scrolledSince) {
+      _scrolledSince = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrolledSince = false);
+    }
+    return false;
+  }
+
+  /// Debug builds only: whether any render object still waits for layout (anything [_scrolledSince] does not see).
+  static bool _debugLayoutPending(PipelineOwner owner) {
+    var pending = false;
+    assert(() {
+      void visit(RenderObject object) {
+        if (pending) return;
+        if (object.debugNeedsLayout) {
+          pending = true;
+          return;
+        }
+        object.visitChildren(visit);
+      }
+      final root = owner.rootNode;
+      if (root != null) visit(root);
+      return true;
+    }());
+    return pending;
   }
 
   /// Pointers pressed in each region and not lifted yet.
@@ -322,6 +359,34 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       GestureBinding.instance.cancelPointer(pointer);
     }
     _held[region]!.clear();
+    _stopScrolling(region);
+  }
+
+  /// Scrollables of each region that have scrolled (their list, the chat), as found by their scroll notifications.
+  final _scrollables = {for (final region in _Region.values) region: <ScrollableState>{}};
+
+  /// [region]'s text or list stays where it is when the region gives up input. A cancelled drag ends with the
+  /// speed of its last moves, and the fling would carry it on behind the overlay or in the folded list: right
+  /// after the cancel is handled (a microtask, before any frame) every scroll the user set going there is
+  /// settled at its offset (sprung back in range, if it was pulled past an end). A scroll the app runs itself
+  /// (following a streamed answer) is not the user's and goes on.
+  void _stopScrolling(_Region region) {
+    final scrollables = _scrollables[region]!;
+    scrollables.removeWhere((state) => !state.mounted);
+    if (scrollables.isEmpty) return;
+    final now = scrollables.toList();
+    scheduleMicrotask(() {
+      for (final state in now) {
+        if (!state.mounted) continue;
+        final position = state.position;
+        if (!position.isScrollingNotifier.value || position.userScrollDirection == ScrollDirection.idle) continue;
+        if (position is ScrollPositionWithSingleContext) {
+          position.goBallistic(0);
+        } else {
+          position.jumpTo(position.pixels);
+        }
+      }
+    });
   }
 
   void _letGo(_Region region) {
@@ -350,7 +415,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           onPointerPanZoomStart: (event) => _held[region]!.add(event.pointer),
           onPointerPanZoomEnd: (event) => _held[region]!.remove(event.pointer),
           onPointerCancel: (event) => _held[region]!.remove(event.pointer),
-          child: child,
+          child: NotificationListener<ScrollStartNotification>(
+            onNotification: (notification) {
+              final scrollable = Scrollable.maybeOf(notification.context ?? context);
+              if (scrollable != null && notification.metrics.axis == Axis.vertical) _scrollables[region]!.add(scrollable);
+              return false;
+            },
+            child: child,
+          ),
         ),
       );
 
@@ -558,7 +630,10 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       onPointerMove: _togglePressMove,
       onPointerUp: _togglePressUp,
       onPointerCancel: (event) => _togglePresses.remove(event.pointer),
-      child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _noteScroll,
+        child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
+      ),
     );
   }
 
