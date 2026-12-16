@@ -565,7 +565,8 @@
           CF.icon('fork'),h('span',w.delivery.branch),w.delivery.stageLabel,CF.icon('chevron',14))),
         !suggestion && (steps.length || t.history.length) ? history() : null,
         active ? talk(t) : null,
-        active ? h('div.lb-quick.lb-reply',reply,send) : null,
+        // The reply sits in a band after the page, kept at the pane's foot; at the end of the page nothing is under it.
+        active ? h('div.lb-dock',h('div.lb-quick.lb-reply',reply,send)) : null,
       ];
     }
     const content = section==='进展' ? progress() : section==='交付与验收' ? evidence()
@@ -626,6 +627,25 @@
     draw();
     return list;
   }
+  /**
+   * The reply band's height, as the pane's --lb-dock (what is scrolled into view stops above the band). When the band grows
+   * (the box opens or takes more lines) while the page is read to its end, the end stays in view instead of going under it.
+   */
+  let docked = null;
+  function dock(pane) {
+    docked?.disconnect();
+    docked = null;
+    const band = pane?.querySelector(':scope > .lb-dock');
+    if (!band || typeof ResizeObserver !== 'function') return;
+    let height = 0;
+    docked = new ResizeObserver(() => {
+      const next = band.offsetHeight, grown = next - height;
+      pane.style.setProperty('--lb-dock', next+'px');
+      if (height && grown > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - grown - 2) pane.scrollTop = pane.scrollHeight;
+      height = next;
+    });
+    docked.observe(band);
+  }
   function render(state, parts, refresh) {
     sync();
     const {boardNode:host,composerWrap,transcript} = parts;
@@ -673,6 +693,7 @@
         next.scrollTop = match ? match.getBoundingClientRect().top - y : top;
       }
     }
+    dock(next);
     if (focused?.dataset.draft) {
       const box = [...host.querySelectorAll('[data-draft]')].find(n=>n.dataset.draft === focused.dataset.draft);
       if (box) box.hidden = false;
