@@ -612,7 +612,59 @@ final handoverCases = <HandoverCase>[
         await t.tapAt(at);
       },
       overlay: false, focus: null, sameList: false, backToChat: true, check: dockOpen),
+  // Scrolling the covered page while the overlay opens or is out: a wheel, a trackpad, a new finger drag.
+  HandoverCase('portrait-first-frame-wheel', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上滚鼠标滚轮', portrait,
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await wheelOverTranscript(t);
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-first-frame-trackpad', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上用触控板双指滑动', portrait,
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await trackpadOverTranscript(t);
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-first-frame-new-drag', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上新按下手指拖动', portrait,
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        final held = await t.startGesture(coveredTranscriptPoint);
+        await held.moveBy(const Offset(0, -60));
+        await t.pump();
+        await held.moveBy(const Offset(0, -240));
+        await t.pump(const Duration(milliseconds: 16));
+        await held.up();
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-open-wheel-trackpad', '竖屏：浮层开着 → 在被遮的对话上滚滚轮、用触控板滑动', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return null;
+      },
+      act: (t, _) async {
+        await wheelOverTranscript(t);
+        await t.pump();
+        await trackpadOverTranscript(t);
+      },
+      overlay: true, focus: 'chat input'),
 ];
+
+/// A point of the chat to the right of the portrait overlay: covered by the scrim while the overlay is out.
+const coveredTranscriptPoint = Offset(600, 500);
+
+Future<void> wheelOverTranscript(WidgetTester tester) async {
+  final mouse = TestPointer(40, PointerDeviceKind.mouse);
+  await tester.sendEventToBinding(mouse.hover(coveredTranscriptPoint));
+  await tester.sendEventToBinding(mouse.scroll(const Offset(0, -300)));
+}
+
+Future<void> trackpadOverTranscript(WidgetTester tester) async {
+  final pad = TestPointer(41, PointerDeviceKind.trackpad);
+  await tester.sendEventToBinding(pad.panZoomStart(coveredTranscriptPoint));
+  await tester.sendEventToBinding(pad.panZoomUpdate(coveredTranscriptPoint, pan: const Offset(0, 120)));
+  await tester.sendEventToBinding(pad.panZoomUpdate(coveredTranscriptPoint, pan: const Offset(0, 300)));
+  await tester.sendEventToBinding(pad.panZoomEnd());
+}
 
 
 void main() {
