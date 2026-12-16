@@ -244,15 +244,19 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     unawaited(widget.notifier?.init().catchError((_) {}).then((_) => _checkNotifying()));
   }
 
+  /// Counts the checks: only the latest one's answer counts (an earlier one may come back after it).
+  int _notifyCheck = 0;
+
   Future<void> _checkNotifying() async {
     final notifier = widget.notifier;
     if (notifier == null) return;
+    final check = ++_notifyCheck;
     final allowed = await notifier.allowed().catchError((_) => true);
-    if (!mounted) return;
-    final was = _notifying;
+    if (!mounted || check != _notifyCheck) return;
     _notifying = allowed;
-    // Allowed again in the OS settings, said only once the App had gone to the background again: watch from now.
-    if (allowed && !was && _paused) _watchInBackground();
+    // Said only once the App had gone to the background again: the background follows what the OS says now (watch
+    // from now when allowed, stop asking when not).
+    if (_paused) _watchInBackground();
   }
 
   @override
@@ -323,6 +327,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _watchInBackground() {
     final watch = _watch;
     if (watch == null || !_notifying) {
+      watch?.stop();
       feed?.stop();
     } else if (feed != null && !watch.watching) {
       // A backend that tells its times: what happens from the moment the App left is told (BackgroundWatch places it).
@@ -1228,7 +1233,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       valueListenable: _contextPane,
       builder: (_, pane, _) => WorkspaceLayout(
         rail: rail,
-        contextList: section == null ? _conversationsContextList(current) : pane,
+        // The list slid over (iPad portrait) is put in front when opened, as the phone's drawer is.
+        contextList: section == null ? _Covering(child: _conversationsContextList(current)) : pane,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
         child: mainStack,
@@ -1635,7 +1641,8 @@ class _UpdateBar extends StatelessWidget {
 /// Tells the screen whether this list is on screen: in a layout that shows it (docked and expanded, or slid over) and
 /// not hidden by what is above it. A page pushed over its route, or a section in front of the chat, turns its tickers
 /// off (an opaque route takes the ones under it off stage); a dialog or sheet leaves them on, the list still shows.
-/// The phone's drawer, built only while open: each opening is an overlay put in front ([RouteCount]), as a pushed page is.
+/// The phone's drawer and the iPad's list slid over, built only while open: each opening is an overlay put in front
+/// ([RouteCount]), as a pushed page is.
 class _Covering extends StatefulWidget {
   const _Covering({required this.child});
   final Widget child;

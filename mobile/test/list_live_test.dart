@@ -2029,6 +2029,112 @@ void main() {
     expect(find.text('reminis-app'), findsNothing);
     await teardown(tester);
   });
+
+  // ── The review of b997038d: only the latest check of the OS's permission counts, and the background follows it; the
+  // list slid over (iPad portrait) ends an asking from the page under it; an older backend in the app switcher. ──
+
+  for (final latest in [false, true]) {
+    testWidgets('permission checked twice, the older answer coming last (${latest ? 'allowed' : 'refused'} now): the latest decides the background', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final fake = FakeBackend();
+      final row = fake.conversation('coderfleet', '授权检查', status: 'running');
+      final notifier = _LateNotifier()..granted = !latest;
+      await pumpApp(tester, fake, notifier: notifier);
+      await away(tester);
+      final earlier = notifier.answer = Completer<bool>();
+      await back(tester);
+      await away(tester);
+      notifier.answer = Completer<bool>();
+      await back(tester);
+      notifier.answer!.complete(latest);
+      await settle(tester, 2);
+      await away(tester);
+      earlier.complete(!latest); // the older check, answered last
+      await settle(tester, 2);
+      final asked = polls(fake);
+      row..['attention'] = true..['turn'] = 'you'..['waitingId'] = 'a';
+      fake.changed();
+      await settle(tester, 8);
+      if (latest) {
+        expect(told(notifier), [('授权检查', ConversationEventKind.attention)]);
+      } else {
+        expect([polls(fake) - asked, notifier.shown.length], [0, 0], reason: 'refused: nothing asked, nothing told');
+      }
+      await back(tester);
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('permission refused, said only after the App left again: the background stops asking', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final row = fake.conversation('coderfleet', '撤销授权', status: 'running');
+    final notifier = _LateNotifier();
+    await pumpApp(tester, fake, notifier: notifier);
+    await away(tester);
+    notifier.answer = Completer<bool>();
+    await back(tester);
+    await away(tester); // watching, as allowed before
+    notifier.answer!.complete(false);
+    await settle(tester, 4);
+    final asked = polls(fake);
+    row..['attention'] = true..['turn'] = 'you'..['waitingId'] = 'revoked';
+    fake.changed();
+    await settle(tester, 8);
+    expect([polls(fake) - asked, notifier.shown.length], [0, 0]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  for (final usable in [true, false]) {
+    testWidgets('iPad portrait: 设置工作区 asked slowly, the list slid over meanwhile: the late answer opens no ${usable ? 'picker' : 'settings'} over it', (tester) async {
+      final app = await slowProjects(tester, usable: usable);
+      tester.view.physicalSize = const Size(744, 1133);
+      await settle(tester, 5);
+      app.arm();
+      await tester.tap(find.text('设置工作区'));
+      await settle(tester, 2);
+      expect(workbench(), findsNothing);
+      await tester.tap(find.byTooltip('打开侧栏').hitTestable().first);
+      await settle(tester, 3);
+      expect(find.text('核实启动机制').hitTestable(), findsOneWidget);
+      app.slow.complete();
+      await settle(tester, 5);
+      expect(find.text('在哪个项目里对话？'), findsNothing);
+      expect(workbench(), findsNothing);
+      expect(find.text('核实启动机制').hitTestable(), findsOneWidget, reason: 'the list stays in front');
+      await shot(tester, 'ipad-portrait-slide-over-slow-setup-${usable ? 'picker' : 'settings'}');
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('an older backend (no times), the list on screen: an approval taken in while in the app switcher is told once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..placed = false;
+    final row = fake.conversation('coderfleet', '旧后端切换界面时的审批', status: 'running');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    final feed = tester.widget<WorkspaceRail>(find.byType(WorkspaceRail)).feed;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await settle(tester, 2);
+    row..['attention'] = true..['turn'] = 'you'..['waitingId'] = 'ask-A';
+    fake.changed();
+    await settle(tester, 4);
+    expect(feed.conversations.single.attention, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await settle(tester, 6);
+    expect(told(notifier), [('旧后端切换界面时的审批', ConversationEventKind.attention)]);
+    await back(tester);
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {

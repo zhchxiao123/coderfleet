@@ -285,14 +285,15 @@ class BackgroundWatch {
     _left = left ?? currentTime();
     _placed = feed.backendAt(_left!) != null;
     if (_told.length > 2000) _told.clear();
-    _baseline = current && feed.loaded ? feed.conversations : null;
-    _seen = feed.conversations;
+    // What came after the moment it left (in the app switcher) is compared with the list as it was then.
+    _baseline = current && feed.loaded ? before ?? feed.conversations : null;
+    _seen = null;
     _failures = feed.scheduleFailures;
     _tasks = feed.taskNotices;
     _said = feed.leadNotices;
-    if (_since == null) return;
-    _told.addAll(held);
-    if (feed.loaded) _tell(current ? before ?? _baseline : null, feed.conversations, _failures, _tasks, _said);
+    if (_since != null) _told.addAll(held);
+    // What the feed took in after that moment is looked at right away.
+    if (feed.loaded) _changed();
   }
 
   bool get watching => _feed != null;
