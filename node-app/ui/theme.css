@@ -320,6 +320,8 @@ input:focus, select:focus, textarea:focus { box-shadow: inset 0 0 0 1px var(--ac
 .menu {
   position: fixed; z-index: 50; min-width: 190px; padding: 5px; border-radius: 12px;
   background: var(--surface); box-shadow: var(--shadow-lg);
+  /* A menu over the window bar takes its own clicks instead of the bar dragging the window. */
+  -webkit-app-region: no-drag; overscroll-behavior: contain;
 }
 .menu button { display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 8px; }
 .menu button:hover { background: var(--hover); }

@@ -178,11 +178,16 @@
     CF.layer().append(menu);
     const rect = anchor.getBoundingClientRect();
     if (options.matchWidth) menu.style.width = rect.width + 'px';
+    // Room on each side, keeping 6px off the anchor and 8px off the window's edge. A menu taller than the side it
+    // goes on scrolls inside that side: shifting it to fit would cover the anchor and, at the top, run under the
+    // window bar, whose drag region takes the clicks meant for the first items (全部项目 in the project line).
+    const below = window.innerHeight - rect.bottom - 14;
+    const above = rect.top - 14;
+    const down = menu.offsetHeight <= below || below >= above;
+    menu.style.maxHeight = Math.max(0, down ? below : above) + 'px';
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
-    const below = window.innerHeight - rect.bottom - 8;
-    const above = rect.top - 8;
-    menu.style.top = (height + 6 <= below || below >= above ? Math.min(rect.bottom + 6, window.innerHeight - height - 8) : Math.max(8, rect.top - 6 - height)) + 'px';
+    menu.style.top = (down ? rect.bottom + 6 : rect.top - 6 - height) + 'px';
     menu.style.left = Math.max(8, Math.min(options.matchWidth || options.alignStart ? rect.left : rect.right - width, window.innerWidth - width - 8)) + 'px';
     closeOpenMenu = () => menu.remove();
     setTimeout(() => document.addEventListener('click', function close(event) {
