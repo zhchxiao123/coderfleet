@@ -1342,8 +1342,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       words: item.type == 'seen' ? _seenSaid : _didSaid(item), chips: _sentChips(item),
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
-  /// A project to create is 领航's own question to the user; every other card comes from a conversation.
-  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool' || item.kind == 'budget'
+  /// Questions from 领航 itself go directly to the user.
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'projectChoice' || item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool' || item.kind == 'budget'
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
@@ -3086,7 +3086,7 @@ class _AskLine extends StatelessWidget {
   final Color colour;
   final VoidCallback onOpen;
 
-  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
+  static const _marks = {'projectChoice': Icons.folder_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
   @override
   Widget build(BuildContext context) {

@@ -28,6 +28,9 @@ void main() {
       await pumpApp(tester, backend, openHistory: false);
       await workspacePage(tester, '领航');
       final row = find.byKey(const ValueKey('pick'));
+      expect(find.descendant(of: row, matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == '领航 → 你')), findsOneWidget);
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.folder_outlined)), findsOneWidget);
+      await shot('card');
       await tester.tap(find.descendant(of: row, matching: find.byType(InkWell)).last);
       await settle(tester);
       if (cancel) {

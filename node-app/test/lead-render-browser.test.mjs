@@ -217,12 +217,12 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
   }
 });
 
-function checkBoard(run) {
+function checkBoard(run, hash = '') {
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-board-'));
   try {
     const file = page(dir, run);
     const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
-      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href + hash], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -550,6 +550,36 @@ function projectChoicePage() {
   const empty = list.textContent;
   filter(' CLIENT-6 ');
   const matches = rows();
+  input.setSelectionRange(2, 4);
+  CF.lead.openPending(card.id);
+  if (stage === 'redraw') {
+    const result = {
+      focus: document.activeElement === input,
+      selection: [input.selectionStart, input.selectionEnd],
+      query: input.value,
+      matches: rows(),
+    };
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    result.escapeFocus = document.activeElement === button('选择项目');
+    const closed = () => !document.querySelector('.lead-project-picker');
+    button('选择项目').click();
+    pane.querySelector('.lead-drawer .x').click();
+    result.drawerClosed = closed() && pane.querySelector('.lead-drawer').hidden;
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    state.items.pop();
+    CF.lead.openPending(card.id);
+    result.removed = closed();
+    state.items.push(card);
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    card.resolved = { by: 'user', answer: 'client-01' };
+    CF.lead.openPending(card.id);
+    result.resolved = closed();
+    result.posts = posts;
+    document.getElementById('result').textContent = JSON.stringify(result);
+    return;
+  }
   if (stage === 'filter') return;
   if (stage === 'cancel') {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -563,6 +593,14 @@ function projectChoicePage() {
       closed: !document.querySelector('.lead-project-picker') && !pane.querySelector('.lead-panel-card') });
   }, 30);
 }
+
+test('desktop project picker keeps search focus across drawer redraw and closes with its card', { skip: !binary }, () => {
+  assert.deepEqual(checkBoard(projectChoicePage, '#redraw'), {
+    focus: true, selection: [2, 4], query: ' CLIENT-6 ',
+    matches: ['client-60', 'client-61', 'client-62', 'client-63', 'client-64'],
+    escapeFocus: true, drawerClosed: true, removed: true, resolved: true, posts: [],
+  });
+});
 
 test('desktop project question searches and scrolls through all 64 candidates, closes and submits one answer', { skip: !binary }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-project-choice-'));

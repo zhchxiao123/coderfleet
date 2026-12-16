@@ -155,7 +155,7 @@
     finally { if (button) button.disabled = false; }
   };
 
-  let openMenu;
+  let closeOpenMenu;
   /** Where a menu goes: into the open modal dialog on top (a sheet, the image viewer), which covers everything else; else the page. */
   CF.layer = () => [...(document.querySelectorAll?.('dialog[open]') ?? [])].filter(dialog => dialog.matches(':modal')).at(-1) || document.body;
   /**
@@ -164,7 +164,7 @@
    * options.matchWidth: as wide as the anchor and aligned to it (account-style menus).
    */
   CF.menu = (anchor, items, options = {}) => {
-    openMenu?.remove();
+    closeOpenMenu?.();
     const menu = h('div.menu' + (options.matchWidth ? '.wide' : ''), { role: 'menu' });
     for (const item of items) {
       if (!item) continue;
@@ -184,7 +184,7 @@
     const above = rect.top - 8;
     menu.style.top = (height + 6 <= below || below >= above ? Math.min(rect.bottom + 6, window.innerHeight - height - 8) : Math.max(8, rect.top - 6 - height)) + 'px';
     menu.style.left = Math.max(8, Math.min(options.matchWidth || options.alignStart ? rect.left : rect.right - width, window.innerWidth - width - 8)) + 'px';
-    openMenu = menu;
+    closeOpenMenu = () => menu.remove();
     setTimeout(() => document.addEventListener('click', function close(event) {
       if (!menu.contains(event.target)) { menu.remove(); document.removeEventListener('click', close); }
     }), 0);
@@ -499,10 +499,10 @@
    * `items` may instead be a function of the typed query (trimmed, lower case) answering the rows to show;
    * the caller then does the matching. An item with `keep` runs `onPick` and stays open, redrawn (a row
    * that unfolds more rows). `title`: a heading over the search; `className`: extra classes ('.a.b').
-   * Answers { close, node }.
+   * Answers { close, node, setAnchor }. A redrawn trigger can take over the open picker.
    */
-  CF.picker = (anchor, { items, title, className = '', placeholder = '搜索…', empty = '没有匹配项', footer, onPick }) => {
-    openMenu?.remove();
+  CF.picker = (anchor, { items, title, className = '', placeholder = '搜索…', empty = '没有匹配项', footer, onPick, onClose }) => {
+    closeOpenMenu?.();
     const input = h('input', { placeholder, 'aria-label': placeholder });
     const list = h('div.picker-list', { role: 'listbox' });
     const pop = h('div.menu.picker' + className, title ? h('div.picker-title', title) : null,
@@ -511,7 +511,12 @@
       : items.filter(item => !query || (item.label + ' ' + (item.hint || '') + ' ' + (item.group ? item.group.label + ' ' + (item.group.hint || '') : '')).toLowerCase().includes(query));
     let shown = [];
     let index = 0;
-    const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); if (openMenu === pop) openMenu = null; };
+    const close = () => {
+      pop.remove();
+      document.removeEventListener('mousedown', outside, true);
+      if (closeOpenMenu === close) closeOpenMenu = null;
+      onClose?.();
+    };
     const pick = item => {
       if (item.keep) { onPick(item); draw(); input.focus(); return; }
       close(); onPick(item);
@@ -542,16 +547,21 @@
     index = Math.max(0, rows('').findIndex(item => item.selected));
     draw();
     document.body.append(pop);
-    const rect = anchor.getBoundingClientRect();
-    const above = rect.top > window.innerHeight - rect.bottom;
-    const room = (above ? rect.top : window.innerHeight - rect.bottom) - 16;
-    pop.style.maxHeight = Math.max(180, Math.min(420, room)) + 'px';
-    pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
-    if (above) pop.style.bottom = (window.innerHeight - rect.top + 6) + 'px'; else pop.style.top = (rect.bottom + 6) + 'px';
-    openMenu = pop;
-    setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
+    const setAnchor = next => {
+      anchor = next;
+      const rect = anchor.getBoundingClientRect();
+      const above = rect.top > window.innerHeight - rect.bottom;
+      const room = (above ? rect.top : window.innerHeight - rect.bottom) - 16;
+      pop.style.maxHeight = Math.max(180, Math.min(420, room)) + 'px';
+      pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+      pop.style.bottom = above ? (window.innerHeight - rect.top + 6) + 'px' : '';
+      pop.style.top = above ? '' : (rect.bottom + 6) + 'px';
+    };
+    setAnchor(anchor);
+    closeOpenMenu = close;
+    document.addEventListener('mousedown', outside, true);
     input.focus();
-    return { close, node: pop };
+    return { close, node: pop, setAnchor };
   };
 
   /**
