@@ -232,7 +232,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       _cancelHeld(region);
     }
     // A toggle press made on the page left behind is not the new page's to finish.
-    _togglePresses.clear();
+    _cancelTogglePresses();
     if (_leavingPage) return;
     _leavingPage = true;
     _syncSemantics();
@@ -346,6 +346,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         child: Listener(
           onPointerDown: (event) => _held[region]!.add(event.pointer),
           onPointerUp: (event) => _held[region]!.remove(event.pointer),
+          // A two-finger trackpad scroll is a pointer of its own, held from its start to its end.
+          onPointerPanZoomStart: (event) => _held[region]!.add(event.pointer),
+          onPointerPanZoomEnd: (event) => _held[region]!.remove(event.pointer),
           onPointerCancel: (event) => _held[region]!.remove(event.pointer),
           child: child,
         ),
@@ -390,6 +393,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   }
 
   void _toggle(LayoutClass layout) {
+    // A rail page was just chosen: the list on show belongs to the page being left, and nothing folds or opens it
+    // any more (its button, the catch at the first tap's point, ⌘\ / Ctrl+\, a reader's tap).
+    if (_leavingPage) return;
     final at = _pressedAt;
     _pressedAt = null;
     if (_listFor(layout) == null) return;
@@ -517,7 +523,11 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
     // A change of width (rotation, split view) hands input over like the toggle does.
-    if (layout != _layoutNow) _handOver(() => _layoutNow = layout);
+    if (layout != _layoutNow) {
+      _handOver(() => _layoutNow = layout);
+      // Across a breakpoint the toggle pressed is another layout's (its list docks, floats or goes): the press ends.
+      _cancelTogglePresses();
+    }
     final hasList = _listFor(layout) != null;
     if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
       // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
@@ -550,6 +560,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       onPointerCancel: (event) => _togglePresses.remove(event.pointer),
       child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
     );
+  }
+
+  /// Ends every press still held on a toggle: its button's own tap is cancelled and the release finishes nothing.
+  void _cancelTogglePresses() {
+    for (final pointer in _togglePresses.keys) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+    _togglePresses.clear();
   }
 
   /// Primary presses that landed on a toggle: the toggle, its showing (see [_SidebarToggleState._shown]), where

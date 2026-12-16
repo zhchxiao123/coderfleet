@@ -231,6 +231,27 @@ Future<void> readerTapsSend(WidgetTester tester, Future<void> Function() change)
   reader.dispose();
 }
 
+/// The docked list is closed (its toggle says 打开侧栏).
+void dockClosed(WidgetTester tester) => expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget, reason: 'the docked list stays closed');
+
+/// A two-finger trackpad scroll begun in setup and carried on in act.
+TestPointer? heldPad;
+
+Future<void> padStart(WidgetTester tester, Offset at) async {
+  heldPad = TestPointer(42, PointerDeviceKind.trackpad);
+  await tester.sendEventToBinding(heldPad!.panZoomStart(at));
+  await tester.sendEventToBinding(heldPad!.panZoomUpdate(at, pan: const Offset(0, -60)));
+  await tester.pump();
+}
+
+Future<void> padGoOn(WidgetTester tester, Offset at) async {
+  await tester.sendEventToBinding(heldPad!.panZoomUpdate(at, pan: const Offset(0, -200)));
+  await tester.pump(const Duration(milliseconds: 16));
+  await tester.sendEventToBinding(heldPad!.panZoomUpdate(at, pan: const Offset(0, -360)));
+  await tester.sendEventToBinding(heldPad!.panZoomEnd());
+  heldPad = null;
+}
+
 /// The docked list is open (its toggle says 收起侧栏 and can be pressed).
 void dockOpen(WidgetTester tester) => expect(find.byTooltip('收起侧栏').hitTestable(), findsOneWidget, reason: 'the docked list stays open');
 
@@ -636,6 +657,55 @@ final handoverCases = <HandoverCase>[
         await held.up();
       },
       overlay: true, focus: 'chat input'),
+  // Review of 212abe8c.
+  HandoverCase('menu-catch-tap-before-frame', '横屏：点收展按钮收起 → 收起途中点左轨「定时」→ 新页画出前在第一下的位置再点', landscape,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('收起侧栏'));
+        await t.tapAt(at);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 40));
+        await rail(t, '定时');
+        await t.tapAt(at);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true, check: dockClosed),
+  HandoverCase('menu-cmd-fold-before-frame', '横屏：点左轨「定时」→ 新页画出前按 ⌘\\', landscape,
+      act: (t, _) async {
+        await rail(t, '定时');
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true, check: dockOpen),
+  HandoverCase('portrait-trackpad-held-cmd', '竖屏：触控板双指正在滚动对话 → ⌘\\ 打开浮层 → 继续滑动、抬起', portrait,
+      setup: (t) async {
+        await padStart(t, coveredTranscriptPoint);
+        return null;
+      },
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await padGoOn(t, coveredTranscriptPoint);
+      },
+      // Scrolling the chat itself takes the focus off the input (the chat's own rule), before the overlay opens.
+      overlay: true, focus: null),
+  HandoverCase('landscape-list-trackpad-cmd', '横屏：触控板双指正在滚动列表 → ⌘\\ 收起 → 继续滑动、抬起', landscape,
+      setup: (t) async {
+        await padStart(t, dockListPoint);
+        return null;
+      },
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await padGoOn(t, dockListPoint);
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-list-trackpad-escape', '竖屏：触控板双指正在滚动浮层列表 → Escape 收起 → 继续滑动、抬起', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        await padStart(t, dockListPoint);
+        return null;
+      },
+      act: (t, _) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await padGoOn(t, dockListPoint);
+      },
+      overlay: false, focus: 'chat input'),
   HandoverCase('portrait-open-wheel-trackpad', '竖屏：浮层开着 → 在被遮的对话上滚滚轮、用触控板滑动', portrait,
       setup: (t) async {
         await openOverlay(t);
@@ -648,6 +718,9 @@ final handoverCases = <HandoverCase>[
       },
       overlay: true, focus: 'chat input'),
 ];
+
+/// A point on the conversation list, docked (landscape) or in the overlay (portrait).
+const dockListPoint = Offset(180, 420);
 
 /// A point of the chat to the right of the portrait overlay: covered by the scrim while the overlay is out.
 const coveredTranscriptPoint = Offset(600, 500);
@@ -2341,6 +2414,33 @@ void main() {
       await teardown(tester);
     });
   }
+
+  // Review of 212abe8c: a press held on the toolbar's toggle across a breakpoint (split view 1133 → 560 → 1133).
+  testWidgets('handover split-toggle-held: 横屏：按住收展按钮 → 分屏缩到 560 → 恢复 1133 → 松手', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = landscape;
+    addTearDown(tester.view.reset);
+    await loadIcons();
+    final fake = FakeBackend();
+    await longChat(fake);
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    dockOpen(tester);
+    final held = await tester.startGesture(tester.getCenter(find.byTooltip('收起侧栏')));
+    tester.view.physicalSize = const Size(560, 744);
+    await settle(tester);
+    tester.view.physicalSize = landscape;
+    await settle(tester);
+    dockOpen(tester);
+    await held.up();
+    await settle(tester);
+    debugPrint('HANDOVER split-toggle-held: dock open after the release = ${find.byTooltip('收起侧栏').hitTestable().evaluate().isNotEmpty}');
+    dockOpen(tester);
+    await teardown(tester);
+  });
 
   testWidgets('handover floating-held-menu-lead: 竖屏：浮层开着，按住浮层上的收展按钮 → 点左轨「领航」（它也有列表）→ 松手', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
