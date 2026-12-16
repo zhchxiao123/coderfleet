@@ -333,6 +333,24 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       assert.equal(await evaluate(`document.activeElement?.classList.contains('sidebar-toggle')`), true, 'the focus went to the bar\'s toggle');
       // (Whether that Space came before or after the toggle took the focus decides if it also unfolded the list.)
       if (!(await listOpen())) { await fold(); await settled(); }
+      // A row pressed with the mouse and still held while Ctrl+\ folds the list: the release opens nothing.
+      await evaluate(`${DRAFT}.focus()`);
+      // Read back in the middle, so the running answer does not pull it down.
+      await evaluate(`(() => { const t = document.querySelector('.transcript'); t.scrollTop = Math.round(t.scrollHeight / 3); t.dispatchEvent(new Event('scroll')); })()`);
+      await pause(400);
+      const scrollBefore = await evaluate(`document.querySelector('.transcript').scrollTop`);
+      const pressAt = await evaluate(`(() => { const box = ${OTHER}.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
+      await page('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pressAt });
+      await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...pressAt, button: 'left', clickCount: 1 });
+      await fold();
+      await page('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pressAt, button: 'left', clickCount: 1 });
+      await settled();
+      assert.equal(await evaluate(`CF.state.view.conversationId`), 'c1', 'the release after the fold did not open the row');
+      assert.equal(await evaluate(`${DRAFT}.value`), '折叠时别丢123', 'the draft stayed');
+      assert.ok(Math.abs(await evaluate(`document.querySelector('.transcript').scrollTop`) - scrollBefore) <= 2, 'the scroll stayed');
+      assert.equal(await listOpen(), false, 'folded');
+      await fold();
+      await settled();
       await evaluate(`${OTHER}.focus()`);
       await key(' ', 'Space', 32);
       await until(`CF.state.view.conversationId === 'c2'`, 'Space on the row after unfolding did not open it');

@@ -121,6 +121,290 @@ Future<void> recordMotion(WidgetTester tester, String name, Future<void> Functio
     await settle(tester);
   }
 
+// ── Input handover: every path a review found, one case each ─────────────────────────────────────────────
+// Each case opens 检查横屏动效 with a draft, scrolls the transcript, runs its setup (the state just before the
+// change), takes a snapshot, then runs the input sequence with no frame between the change and what follows it.
+// The background must not have changed the chat, its draft, the transcript or list scroll, or sent a turn; the
+// overlay state and the focus must be the expected ones.
+
+/// The focus, named by where it is.
+String focusLabel() {
+  final at = FocusManager.instance.primaryFocus?.context;
+  final toggle = at?.findAncestorWidgetOfExactType<SidebarToggle>();
+  if (toggle != null) return toggle.floating ? 'floating toggle' : 'toolbar toggle';
+  if (at?.findAncestorWidgetOfExactType<TextField>() != null) return 'chat input';
+  var inOverlay = false, inDock = false;
+  at?.visitAncestorElements((e) => !(inOverlay = e.widget.key == const ValueKey('context-overlay')));
+  at?.visitAncestorElements((e) => !(inDock = e.widget.key == const ValueKey('context-dock')));
+  if (inOverlay) return 'overlay list';
+  if (inDock) return 'docked list';
+  if (at?.findAncestorWidgetOfExactType<SectionFade>() != null) return 'main pane';
+  if (at?.findAncestorWidgetOfExactType<WorkspaceRail>() != null) return 'rail';
+  return 'elsewhere';
+}
+
+ScrollableState? _vertical(WidgetTester tester, Finder within, {bool largest = false}) {
+  final all = find
+      .descendant(of: within, matching: find.byType(Scrollable, skipOffstage: false), skipOffstage: false)
+      .evaluate()
+      .map((e) => (e as StatefulElement).state as ScrollableState)
+      .where((s) => s.position.axis == Axis.vertical && s.position.hasContentDimensions)
+      .toList();
+  if (all.isEmpty) return null;
+  if (largest) all.sort((a, b) => b.position.maxScrollExtent.compareTo(a.position.maxScrollExtent));
+  return all.first;
+}
+
+ScrollableState? transcriptOf(WidgetTester tester) =>
+    find.byType(ChatScreen).evaluate().isEmpty ? null : _vertical(tester, find.byType(ChatScreen), largest: true);
+
+/// The context list on screen: the overlay's in portrait, the docked one in landscape.
+ScrollableState? listOf(WidgetTester tester) {
+  for (final key in ['context-overlay', 'context-dock']) {
+    final at = find.byKey(ValueKey(key), skipOffstage: false);
+    if (at.evaluate().isNotEmpty) {
+      final found = _vertical(tester, at);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
+
+typedef Snapshot = ({String chat, State? screen, String draft, double? transcript, double? list, bool overlay, int sent, String focus});
+
+Snapshot snapshotOf(WidgetTester tester, FakeBackend fake) {
+  final chat = find.byType(ChatScreen);
+  final field = find.descendant(of: find.descendant(of: chat, matching: find.byType(TextField)).first, matching: find.byType(EditableText));
+  return (
+    chat: chat.evaluate().isEmpty ? '' : tester.widget<ChatScreen>(chat).conversation?.name ?? '',
+    screen: chat.evaluate().isEmpty ? null : tester.state(chat),
+    draft: chat.evaluate().isEmpty ? '' : tester.widget<EditableText>(field.first).controller.text,
+    transcript: transcriptOf(tester)?.position.pixels,
+    list: listOf(tester)?.position.pixels,
+    overlay: overlayPanel.evaluate().isNotEmpty,
+    sent: fake.requests.where((r) => r['method'] == 'POST' && '${r['path']}'.endsWith('/turns')).length,
+    focus: focusLabel(),
+  );
+}
+
+class HandoverCase {
+  const HandoverCase(this.slug, this.path, this.size,
+      {this.setup, required this.act, required this.overlay, required this.focus, this.sameList = true, this.backToChat = false});
+
+  final String slug, path;
+  final Size size;
+
+  /// The state just before the change; may return a gesture still held, handed to [act].
+  final Future<TestGesture?> Function(WidgetTester tester)? setup;
+  final Future<void> Function(WidgetTester tester, TestGesture? held) act;
+  final bool overlay;
+
+  /// Where the focus ends; null: not checked (the case leaves the page and comes back).
+  final String? focus;
+
+  /// The list compared is the same one before and after (not when the width changes it from overlay to dock).
+  final bool sameList;
+
+  /// The act leaves for another rail page: go back to 对话 before comparing.
+  final bool backToChat;
+}
+
+Future<void> cmdKey(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+  await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+}
+
+const portrait = Size(744, 1133), landscape = Size(1133, 744);
+const target = '另一个对话';
+
+Future<void> openOverlay(WidgetTester tester) async {
+  await cmdKey(tester, LogicalKeyboardKey.backslash);
+  await tester.pump(const Duration(milliseconds: 1));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+Future<void> tabTo(WidgetTester tester, bool Function() there, String what) async {
+  for (var i = 0; i < 80 && !there(); i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  expect(there(), isTrue, reason: 'Tab reaches $what');
+}
+
+bool focusOnTargetRow() {
+  final at = FocusManager.instance.primaryFocus?.context;
+  if (at == null || !{'overlay list', 'docked list'}.contains(focusLabel())) return false;
+  for (final text in find.text(target, skipOffstage: false).evaluate()) {
+    var inside = false;
+    text.visitAncestorElements((e) => !(inside = e == at));
+    if (inside) return true;
+  }
+  return false;
+}
+
+/// Puts a finger down on the target row (scrolled into view first) and keeps it there.
+Future<TestGesture> pressRow(WidgetTester tester) async {
+  final list = find.byKey(ValueKey(overlayPanel.evaluate().isNotEmpty ? 'context-overlay' : 'context-dock'));
+  final scrollable = find.descendant(of: list, matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down));
+  await tester.scrollUntilVisible(find.descendant(of: list, matching: find.text(target)), 120, scrollable: scrollable.first);
+  // scrollUntilVisible can leave it past the end (a jump, no bounce back): put it where it would rest.
+  await tester.pump();
+  final position = listOf(tester)!.position;
+  position.jumpTo(position.pixels.clamp(position.minScrollExtent, position.maxScrollExtent));
+  // Settled (no bounce back still under way), so the snapshot is where the list rests.
+  await tester.pump(const Duration(seconds: 1));
+  final gesture = await tester.startGesture(tester.getCenter(find.text(target).last));
+  await tester.pump(const Duration(milliseconds: 20));
+  return gesture;
+}
+
+Future<void> rail(WidgetTester tester, String page) =>
+    tester.tap(find.descendant(of: find.byType(WorkspaceRail), matching: find.byTooltip(page)));
+
+final handoverCases = <HandoverCase>[
+  HandoverCase('landscape-row-cmd-space', '横屏：Tab 到列表行 → ⌘\\ 紧跟空格', landscape,
+      setup: (t) async {
+        await tabTo(t, focusOnTargetRow, 'the row of $target');
+        return null;
+      },
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      overlay: false, focus: 'toolbar toggle'),
+  HandoverCase('portrait-row-escape-space', '竖屏：浮层里 Tab 到列表行 → Escape 紧跟空格', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        await tabTo(t, focusOnTargetRow, 'the row of $target');
+        return null;
+      },
+      act: (t, _) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      overlay: false, focus: 'toolbar toggle'),
+  HandoverCase('portrait-first-frame-tap', '竖屏：点收展按钮打开，首帧点后台「对话选项」', portrait,
+      act: (t, _) async {
+        final options = t.getCenter(find.byTooltip('对话选项'));
+        await t.tap(find.byTooltip('打开侧栏'));
+        await t.pump();
+        await t.tapAt(options);
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-first-frame-focus', '竖屏：Tab 到后台「对话选项」→ ⌘\\ 紧跟空格', portrait,
+      setup: (t) async {
+        await tabTo(
+            t,
+            () => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项',
+            '对话选项');
+        return null;
+      },
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      overlay: true, focus: 'floating toggle'),
+  HandoverCase('portrait-first-frame-press', '竖屏：手指按住后台发送键 → ⌘\\ 打开 → 松手', portrait,
+      setup: (t) async => t.startGesture(t.getCenter(find.byTooltip('发送'))),
+      act: (t, held) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await held!.up();
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-first-frame-drag', '竖屏：手指拖着对话滚动 → ⌘\\ 打开 → 继续拖、松手', portrait,
+      setup: (t) async {
+        final at = t.getCenter(find.byType(ChatScreen)) - const Offset(0, 100);
+        final held = await t.startGesture(at);
+        await held.moveBy(const Offset(0, 40));
+        await t.pump(const Duration(milliseconds: 20));
+        await held.moveBy(const Offset(0, 40));
+        await t.pump(const Duration(milliseconds: 20));
+        return held;
+      },
+      act: (t, held) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await held!.moveBy(const Offset(0, 200));
+        await held.up();
+      },
+      // The touch on the transcript took the focus off the input already, before the change.
+      overlay: true, focus: 'elsewhere'),
+  HandoverCase('portrait-cmd-escape', '竖屏：输入框有焦点，⌘\\ 后无渲染帧立刻 Escape', portrait,
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-cmd-cmdenter', '竖屏：输入框有焦点，⌘\\ 后无渲染帧立刻 ⌘Enter', portrait,
+      act: (t, _) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await cmdKey(t, LogicalKeyboardKey.enter);
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('landscape-row-held-cmd', '横屏：手指按住列表行 → ⌘\\ 收栏 → 松手', landscape,
+      setup: pressRow,
+      act: (t, held) async {
+        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await held!.up();
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-row-held-escape', '竖屏：手指按住浮层列表行 → Escape 收起 → 松手', portrait,
+      setup: (t) async {
+        await t.tap(find.descendant(of: find.byType(ChatScreen), matching: find.byType(TextField)).first);
+        await openOverlay(t);
+        return pressRow(t);
+      },
+      act: (t, held) async {
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await held!.up();
+      },
+      overlay: false, focus: 'chat input'),
+  // Adjacent states: a change of width, and another rail page, while a row is held or focused.
+  HandoverCase('rotate-row-held', '竖屏：手指按住浮层列表行 → 旋转到横屏 → 松手', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return pressRow(t);
+      },
+      act: (t, held) async {
+        t.view.physicalSize = landscape;
+        await t.pump();
+        await held!.up();
+      },
+      overlay: false, focus: 'chat input', sameList: false),
+  HandoverCase('rotate-row-focused', '竖屏：浮层里 Tab 到列表行 → 旋转到横屏 → 空格', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        await tabTo(t, focusOnTargetRow, 'the row of $target');
+        return null;
+      },
+      act: (t, _) async {
+        t.view.physicalSize = landscape;
+        await t.pump();
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      // The Space lands on the toolbar toggle the focus went to (folding the dock): a visible control.
+      overlay: false, focus: 'toolbar toggle', sameList: false),
+  HandoverCase('menu-row-held-landscape', '横屏：手指按住列表行 → 另一指点左轨「定时」→ 松手', landscape,
+      setup: pressRow,
+      act: (t, held) async {
+        await rail(t, '定时');
+        await t.pump();
+        await held!.up();
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-row-held-portrait', '竖屏：手指按住浮层列表行 → 另一指点左轨「定时」→ 松手', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return pressRow(t);
+      },
+      act: (t, held) async {
+        await rail(t, '定时');
+        await t.pump();
+        await held!.up();
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+];
+
 void main() {
 
   Future<Map<String, dynamic>> longChat(FakeBackend fake) async {
@@ -1705,6 +1989,70 @@ void main() {
     expect(find.text('$draft，接着写'), findsOneWidget);
     await teardown(tester);
   });
+
+  for (final c in handoverCases) {
+    testWidgets('handover ${c.slug}: ${c.path}', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(resetDebugVars);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = c.size;
+      addTearDown(tester.view.reset);
+      await loadIcons();
+      final fake = FakeBackend();
+      // A list long enough to scroll, the target row in its middle, the chat shown on top.
+      for (var i = 24; i >= 13; i--) {
+        fake.conversation('coderfleet', '列表对话 $i');
+      }
+      fake.conversation('reminis-app', target);
+      for (var i = 12; i >= 1; i--) {
+        fake.conversation('coderfleet', '列表对话 $i');
+      }
+      await longChat(fake);
+      await pumpApp(tester, fake);
+      await tester.tap(find.text('检查横屏动效').first);
+      await settle(tester);
+      final input = find.descendant(of: find.byType(ChatScreen), matching: find.byType(TextField)).first;
+      await tester.tap(input);
+      await tester.pump();
+      tester.testTextInput.enterText('别被后台改掉的草稿');
+      await tester.pump();
+      final transcript = transcriptOf(tester)!.position;
+      transcript.jumpTo(transcript.maxScrollExtent / 2);
+      await tester.pump();
+      final held = await c.setup?.call(tester);
+      final before = snapshotOf(tester, fake);
+      if (shots.isNotEmpty) {
+        await recordMotion(tester, 'handover-${c.slug}', () => c.act(tester, held), frames: 16);
+      } else {
+        await c.act(tester, held);
+      }
+      await settle(tester);
+      final away = snapshotOf(tester, fake);
+      if (c.backToChat) {
+        expect(away.chat, isNot(target), reason: 'the release did not open the held row');
+        expect(away.sent, before.sent);
+        await rail(tester, '对话');
+        await settle(tester);
+      }
+      final after = snapshotOf(tester, fake);
+      final line = 'HANDOVER ${c.slug} | ${c.path}\n  before: $before\n  after:  $after';
+      debugPrint(line);
+      if (shots.isNotEmpty) File('$shots/handover-log.txt').writeAsStringSync('$line\n', mode: FileMode.append);
+      // Back on 对话 a phone-width-like portrait page may open on its list rather than a chat: compare the chat
+      // and its draft when one is shown again (the held row not opening is checked on the other page above).
+      if (!c.backToChat || after.screen != null) {
+        expect(after.chat, before.chat, reason: 'the chat shown');
+        expect(after.draft, before.draft, reason: 'the draft');
+      }
+      if (!c.backToChat) expect(after.screen, same(before.screen), reason: 'the same chat screen, not reopened');
+      if (!c.backToChat) expect(after.transcript, closeTo(before.transcript!, 0.5), reason: 'the transcript scroll');
+      if (c.sameList && before.list != null) expect(after.list, closeTo(before.list!, 0.5), reason: 'the list scroll');
+      expect(after.sent, before.sent, reason: 'no turn sent');
+      expect(after.overlay, c.overlay, reason: 'the overlay');
+      if (c.focus != null) expect(after.focus, c.focus, reason: 'the focus');
+      await teardown(tester);
+    });
+  }
 
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

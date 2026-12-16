@@ -2,6 +2,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show GestureBinding;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../backend.dart';
@@ -189,20 +191,73 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   late final _dockList = FocusNode(debugLabel: 'WorkspaceLayout docked list', canRequestFocus: false, skipTraversal: true);
   late final _overlayList = FocusNode(debugLabel: 'WorkspaceLayout overlay list', canRequestFocus: false, skipTraversal: true);
 
-  /// Called as the list is put away, before any frame: a key already queued behind the shortcut (Space,
-  /// Enter) must not choose the row it is leaving. The focus goes to the toggle after the frame; a focus
-  /// elsewhere (the chat input) stays where it is.
-  void _releaseListFocus(FocusNode list) {
-    if (!list.hasFocus) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+  /// Around the whole layout: the focus is somewhere inside it.
+  late final _whole = FocusNode(debugLabel: 'WorkspaceLayout', canRequestFocus: false, skipTraversal: true);
+
+  // ── Input handover ────────────────────────────────────────────────────────────────────────────────────
+  // Opening, closing or folding the list, a page switch and a change of width all move input from one
+  // region (the main pane, the docked list, the overlay list) to another. The frames that show the change
+  // come later; input does not wait for them. Every such change goes through [_handOver], and the rules for
+  // pointers ([_InputGate]) and keys ([_earlyKey]) read [_takesInput] at the moment a pointer lands or a key
+  // comes, never the last frame's state.
+
+  /// The layout class the input rules read: the last build's, updated in [build] as soon as the width changes.
+  LayoutClass? _layoutNow;
+
+  /// Whether [region] takes input now.
+  bool _takesInput(_Region region) => switch (region) {
+        _Region.main => !(_layoutNow == LayoutClass.medium && overlayOpen),
+        _Region.dock => _layoutNow == LayoutClass.expanded && expanded,
+        _Region.overlay => _layoutNow == LayoutClass.medium && overlayOpen,
+      };
+
+  /// Pointers pressed in each region and not lifted yet.
+  final _held = {for (final region in _Region.values) region: <int>{}};
+
+  FocusNode _focusOf(_Region region) => switch (region) {
+        _Region.main => _mainPane,
+        _Region.dock => _dockList,
+        _Region.overlay => _overlayList,
+      };
+
+  /// The one place input changes hands: runs [change], then every region that took input before and does not
+  /// now lets go of it at once, before any frame.
+  void _handOver(VoidCallback change) {
+    final before = {for (final region in _Region.values) region: _takesInput(region)};
+    change();
+    for (final region in _Region.values) {
+      if (before[region]! && !_takesInput(region)) _letGo(region);
+    }
+  }
+
+  /// [region] no longer takes input: a press or drag under way in it is cancelled (its release lands nowhere,
+  /// a scroll stops where it is), and a control of it holding the focus lets go, the visible toggle taking the
+  /// focus after the frame, so a key already on its way (Space, Enter) acts on nothing. The chat input is the
+  /// exception: it keeps its focus and its connection (its own key commands wait, see [_earlyKey]).
+  void _letGo(_Region region) {
+    for (final pointer in _held[region]!) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+    _held[region]!.clear();
+    final focused = FocusManager.instance.primaryFocus;
+    final node = _focusOf(region);
+    if (focused == null || focused == node || !node.hasFocus) return;
+    if (region == _Region.main && focused.context?.findAncestorWidgetOfExactType<EditableText>() != null) return;
+    focused.unfocus();
     _focusToggle(unclaimed: true);
   }
 
-  bool get _coveredControlFocused {
-    final focused = FocusManager.instance.primaryFocus;
-    if (focused == null || !_mainPane.hasFocus || focused == _mainPane) return false;
-    return focused.context?.findAncestorWidgetOfExactType<EditableText>() == null;
-  }
+  /// [child] as [region]: hit only while the region takes input (read when the pointer lands), and its presses
+  /// are known so [_letGo] can cancel them.
+  Widget _region(_Region region, Widget child) => _InputGate(
+        open: () => _takesInput(region),
+        child: Listener(
+          onPointerDown: (event) => _held[region]!.add(event.pointer),
+          onPointerUp: (event) => _held[region]!.remove(event.pointer),
+          onPointerCancel: (event) => _held[region]!.remove(event.pointer),
+          child: child,
+        ),
+      );
 
   /// After the next frame, puts the focus on the toggle that is showing then (the floating one while the
   /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
@@ -245,52 +300,51 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     _pressedAt = null;
     if (_listFor(layout) == null) return;
     if (layout == LayoutClass.expanded) {
-      if (expanded) _releaseListFocus(_dockList);
-      setState(() {
-        expanded = !expanded;
-        if (at != null && motionOf(context, sidebarMotion) != Duration.zero) _catchAt = at;
-      });
+      _handOver(() => setState(() {
+            expanded = !expanded;
+            if (at != null && motionOf(context, sidebarMotion) != Duration.zero) _catchAt = at;
+          }));
       _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
       final keyboard = _toggleHasFocus;
-      // A button of the page about to be covered (not the chat input, which keeps its focus and connection)
-      // hands its focus to the overlay's toggle, so a key pressed next never acts behind the scrim.
-      final covered = !overlayOpen && _coveredControlFocused;
-      if (overlayOpen) _releaseListFocus(_overlayList);
-      // Let go now, not after the frame: a key already queued behind ⌘\ must not reach the covered button.
-      if (covered) FocusManager.instance.primaryFocus?.unfocus();
-      setState(() => overlayOpen = !overlayOpen);
+      _handOver(() => setState(() => overlayOpen = !overlayOpen));
       _drive(_slide, overlayOpen);
-      if (keyboard || covered) _focusToggle();
+      if (keyboard) _focusToggle();
     }
   }
 
   void _closeOverlay() {
     if (!overlayOpen) return;
-    _releaseListFocus(_overlayList);
-    setState(() => overlayOpen = false);
+    _handOver(() => setState(() => overlayOpen = false));
     _drive(_slide, false);
   }
 
   @override
   void didUpdateWidget(WorkspaceLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.contextList == null && overlayOpen) {
-      overlayOpen = false;
-      _slide.value = 0;
-    }
-    if (widget.section != oldWidget.section) {
-      _catchAt = null;
-      // Another rail page: no list still narrowing or sliding beside it.
-      _dock
-        ..stop()
-        ..value = expanded ? 1 : 0;
-      // The portrait overlay was for the page left behind: it goes at once with it.
-      overlayOpen = false;
-      _slide
-        ..stop()
-        ..value = 0;
-    }
+    _handOver(() {
+      if (widget.contextList == null && overlayOpen) {
+        overlayOpen = false;
+        _slide.value = 0;
+      }
+      if (widget.section != oldWidget.section) {
+        _catchAt = null;
+        // Another rail page: no list still narrowing or sliding beside it.
+        _dock
+          ..stop()
+          ..value = expanded ? 1 : 0;
+        // The portrait overlay was for the page left behind: it goes at once with it.
+        overlayOpen = false;
+        _slide
+          ..stop()
+          ..value = 0;
+        // The docked list is another page's now: a press on the old one's rows ends here.
+        for (final pointer in _held[_Region.dock]!) {
+          GestureBinding.instance.cancelPointer(pointer);
+        }
+        _held[_Region.dock]!.clear();
+      }
+    });
   }
 
   /// The keys that fold the list or close the overlay, for this layout as it is now. A held key acts once:
@@ -305,41 +359,55 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   ModalRoute<Object?>? _route;
 
-  /// The fold keys when no control in the workspace has the focus (right after a chat is opened by touch the
-  /// focus sits on the route, above this layout, where the [CallbackShortcuts] in [build] never sees a key).
-  /// With a focused control inside, those shortcuts handle the key instead, so a press acts once; a sheet or
-  /// dialog on top (another route) keeps its own keys.
-  bool _keyWithNothingFocused(KeyEvent event) {
-    if (event is KeyUpEvent || !mounted || !(_route?.isCurrent ?? true)) return false;
-    final focused = FocusManager.instance.primaryFocus?.context;
-    if (focused != null) {
-      var above = false;
-      context.visitAncestorElements((element) => !(above = element == focused));
-      if (!above) return false;
-    }
-    return _foldKey(event);
-  }
-
-  /// Runs the fold key [event] stands for, if any, by the state at this moment (not as of the last build).
-  bool _foldKey(KeyEvent event) {
-    for (final MapEntry(key: activator, value: action) in _foldKeys(layoutClassOf(context)).entries) {
+  /// The layout's keys, read when the key comes (before the focused control sees it), by the state at that moment:
+  /// ⌘\ then Escape with no frame between closes what the first opened.
+  /// - Focus inside the layout: the fold keys, ⌘K and ⌘N.
+  /// - Nothing in it focused (right after a chat is opened by touch the focus sits on the route, above this
+  ///   layout): the fold keys.
+  /// - Focus left in the covered page while the overlay is out (the chat input): its key commands (⌘Enter
+  ///   sends, …) are held back until the overlay closes; typing goes on.
+  /// A sheet or dialog on top (another route) keeps its own keys.
+  KeyEventResult _earlyKey(KeyEvent event) {
+    if (event is KeyUpEvent || !mounted || !(_route?.isCurrent ?? true)) return KeyEventResult.ignored;
+    final focused = FocusManager.instance.primaryFocus;
+    final inside = _whole.hasFocus;
+    var above = focused?.context == null;
+    if (!inside && !above) context.visitAncestorElements((element) => !(above = element == focused!.context));
+    if (!inside && !above) return KeyEventResult.ignored;
+    final keys = {
+      ..._foldKeys(_layoutNow ?? LayoutClass.compact),
+      if (inside && widget.onSearch != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
+      },
+      if (inside && widget.onCompose != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
+      },
+    };
+    for (final MapEntry(key: activator, value: action) in keys.entries) {
       if (activator.accepts(event, HardwareKeyboard.instance)) {
         action();
-        return true;
+        return KeyEventResult.handled;
       }
     }
-    return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (inside && !_takesInput(_Region.main) && _mainPane.hasFocus && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
   void initState() {
     super.initState();
-    HardwareKeyboard.instance.addHandler(_keyWithNothingFocused);
+    FocusManager.instance.addEarlyKeyEventHandler(_earlyKey);
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_keyWithNothingFocused);
+    FocusManager.instance.removeEarlyKeyEventHandler(_earlyKey);
+    _whole.dispose();
     _mainPane.dispose();
     _dockList.dispose();
     _overlayList.dispose();
@@ -351,6 +419,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
+    // A change of width (rotation, split view) hands input over like the toggle does.
+    if (layout != _layoutNow) _handOver(() => _layoutNow = layout);
     final hasList = _listFor(layout) != null;
     if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
       // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
@@ -375,25 +445,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       child: _buildBody(context, layout, hasList),
     );
     _route = ModalRoute.of(context);
-    final bindings = <ShortcutActivator, VoidCallback>{
-      if (widget.onSearch != null) ...{
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
-      },
-      if (widget.onCompose != null) ...{
-        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
-      },
-    };
-    // The fold keys are looked up when the key comes, against the state as it is then: ⌘\ and Escape pressed
-    // with no frame between them (the overlay opened by the first) still close it with the second.
-    final folding = Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onKeyEvent: (node, event) => _foldKey(event) ? KeyEventResult.handled : KeyEventResult.ignored,
-      child: scope,
-    );
-    return bindings.isEmpty ? folding : CallbackShortcuts(bindings: bindings, child: folding);
+    // Its keys are read before the focused control sees them ([_earlyKey]); this node only tells whether the
+    // focus is inside.
+    return Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope);
   }
 
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
@@ -461,7 +515,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           },
           child: SizedBox(
             width: 264,
-            child: Focus(focusNode: _dockList, canRequestFocus: false, skipTraversal: true, child: showDocked ? _list ?? const SizedBox.shrink() : const SizedBox.shrink()),
+            child: Focus(
+              focusNode: _dockList,
+              canRequestFocus: false,
+              skipTraversal: true,
+              child: _region(_Region.dock, showDocked ? _list ?? const SizedBox.shrink() : const SizedBox.shrink()),
+            ),
           ),
         ),
         Expanded(
@@ -478,7 +537,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                   canRequestFocus: false,
                   skipTraversal: true,
                   descendantsAreTraversable: !(hasOverlay && overlayOpen),
-                  child: widget.child,
+                  child: _region(_Region.main, widget.child),
                 ),
               ),
               if (hasOverlay)
@@ -556,9 +615,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                                 focusNode: _overlayList,
                                 canRequestFocus: false,
                                 skipTraversal: true,
-                                child: KeyedSubtree(
-                                  key: ValueKey(widget.section),
-                                  child: widget.contextList ?? const SizedBox.shrink(),
+                                child: _region(
+                                  _Region.overlay,
+                                  KeyedSubtree(
+                                    key: ValueKey(widget.section),
+                                    child: widget.contextList ?? const SizedBox.shrink(),
+                                  ),
                                 ),
                               ),
                             ),
@@ -585,6 +647,32 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       ],
     );
   }
+}
+
+/// The parts of [WorkspaceLayout] that take input in turn.
+enum _Region { main, dock, overlay }
+
+/// Hit-tested only while [open] says so, asked when the pointer lands: between a change and the frame that
+/// shows it, a pointer already follows the change.
+class _InputGate extends SingleChildRenderObjectWidget {
+  const _InputGate({required this.open, super.child});
+
+  final bool Function() open;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderInputGate(open);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderInputGate renderObject) => renderObject.open = open;
+}
+
+class _RenderInputGate extends RenderProxyBox {
+  _RenderInputGate(this.open);
+
+  bool Function() open;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) => open() && super.hitTest(result, position: position);
 }
 
 /// The main pane's answer to choosing another page on the rail: the new page settles in with a short
