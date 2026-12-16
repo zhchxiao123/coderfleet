@@ -229,6 +229,67 @@ function checkBoard(run, hash = '') {
   }
 }
 
+/** As checkBoard, for a check that writes its result after waiting (measurements after layout, a ResizeObserver). */
+function checkLater(run) {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-lead-later-'));
+  try {
+    const file = page(dir, run);
+    const dom = execFileSync(binary, ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+      '--window-size=1400,1000', '--virtual-time-budget=10000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('an unasked report is folded by the room it takes as laid out: four short paragraphs in a narrow window; a short one or an answer never', { skip: !binary, timeout: 90000 }, () => {
+  const result = checkLater(() => {
+    const { CF, document } = window;
+    const report = '已完成这轮回归，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话。\n\n断线重连后草稿仍在，已发送的消息只出现一次。\n\n修改保留在独立分支，等待你确认后再合并。';
+    const at = '2026-12-16T01:00:00Z';
+    const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [
+      { id: 'u0', type: 'user', text: '看看回归', at },
+      { id: 'r1', type: 'lead', taskId: 't1', text: report, at },
+      { id: 'r2', type: 'lead', taskId: 't2', text: '读完现有步骤了，一共 6 步。', at },
+      { id: 'r3', type: 'lead', taskId: 't3', requestId: 'u0', text: report, at },
+    ] };
+    CF.state.backendId = 'local'; CF.state.conversations = []; CF.state.lead = state;
+    CF.getWithStatus = async () => state; CF.api = async () => ({});
+    CF.app = { setBar() {}, rerender() {}, go() {}, refreshConversations: async () => {} };
+    CF.chat = { sync() {} };
+    const out = document.getElementById('out');
+    out.style.cssText = 'display:block;height:900px';
+    const pane = CF.h('div.pane', { style: 'width:320px;height:900px;display:flex;flex-direction:column' });
+    out.append(pane);
+    CF.lead.mount(pane);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    (async () => {
+      await wait(400);
+      const foldable = [...pane.querySelectorAll('.lead-foldable')];
+      const tall = foldable.find(node => node.textContent.includes('已完成这轮回归'));
+      const short = foldable.find(node => node.textContent.includes('一共 6 步'));
+      const more = tall?.querySelector('.lead-more-text');
+      const before = { count: foldable.length, folded: tall?.classList.contains('lead-clamped'), height: tall?.querySelector('.lead-clamp').getBoundingClientRect().height,
+        natural: tall?.querySelector('.lead-clamp').scrollHeight, moreShown: !!more && !more.hidden, short: short?.classList.contains('lead-clamped'),
+        // The answer to the user's own words: not foldable at all.
+        asked: [...pane.querySelectorAll('.lead-clamped')].length };
+      more?.click();
+      await wait(200);
+      const opened = [...pane.querySelectorAll('.lead-clamped')].length;
+      document.getElementById('result').textContent = JSON.stringify({ before, opened });
+    })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
+  });
+  assert.equal(result.crash, undefined, result.crash);
+  const { before } = result;
+  assert.equal(before.count, 2, 'the two unasked reports can fold, the answer to the user cannot');
+  assert.equal(before.folded, true, JSON.stringify(before));
+  assert.equal(before.moreShown, true);
+  assert.ok(before.height < 130 && before.natural > before.height * 1.4, JSON.stringify(before));
+  assert.equal(before.short, false);
+  assert.equal(before.asked, 1, 'only the tall unasked one');
+  assert.equal(result.opened, 0, '展开全文 opens it whole');
+});
+
 test('board redraws keep both scroll positions and the expanded record, switching tasks starts at the top', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
@@ -342,6 +403,51 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
   });
   assert.deepEqual(result,{chat:true,said:['待验收','登录检查',null],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
     sent:[['lead/board',{action:'done',id:'task'}]]});
+});
+
+test('a task has one colour wherever it shows (ticket, list row, its page), as on the phone: red only while its label says 执行失败, though the failed round stays on record', {skip:!binary}, () => {
+  const result=checkBoard(()=>{
+    const { CF,document }=window;
+    const worker={id:'work',name:'失败用例',project:'app',state:'idle',failure:'额度用完了',part:{},files:[]};
+    const base={id:'task',title:'失败用例',channel:'',state:'active',steps:[],deliverables:[],history:[],workers:[worker],conversations:['work'],budget:12,rounds:0};
+    const states=[['failed',{status:'held',phase:'held',label:'执行失败',failed:true}],['paused',{status:'held',phase:'held',label:'已暂停',paused:true,failed:false}],
+      ['again',{status:'held',phase:'held',label:'执行失败',failed:true}],['decide',{status:'run',phase:'work',label:'执行中 · 有待决定事项',needsDecision:true,workers:[]}],
+      ['running',{status:'run',phase:'work',label:'执行中',workers:[]}],['done',{status:'done',label:'已完成',state:'done',failed:false}]];
+    CF.state.backendId='local'; CF.api=async()=>({}); CF.lead={...CF.lead,refresh:async()=>{}};
+    CF.app={rerender(){},go(){}};
+    const colour=node=>node?getComputedStyle(node).color:null;
+    const shown={};
+    for (const [name,extra] of states) {
+      const task={...base,...extra};
+      CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
+      const ticket=CF.leadBoard.ticket('task').querySelector('.lb-kicker');
+      document.body.append(ticket);
+      const boardNode=CF.h('div.lb-host.expanded',{style:'height:650px;width:1100px'}); document.body.append(boardNode);
+      const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+      CF.leadBoard.navigate({section:'任务'}); draw();
+      const row=boardNode.querySelector('.lb-task-side .lb-kicker'), dot=boardNode.querySelector('.lb-task .lb-signal');
+      const list=[colour(row),dot?[...dot.classList].join(' '):null];
+      CF.leadBoard.navigate({section:'任务',taskId:'task'}); draw();
+      const page=colour(boardNode.querySelector('.lb-detail .lb-status'));
+      shown[name]={label:ticket.textContent,ticket:colour(ticket),row:list[0],dot:list[1],page};
+      ticket.remove(); boardNode.remove();
+    }
+    const tone=v=>getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')),{style:'color:var('+v+')'})).color;
+    document.querySelector('#result').textContent=JSON.stringify({shown,red:tone('--red'),green:tone('--green'),amber:tone('--ember-ink'),accent:tone('--accent-ink')});
+  });
+  const {shown,red,green,amber,accent}=result;
+  assert.deepEqual(Object.values(shown).map(s=>s.label),['执行失败','已暂停','执行失败','执行中 · 有待决定事项','执行中','已完成']);
+  const expected={failed:red,again:red,decide:amber,running:accent,done:green};
+  for (const [name,s] of Object.entries(shown)) {
+    // Its page and its list row, where they show it, say it in the ticket's colour.
+    if (s.page) assert.equal(s.page,s.ticket,name+' page '+JSON.stringify(s));
+    if (s.row) assert.equal(s.row,s.ticket,name+' row '+JSON.stringify(s));
+    if (expected[name]) assert.equal(s.ticket,expected[name],name+' '+JSON.stringify(s));
+  }
+  assert.notEqual(shown.paused.ticket,red);
+  assert.ok(shown.failed.row && shown.paused.row, 'both held tasks are in the list: '+JSON.stringify(shown));
+  assert.match(shown.failed.dot,/failed/);
+  assert.doesNotMatch(shown.paused.dot,/failed/);
 });
 
 test('a just dispatched worker opens by id before the conversation poll catches up', {skip:!binary}, () => {
@@ -844,7 +950,7 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
     CF.state.backendId='local';
     const turns=['a','b'].map(id=>({id,run:'u:'+id,liveRun:'r'+id,phase:'thinking'}));
     CF.state.lead={board:{tasks:[],channels:[]},configured:true,enabled:true,working:'你的话',chatTurns:turns,
-      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i})),watching:[],items:[
+      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i,steps:i===3?[{id:'g1',title:'读取任务记录',status:'completed'}]:[]})),watching:[],items:[
         ...Array.from({length:198},(_,i)=>({type:i%2?'lead':'user',id:String(i),text:'历史消息'+i,requestId:i%2?String(i-1):undefined})),
         {id:'a',type:'user',text:'帮我分析慢请求'},{id:'b',type:'user',text:'另一件事，检查本周计划'},
       ]};
@@ -856,16 +962,28 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
     const bounds=feed.getBoundingClientRect(), last=feed.querySelectorAll('.user-msg')[100].getBoundingClientRect();
     const ms=performance.now()-start;
     const text=feed.innerText;
-    const bg=feed.querySelector('.lead-background');
+    // Background runs are one strip above the box, not lines of the thread.
+    const inFeed=!!feed.querySelector('.lead-background');
+    const bg=host.querySelector('.lead-background');
+    const strip=bg.querySelector('summary').innerText;
     bg.querySelector('summary').click();
-    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,
-      expanded:bg.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+    const expanded=bg.innerText;
+    // Each run's 执行过程 opens right there.
+    // (A step's row is chat.js's, not loaded on this page.)
+    CF.chat??={progressRow:step=>CF.h('div',step.title)};
+    bg.querySelector('.lead-why-toggle')?.click();
+    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,inFeed,strip,
+      expanded,steps:host.querySelector('.lead-background')?.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
   });
   assert.equal(result.crash,undefined,result.crash);
   t.diagnostic('mount to visible message layout (ms): '+result.ms);
-  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中[\s\S]*后台处理中/);
-  assert.doesNotMatch(result.text,/在验证/);
+  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中/);
+  assert.doesNotMatch(result.text,/在验证|后台/);
+  assert.equal(result.inFeed,false);
+  assert.match(result.strip,/后台 4 件/);
   assert.match(result.expanded,/在验证3/);
+  assert.match(result.expanded,/执行过程[\s\S]*1 步/);
+  assert.match(result.steps,/读取任务记录/);
   assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
 });
 

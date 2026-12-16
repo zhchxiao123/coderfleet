@@ -58,8 +58,9 @@ const AGREEMENT = {
   confirm: { type: 'boolean', description: '仅用户明确要求亲自验收时填 true。其他任务达到约定终点、证据齐全并且没有待处理的操作时自动收尾。' },
   resultOnly: { type: 'boolean', description: '交付止于分支、补丁、PR 或结果时填 true。只在任务本身要求集成代码时填 false。更新 PR 不等于合并。' },
 };
+export const TASK_TITLE = { ...str, description: '任务标题：一句几个字到十几个字的名词短语概括这件事（如「iOS 测试版上传 TestFlight」「README 安装步骤改中文」），列表和对话里用它认这件任务。不要照搬用户原话，不写语气词和「帮我」' };
 export const OPEN_TASK = tool('open_task', '这件事你自己读、自己写就能交付（对比、汇总、查原因、写说明：不用改项目文件、不用跑项目的测试或联网）时用：开一件你自己做的任务，不开对话。开了以后把成果文件写到返回的目录里，用 update_task 写步骤和摘要，做完用 deliver_task 交给用户验收。要改代码、跑测试的事用 start_work。', {
-  ...AGREEMENT, goal: { ...str, description: '用户要的是什么，照用户的话写完整' } }, ['goal']);
+  ...AGREEMENT, goal: { ...str, description: '用户要的是什么，照用户的话写完整' }, title: TASK_TITLE }, ['goal']);
 /** What an overall check, or 领航's own delivery, says: the same fields, the same bounds (lead-progress.ts `review`). */
 export const CHECK_FIELDS = {
   checks: {type:'array',description:'逐项填写验收证据，包括未通过项。只有证据完全来自一个独立对话、与其他分工无关时才填 conversation，否则绑定整件任务。',items:{type:'object',properties:{
@@ -75,7 +76,8 @@ export const DELIVER_TASK = tool('deliver_task', '你自己做的任务（没有
 /** The tools that write the task a run is for (`taskTool`). */
 export const TASK_WRITES: ReadonlySet<string> = new Set([UPDATE_TASK.name, OPEN_TASK.name, DELIVER_TASK.name]);
 export const READ_PLAYBOOK = tool('read_playbook', '读一套打法的全文。', { name: { ...str, description: '「打法」里的名字' } });
-export const SUGGEST = tool('suggest_task', '提议一件后续任务，用户确认前不执行', { goal: str }, ['goal']);
+/** A task's name as lists and the thread show it: a short summary 领航 writes, never the user's words copied. */
+export const SUGGEST = tool('suggest_task', '提议一件后续任务，用户确认前不执行', { goal: str, title: TASK_TITLE }, ['goal']);
 /**
  * How a tool that opens new work says its account, model and 难度: with 派活选模型 set, 领航 judges the 难度 and leaves
  * the account and model to the rules, filling them only when the user named one.
@@ -93,6 +95,11 @@ export const workRequired = (rules: DispatchRules): string[] => ruledModels(rule
  * What a tool that opens new work says of the work itself, besides where it goes: its words, and how it is to be done. Whether it
  * gets its own branch and an independent review are two things said outright, filled from what the user said (`workMode`).
  */
+/** start_work inside a task: the task is named already, so no title is asked for. */
+export function workSpecInTask(rules: DispatchRules): Record<string, unknown> {
+  const { title: _title, ...spec } = workSpec(rules);
+  return spec;
+}
 export function workSpec(rules: DispatchRules): Record<string, unknown> {
   return {
     ...workFields(rules),
@@ -100,6 +107,7 @@ export function workSpec(rules: DispatchRules): Record<string, unknown> {
     steps: {type:'array',items:str,description:'本对话内按依赖顺序执行的步骤，最多六项。简单工作可省略'},
     check: {...str,description:'本对话交回前如何验证已达到目标，需要什么证据'},
     text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },
+    title: TASK_TITLE,
     deliverable: { type: 'string', enum: ['change', 'answer'], description: '每次都填：这件事做完会不会在仓库里留下要合并的改动。会（改代码、写文档、加文件）写 change；只要一个结论或说明、什么文件都不改写 answer（那一轮只读）。不填按 change' },
     branch: { type: 'boolean', description: '要不要在独立分支上做。照用户的话填：他说要开分支填 true；他明说这次不用开分支、直接改，填 false。用户没说就不填（默认在独立分支上做）' },
     review: { type: 'boolean', description: '要不要独立复审。照用户的话填：他说要复审填 true；他明说这次不用复审填 false。用户没说就不填（按改动大小和风险定）。复审由系统在分支交回时自动排（新开一个只读对话），不用你另开' },

@@ -58,7 +58,7 @@ import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
-import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec } from './lead-tools.js';
+import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -2923,7 +2923,7 @@ export class Lead {
     try {
       outcome = await this.loop(prompt, tools, [], async call => {
         if (call.name === 'nothing' && event.type !== 'brief') return true;
-        if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope?.channel, goal: call.input.goal, source: EVENT_LABELS[event.type] }); return true; }
+        if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope?.channel, goal: call.input.goal, title: call.input.title, source: EVENT_LABELS[event.type] }); return true; }
         return false;
         // (The brief goes on after a suggestion, to its words; an alarm's run ends with what it did.)
       }, event.type !== 'brief', false, [], true, { session: kept.session, now });
@@ -3855,7 +3855,7 @@ export class Lead {
       tool('approve', '批准一个对话正等着的操作。固定规矩管的操作不会到你这里，已经直接出卡片给用户了。', { ...conversationField, ...reason }),
       tool('stop', '让一个对话正在跑的这一轮停下。', { ...conversationField, ...reason }),
       tool('start_work', '按这件任务的分工派下一步：在任务的项目里开一个新对话去做。只做用户交代过的范围；要改范围、换项目，用 ask_user。你自己派的活只能在独立分支上做，或者只读。复审不要用它另开普通对话：系统会自动排，要再复审一次填 review_of。', {
-        ...workSpec(rules), project: { ...str, description: '项目名：这件任务自己的项目；不写就是任务的项目' } }, ['text', ...workRequired(rules)]),
+        ...workSpecInTask(rules), project: { ...str, description: '项目名：这件任务自己的项目；不写就是任务的项目' } }, ['text', ...workRequired(rules)]),
       READ_PLAYBOOK, UPDATE_TASK, DELIVER_TASK,
       SUGGEST, ...WAKE_TOOLS, TASK_ASK,
       tool('nothing', '看过了，没有要办的，也没有要告诉用户的。', {}),
@@ -3872,7 +3872,7 @@ export class Lead {
         }
         return 'end';
       }
-      if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope.channel, goal: input.goal, source: '任务「' + task.title + '」' }); return true; }
+      if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope.channel, goal: input.goal, title: input.title, source: '任务「' + task.title + '」' }); return true; }
       if (call.name === 'reply') {
         const conversation = mine(text(input.conversation));
         if (this.handedOver().some(card => card.conversationId === conversation.id && card.repairReview))
@@ -4477,7 +4477,7 @@ export class Lead {
     if (call.name === OPEN_TASK.name) {
       if (event?.type !== 'user' || event.scope?.taskId || event.call) return unsuccessful('只能在用户刚交代一件新事的时候开任务');
       const agreement = agreementOf(call.input, event.text);
-      const id = this.board.own(event.from ?? event.key.slice(2), text(call.input.goal), event.scope?.channel ?? '', agreement);
+      const id = this.board.own(event.from ?? event.key.slice(2), text(call.input.goal), event.scope?.channel ?? '', agreement, text(call.input.title));
       this.changedChat();
       return '开了，任务 ID ' + id + '。成果文件写到 ' + WORKSPACE_HOME + '/deliverables/' + id + '/ 里（有工作间时）；用 update_task 写步骤和摘要；做完用 deliver_task 交给用户验收。';
     }
@@ -4767,7 +4767,7 @@ export class Lead {
       const { pick, result: started, retried } = await this.attempt(project.id, plan, item => '用账号 ' + item.account + ' 开对话没成功：',
         item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...(mode.reviewPolicy ? { reviewPolicy: mode.reviewPolicy } : {}), taskId: at.key, ...(delivery && requested ? { target: requested } : {}) }, item.model));
       const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words), status: '', attention: false, job: '', account: pick.account };
-      this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement);
+      this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement, text(input.title));
       // A withdrawal may have arrived while awaiting start. It belongs to the
       // original user line even if the model hasn't seen the supplement yet.
       if (!at.own && !at.scope.taskId) {
@@ -4886,7 +4886,7 @@ export class Lead {
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
         task: str, project: { ...str, description: '用户在这条消息中明确选择的项目，没说就留空' },
       }, ['task']),
-      tool('save_task', '用户要求先记下，不执行', { goal: str }, ['goal']),
+      tool('save_task', '用户要求先记下，不执行', { goal: str, title: TASK_TITLE }, ['goal']),
       SUGGEST,
       tool('start_work', '开一个新对话去做一件事。项目不明确时 project 留空，让用户点选。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
         project: { ...str, description: '用户指定的项目名，不明确时留空' }, ...workSpec(rules), ...carry }, ['text', ...workRequired(rules)]),
@@ -5020,7 +5020,7 @@ export class Lead {
         }
         if (call.name === 'save_task' || call.name === 'suggest_task') {
           if (scope.taskId && call.name === 'save_task') throw new LeadError('这件任务已经记下了');
-          this.boardAction({ action: call.name === 'save_task' ? 'create' : 'suggest', channel: scope.channel, goal: input.goal, source: words });
+          this.boardAction({ action: call.name === 'save_task' ? 'create' : 'suggest', channel: scope.channel, goal: input.goal, title: input.title, source: words });
           return true;
         }
         if (call.name === 'start_work' && text(input.review_of).trim()) {

@@ -28,7 +28,9 @@ void main() {
       await pumpApp(tester, backend, openHistory: false);
       await workspacePage(tester, '领航');
       final row = find.byKey(const ValueKey('pick'));
-      expect(find.descendant(of: row, matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == '领航 → 你')), findsOneWidget);
+      // 领航's own question: its head names what is wanted and that 领航 asks it, once.
+      expect(find.descendant(of: row, matching: find.text('选择执行项目')), findsOneWidget);
+      expect(find.descendant(of: row, matching: find.text('领航')), findsOneWidget);
       expect(find.descendant(of: row, matching: find.byIcon(Icons.folder_outlined)), findsOneWidget);
       await shot('card');
       await tester.tap(find.descendant(of: row, matching: find.byType(InkWell)).last);

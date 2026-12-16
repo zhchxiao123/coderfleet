@@ -99,7 +99,8 @@ void main() {
     await settle(tester);
     expect(find.text('让它重试'), findsOneWidget);
     // Opened at, it is shown but neither counted nor listed: the sheet counts the four cards that wait (it counts cards; 补文档 has two), not five.
-    expect(find.text('已收起'), findsOneWidget);
+    // (Its card in the thread says 已收起 in its head too.)
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('已收起')), findsOneWidget);
     expect(find.text('等你 4'), findsOneWidget);
     await teardown(tester);
   });

@@ -154,8 +154,46 @@ const log = (task: Task, note: string, evidence?: string, kind?: NoteKind) => {
   task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}), ...(kind ? {kind} : {}) }, ...task.history].slice(0, 60);
 };
 const clipped = (value: unknown, size: number): string => text(value).trim().slice(0, size);
-function create(goal: string, channel: string, project: string, key = id()): Task {
-  return { id: key, createdAt: new Date().toISOString(), title: goal.replace(/\s+/g, ' ').slice(0, 65), goal, channel, project,
+// Asking words that start a request (请、帮我、麻烦你…), as words: not 请假 or 帮助, which are what the task is about.
+const ASKING = /^(?:(?:请问|请(?![假教求客柬示])|麻烦|劳驾|拜托)\s*)?(?:(?:你|您)\s*)?(?:(?:能不能|可不可以|可以)\s*)?(?:(?:帮我们|帮我|帮忙|帮着|给我|替我)\s*)?(?:(?:再|先|去|来)(?=\S{2}))?/;
+/** Asks for something: starts with one of the asking words. */
+const ASKS = /^(?:请问|请(?![假教求客柬示])|麻烦|劳驾|拜托|(?:你|您)?(?:能不能|可不可以|可以)?(?:帮我们|帮我|帮忙|给我|替我))/;
+// Said before the request without being it: a greeting, 有个问题, 对了.
+const PREAMBLE = /^(?:你好|您好|hi|hello|嗨|哈喽|在吗|在不在|那个|嗯+|对了|另外|还有|老问题|我这边|我这里)*(?:有个|有一个|有件|有一件|一个)?(?:小)?(?:问题|事|事情|需求|请求)?(?:想问一下|问一下|想请你)?[啊呀哈哦]?$/i;
+// (A 一下 at the end stays: 补一下 without it is cut short.)
+const FILLER = /(?:就行了?|就好了?|就可以了?|吧|呢|哈|啊|呀|嘛)$/;
+const clip = (value: string, size: number) => [...value].length <= size ? value : `${[...value].slice(0, size - 1).join('')}…`;
+/** What a clause asks for, without the asking words and filler. */
+function asked(clause: string): string {
+  let head = clause.replace(ASKING, '').replace(/一下(\s*)(?=\S)/g, '$1').replace(/\s+/g, ' ').trim();
+  for (let before = ''; before !== head;) { before = head; head = head.replace(FILLER, '').trim(); }
+  return head;
+}
+/** A title made from the goal when 领航 gave none, keeping what the task is about: a short goal that is already a name stays as it is;
+ *  otherwise the clause that asks (past a greeting or 有个问题, after a short topic said before it), without the asking words, at most 24 characters. */
+export function goalSummary(goal: string): string {
+  const flat = goal.replace(/\s+/g, ' ').trim();
+  const clauses = flat.split(/[。！？!?；;，,、\n]|(?:顺便|然后|并且|再用|再把|另外|, then )/).map(c => c.trim()).filter(Boolean);
+  if (clauses.length === 1 && !ASKS.test(flat) && [...flat].length <= 24) return flat;
+  const said = clauses.filter(c => !PREAMBLE.test(c));
+  if (!said.length) return clip(flat, 24);
+  const asking = said.findIndex(c => ASKS.test(c));
+  const main = (asking < 0 ? said[0] : said[asking]) ?? '', first = said[0] ?? '';
+  const what = asked(main);
+  // A short topic before the request (登录页，帮我看看为什么白屏): kept in front of it.
+  const topic = asking > 0 && [...first].length <= 10 ? first : '';
+  const title = [topic, [...what].length >= 2 ? what : main].filter(Boolean).join(' ');
+  return clip(title, 24);
+}
+/** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else a summary of the goal. */
+export function taskTitle(goal: string, title = ''): string {
+  const own = title.replace(/\s+/g, ' ').trim();
+  // The model's own name, clipped when it ran long; a summary of the goal only when it gave none (never the whole sentence).
+  if (own) return own.length <= 40 ? own : `${own.slice(0, 39)}…`;
+  return goalSummary(goal);
+}
+function create(goal: string, channel: string, project: string, key = id(), title = ''): Task {
+  return { id: key, createdAt: new Date().toISOString(), title: taskTitle(goal, title), goal, channel, project,
     state: 'later', conversations: [], history: [], pinned: false, updated: '' };
 }
 
@@ -314,12 +352,12 @@ export class LeadBoard {
     return result;
   }
   // One user message can open several workers. Only a successful start creates an implicit task.
-  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation, part: Assignment, replace?: Worker, agreement?: Agreement) {
+  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation, part: Assignment, replace?: Worker, agreement?: Agreement, title = '') {
     const data = structuredClone(this.data);
     const key = scope.taskId || origin;
     let t = data.tasks.find(x => x.id === key);
     if (!t) {
-      t = create(taskGoal(words, conversation.projectId, part.goal), scope.channel || projectChannel(conversation.projectId), conversation.projectId, key);
+      t = create(taskGoal(words, conversation.projectId, part.goal), scope.channel || projectChannel(conversation.projectId), conversation.projectId, key, title);
       data.tasks.unshift(t);
     }
     t.source ??= words;
@@ -357,10 +395,10 @@ export class LeadBoard {
    * A task 领航 does by itself, reading and writing in its 工作间, with no conversation: active from the start, under `key`
    * (the line of the user's it began on). Answers with its id; one already there under that key is left as it is.
    */
-  own(key: string, goal: string, channel: string, agreement?: Agreement) {
+  own(key: string, goal: string, channel: string, agreement?: Agreement, title = '') {
     const data = structuredClone(this.data);
     if (data.tasks.some(t => t.id === key)) return key;
-    const t = create(required(goal), channel, this.target(channel, ''), key);
+    const t = create(required(goal), channel, this.target(channel, ''), key, title);
     t.state = 'active';
     if (agreement?.outcome || agreement?.resultOnly || agreement?.confirm) Object.assign(t, agreement);
     log(t, '领航自己来做，没有派对话', undefined, 'lead');
@@ -739,7 +777,8 @@ export class LeadBoard {
           && task.state !== 'done' && normalize(task.goal) === normalize(goal));
         if (existing) return existing.id;
       }
-      t = create(goal, dest, project);
+      // A conversation made a task keeps its name as the task's.
+      t = create(goal, dest, project, id(), text(input.title) || (action === 'convert' && !input.goal ? conv?.name ?? '' : ''));
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
@@ -1208,8 +1247,13 @@ export class LeadBoard {
             screenshots:assessment?.screenshots};
         return {...item,source};
       });
+      const heldFailed = active && !stopped && !awaitingCI && !parallel && phase === 'held' && !t.paused && current.some(w => w.failure);
       return { ...fields,learning:this.insights().forTask(t.project,t.goal),dependencies:links,recoverVersion,waitForCI, issues:issueHistory(branchReviews), risk: current.flatMap(w=>{ const changes=this.host.job(w.id)?.job.candidate?.landing; return changes?[riskLevel(changes)]:[]; }), criteria, primary, activity, deliveryStatus, needsDecision, conversations:current.map(w=>w.id), workers, arranging, status, phase,
-        label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+        // Held, said apart: paused by the user, or a round of it failed (its reason in guide); otherwise just 停着.
+        // `failed` is exactly when the label says 执行失败, so both clients colour red from the same state the label states.
+        label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase === 'held' && t.paused ? '已暂停'
+          : heldFailed ? '执行失败' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+        failed: heldFailed,
         guide, summary, next, line, steps, deliverables, assessment, version, ready, running,
         // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)
         canVerify, canFinish,

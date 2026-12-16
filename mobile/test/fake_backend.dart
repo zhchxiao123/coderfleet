@@ -132,6 +132,8 @@ class FakeBackend {
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
   http.Response? leadDown, leadSendFailure;
   Future<void>? leadSendGate;
+  /// While set, a message to 领航 is kept and its answer is lost on the way back (the connection closes before it): sent, not confirmed.
+  bool leadSendLosesAnswer = false;
   bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
   /// 规矩、记忆、打法 (GET lead/knowledge), as the backend keeps them: three texts, each with a version that is another whenever its
@@ -280,6 +282,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
 
   http.Response _json(Object? value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
 
+  /// While set, an answer to a card (`POST lead/asks/<id>`) waits until it is cleared: the moment it is on its way.
+  bool holdLeadAnswers = false;
+
   late final http.Client client = MockClient((request) async {
     final base = request.url.origin;
     if (!reachable.contains(base)) throw http.ClientException('connection refused', request.url);
@@ -294,6 +299,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
     if (path == 'lead/changes' && leadDown != null) return leadDown!;
+    if (request.method == 'POST' && parts.length == 3 && parts[0] == 'lead' && parts[1] == 'asks') {
+      while (holdLeadAnswers) { await Future<void>.delayed(const Duration(milliseconds: 20)); }
+    }
     switch ((request.method, parts)) {
       case ('GET', ['health']):
         return _json({'service': 'coderfleet-node', 'version': 1});
@@ -523,6 +531,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           if (body['channel'] != null) 'channel': body['channel'], if (leadQueued) 'queued': true, if (files.isNotEmpty) 'attachments': files};
         leadItems.add(item);
         _touch();
+        if (leadSendLosesAnswer) throw http.ClientException('connection closed before the answer', request.url);
         return _json({'item': item});
       case ('POST', ['lead', 'asks', final id]) when lead != null:
         final ask = leadItems.where((item) => item['id'] == id && item['type'] == 'ask').firstOrNull;

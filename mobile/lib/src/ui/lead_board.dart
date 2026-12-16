@@ -162,6 +162,48 @@ class StatusPill extends StatelessWidget {
   );
 }
 
+/// The colour of where a task stands, one rule for the chip in the thread, the list and the task page: amber when it is the user's
+/// move, red when it failed, grey when it rests (paused, later, held), green when done, the accent while it is being done.
+Color taskColour(BuildContext context, LeadTask t) {
+  final p = context.palette;
+  if (t.needsDecision || t.status == 'wait') return p.amber;
+  if (t.status == 'done') return p.green;
+  // Red exactly while the label says 执行失败 (`failed`, lead-board.ts), as the desktop's kicker: not from the failure left on its
+  // worker, which stays after the user pauses or finishes the task.
+  if (t.failed) return p.red;
+  if (t.status == 'run') return p.accent;
+  return p.text3;
+}
+
+/// A task named in the thread: one small capsule with its state (a dot and a word) and its short title; a tap opens the task.
+/// It never repeats what the message above it says; the summary, steps and results stay on the task's page.
+class TaskChip extends StatelessWidget {
+  const TaskChip({super.key, required this.task, required this.onTap});
+  final LeadTask task;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette, colour = taskColour(context, task);
+    final running = task.status == 'run' && !task.needsDecision;
+    final mark = task.status == 'done' ? Icon(Icons.check_circle, size: 14, color: colour)
+        : running ? SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: colour))
+        : Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle));
+    return Semantics(container: true, button: true, label: '查看任务 ${task.title} ${task.label}', onTap: onTap, excludeSemantics: true, child: Material(
+      color: context.soft.block, shape: const StadiumBorder(),
+      child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32),
+        child: Padding(padding: const EdgeInsets.fromLTRB(10, 5, 8, 5), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          mark,
+          const SizedBox(width: 7),
+          // Both give way only when they cannot share the line (a long label such as 执行中 · 有待决定事项, a narrow screen, large
+          // text), the name keeping the larger part, so it is never squeezed out; the whole of both is in what a screen reader says.
+          Flexible(flex: 3, child: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w600))),
+          if (task.label.isNotEmpty) Flexible(flex: 2, child: Text('  ${task.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
+          Icon(Icons.chevron_right, size: 16, color: p.text3),
+        ])))),
+    ));
+  }
+}
+
 /// A task's steps as one bar of short segments: done and being done in the accent (the one being done paler), waiting for the
 /// user or not passed in ember, the rest grey. It only draws what the step list says in words.
 class StepBar extends StatelessWidget {
@@ -1112,7 +1154,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final ask = t.active ? widget.feed.view?.withOlderAsks.where((i) => i.waiting && (i.taskId.isNotEmpty ? i.taskId == t.id : t.conversations.contains(i.conversationId))).firstOrNull : null;
     final p = context.palette;
     final waits = t.needsDecision || t.status == 'wait';
-    final color = done ? p.green : waits ? p.amber : t.status == 'run' ? p.accent : p.text2;
+    // One colour for a task wherever it shows (its chip in the thread, its row in the list, here): [taskColour].
+    final color = taskColour(context, t);
     final finished = t.steps.where((s) => s.state == 'done').length;
     final meta = [
       if (t.steps.isNotEmpty) '第 ${(finished + 1).clamp(1, t.steps.length)} / ${t.steps.length} 步',
@@ -1397,12 +1440,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   Widget _entry(LeadTask t) {
     final p = context.palette;
-    final color = switch (t.status) {
-      'wait' => p.amber,
-      'done' => p.green,
-      'later' => p.text3,
-      _ => p.accent,
-    };
+    final color = taskColour(context, t);
     final channel = board.channel(t.channel);
     final suggested = t.status == 'suggested';
     // (柔卡: every task is its own white card; one 领航 only suggests is an outline, not yet a card.)

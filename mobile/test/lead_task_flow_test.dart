@@ -141,7 +141,10 @@ void main() {
     Future<void> capture(String name) async {
       if (shots.isNotEmpty) await screenshot(tester,'$shots/$name.png');
     }
-    expect(find.text('查看任务'),findsOneWidget);
+    // The task is one chip under the latest reply about it (its title and where it stands), not a card repeating the reply.
+    expect(find.byKey(const ValueKey('ticket:t1')),findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('ticket:t1')), matching: find.text(title)),findsOneWidget);
+    expect(find.text(proof),findsNothing);
     await capture('phone-lead');
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
@@ -643,7 +646,7 @@ void main() {
     await settle(tester);
     expect(find.text(proof), findsOneWidget);
     await workspacePage(tester,'领航');
-    await tester.tap(find.text('查看任务'));
+    await tester.tap(find.byKey(const ValueKey('ticket:t1')));
     await settle(tester);
     expect(find.text(proof), findsOneWidget);
     expect(b.requests.where((e) => e['path'] == 'lead/board'), isEmpty);
