@@ -172,7 +172,8 @@ void main() {
     testWidgets('a long task page ends above its reply ($name)', (tester) async {
       final b = _backend();
       final said = currentTime().add(const Duration(minutes: 1)).toUtc().toIso8601String();
-      final task = (b.lead!['board']['tasks'] as List).first as Map<String, dynamic>;
+      final tasks = (b.lead!['board']['tasks'] as List).cast<Map<String, dynamic>>();
+      final task = tasks.first;
       (task['history'] as List).insert(0, {'text': '${'核对完成，结论和依据都写进了交付说明。' * 14}最后一行：PR 上也没有审查记录和远端检查。', 'at': currentTime().add(const Duration(minutes: 2)).toUtc().toIso8601String(), 'kind': 'lead'});
       b.leadItems.add({'id': 'say1', 'type': 'user', 'taskId': 't1', 'text': '继续快速完成', 'at': said});
       tester.view.physicalSize = size;
@@ -183,7 +184,10 @@ void main() {
       await _open(tester, b, ThemeMode.light);
       tester.view.physicalSize = size;
       await workspacePage(tester, '任务');
-      await tester.tap(find.text('待验收 1'));
+      final activeCount = tasks
+          .where((task) => !const ['later', 'done', 'suggested'].contains(task['status']))
+          .length;
+      await tester.tap(find.text('进行中 $activeCount'));
       await settle(tester);
       await tester.tap(find.text('任务详情加成果预览（两端）').first);
       await settle(tester);
