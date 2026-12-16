@@ -438,6 +438,19 @@ final handoverCases = <HandoverCase>[
         await held!.up();
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-send-held-before-frame', '横屏：手指按住发送键 → 另一指点左轨「定时」→ 新页画出前原地松手', landscape,
+      setup: (t) async => t.startGesture(t.getCenter(find.byTooltip('发送'))),
+      act: (t, held) async {
+        await rail(t, '定时');
+        await held!.up();
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-cmdenter-before-frame', '横屏：输入框有焦点 → 点左轨「定时」→ 新页画出前 ⌘Enter', landscape,
+      act: (t, _) async {
+        await rail(t, '定时');
+        await cmdKey(t, LogicalKeyboardKey.enter);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
   HandoverCase('menu-transcript-drag', '横屏：手指拖着对话滚动 → 另一指点左轨「定时」→ 继续拖、松手', landscape,
       setup: (t) async {
         final held = await t.startGesture(t.getCenter(find.byType(ChatScreen)) - const Offset(0, 100));
@@ -479,6 +492,33 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.tab);
       },
       overlay: true, focus: 'overlay list'),
+  // Review of 2ce06d7a.
+  HandoverCase('portrait-toggle-press-across-open', '竖屏：点收展按钮打开 → 首帧前在同一位置按下 → 首帧换成浮层上的按钮 → 松手', portrait,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.tapAt(at);
+        final held = await t.startGesture(at);
+        await t.pump(const Duration(milliseconds: 1));
+        await t.pump(const Duration(milliseconds: 16));
+        await held.up();
+      },
+      overlay: false, focus: 'chat input'),
+  HandoverCase('portrait-toggle-press-across-close', '竖屏：浮层开着，点收展按钮关闭 → 收起途中在同一位置按下 → 收完换回工具栏按钮 → 松手', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return null;
+      },
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('收起侧栏'));
+        await t.tapAt(at);
+        await t.pump(const Duration(milliseconds: 1));
+        await t.pump(const Duration(milliseconds: 100));
+        final held = await t.startGesture(at);
+        await t.pump(const Duration(milliseconds: 150));
+        await t.pump(const Duration(milliseconds: 16));
+        await held.up();
+      },
+      overlay: true, focus: 'chat input'),
 ];
 
 

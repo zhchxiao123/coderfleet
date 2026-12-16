@@ -124,6 +124,12 @@ class WorkspaceLayout extends StatefulWidget {
     context.getInheritedWidgetOfExactType<_SidebarScope>()?.closeOverlay();
   }
 
+  /// A rail page has just been chosen ([WorkspaceRail] calls this before its `select`): the page on show stops
+  /// taking input now, not with the frame that shows the new one. See [_WorkspaceLayoutState._pageChosen].
+  static void pageChosenFrom(BuildContext context) {
+    context.findAncestorStateOfType<_WorkspaceLayoutState>()?._pageChosen();
+  }
+
   static bool hasContextListOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_SidebarScope>()?.hasContextList ?? false;
 
@@ -211,6 +217,25 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         _Region.overlay => _layoutNow == LayoutClass.medium && overlayOpen,
       };
 
+  /// A rail page was chosen and the frame that shows it has not ended yet: the page still on show (all its
+  /// regions) is on its way out. Its presses were cancelled when it was chosen; until that frame, a new press
+  /// in it lands nowhere and its key commands (⌘Enter: send) do nothing. Focus rules ([_takesInput]) do not
+  /// read it: the new page is built focusable in that frame.
+  bool _leavingPage = false;
+
+  /// The page on show is left: whatever is pressed or dragged in it now is cancelled at once (the release of a
+  /// send button sends nothing, a scroll stops), and new input waits for the frame that shows the chosen page.
+  void _pageChosen() {
+    for (final region in _Region.values) {
+      _cancelHeld(region);
+    }
+    if (_leavingPage) return;
+    _leavingPage = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _leavingPage = false)
+      ..scheduleFrame();
+  }
+
   /// Pointers pressed in each region and not lifted yet.
   final _held = {for (final region in _Region.values) region: <int>{}};
 
@@ -281,7 +306,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// [child] as [region]: hit only while the region takes input (read when the pointer lands), and its presses
   /// are known so [_letGo] can cancel them.
   Widget _region(_Region region, Widget child) => _InputGate(
-        open: (global) => _takesInput(region) || (region == _Region.main && _onToolbarToggle(global)),
+        open: (global) => (!_leavingPage && _takesInput(region)) || (region == _Region.main && _onToolbarToggle(global)),
         child: Listener(
           onPointerDown: (event) => _held[region]!.add(event.pointer),
           onPointerUp: (event) => _held[region]!.remove(event.pointer),
@@ -425,7 +450,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       }
     }
     final keyboard = HardwareKeyboard.instance;
-    if (inside && !_takesInput(_Region.main) && _mainPane.hasFocus && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
+    final covered = _mainPane.hasFocus && !_takesInput(_Region.main);
+    final leaving = _leavingPage && _Region.values.any((region) => _focusOf(region).hasFocus);
+    if (inside && (covered || leaving) && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -480,7 +507,28 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     _route = ModalRoute.of(context);
     // Its keys are read before the focused control sees them ([_earlyKey]); this node only tells whether the
     // focus is inside.
-    return Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope);
+    return Listener(
+      onPointerUp: _togglePressUp,
+      onPointerCancel: (event) => _togglePresses.remove(event.pointer),
+      child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
+    );
+  }
+
+  /// Presses that landed on a toggle: the toggle, its showing (see [_SidebarToggleState._shown]) and where it was.
+  final _togglePresses = <int, ({_SidebarToggleState toggle, int shown, Rect at})>{};
+
+  /// A tap on the toggle can span the frame that swaps its two copies (pressed on the toolbar's as the overlay
+  /// opens, released over the floating one, or the other way round as it closes): the button pressed is gone by
+  /// the release and its tap with it. The release still counts, as on the button: where the button was, it
+  /// turns the list as that tap would have. A button still showing since the press completes its own tap.
+  void _togglePressUp(PointerUpEvent event) {
+    final press = _togglePresses.remove(event.pointer);
+    if (press == null || !mounted) return;
+    final toggle = press.toggle;
+    if (toggle.mounted && toggle._visible && toggle._shown == press.shown) return;
+    final layout = _layoutNow;
+    if (layout == null || !press.at.contains(event.position)) return;
+    _toggle(layout);
   }
 
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
@@ -811,6 +859,10 @@ class _SidebarToggleState extends State<SidebarToggle> {
   _WorkspaceLayoutState? _layout;
   bool _visible = false;
 
+  /// Counts the times the button went away (the overlay floated its copy above, or the list went): a press
+  /// made before that is no longer this button's to finish ([_WorkspaceLayoutState._togglePressUp]).
+  int _shown = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -830,15 +882,17 @@ class _SidebarToggleState extends State<SidebarToggle> {
   @override
   Widget build(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
-    _visible = scope != null && scope.hasContextList && (widget.floating || !scope.overlayShown);
-    if (!_visible) return const SizedBox.shrink();
-    final open = scope!.listVisible;
+    final visible = scope != null && scope.hasContextList && (widget.floating || !scope.overlayShown);
+    if (_visible && !visible) _shown++;
+    _visible = visible;
+    if (!visible) return const SizedBox.shrink();
+    final open = scope.listVisible;
     // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
     // button stays where it is and can be pressed again mid-way to turn the list back.
     final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
     // A click on it counts as inside the chat input (as on the desktop): a mouse does not take the input's
     // focus away, so the draft can be typed on at once. Keyboard focus on the button itself is unchanged.
-    return TextFieldTapRegion(child: Semantics(
+    return TextFieldTapRegion(child: Listener(onPointerDown: _pressed, child: Semantics(
       toggled: open,
       child: IconButton(
         focusNode: _focus,
@@ -853,7 +907,13 @@ class _SidebarToggleState extends State<SidebarToggle> {
           scope.toggle();
         },
       ),
-    ));
+    )));
+  }
+
+  void _pressed(PointerDownEvent event) {
+    final box = context.findRenderObject();
+    if (_layout == null || box is! RenderBox || !box.attached || !box.hasSize) return;
+    _layout!._togglePresses[event.pointer] = (toggle: this, shown: _shown, at: box.localToGlobal(Offset.zero) & box.size);
   }
 }
 
@@ -959,6 +1019,12 @@ class WorkspaceRail extends StatefulWidget {
 }
 
 class _WorkspaceRailState extends State<WorkspaceRail> {
+  /// The page on show lets go of its input before the choice is acted on, not with the next frame.
+  void _choose(Destination to) {
+    WorkspaceLayout.pageChosenFrom(context);
+    widget.select(to);
+  }
+
   LeadBoard? board;
 
   @override
@@ -1046,7 +1112,7 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                               child: InkWell(
                                 key: key,
                                 borderRadius: BorderRadius.circular(11),
-                                onTap: () => widget.select(to),
+                                onTap: () => _choose(to),
                                 child: SizedBox(
                                   width: 40,
                                   height: 40,
@@ -1139,7 +1205,7 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                       label: '切换服务器',
                       child: InkWell(
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => widget.select(Destination.servers),
+                        onTap: () => _choose(Destination.servers),
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [

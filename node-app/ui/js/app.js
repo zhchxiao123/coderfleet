@@ -279,6 +279,8 @@
   // which also brings the conversation list or takes it away, swaps them in place.
   // Opened on the way to a page (the rail's 对话), it is in place at once: { animate: false }.
   let folding = 0;
+  // Folding the list ends a sidebar-width drag in progress at once: the width it reached is kept, later moves change nothing.
+  let endResize = null;
   const setSidebar = (open, { animate = true } = {}) => {
     if (open === !appNode.classList.contains('sidebar-hidden')) return;
     if (animate) {
@@ -286,6 +288,7 @@
       clearTimeout(folding);
       folding = setTimeout(() => appNode.classList.remove('folding'), 260);
     } else settleFold();
+    if (!open) endResize?.();
     appNode.classList.toggle('sidebar-hidden', !open);
     // Folding away, the list takes no keys or clicks from the start, while it still fades.
     sidebar.inert = !open;
@@ -318,11 +321,14 @@
     const drag = move => applyWidth(dragged = CF.sidebar.width.clamp(move.clientX - left, window.innerWidth));
     // Losing the capture ends the drag however it ended (released, cancelled, taken away); the width is remembered once, then.
     const done = () => {
+      endResize = null;
       appNode.classList.remove('resizing');
       grip.removeEventListener('pointermove', drag);
       grip.removeEventListener('lostpointercapture', done);
+      if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
       if (dragged !== null) CF.sidebar.width.set(dragged, window.innerWidth);
     };
+    endResize = done;
     grip.addEventListener('pointermove', drag);
     grip.addEventListener('lostpointercapture', done);
   });

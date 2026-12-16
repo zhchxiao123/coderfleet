@@ -360,6 +360,28 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await evaluate(`${OTHER}.focus()`);
       await key(' ', 'Space', 32);
       await until(`CF.state.view.conversationId === 'c2'`, 'Space on the row after unfolding did not open it');
+      // The list's edge dragged wider and, still held, Ctrl+\ folds the list: the drag ends there. The width it
+      // reached is the one kept; moving on and releasing after the fold change neither the columns nor the setting.
+      const WIDTH = `getComputedStyle(document.getElementById('app')).getPropertyValue('--sidebar-w').trim()`;
+      const widthBefore = await evaluate(WIDTH);
+      const gripAt = await evaluate(`(() => { const box = document.querySelector('.sidebar-grip').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
+      await page('Input.dispatchMouseEvent', { type: 'mouseMoved', ...gripAt });
+      await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...gripAt, button: 'left', buttons: 1, clickCount: 1 });
+      await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gripAt.x + 40, y: gripAt.y, button: 'left', buttons: 1 });
+      await pause(60);
+      const reached = await evaluate(WIDTH);
+      assert.notEqual(reached, widthBefore, 'the drag changed the width');
+      await fold();
+      assert.equal(await evaluate(`document.getElementById('app').classList.contains('resizing')`), false, 'the fold ended the drag');
+      await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gripAt.x + 140, y: gripAt.y, button: 'left', buttons: 1 });
+      await pause(60);
+      await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x: gripAt.x + 140, y: gripAt.y, button: 'left', buttons: 0, clickCount: 1 });
+      await settled();
+      assert.equal(await evaluate(WIDTH), reached, 'a move after the fold did not change the width');
+      assert.equal(await evaluate(`localStorage.getItem('cf.sidebarWidth') + 'px'`), reached, 'the setting is the width reached at the fold');
+      await fold();
+      await settled();
+      assert.equal(await evaluate(WIDTH), reached, 'unfolded at the width reached');
       await clean('at the end');
     } finally { close(); }
   } finally {
