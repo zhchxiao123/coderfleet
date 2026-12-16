@@ -531,6 +531,9 @@ function projectChoicePage() {
   out.append(pane);
   CF.lead.mount(pane);
   CF.lead.openPending(card.id);
+  pane.querySelector('.lead-drawer .x').click();
+  if (posts.length || !pane.querySelector('.lead-drawer').hidden) throw Error('closing the card should leave it unanswered');
+  CF.lead.openPending(card.id);
   const button = label => [...pane.querySelectorAll('.lead-panel-card button')].find(el => el.textContent === label);
   button('选择项目').click();
   const list = document.querySelector('.picker-list');

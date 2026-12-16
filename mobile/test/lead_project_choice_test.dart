@@ -30,6 +30,13 @@ void main() {
       final row = find.byKey(const ValueKey('pick'));
       await tester.tap(find.descendant(of: row, matching: find.byType(InkWell)).last);
       await settle(tester);
+      if (cancel) {
+        Navigator.of(tester.element(find.byKey(const ValueKey('card:pick')))).pop();
+        await settle(tester);
+        expect(backend.requests.where((r) => r['path'] == 'lead/asks/pick'), isEmpty);
+        await tester.tap(find.descendant(of: row, matching: find.byType(InkWell)).last);
+        await settle(tester);
+      }
       await tester.tap(find.text('选择项目'));
       await settle(tester);
       expect(find.text('client-01'), findsOneWidget);
