@@ -50,7 +50,7 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
+const _kinds = {'projectChoice': '选择执行项目', 'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
 /// A job's card is a merge decision only when it offers 收下并合并 or 只交成果; one that offers neither asks the user to look.
 String? _kindOf(LeadItem item) => item.kind == 'job' && !item.options.any((option) => option == leadAccept || option == '归档成果并关闭分支') ? '要你看一眼' : _kinds[item.kind];
 /// As the desktop's `JOB_SAID` (ui/js/lead.js), including 统一交付's cards (合到…？, 只交成果, 核对还有没确认的部分, 成果没齐).
@@ -1838,6 +1838,15 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     Widget button(String label, bool lead, VoidCallback run, {String key = ''}) => lead
         ? FilledButton(key: ValueKey('quick:${item.id}$key'), style: style(true), onPressed: run, child: Text(label))
         : OutlinedButton(key: ValueKey('quick:${item.id}$key'), style: style(false), onPressed: run, child: Text(label));
+    if (item.kind == 'projectChoice') {
+      return [
+        button('选择项目', true, () async {
+          final project = await _pickExecutionProject(sheet, item);
+          if (project != null && sheet.mounted) await _answerCard(item, answers: {'project': project}, sheet: sheet);
+        }),
+        button('取消', false, () => _answerCard(item, answer: '取消', sheet: sheet), key: ':cancel'),
+      ];
+    }
     if (_leaning(item)) return [button('按建议办', true, () => _quick(item, sheet, answers: _leanAnswers(item)))];
     if (item.questions.isNotEmpty) return const [];
     if (given.isEmpty && item.free && item.lean.isNotEmpty) return [button('按建议办', true, () => _quick(item, sheet, follow: true))];
@@ -2644,6 +2653,29 @@ class _Evidence extends StatelessWidget {
 
 typedef LeadAnswer = Future<bool> Function({String? answer, Map<String, String>? answers});
 
+Future<String?> _pickExecutionProject(BuildContext context, LeadItem item) {
+  var query = '';
+  return showModalBottomSheet<String>(
+    context: context, useSafeArea: true, isScrollControlled: true, showDragHandle: true,
+    builder: (sheet) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+      child: FractionallySizedBox(heightFactor: 0.68, child: StatefulBuilder(builder: (context, update) {
+        final projects = item.options.where((id) => id.toLowerCase().contains(query)).toList();
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(item.asked, style: Theme.of(context).textTheme.titleMedium)),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(decoration: const InputDecoration(hintText: '搜索项目', prefixIcon: Icon(Icons.search)),
+              onChanged: (value) => update(() => query = value.trim().toLowerCase()))),
+          Expanded(child: projects.isEmpty ? const Center(child: Text('没有匹配的项目')) : ListView.builder(
+            key: const ValueKey('executionProjects'), itemCount: projects.length,
+            itemBuilder: (_, index) => ListTile(title: Text(projects[index]), onTap: () => Navigator.pop(sheet, projects[index])))),
+        ]);
+      })),
+    ),
+  );
+}
+
 /// Every question has 领航's view: its first option is the one it would pick.
 bool _leaning(LeadItem item) => item.kind != 'question' && item.questions.isNotEmpty && item.questions.every((question) => question.lean.isNotEmpty);
 /// Its view on every question, picked.
@@ -2685,8 +2717,8 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
-  static const _icons = {'budget': Icons.hourglass_bottom, 'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _titles = {'projectChoice': '选择执行项目', 'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
+  static const _icons = {'projectChoice': Icons.folder_outlined, 'budget': Icons.hourglass_bottom, 'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
 
   @override
   Widget build(BuildContext context) {
@@ -2782,7 +2814,13 @@ class _AskCardState extends State<_AskCard> {
           FilledButton(onPressed: busy || answers.length != count ? null : () => _answer(answers: answers),
               child: Text(count > 1 ? '提交回答（${answers.length}/$count）' : '就这样回它')),
         // The first answer the card gives leads, unless its questions do; 我去看 never does.
-        for (final (index, option) in given.indexed)
+        if (item.kind == 'projectChoice') ...[
+          FilledButton(onPressed: busy ? null : () async {
+            final project = await _pickExecutionProject(context, item);
+            if (project != null && mounted) await _answer(answers: {'project': project});
+          }, child: const Text('选择项目')),
+          plain('取消', () => _answer(answer: '取消')),
+        ] else for (final (index, option) in given.indexed)
           index == 0 && count == 0
               ? FilledButton(onPressed: busy ? null : () => _answer(answer: option), child: label(option))
               : OutlinedButton(onPressed: busy ? null : () => _answer(answer: option), child: label(option)),

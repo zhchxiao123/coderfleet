@@ -250,6 +250,11 @@ export class LeadBoard {
   linked(conversation: string) {
     return this.data.tasks.find(t => t.conversations.includes(conversation) && !t.retired?.includes(conversation) && t.state !== 'done');
   }
+  /** Candidate IDs for a project question, pinned projects first, retaining the host's order within each group. */
+  projectOptions(ids: readonly string[]): string[] {
+    const pinned = new Set(this.data.pinnedProjects);
+    return ids.toSorted((a, b) => Number(pinned.has(projectChannel(b))) - Number(pinned.has(projectChannel(a))));
+  }
   target(channel: string, requested: string, mustChoose = false) {
     const c = this.channel(channel);
     const projects = this.host.projects().map(p => p.id);

@@ -72,11 +72,81 @@ test('a scoped user message never opens work in a guessed project, even with an 
   lead.say('排查 apple 登录',[],{channel});
   await r.settle(lead);
   assert.equal(r.w.counts.start,0);
-  assert.match(lead.view().items.at(-1).text,/在哪个项目执行/);
+  const card = lead.view().items.at(-1);
+  assert.deepEqual([card.kind, card.asked, card.options, card.free], ['projectChoice', '在哪个项目执行？', ['app', 'web'], false]);
+  await lead.answerAsk(card.id, { answer: '取消' });
   lead.say('在 app 排查登录',[],{channel});
   await r.settle(lead);
   assert.equal(r.w.counts.start,1);
   assert.equal(lead.view().board.tasks[0].channel,channel);
+});
+
+test('a project card survives restart, lists every eligible project, and dispatches the selected one once', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  const ids = Array.from({ length: 64 }, (_, i) => 'client-' + i);
+  r.host.projects = () => [app, ...ids.map(id => ({ ...app, id }))];
+  const started = [];
+  const start = r.host.start;
+  r.host.start = async (...args) => { started.push(args.slice(0, 3)); return start(...args); };
+  const lead = r.lead();
+  const channel = lead.boardAction({ action: 'channel', name: '客户端', projects: ids });
+  lead.boardAction({ action: 'pinProject', channel: 'project:client-63', pinned: true });
+  r.w.script = ({ results }) => results ? '已派发' : [['start_work', { text: '核对登录页', deliverable: 'answer' }]];
+  const ask = async () => {
+    lead.say('开始核对登录页', [], { channel });
+    await r.settle(lead);
+    return lead.view().items.findLast(item => item.kind === 'projectChoice' && !item.resolved);
+  };
+  const first = await ask();
+  assert.deepEqual(first.options, [ids.at(-1), ...ids.slice(0, -1)]);
+  assert.equal(first.asked, '在哪个项目执行？');
+  await lead.answerAsk(first.id, { answer: '取消' });
+  assert.deepEqual(started, []);
+  const second = await ask();
+  const resumed = r.lead();
+  await assert.rejects(resumed.answerAsk(second.id, { answers: { project: 'app' } }), /可用项目/);
+  await assert.rejects(resumed.answerAsk(second.id, { answer: ids[0] }, 'lead'), /本人/);
+  const choice = { answers: { project: ids[52] } };
+  const both = await Promise.allSettled([resumed.answerAsk(second.id, choice), resumed.answerAsk(second.id, choice)]);
+  assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
+  assert.deepEqual(started, [[ids[52], 'a', '核对登录页']]);
+  assert.equal(resumed.view().items.find(item => item.id === second.id).resolved.answer, ids[52]);
+});
+
+test('a saved task offers only its channel projects and starts that same task after the choice', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, { ...app, id: 'web' }, { ...app, id: 'docs' }];
+  const lead = r.lead();
+  const channel = lead.boardAction({ action: 'channel', name: '客户端', projects: ['app', 'web'] });
+  const id = lead.boardAction({ action: 'create', goal: '检查登录跳转', channel });
+  r.w.script = ({ said, results }) => results ? '好' : said.startsWith('开始稍后')
+    ? [['start_saved_task', { task: id }]]
+    : [['start_work', { text: '检查登录跳转', deliverable: 'answer' }]];
+  lead.say('开始稍后的登录任务');
+  await r.settle(lead);
+  const card = lead.view().items.find(item => item.kind === 'projectChoice');
+  assert.deepEqual(card.options, ['app', 'web']);
+  assert.equal(r.w.counts.start, 0);
+  await lead.answerAsk(card.id, { answers: { project: 'web' } });
+  await r.settle(lead);
+  assert.equal(r.w.counts.start, 1);
+  assert.deepEqual(lead.view().board.tasks.map(t => [t.id, t.project]), [[id, 'web']]);
+});
+
+test('an omitted project uses the sole project or the channel target without a card', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  r.w.script = ({ results }) => results ? '好' : [['start_work', { text: '核对结果' }]];
+  lead.say('开始核对结果');
+  await r.settle(lead);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, { ...app, id: 'web' }];
+  lead.say('开始核对网页', [], { channel: 'project:web' });
+  await r.settle(lead);
+  assert.deepEqual(r.lines().filter(i => i.type === 'intent' && i.action === 'start').map(i => i.projectId), ['app', 'web']);
+  assert.equal(r.lines().some(i => i.kind === 'projectChoice'), false);
 });
 
 test('saving and suggesting are separate from scheduling and survive a restart',async t=>{

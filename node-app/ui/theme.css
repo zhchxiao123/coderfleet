@@ -728,6 +728,8 @@ button.flow-row.tool-toggle { cursor: default; }
   border-radius: 8px; background: var(--fill); color: var(--text-3);
 }
 .picker-search input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none; padding: 0; height: 32px; font-size: 13px; }
+.menu.lead-project-picker { width: min(360px, calc(100vw - 16px)); }
+.lead-project-picker .picker-item { min-height: 38px; }
 .picker-list { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .menu .picker-item { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; font-size: 13px; }
 .menu .picker-item:hover { background: none; }

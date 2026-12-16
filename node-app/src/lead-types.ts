@@ -20,7 +20,7 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 /** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
 /** `decide`: a task's session asks the user to settle something (a scope, a choice, what it is unsure of); their answer goes back to that session, which acts on it. */
 /** `budget`: a task has used up its rounds of automatic advancing (lead-progress.ts) and is not finished; only the user, on the card, says whether it goes on. */
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide';
+export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide' | 'projectChoice';
 /** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
 export type ScheduleChange =
   | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
@@ -111,6 +111,8 @@ export interface Ask extends Base {
   /** What 领航 would do, when it has a view. */
   readonly lean: string;
   readonly options: readonly string[];
+  /** Pending start behind a projectChoice card. options holds the permitted project IDs in display order. */
+  readonly pendingStart?: { readonly from: string; readonly words: string; readonly input: Record<string, unknown>; readonly attachments: readonly string[]; readonly saved?: string };
   readonly questions?: readonly LeadQuestion[];
   /** A 每次问 tool's card (lead-mcp.ts): the call the user approves, and the words of theirs it was for (what 领航 goes on with after). */
   readonly tool?: { readonly server: string; readonly serverName: string; readonly name: string; readonly args: Record<string, unknown>; readonly words: string; readonly from?: string };

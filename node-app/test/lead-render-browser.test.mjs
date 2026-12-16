@@ -506,3 +506,83 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
   assert.deepEqual(result.talk, ['只要对比，不要改代码', '好，我只写对比']);
   assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
 });
+
+function projectChoicePage() {
+  const { CF } = window;
+  const options = Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0'));
+  const card = { type: 'ask', kind: 'projectChoice', id: 'pick', conversation: '领航', conversationId: '', projectId: '', turnId: '',
+    asked: '在哪个项目执行？', options, free: false, why: '', lean: '', evidence: [] };
+  const state = { configured: true, enabled: true, waiting: 1, rest: 0, watching: [],
+    items: [{ type: 'user', id: 'request', text: '核对登录页的回归结果' }, card] };
+  CF.state.backendId = 'local';
+  CF.state.lead = state;
+  CF.getWithStatus = async () => state;
+  CF.app = { setBar() {}, rerender() {} };
+  CF.chat = { sync() {} };
+  const posts = [];
+  CF.api = async (method, path, body) => {
+    posts.push({ method, path, body });
+    card.resolved = { by: 'user', answer: body.answers?.project || body.answer };
+    state.waiting = 0;
+  };
+  const out = document.getElementById('out');
+  out.style.cssText = 'display:flex;height:100vh';
+  const pane = CF.h('div.pane', { style: 'width:100%;height:100%;display:flex;flex-direction:column' });
+  out.append(pane);
+  CF.lead.mount(pane);
+  CF.lead.openPending(card.id);
+  const button = label => [...pane.querySelectorAll('.lead-panel-card button')].find(el => el.textContent === label);
+  button('选择项目').click();
+  const list = document.querySelector('.picker-list');
+  const input = document.querySelector('.picker-search input');
+  const rows = () => [...list.querySelectorAll('button')].map(el => el.textContent);
+  const all = rows();
+  list.scrollTop = list.scrollHeight;
+  const scrolls = list.scrollTop > 0;
+  list.scrollTop = 0;
+  const filter = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+  const stage = location.hash.slice(1);
+  if (stage === 'before') return;
+  filter('missing');
+  const empty = list.textContent;
+  filter(' CLIENT-6 ');
+  const matches = rows();
+  if (stage === 'filter') return;
+  if (stage === 'cancel') {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (posts.length || document.querySelector('.lead-project-picker')) throw Error('close submitted an answer');
+    button('取消').click();
+  } else {
+    list.querySelectorAll('button')[3].click();
+  }
+  setTimeout(() => {
+    document.getElementById('result').textContent = JSON.stringify({ all, scrolls, matches, empty, posts,
+      closed: !document.querySelector('.lead-project-picker') && !pane.querySelector('.lead-panel-card') });
+  }, 30);
+}
+
+test('desktop project question searches and scrolls through all 64 candidates, closes and submits one answer', { skip: !binary }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-project-choice-'));
+  try {
+    const url = pathToFileURL(page(dir, projectChoicePage)).href;
+    const args = ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1000,740', '--virtual-time-budget=1200'];
+    for (const stage of ['selected', 'cancel']) {
+      const dom = execFileSync(binary, [...args, '--dump-dom', url + '#' + stage], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const result = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
+      assert.equal(result.crash, undefined);
+      assert.deepEqual(result.all, Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0')));
+      assert.equal(result.scrolls, true);
+      assert.deepEqual(result.matches, ['client-60', 'client-61', 'client-62', 'client-63', 'client-64']);
+      assert.equal(result.empty, '没有匹配的项目');
+      assert.deepEqual(result.posts, [{ method: 'POST', path: 'lead/asks/pick', body: stage === 'cancel' ? { answer: '取消' } : { answers: { project: 'client-63' } } }]);
+      assert.equal(result.closed, true);
+    }
+    if (process.env.CF_PROJECT_SHOTS) {
+      for (const stage of ['before', 'filter', 'selected']) {
+        execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-' + stage + '.png'), url + '#' + stage], { timeout: 30000, stdio: 'ignore' });
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

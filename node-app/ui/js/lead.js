@@ -341,7 +341,7 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', projectChoice: '选择执行项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
   /** A job's card offers a merge (收下并合并) or 只交成果 only when it is that decision; one that offers neither (领航 holds the merge until its check, the review wants changes, the work stopped) asks the user to look. */
   const kindOf = item => item.kind === 'job' && !(item.options || []).some(option => option === '收下并合并' || option === '归档成果并关闭分支') ? '要你看一眼' : KINDS[item.kind];
   const MINE = '我去看';
@@ -433,7 +433,7 @@
   const answer = (button, item, input) => CF.busy(button, async () => {
     await CF.api('POST', 'lead/asks/' + item.id, ruled(item, input));
     if (drawerMode === 'history' && drawer === item.id) closeDrawer();
-    else if ((drawerMode === 'pending' || drawerMode === 'overview') && input.answer === MINE) closeDrawer();
+    else if ((drawerMode === 'pending' || drawerMode === 'overview') && (input.answer === MINE || item.kind === 'projectChoice')) closeDrawer();
     await CF.lead.refresh();
   });
   /** 我知道了 on a card that waits: it leaves 等你 (the card stays in the thread, still answerable), until something newer happens there. */
@@ -468,6 +468,17 @@
   }
 
   // ── Actions shared by inline cards and drawer cards ──
+  function projectControls(item) {
+    const backend = CF.state.backendId;
+    const choose = h('button.btn.primary.small', { 'aria-haspopup': 'listbox', on: { click: () => CF.picker(choose, {
+      items: item.options.map(id => ({ id, label: id })), title: item.asked, className: '.lead-project-picker',
+      placeholder: '搜索项目', empty: '没有匹配的项目', onPick: option => {
+        if (backend === CF.state.backendId) void answer(choose, item, { answers: { project: option.id } });
+      },
+    }) } }, CF.icon('folder', 14), '选择项目', CF.icon('down', 12));
+    return [choose, h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: '取消' }) } }, '取消')];
+  }
+
   /** The answers a card gives (all but 我去看). */
   const givenOptions = item => item.options.filter(option => option !== MINE);
   /** 领航's view means this answer: it starts with its words. */
@@ -502,6 +513,7 @@
 
   /** What the user can do about a card in the drawer (full) or inline on a pending card (!full). */
   function controls(item, full) {
+    if (item.kind === 'projectChoice') return h('div.lead-actions', projectControls(item));
     const options = givenOptions(item);
     const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
     const asOptions = list => list.map((option, index) => optionButton(item, option, index, index === 0));
@@ -554,7 +566,7 @@
     const questions = item.questions ?? [];
     const options = givenOptions(item);
     const lean = plain(item.lean ?? '');
-    const quick = !questions.length
+    const quick = item.kind === 'projectChoice' ? projectControls(item) : !questions.length
       ? options.map((option, index) => optionButton(item, option, index, index === 0))
       : questions.length === 1 && !questions[0].multiSelect
         ? questions[0].options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [questions[0].question]: option.label } }) } }, option.label, questions[0].lean && index === 0 ? h('span.lead-q-mine', '建议') : null))
@@ -697,7 +709,7 @@
     const ready = Object.keys(picked).length === questions.length;
     const submit = questions.length ? h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } },
       questions.length > 1 ? '提交回答（' + Object.keys(picked).length + '/' + questions.length + '）' : '就这样回它') : null;
-    const given = givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
+    const given = item.kind === 'projectChoice' ? projectControls(item) : givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const card = h('div.lead-panel-card',
       h('div.body',
         h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
