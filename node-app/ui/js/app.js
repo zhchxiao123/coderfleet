@@ -293,7 +293,18 @@
   };
   const sidebarOpen = () => !appNode.classList.contains('sidebar-hidden');
   try { if (localStorage.getItem('cf.sidebarHidden') === '1') { appNode.classList.add('sidebar-hidden'); sidebar.inert = true; } } catch { /* storage unavailable */ }
-  CF.app.toggleSidebar = () => { setSidebar(!sidebarOpen()); renderWinbar(); };
+  // Folding away from a focused row: the row lets go at once (inert alone leaves it focused, and a Space already
+  // on its way would still open it); the bar's toggle takes the focus with the next frame, as on the iPad. A focus
+  // elsewhere (the draft) stays.
+  CF.app.toggleSidebar = () => {
+    const fromList = sidebarOpen() && sidebar.contains(document.activeElement);
+    if (fromList) document.activeElement.blur();
+    setSidebar(!sidebarOpen());
+    renderWinbar();
+    if (fromList) requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector('.winbar .sidebar-toggle')?.focus();
+    });
+  };
   // The sidebar's right edge drags to widen it (double-click: back to the default), remembered across launches.
   const applyWidth = px => appNode.style.setProperty('--sidebar-w', px + 'px');
   const grip = h('div.sidebar-grip', { role: 'separator', 'aria-orientation': 'vertical', title: '拖动调整侧边栏宽度（双击恢复）' });

@@ -185,6 +185,19 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// The main pane, around [WorkspaceLayout.child]: tells whether one of its controls has the focus.
   late final _mainPane = FocusNode(debugLabel: 'WorkspaceLayout main pane', canRequestFocus: false, skipTraversal: true);
 
+  /// The docked list and the overlay list: a row of the one being put away lets go of the focus at once.
+  late final _dockList = FocusNode(debugLabel: 'WorkspaceLayout docked list', canRequestFocus: false, skipTraversal: true);
+  late final _overlayList = FocusNode(debugLabel: 'WorkspaceLayout overlay list', canRequestFocus: false, skipTraversal: true);
+
+  /// Called as the list is put away, before any frame: a key already queued behind the shortcut (Space,
+  /// Enter) must not choose the row it is leaving. The focus goes to the toggle after the frame; a focus
+  /// elsewhere (the chat input) stays where it is.
+  void _releaseListFocus(FocusNode list) {
+    if (!list.hasFocus) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _focusToggle(unclaimed: true);
+  }
+
   bool get _coveredControlFocused {
     final focused = FocusManager.instance.primaryFocus;
     if (focused == null || !_mainPane.hasFocus || focused == _mainPane) return false;
@@ -194,9 +207,13 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// After the next frame, puts the focus on the toggle that is showing then (the floating one while the
   /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
   /// from the chat input leaves the focus where it was.
-  void _focusToggle() {
+  ///
+  /// Never behind a dialog or sheet opened meanwhile; with [unclaimed], only when nothing has taken the focus
+  /// since it was let go (it rests on a scope).
+  void _focusToggle({bool unclaimed = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      if (unclaimed && FocusManager.instance.primaryFocus is! FocusScopeNode?) return;
       final floating = _overlayShown && layoutClassOf(context) == LayoutClass.medium;
       for (final t in _toggles) {
         if (t.mounted && t._visible && t.widget.floating == floating && t._focus.canRequestFocus) {
@@ -228,6 +245,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     _pressedAt = null;
     if (_listFor(layout) == null) return;
     if (layout == LayoutClass.expanded) {
+      if (expanded) _releaseListFocus(_dockList);
       setState(() {
         expanded = !expanded;
         if (at != null && motionOf(context, sidebarMotion) != Duration.zero) _catchAt = at;
@@ -238,6 +256,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       // A button of the page about to be covered (not the chat input, which keeps its focus and connection)
       // hands its focus to the overlay's toggle, so a key pressed next never acts behind the scrim.
       final covered = !overlayOpen && _coveredControlFocused;
+      if (overlayOpen) _releaseListFocus(_overlayList);
       // Let go now, not after the frame: a key already queued behind ⌘\ must not reach the covered button.
       if (covered) FocusManager.instance.primaryFocus?.unfocus();
       setState(() => overlayOpen = !overlayOpen);
@@ -248,6 +267,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   void _closeOverlay() {
     if (!overlayOpen) return;
+    _releaseListFocus(_overlayList);
     setState(() => overlayOpen = false);
     _drive(_slide, false);
   }
@@ -297,6 +317,11 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       context.visitAncestorElements((element) => !(above = element == focused));
       if (!above) return false;
     }
+    return _foldKey(event);
+  }
+
+  /// Runs the fold key [event] stands for, if any, by the state at this moment (not as of the last build).
+  bool _foldKey(KeyEvent event) {
     for (final MapEntry(key: activator, value: action) in _foldKeys(layoutClassOf(context)).entries) {
       if (activator.accepts(event, HardwareKeyboard.instance)) {
         action();
@@ -316,6 +341,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_keyWithNothingFocused);
     _mainPane.dispose();
+    _dockList.dispose();
+    _overlayList.dispose();
     _dock.dispose();
     _slide.dispose();
     super.dispose();
@@ -349,7 +376,6 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     );
     _route = ModalRoute.of(context);
     final bindings = <ShortcutActivator, VoidCallback>{
-      ..._foldKeys(layout),
       if (widget.onSearch != null) ...{
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
@@ -359,7 +385,15 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
       },
     };
-    return bindings.isEmpty ? scope : CallbackShortcuts(bindings: bindings, child: scope);
+    // The fold keys are looked up when the key comes, against the state as it is then: ⌘\ and Escape pressed
+    // with no frame between them (the overlay opened by the first) still close it with the second.
+    final folding = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (node, event) => _foldKey(event) ? KeyEventResult.handled : KeyEventResult.ignored,
+      child: scope,
+    );
+    return bindings.isEmpty ? folding : CallbackShortcuts(bindings: bindings, child: folding);
   }
 
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
@@ -425,7 +459,10 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
               ),
             );
           },
-          child: SizedBox(width: 264, child: showDocked ? _list : null),
+          child: SizedBox(
+            width: 264,
+            child: Focus(focusNode: _dockList, canRequestFocus: false, skipTraversal: true, child: showDocked ? _list ?? const SizedBox.shrink() : const SizedBox.shrink()),
+          ),
         ),
         Expanded(
           child: Stack(
@@ -451,7 +488,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                     final shown = _slide.value;
                     // Closed, the list stays built (offstage) so it opens again where it was scrolled to; it takes
                     // no taps, focus or keys then and its tickers stop.
-                    final closed = shown == 0;
+                    // Opening: the scrim takes taps from the command on, its first frame included (the colour still
+                    // comes up from nothing), so nothing behind it is reached.
+                    final closed = shown == 0 && !overlayOpen;
                     // Closing: taps and focus already belong to the page underneath.
                     final closing = !overlayOpen;
                     return Offstage(
@@ -513,9 +552,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                               context: context,
                               removeTop: true,
                               // One kept scroll position per page: another rail page's list starts at its own top.
-                              child: KeyedSubtree(
-                                key: ValueKey(widget.section),
-                                child: widget.contextList ?? const SizedBox.shrink(),
+                              child: Focus(
+                                focusNode: _overlayList,
+                                canRequestFocus: false,
+                                skipTraversal: true,
+                                child: KeyedSubtree(
+                                  key: ValueKey(widget.section),
+                                  child: widget.contextList ?? const SizedBox.shrink(),
+                                ),
                               ),
                             ),
                           ),

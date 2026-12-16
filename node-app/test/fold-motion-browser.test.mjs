@@ -59,7 +59,11 @@ function bridge() {
     overview: { initialized: true, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, state: 'running', accounts: [] }],
     accounts: [],
-    conversations: [{ id: 'c1', name: '收展动效', projectId: 'p', account: 'a', status: 'running', updatedAt: '2026-12-01T00:00:00Z' }],
+    conversations: [
+      { id: 'c1', name: '收展动效', projectId: 'p', account: 'a', status: 'running', updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'c2', name: '另一个对话', projectId: 'p', account: 'a', status: 'idle', updatedAt: '2026-11-30T00:00:00Z' },
+    ],
+    'conversations/c2/changes': { etag: 'c2', full: true, order: [], followUps: [], turns: [] },
     lead: { etag: '1', enabled: false, configured: false, items: [], watching: [] },
     'lead/changes': { etag: '1', enabled: false, configured: false, items: [], watching: [] },
   };
@@ -304,6 +308,34 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await pause(30);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('#main .view')).animationName`), 'none');
       await fold();
+      await page('Emulation.setEmulatedMedia', { features: [] });
+      await settled();
+      await clean('after reduced motion');
+
+      // A row of the list focused (Tab), Ctrl+\ folds and Space comes at once: the row is not opened, the
+      // conversation and its draft stay. Unfolded again, the keyboard opens a row as before.
+      const OTHER = `[...document.querySelectorAll('.sidebar .conv-row')].find(row => row.textContent.includes('另一个对话'))`;
+      await click('.rail-btn[aria-label="对话"]');
+      await until(`!!document.querySelector('.app.work-chat .composer textarea')`, 'did not go back to the conversation');
+      await pause(300);
+      assert.equal(await listOpen(), true);
+      await evaluate(`${DRAFT}.focus()`);
+      for (let tries = 0; !(await evaluate(`document.activeElement === ${OTHER}`)); tries++) {
+        assert.ok(tries < 80, 'Tab did not reach the other conversation');
+        await key('Tab', 'Tab', 9);
+      }
+      await fold();
+      assert.equal(await evaluate(`document.activeElement === ${OTHER}`), false, 'the row let go of the focus as the fold began');
+      await key(' ', 'Space', 32);
+      await settled();
+      assert.equal(await evaluate(`CF.state.view.conversationId`), 'c1', 'Space after the fold did not open the row');
+      assert.equal(await evaluate(`${DRAFT}.value`), '折叠时别丢123', 'the draft stayed');
+      assert.equal(await evaluate(`document.activeElement?.classList.contains('sidebar-toggle')`), true, 'the focus went to the bar\'s toggle');
+      // (Whether that Space came before or after the toggle took the focus decides if it also unfolded the list.)
+      if (!(await listOpen())) { await fold(); await settled(); }
+      await evaluate(`${OTHER}.focus()`);
+      await key(' ', 'Space', 32);
+      await until(`CF.state.view.conversationId === 'c2'`, 'Space on the row after unfolding did not open it');
       await clean('at the end');
     } finally { close(); }
   } finally {
