@@ -50,7 +50,8 @@ class _Asking {
       : feed = screen.feed, selection = screen._selection, session = search ? screen._searchSession : null,
         route = ModalRoute.of(from), _shown = RouteCount.instance.shown;
   final _ConversationsScreenState screen;
-  /// The control (or page) it was started from: gone (another layout after a turn of the iPad, the search closed), it ends.
+  /// The control (or page) it was started from: gone or hidden (another layout after a turn of the iPad, the search
+  /// closed, the docked list collapsed), it ends.
   final BuildContext from;
   final ConversationFeed? feed;
   final int selection;
@@ -58,8 +59,21 @@ class _Asking {
   final ModalRoute<dynamic>? route;
   int _shown;
 
-  bool get still => screen.mounted && from.mounted && feed != null && screen.feed == feed && selection == screen._selection
+  bool get still => screen.mounted && _visible(from) && feed != null && screen.feed == feed && selection == screen._selection
       && (session == null || session == screen._searchSession) && (route?.isCurrent ?? true) && _shown == RouteCount.instance.shown;
+
+  /// Whether [context] is still on screen: built, and not hidden (an Offstage over it, as the docked list collapsed, or
+  /// its tickers off, as a page under another).
+  static bool _visible(BuildContext context) {
+    if (!context.mounted || !TickerMode.valuesOf(context).enabled) return false;
+    var hidden = false;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      hidden = widget is Offstage && widget.offstage;
+      return !hidden;
+    });
+    return !hidden;
+  }
 
   /// Puts this asking's own sheet (or picker) in front: not one that ends it.
   Future<T?> sheet<T>(Future<T?> Function() show) {
@@ -209,11 +223,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// feed held then (it was in front: never told from the background).
   DateTime? _left;
   Set<String> _held = const {};
+  List<Conversation>? _leftList;
 
   void _leave() {
     if (_left != null) return;
     _left = currentTime();
     _held = feed == null ? const {} : heldEvents(feed!);
+    _leftList = feed?.conversations;
   }
   late final BackgroundWatch? _watch = widget.notifier == null ? null : BackgroundWatch(widget.notifier!);
   StreamSubscription<String>? _taps;
@@ -232,7 +248,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final notifier = widget.notifier;
     if (notifier == null) return;
     final allowed = await notifier.allowed().catchError((_) => true);
-    if (mounted) _notifying = allowed;
+    if (!mounted) return;
+    final was = _notifying;
+    _notifying = allowed;
+    // Allowed again in the OS settings, said only once the App had gone to the background again: watch from now.
+    if (allowed && !was && _paused) _watchInBackground();
   }
 
   @override
@@ -292,23 +312,28 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
       _leave();
-      final left = _left!;
       // A search still reading history asks again every few seconds: not from the background.
       search?.pause();
-      // In the background the list keeps polling (as long as the OS lets the app run) to notify.
-      if (_watch == null || !_notifying) {
-        feed?.stop();
-      } else if (feed != null) {
-        // A backend that tells its times: what happens from now on is told (BackgroundWatch places it). One that does
-        // not: the next answers are compared with the list as the feed last had it, when the user was on a list or on a
-        // page with no chat in front (新对话, search results, 设置: the feed rests there, its list the one the user last
-        // had); from a chat (what ended there was seen there) the next answer is the start instead. A search stays as it
-        // was (words, pages, filter).
-        final known = _listShown || !_inChat;
-        _watch.start(feed!, current: known, left: left, held: _held);
-        if (!known) feed!.resync();
-        feed!.start();
-      }
+      _watchInBackground();
+    }
+  }
+
+  /// In the background the list keeps polling (as long as the OS lets the app run) to notify, while notifications are
+  /// allowed; also when the OS says so only after the App left (its answer late from the last time in front).
+  void _watchInBackground() {
+    final watch = _watch;
+    if (watch == null || !_notifying) {
+      feed?.stop();
+    } else if (feed != null && !watch.watching) {
+      // A backend that tells its times: what happens from the moment the App left is told (BackgroundWatch places it).
+      // One that does not: the next answers are compared with the list as the feed last had it, when the user was on a
+      // list or on a page with no chat in front (新对话, search results, 设置: the feed rests there, its list the one the
+      // user last had); from a chat (what ended there was seen there) the next answer is the start instead. A search
+      // stays as it was (words, pages, filter).
+      final known = _listShown || !_inChat;
+      watch.start(feed!, current: known, left: _left, held: _held, before: _leftList);
+      if (!known) feed!.resync();
+      feed!.start();
     }
   }
 
@@ -693,11 +718,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
   }
 
-  /// [asking]: the one this goes on from (设置工作区), else one starting here.
-  Future<void> _newChat({_DraftAction? action, _Asking? asking}) async {
+  /// [asking]: the one this goes on from (设置工作区), else one starting here, from [from] (the control that asked; the
+  /// page when none is given).
+  Future<void> _newChat({_DraftAction? action, _Asking? asking, BuildContext? from}) async {
     final current = feed;
     if (current == null) return;
-    asking ??= _Asking(this, context);
+    asking ??= _Asking(this, from ?? context);
     FocusScope.of(context).unfocus();
     // The list may have been stopped for a while (no list on screen): projects added since must be choosable.
     if (current.projects.isEmpty || current.projectsStale) await current.refreshProjects().catchError((_) {});
@@ -980,8 +1006,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             tooltip: '新对话',
                             icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
                             onPressed: () {
+                              // Slid over, the list closes for the picker (the page asks); docked, it stays, and is what asked.
+                              final docked = WorkspaceLayout.listShownOf(ctx) && dockSidebar(ctx);
                               WorkspaceLayout.closeOverlayOf(ctx);
-                              unawaited(_newChat());
+                              unawaited(_newChat(from: docked ? ctx : null));
                             },
                           ),
                         ],

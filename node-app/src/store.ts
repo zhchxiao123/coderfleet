@@ -228,7 +228,7 @@ export class WorkspaceStore {
     for (const event of normalizeLog(text(raw.type), native, content)) applyEvent(turn, event);
     if (turn.status !== 'running' && turn.status !== 'starting') releaseHeld(turn);
     if (node.error) turn.error = node.error;
-    if (turn.status !== 'running' && turn.status !== 'starting') delete turn.permission;
+    if (turn.status !== 'running' && turn.status !== 'starting') { delete turn.permission; delete turn.asked; }
     return turn;
   }
 

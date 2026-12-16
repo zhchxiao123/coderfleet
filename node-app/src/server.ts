@@ -868,7 +868,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const decision = HELPER_ANSWERS.find(item => item.label === answer)?.decision ?? 'deny';
       try { await helper.decide(key.slice(HELPER_CARD.length), decision); }
       catch (error) { throw new HttpError(409, message(error)); }
-      if (turn.permission?.id === key) { delete turn.permission; store.saveTurn(turn); }
+      if (turn.permission?.id === key) delete turn.permission;
+      answered(turn, key);
+      store.saveTurn(turn);
       return { accepted: true, decision };
     }
     if (turn.permission.questions) {

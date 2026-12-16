@@ -1893,6 +1893,142 @@ void main() {
     await back(tester);
     await teardown(tester);
   });
+
+  // ── The review of 24b8c5dc: an approval that comes in the app switcher; notifications allowed again, said late; a
+  // control hidden (the docked list collapsed); an answer from a workspace left. ──
+
+  testWidgets('iPad, the list on screen: an approval the list takes in while in the app switcher is told once on going to the background', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final row = fake.conversation('coderfleet', '切换界面时要批准的', status: 'running');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    final feed = tester.widget<WorkspaceRail>(find.byType(WorkspaceRail)).feed;
+    clockAt(const Duration(seconds: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await settle(tester, 2);
+    clockAt(const Duration(seconds: 2));
+    row..['attention'] = true..['turn'] = 'you'..['waitingId'] = 'ask-A';
+    fake.changed();
+    await settle(tester, 4);
+    expect(feed.conversations.single.attention, isTrue, reason: 'taken in before the background');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await settle(tester, 6);
+    expect(told(notifier), [('切换界面时要批准的', ConversationEventKind.attention)]);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(notifier.shown, hasLength(1), reason: 'not told again');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('notifications allowed again, the OS saying so only after the App left again: what comes then is told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final row = fake.conversation('coderfleet', '再次允许后的审批', status: 'running');
+    final notifier = _LateNotifier()..granted = false;
+    await pumpApp(tester, fake, notifier: notifier);
+    await settle(tester, 3);
+    await away(tester);
+    await settle(tester, 3);
+    notifier.answer = Completer<bool>(); // allowed in the OS settings; the check on coming back is slow
+    await back(tester);
+    await away(tester);
+    await settle(tester, 2);
+    notifier.answer!.complete(true);
+    await settle(tester, 2);
+    row..['attention'] = true..['turn'] = 'you'..['waitingId'] = 'first';
+    fake.changed();
+    await settle(tester, 6);
+    expect(told(notifier), [('再次允许后的审批', ConversationEventKind.attention)]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('iPad: 新对话 in the docked list asked slowly, the list collapsed meanwhile: the late answer opens no picker', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester, 3);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byTooltip('新对话').hitTestable().first);
+    await settle(tester, 3);
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await settle(tester, 4);
+    expect(find.byTooltip('新对话').hitTestable(), findsNothing);
+    slow.complete();
+    await settle(tester, 4);
+    fake.hold = null;
+    expect(find.text('在哪个项目里对话？'), findsNothing);
+    await shot(tester, 'ipad-dock-collapsed-slow-projects');
+    // Docked again and asked again, it leads on.
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 3);
+    await tester.tap(find.byTooltip('新对话').hitTestable().first);
+    await settle(tester, 4);
+    expect(find.text('在哪个项目里对话？'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('全部项目 asked slowly, then another workspace chosen: the late answer of the one left does not set the time zone', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133); // iPad portrait: the search is a dialog over the chat
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final a = FakeBackend()..timeZone = 'Asia/Tokyo';
+    final b = FakeBackend()..timeZone = 'America/Chicago';
+    a.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    final profiles = [for (final id in ['A', 'B']) Profile(id: id, name: '后端 $id', token: a.token, addresses: [profile.address])];
+    final gate = Completer<void>();
+    var armed = false;
+    final state = AppState(store: MemoryProfileStore(profiles), clientFactory: (item) => BackendClient(item, client: MockClient((request) async {
+      final copy = http.Request(request.method, request.url)..headers.addAll(request.headers)..bodyBytes = request.bodyBytes;
+      final answer = await http.Response.fromStream(await (item.id == 'A' ? a : b).client.send(copy));
+      if (armed && item.id == 'A' && request.url.path.endsWith('/time-zone')) await gate.future;
+      return answer;
+    })));
+    await state.load();
+    await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state)));
+    await settle(tester, 4);
+    expect(workspaceZone, 'Asia/Tokyo');
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 4);
+    await tester.tap(find.text('核实启动机制').last);
+    await settle(tester, 4);
+    await tester.tap(find.byTooltip('搜索对话').first);
+    await settle(tester, 3);
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    armed = true;
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    Navigator.of(tester.element(find.byType(Dialog).first)).popUntil((route) => route.isFirst);
+    await settle(tester, 3);
+    await state.switchTo(profiles.last);
+    await settle(tester, 5);
+    expect(workspaceZone, 'America/Chicago');
+    gate.complete();
+    await settle(tester, 5);
+    expect(workspaceZone, 'America/Chicago', reason: 'the workspace shown keeps its zone');
+    expect(find.text('reminis-app'), findsNothing);
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {
@@ -1913,4 +2049,11 @@ class _TapNotifier extends _Notifier {
   _TapNotifier(this.taps);
   @override
   final Stream<String> taps;
+}
+
+/// The OS's answer on notifications, as slow as a test makes it ([answer]); none asked yet: [granted].
+class _LateNotifier extends _Notifier {
+  Completer<bool>? answer;
+  @override
+  Future<bool> allowed() async => answer == null ? granted : await answer!.future;
 }

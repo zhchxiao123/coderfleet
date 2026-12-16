@@ -365,7 +365,8 @@ class ConversationFeed extends Feed {
   /// asked before the one already shown is dropped, so a slow first answer cannot put back the projects a later one
   /// replaced. Says whether the answer was taken.
   bool _takeProjects(int ticket, List<Project> fetched, String zone) {
-    if (ticket < _projectsShown) return false;
+    // A feed given up (another workspace chosen meanwhile) sets nothing: the zone is the workspace's now shown.
+    if (_disposed || ticket < _projectsShown) return false;
     _projectsShown = ticket;
     projects = fetched;
     setWorkspaceZone(zone);

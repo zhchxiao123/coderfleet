@@ -457,7 +457,9 @@ export class TaskRunner {
     if (error && !turn.error) turn.error = error;
     turn.controlReady = false;
     turn.finishedAt = new Date().toISOString();
+    // Nothing waits in a turn that is over.
     delete turn.permission;
+    delete turn.asked;
     this.store.saveTurn(turn);
     this.signalled.delete(turn.id);
     this.lastProbe.delete(turn.id);

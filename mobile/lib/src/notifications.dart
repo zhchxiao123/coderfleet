@@ -277,7 +277,9 @@ class BackgroundWatch {
   /// going to the background): what happened from then on is news. [held]: what the feed held at that moment
   /// ([heldEvents]): it was in front, so it is not news. What the feed took in between (an answer while in the app
   /// switcher) is looked at right away.
-  void start(ConversationFeed feed, {required bool current, DateTime? left, Set<String> held = const {}}) {
+  ///
+  /// [before]: the list as the feed had it at that moment: what came after it (in the app switcher) is compared with it.
+  void start(ConversationFeed feed, {required bool current, DateTime? left, Set<String> held = const {}, List<Conversation>? before}) {
     stop();
     _feed = feed..addListener(_changed);
     _left = left ?? currentTime();
@@ -290,8 +292,10 @@ class BackgroundWatch {
     _said = feed.leadNotices;
     if (_since == null) return;
     _told.addAll(held);
-    if (feed.loaded) _tell(_baseline, feed.conversations, _failures, _tasks, _said);
+    if (feed.loaded) _tell(current ? before ?? _baseline : null, feed.conversations, _failures, _tasks, _said);
   }
+
+  bool get watching => _feed != null;
 
   void stop() {
     _feed?.removeListener(_changed);
