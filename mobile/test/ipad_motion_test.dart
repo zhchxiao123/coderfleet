@@ -2563,7 +2563,7 @@ void main() {
           await wheelAt(tester, const Offset(640, 410), position, 32);
           if (framed) await tester.pump();
           await entry.value(tester);
-          expect(sendForReader, findsNothing, reason: 'the reader no longer finds 发送, before any frame');
+          // The node may still be there until the frame (layout waits after the scroll): tapping it does nothing.
           if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
           await settle(tester);
           expect(fake.requests.where((r) => r['method'] == 'POST' && '${r['path']}'.endsWith('/turns')), isEmpty, reason: 'nothing sent');
@@ -2595,7 +2595,6 @@ void main() {
       final chat = snapshotOf(tester, fake).chat;
       await wheelAt(tester, dockListPoint, listOf(tester)!.position, 18);
       await entry.value.$2(tester);
-      expect(row, findsNothing, reason: 'the reader no longer finds a row, before any frame');
       if (row.evaluate().isNotEmpty) tester.semantics.tap(row.first);
       await settle(tester);
       expect(snapshotOf(tester, fake).chat, chat, reason: 'the same chat stays open');
@@ -2631,10 +2630,117 @@ void main() {
       expect(sendForReader, findsOne, reason: 'the reader finds 发送 before');
       await wheelAt(tester, const Offset(630, 450), position, 38);
       await changes[how]!(tester);
-      expect(sendForReader, findsNothing, reason: 'the reader no longer finds 发送, before any frame');
       if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
       await settle(tester);
       expect(fake.requests.where((r) => r['method'] == 'POST' && r['path'] == 'lead/messages'), isEmpty, reason: '领航 sent nothing');
+      reader.dispose();
+      await teardown(tester);
+    });
+  }
+
+  // Review of ab660f06: several changes before one frame, a scroll between them. The old send button and rows
+  // stay out of action however many changes come before the frame.
+  final twice = <String, (Size, Future<void> Function(WidgetTester))>{
+    'portrait-open-close-open': (portrait, (t) async {
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await wheelAt(t, const Offset(640, 410), transcriptOf(t)!.position, 24);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+    }),
+    'portrait-open-close-menu': (portrait, (t) async {
+      await t.tap(find.byTooltip('打开侧栏'));
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await wheelAt(t, const Offset(640, 410), transcriptOf(t)!.position, 24);
+      await rail(t, '定时');
+    }),
+    'landscape-fold-unfold-menu': (landscape, (t) async {
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await wheelAt(t, const Offset(800, 400), transcriptOf(t)!.position, 24);
+      await rail(t, '定时');
+    }),
+  };
+  for (final entry in twice.entries) {
+    testWidgets('handover ${entry.key}-reader-send: 连续切换、中间滚动，首帧前 → 读屏点旧的发送键', (tester) async {
+      final reader = tester.ensureSemantics();
+      final fake = await scrolledChat(tester, entry.value.$1);
+      final position = transcriptOf(tester)!.position;
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pump();
+      expect(sendForReader, findsOne, reason: 'the reader finds 发送 before');
+      await entry.value.$2(tester);
+      if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
+      await settle(tester);
+      expect(fake.requests.where((r) => r['method'] == 'POST' && '${r['path']}'.endsWith('/turns')), isEmpty, reason: 'nothing sent');
+      reader.dispose();
+      await teardown(tester);
+    });
+  }
+  final twiceRows = <String, (Size, Future<void> Function(WidgetTester))>{
+    'landscape-fold-unfold-fold': (landscape, (t) async {
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await wheelAt(t, dockListPoint, listOf(t)!.position, 18);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+    }),
+    'portrait-close-open-escape': (portrait, (t) async {
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await wheelAt(t, dockListPoint, listOf(t)!.position, 18);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    }),
+    'portrait-scroll-menu': (portrait, (t) async {
+      await wheelAt(t, dockListPoint, listOf(t)!.position, 18);
+      await rail(t, '定时');
+    }),
+  };
+  for (final entry in twiceRows.entries) {
+    testWidgets('handover ${entry.key}-reader-row: 连续切换、中间滚动列表，首帧前 → 读屏点旧的列表行', (tester) async {
+      final reader = tester.ensureSemantics();
+      final fake = await scrolledChat(tester, entry.value.$1);
+      if (entry.value.$1 == portrait) await openOverlay(tester);
+      final row = find.semantics.byPredicate((node) {
+        final data = node.getSemanticsData();
+        return data.label.contains('列表里的对话') && data.hasAction(SemanticsAction.tap);
+      }, describeMatch: (_) => 'another chat of the list');
+      expect(row, findsAtLeast(1), reason: 'the reader finds the rows before');
+      final chat = snapshotOf(tester, fake).chat;
+      await entry.value.$2(tester);
+      if (row.evaluate().isNotEmpty) tester.semantics.tap(row.first);
+      await settle(tester);
+      if (entry.key.endsWith('menu')) {
+        await rail(tester, '对话');
+        await settle(tester);
+        expect(snapshotOf(tester, fake).chat, isNot(contains('列表里的对话')), reason: 'no chat of the list opened');
+      } else {
+        expect(snapshotOf(tester, fake).chat, chat, reason: 'the same chat stays open');
+      }
+      reader.dispose();
+      await teardown(tester);
+    });
+  }
+
+  // Review of ab660f06: a tooltip's overlay may be laid out once a frame; a switch between frames lays out nothing.
+  for (final size in [portrait, landscape]) {
+    final name = size == portrait ? 'portrait' : 'landscape';
+    testWidgets('handover $name-tooltip-wheel-click: 鼠标停在收展按钮上出提示 → 滚轮滚动对话 → 同一帧里点按钮', (tester) async {
+      final reader = tester.ensureSemantics();
+      await scrolledChat(tester, size);
+      final position = transcriptOf(tester)!.position;
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pump();
+      final toggle = tester.getCenter(find.byType(SidebarToggle).hitTestable());
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: toggle);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(Tooltip), findsWidgets);
+      await wheelAt(tester, size == portrait ? const Offset(640, 410) : const Offset(800, 400), position, 24);
+      await mouse.down(toggle);
+      await mouse.up();
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      await mouse.removePointer();
       reader.dispose();
       await teardown(tester);
     });

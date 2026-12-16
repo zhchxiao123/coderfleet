@@ -241,7 +241,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
                   onTap: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     onTap?.call();
                   },
                   child: Padding(
@@ -270,7 +270,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text('领航频道', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '管理频道', icon: Icon(CupertinoIcons.slider_horizontal_3, size: 18, color: p.text2), onPressed: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     _navigate('频道');
                   }),
                 ]),
@@ -295,7 +295,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(10),
                           onTap: () {
-                            WorkspaceLayout.closeOverlayOf(ctx);
+                            if (!WorkspaceLayout.chosenIn(ctx)) return;
                             _showTask(t.id);
                           },
                           child: Padding(
@@ -351,7 +351,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text('任务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '定时任务', icon: Icon(CupertinoIcons.clock, size: 19, color: p.text2), onPressed: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     _select(Destination.schedules);
                   }),
                 ]),
@@ -378,7 +378,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(10),
                                     onTap: () {
-                                      WorkspaceLayout.closeOverlayOf(ctx);
+                                      if (!WorkspaceLayout.chosenIn(ctx)) return;
                                       setState(() => _selectedTask = t.id);
                                       _panel.currentState?.selectTask(t.id);
                                       _updateSidebar();
@@ -626,6 +626,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   /// Says what the box holds to 领航, with its attachments; the box is emptied once sent.
   Future<void> say() async {
+    // A covered 领航, or one whose page is being left, sends nothing (a screen reader's tap on its old node).
+    if (!WorkspaceLayout.actsNow(context)) return;
     final words = input.text.trim(), files = attachments.paths;
     if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
     setState(() => sending = true);

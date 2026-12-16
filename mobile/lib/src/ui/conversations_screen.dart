@@ -820,7 +820,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             tooltip: '新对话',
                             icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
                             onPressed: () {
-                              WorkspaceLayout.closeOverlayOf(ctx);
+                              if (!WorkspaceLayout.chosenIn(ctx)) return;
                               unawaited(_newChat());
                             },
                           ),
@@ -889,7 +889,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                       child: InkWell(
                                         borderRadius: BorderRadius.circular(10),
                                         onTap: () {
-                                          WorkspaceLayout.closeOverlayOf(ctx);
+                                          if (!WorkspaceLayout.chosenIn(ctx)) return;
                                           _open(conversation: item);
                                         },
                                         child: Padding(

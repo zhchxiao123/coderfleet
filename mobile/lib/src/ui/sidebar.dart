@@ -122,8 +122,19 @@ class WorkspaceLayout extends StatefulWidget {
   /// has an answer): the column keeps its place, empty, instead of closing and opening again.
   final bool keepsListPlace;
 
-  static void closeOverlayOf(BuildContext context) {
+  /// Whether the controls at [context] can be acted on now: false while their region is covered or folded or
+  /// their page is being left, read at the moment of the action, not from the last frame. A screen reader
+  /// acts on the semantics tree, which follows a handover at once only while layout is up to date; after a
+  /// scroll it waits for the next frame, so the control itself checks before it acts (send, a list row).
+  /// True outside a [WorkspaceLayout] (the phone's own navigation).
+  static bool actsNow(BuildContext context) => context.getInheritedWidgetOfExactType<_RegionScope>()?.actionable() ?? true;
+
+  /// A row (or a header button) of the context list at [context] was chosen: false, and nothing else happens,
+  /// when the list no longer takes input ([actsNow]); otherwise the portrait overlay closes for it and true.
+  static bool chosenIn(BuildContext context) {
+    if (!actsNow(context)) return false;
     context.getInheritedWidgetOfExactType<_SidebarScope>()?.closeOverlay();
+    return true;
   }
 
   /// A rail page has just been chosen ([WorkspaceRail] calls this before its `select`): the page on show stops
@@ -235,7 +246,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     // A toggle press made on the page left behind is not the new page's to finish.
     _cancelTogglePresses();
     if (_leavingPage) return;
-    _changing(() => _leavingPage = true);
+    _leavingPage = true;
     _syncSemantics();
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
@@ -253,13 +264,13 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   /// The screen reader follows a handover at once: a region that no longer takes input leaves the semantics
   /// tree now, not with the next frame, so a tap from the reader (send, a list row) cannot reach a control that
-  /// is covered, folded or on the page left. Between frames (a pointer, a key, a reader action) the tree is
-  /// updated on the spot; during a frame it is updated by that frame.
+  /// is covered or on the page left. Between frames (a pointer, a key, a reader action) the tree is updated on
+  /// the spot; during a frame it is updated by that frame.
   ///
-  /// The tree is read from layout. Layout left out of date since the last frame (a scroll, a streamed answer)
-  /// is brought up to date just before the change ([_settleLayout]), so the tree can be updated right after
-  /// it. Only a second change in the same frame finds layout as the first one left it, and when a scroll came
-  /// between the two ([_scrolledSince]) the tree waits for the frame that scroll has asked for.
+  /// The tree is read from layout, so it can only be updated on the spot while layout is clean. Between frames
+  /// what moves layout is a scroll (a drag, a trackpad, the chat following a streamed answer, [_scrolledSince]);
+  /// after one, the tree is updated by the frame that scroll has already asked for, so in that frame's time a
+  /// reader's tap can still reach the old controls.
   void _syncSemantics() {
     final owners = <PipelineOwner>{};
     for (final gate in _gates) {
@@ -272,34 +283,6 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       if (_debugLayoutPending(owner)) continue;
       owner.flushSemantics();
     }
-  }
-
-  /// A change made since the last frame and not built yet ([_settleLayout] must not build it early: until that
-  /// frame, the controls on show stay the ones that were drawn).
-  bool _changePending = false;
-
-  /// Just before a change, when a scroll moved since the last frame ([_scrolledSince]): what is waiting to be
-  /// built or laid out (not a change of ours) is, as the next frame would, so the semantics tree can be updated
-  /// right after the change. Without a scroll nothing is laid out ahead: some parts may be laid out only once a
-  /// frame (a tooltip's overlay).
-  void _settleLayout() {
-    final binding = WidgetsBinding.instance;
-    if (!_scrolledSince || binding.schedulerPhase != SchedulerPhase.idle || !binding.semanticsEnabled || _changePending) return;
-    final root = binding.rootElement, builder = binding.buildOwner!;
-    if (root != null) builder.buildScope(root);
-    binding.rootPipelineOwner.flushLayout();
-    // What that build left out is unmounted, as at the end of a frame, so it hears nothing more.
-    builder.finalizeTree();
-    _scrolledSince = false;
-  }
-
-  /// [_settleLayout] and [_changePending] around a change.
-  void _changing(VoidCallback change, {bool settle = true}) {
-    if (settle) _settleLayout();
-    change();
-    if (_changePending) return;
-    _changePending = true;
-    SchedulerBinding.instance.addPostFrameCallback((_) => _changePending = false);
   }
 
   /// A scroll moved since the last frame, so layout waits for the next one.
@@ -343,12 +326,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   /// The one place input changes hands: runs [change], then every region that took input before and does not
   /// now lets go of it at once, before any frame.
-  ///
-  /// [duringBuild]: called while widgets are being built (a new width, a new page handed down), where nothing can
-  /// be built or laid out ahead ([_settleLayout]).
-  void _handOver(VoidCallback change, {bool duringBuild = false}) {
+  void _handOver(VoidCallback change) {
     final before = {for (final region in _Region.values) region: _takesInput(region)};
-    _changing(change, settle: !duringBuild);
+    change();
     var changed = false;
     for (final region in _Region.values) {
       if (before[region]! != _takesInput(region)) changed = true;
@@ -440,20 +420,23 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         gates: _gates,
         open: (global) => _actionable(region) || (region == _Region.main && !_leavingPage && _onToolbarToggle(global)),
         reachable: () => _actionable(region),
-        child: Listener(
-          onPointerDown: (event) => _held[region]!.add(event.pointer),
-          onPointerUp: (event) => _held[region]!.remove(event.pointer),
-          // A two-finger trackpad scroll is a pointer of its own, held from its start to its end.
-          onPointerPanZoomStart: (event) => _held[region]!.add(event.pointer),
-          onPointerPanZoomEnd: (event) => _held[region]!.remove(event.pointer),
-          onPointerCancel: (event) => _held[region]!.remove(event.pointer),
-          child: NotificationListener<ScrollStartNotification>(
-            onNotification: (notification) {
-              final scrollable = Scrollable.maybeOf(notification.context ?? context);
-              if (scrollable != null) _scrollables[region]!.add(scrollable);
-              return false;
-            },
-            child: child,
+        child: _RegionScope(
+          actionable: () => _actionable(region),
+          child: Listener(
+            onPointerDown: (event) => _held[region]!.add(event.pointer),
+            onPointerUp: (event) => _held[region]!.remove(event.pointer),
+            // A two-finger trackpad scroll is a pointer of its own, held from its start to its end.
+            onPointerPanZoomStart: (event) => _held[region]!.add(event.pointer),
+            onPointerPanZoomEnd: (event) => _held[region]!.remove(event.pointer),
+            onPointerCancel: (event) => _held[region]!.remove(event.pointer),
+            child: NotificationListener<ScrollStartNotification>(
+              onNotification: (notification) {
+                final scrollable = Scrollable.maybeOf(notification.context ?? context);
+                if (scrollable != null) _scrollables[region]!.add(scrollable);
+                return false;
+              },
+              child: child,
+            ),
           ),
         ),
       );
@@ -548,7 +531,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           _cancelHeld(region);
         }
       }
-    }, duringBuild: true);
+    });
   }
 
   /// The keys that fold the list or close the overlay, for this layout as it is now. A held key acts once:
@@ -628,7 +611,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     final layout = layoutClassOf(context);
     // A change of width (rotation, split view) hands input over like the toggle does.
     if (layout != _layoutNow) {
-      _handOver(() => _layoutNow = layout, duringBuild: true);
+      _handOver(() => _layoutNow = layout);
       // Across a breakpoint the toggle pressed is another layout's (its list docks, floats or goes): the press ends.
       _cancelTogglePresses();
     }
@@ -910,6 +893,16 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
 /// The parts of [WorkspaceLayout] that take input in turn.
 enum _Region { main, dock, overlay }
+
+/// Tells the controls of a region whether it takes input now ([WorkspaceLayout.actsNow]).
+class _RegionScope extends InheritedWidget {
+  const _RegionScope({required this.actionable, required super.child});
+
+  final bool Function() actionable;
+
+  @override
+  bool updateShouldNotify(_RegionScope oldWidget) => false;
+}
 
 /// Hit-tested only while [open] says so, asked (with the global position) when the pointer lands: between a
 /// change and the frame that shows it, a pointer already follows the change.
