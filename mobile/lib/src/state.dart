@@ -312,7 +312,15 @@ class ConversationFeed extends Feed {
 
   /// The backend's clock now, by its latest answer (a little early: by the time that answer took to arrive); null from
   /// a backend that does not say. What the list's `endedAt` and `waitingSince` are placed against.
-  DateTime? backendNow() => _clock == null ? null : currentTime().add(_clock!);
+  DateTime? backendNow() => backendAt(currentTime());
+
+  /// What the backend's clock read at [moment] (this phone's), to the millisecond below: the backend stamps in whole
+  /// milliseconds, so an event in the same millisecond as [moment] is not placed before it. Null when it does not say.
+  DateTime? backendAt(DateTime moment) {
+    if (_clock == null) return null;
+    final at = moment.add(_clock!).toUtc();
+    return DateTime.fromMillisecondsSinceEpoch(at.millisecondsSinceEpoch, isUtc: true);
+  }
 
   /// Asks for the whole list on the next step, even when it has not changed.
   void resync() => _etag = '';

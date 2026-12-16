@@ -612,16 +612,20 @@ class LeadChannel {
 class TaskNotice {
   TaskNotice.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), version = _text(data['version']),
-        verdict = _text(data['verdict']), conversations = _strings(data['conversations']);
+        verdict = _text(data['verdict']), conversations = _strings(data['conversations']), at = DateTime.tryParse(_text(data['at']));
   final String id, title, version, verdict;
+  /// When it came to be, on the backend's clock (null from a backend, or a check, from before it).
+  final DateTime? at;
   final List<String> conversations;
   bool get valid => id.isNotEmpty && version.isNotEmpty && const {'ready', 'gap', 'blocked'}.contains(verdict);
 }
 
 /// Something 领航 said unasked, as the conversation feed lists it: the day's brief, what a patrol or an alarm of its own turned up.
 class LeadNotice {
-  LeadNotice.fromJson(Map<String, dynamic> data) : id = _text(data['id']), kind = _text(data['kind']), text = _text(data['text']);
+  LeadNotice.fromJson(Map<String, dynamic> data) : id = _text(data['id']), kind = _text(data['kind']), text = _text(data['text']), at = DateTime.tryParse(_text(data['at']));
   final String id, kind, text;
+  /// When 领航 said it, on the backend's clock.
+  final DateTime? at;
   bool get valid => id.isNotEmpty && text.isNotEmpty;
 }
 

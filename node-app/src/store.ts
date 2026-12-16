@@ -35,8 +35,8 @@ const TO_PYTHON: Readonly<Record<Status, string>> = {
 /** Node-only Task fields, kept under the Task's "node" key. */
 interface NodeFields {
   launchedAt?: string; controlReady?: boolean; logOffset?: number; cancelRequested?: boolean; error?: string; requestedModel?: string; requestedEffort?: string; checkRound?: number; role?: 'review' | 'review-feedback' | 'accept'; sentAt?: string;
-  /** Turn.asked: the latest wait and when it began. */
-  asked?: { id: string; at: string };
+  /** Turn.asked: when each wait began, by its request id. */
+  asked?: Record<string, string>;
 }
 
 interface Entry { readonly mtime: number; readonly raw: Raw }
@@ -211,7 +211,7 @@ export class WorkspaceStore {
       logOffset: node.logOffset ?? Number(raw.sdk_source_offset ?? 0), launchedAt: node.launchedAt, cancelRequested: node.cancelRequested,
       ...(node.requestedEffort ? { requestedEffort: node.requestedEffort } : {}),
       ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
-      ...(node.asked?.id && node.asked.at ? { asked: { id: text(node.asked.id), at: text(node.asked.at) } } : {}),
+      ...(node.asked && typeof node.asked === 'object' ? { asked: Object.fromEntries(Object.entries(node.asked).filter(([, at]) => typeof at === 'string' && Number.isFinite(Date.parse(at)))) } : {}),
     };
     let content = '';
     try { content = readFileSync(this.logPath(id), 'utf8'); } catch { /* no log yet */ }

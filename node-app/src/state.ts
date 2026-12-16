@@ -179,9 +179,9 @@ export interface Turn {
   /** Text and tool calls in the order they happened; `answer` keeps the full text. */
   blocks?: Block[];
   permission?: Permission;
-  /** The latest wait (its request id) and when it began, kept with the turn's record: reading the log again after a
-   * restart gives the same time, not the restart's (a log from before `at` was written in the event). */
-  asked?: { readonly id: string; readonly at: string };
+  /** When each wait of the turn began, by its request id, kept with the turn's record: reading the log again after a
+   * restart gives every wait its first time, not the restart's (a log from before `at` was written in the event). */
+  asked?: Record<string, string>;
   error?: string;
   interrupted?: boolean;
   finishedAt?: string;

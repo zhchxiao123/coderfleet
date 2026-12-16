@@ -197,10 +197,15 @@ function say(turn: Turn, paragraph: string): boolean {
 export function askedAt(turn: Turn, event: RecordValue, now = new Date().toISOString()): string {
   const id = text(event.tool_call_id);
   const written = text(event.at);
-  const at = written && Number.isFinite(Date.parse(written)) ? written : turn.asked?.id === id ? turn.asked.at : now;
-  turn.asked = { id, at };
+  // A wait seen before keeps its first time, whichever other waits were read in between.
+  const at = turn.asked?.[id] ?? (written && Number.isFinite(Date.parse(written)) ? written : now);
+  const kept = Object.entries({ ...turn.asked, [id]: at });
+  turn.asked = Object.fromEntries(kept.slice(-ASKED_KEPT));
   return at;
 }
+
+/** Waits of one turn whose times are kept (the latest). */
+const ASKED_KEPT = 50;
 
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
   const type = event.type;

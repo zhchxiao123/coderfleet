@@ -24,6 +24,8 @@ export interface Review {
   unconfirmed?: string;
   /** The screenshots opened in the run that made this check, when it recorded the interface as looked at (`uiChecked`). */
   screenshots?: string[];
+  /** When this check was made (this service's clock; none in older records): what the Apps' notifications place. */
+  at?: string;
 }
 export interface Assignment {
   environment?: { id: string; branch: string; directory: string;

@@ -52,7 +52,11 @@ class FakeBackend {
   final taskNotices = <Map<String, dynamic>>[];
   /// What 领航 said unasked lately (a brief, what a patrol or an alarm turned up), as the conversation feed lists it.
   final leadNotices = <Map<String, dynamic>>[];
-  void leadSaid(Map<String, dynamic> notice) { leadNotices.add(notice); _touch(); }
+  void leadSaid(Map<String, dynamic> notice) { leadNotices.add({if (placed) 'at': _now(), ...notice}); _touch(); }
+  /// A task notice (a version handed over, a verdict), dated as the backend dates it when [placed].
+  void taskNoticed(Map<String, dynamic> notice) { taskNotices.add({if (placed) 'at': _now(), ...notice}); _touch(); }
+  /// The time as the backend writes it: Node's toISOString, whole milliseconds.
+  String _now() => DateTime.fromMillisecondsSinceEpoch(currentTime().millisecondsSinceEpoch, isUtc: true).toIso8601String();
   String Function(Map<String, dynamic>)? boardAction;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -182,7 +186,7 @@ class FakeBackend {
   /// As the backend stamps them, at the moment they happen (each change a test makes ends in [changed]): a turn's end,
   /// a wait's start, a new run (first seen: the row's own time).
   void _stamp() {
-    final now = currentTime().toUtc().toIso8601String();
+    final now = _now();
     for (final row in conversations) {
       final id = row['id'] as String, status = '${row['status']}', waits = row['attention'] == true;
       final ended = status == 'done' || status == 'failed' || status == 'cancelled';
@@ -263,7 +267,7 @@ class FakeBackend {
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
   /// A 定时's run failed just now (`failedAt`, as the backend stamps it, unless given; [placed] off: none).
   void failSchedule(Map<String, dynamic> failure) {
-    scheduleFailures.add({if (placed) 'failedAt': currentTime().toUtc().toIso8601String(), ...failure});
+    scheduleFailures.add({if (placed) 'failedAt': _now(), ...failure});
     _touch();
   }
 
@@ -374,7 +378,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           return {'turnId': '${row['id']}:${seen.run}', 'endedAt': seen.endedAt, 'waitingSince': seen.waitingSince, ...row};
         }
         return _json({'etag': etag, 'conversations': [for (final row in ordered.take(limit)) told(row)], 'total': found.length, 'scheduleFailures': scheduleFailures,
-          'taskNotices': taskNotices, 'leadNotices': leadNotices, if (placed) 'now': currentTime().toUtc().toIso8601String()});
+          'taskNotices': taskNotices, 'leadNotices': leadNotices, if (placed) 'now': _now()});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);

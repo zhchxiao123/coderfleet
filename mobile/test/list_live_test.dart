@@ -1538,6 +1538,109 @@ void main() {
     await teardown(tester);
   });
 
+  // ── The eleventh review (of e8b5a214): each event by its own time and stable key, from the moment the App left. ──
+
+  /// The phone's clock from here on, standing still: [at] past a whole second of the test's noon, the same one for the
+  /// whole test (restored after it).
+  DateTime? frozen;
+  void clockAt(Duration at) {
+    if (frozen == null) {
+      final running = timeSource;
+      addTearDown(() { timeSource = running; frozen = null; });
+      final now = running();
+      frozen = DateTime.fromMillisecondsSinceEpoch(now.millisecondsSinceEpoch - now.millisecondsSinceEpoch % 1000);
+    }
+    final base = frozen!;
+    timeSource = () => base.add(at);
+  }
+  List<String> noticesTold(_Notifier notifier) => [
+    for (final event in notifier.shown)
+      if (event.kind == ConversationEventKind.task) 'task:${event.task!.id}:${event.task!.verdict}'
+      else if (event.kind == ConversationEventKind.lead) 'lead:${event.lead!.id}',
+  ];
+  Map<String, dynamic> task(String id, String verdict) => {'id': id, 'version': 'v1', 'verdict': verdict, 'title': '任务 $id'};
+
+  testWidgets('boundary: a turn that ends in the same millisecond the App leaves (the clocks a fraction of one apart) is told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final row = fake.conversation('coderfleet', '边界上结束的', status: 'running');
+    final notifier = _Notifier();
+    clockAt(const Duration(microseconds: 300)); // the list's last answer: the backend's now in whole milliseconds
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    clockAt(const Duration(seconds: 1, microseconds: 700));
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    clockAt(const Duration(seconds: 1, microseconds: 800)); // the same millisecond, later in it
+    say(fake, row, '', status: 'done');
+    await settle(tester, 6);
+    expect(told(notifier), [('边界上结束的', ConversationEventKind.done)]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('a turn that ends while the App is on its way out (app switcher, before the background) is told; one before, not', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final seen = fake.conversation('coderfleet', '在前台结束的', status: 'running');
+    final row = fake.conversation('coderfleet', '离开途中结束的', status: 'running');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    say(fake, seen, '', status: 'done'); // in front
+    await settle(tester, 2);
+    clockAt(const Duration(seconds: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive); // the app switcher
+    say(fake, row, '', status: 'done');
+    clockAt(const Duration(seconds: 3));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await settle(tester, 6);
+    expect(told(notifier), [('离开途中结束的', ConversationEventKind.done)]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  for (final kind in ['task', 'lead']) {
+    testWidgets('iPhone chat open, then away: ${kind == 'task' ? 'a task notice' : 'what 领航 said'} before the first background answer is told once; one from in front is not', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final fake = FakeBackend();
+      fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+      void notice(String id, [String verdict = 'ready']) =>
+          kind == 'task' ? fake.taskNoticed(task(id, verdict)) : fake.leadSaid({'id': id, 'kind': 'brief', 'text': '简报 $id'});
+      final notifier = _Notifier();
+      await pumpApp(tester, fake, notifier: notifier);
+      notice('n0'); // in front, the list still asking
+      await settle(tester, 2);
+      await tester.tap(find.text('核实启动机制'));
+      await settle(tester, 4);
+      await away(tester);
+      notice('n1'); // before the first background answer
+      await settle(tester, 6);
+      final first = kind == 'task' ? ['task:n1:ready'] : ['lead:n1'];
+      expect(noticesTold(notifier), first);
+      await back(tester);
+      await away(tester);
+      await settle(tester, 4);
+      expect(noticesTold(notifier), first, reason: 'read again: not told again');
+      if (kind == 'task') {
+        fake.taskNotices.removeWhere((item) => item['id'] == 'n1');
+        notice('n1', 'gap'); // the same task, a new verdict: new
+        await settle(tester, 4);
+        expect(noticesTold(notifier), [...first, 'task:n1:gap']);
+      }
+      await back(tester);
+      await teardown(tester);
+    });
+  }
+
   testWidgets('设置工作区 asked slowly, 添加后端 opened meanwhile: the late answer puts no project picker over the connect page', (tester) async {
     final app = await slowProjects(tester, usable: true);
     app.arm();
@@ -1555,6 +1658,123 @@ void main() {
     await shot(tester, 'iphone-slow-setup-add-backend');
     await teardown(tester);
   });
+
+  // ── The eleventh review, item 1: a project choice goes on only where it started (the same page, the same overlay in
+  // front, nothing put in front meanwhile). The adjacent states, one each. ──
+
+  testWidgets('iPad: 全部项目 asked slowly with the search dialog still open: the picker comes over the dialog and the choice applies', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await openSearch(tester);
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    expect(find.text('reminis-app'), findsNothing, reason: 'still asking');
+    slow.complete();
+    await settle(tester, 4);
+    expect(find.text('reminis-app'), findsOneWidget, reason: 'the dialog that asked is still in front');
+    await shot(tester, 'ipad-search-dialog-slow-projects-picker');
+    fake.hold = null;
+    await tester.tap(find.text('reminis-app'));
+    await settle(tester, 4);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(fake.queries.where((url) => url.path.endsWith('/search')).last.queryParameters['project'], 'reminis-app');
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone: 全部项目 asked slowly with the search still open: the picker comes and the choice applies', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    slow.complete();
+    await settle(tester, 4);
+    fake.hold = null;
+    await tester.tap(find.text('reminis-app'));
+    await settle(tester, 4);
+    expect(fake.queries.where((url) => url.path.endsWith('/search')).last.queryParameters['project'], 'reminis-app');
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone: 全部项目 asked slowly, a result opened meanwhile (the chat page): no picker over the chat', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    await tester.tap(find.text('核实启动机制').last);
+    await settle(tester, 4);
+    slow.complete();
+    await settle(tester, 4);
+    expect(find.text('reminis-app'), findsNothing);
+    expect(find.text('核实启动机制'), findsWidgets);
+    await shot(tester, 'iphone-search-slow-projects-chat-opened');
+    fake.hold = null;
+    await teardown(tester);
+  });
+
+  for (final overlay in ['the backends sheet', 'the connect page (添加后端)']) {
+    testWidgets('设置工作区 asked slowly, $overlay opened and closed again meanwhile: back on 新对话, the late answer opens no picker', (tester) async {
+      final app = await slowProjects(tester, usable: true);
+      app.arm();
+      await tester.tap(find.byTooltip('设置工作区'));
+      await settle(tester, 2);
+      await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text('新对话')));
+      await settle(tester, 3);
+      if (overlay.startsWith('the connect')) {
+        await tester.tap(find.text('添加后端'));
+        await settle(tester, 3);
+        expect(find.widgetWithText(AppBar, '添加后端'), findsOneWidget);
+        Navigator.of(tester.element(find.widgetWithText(AppBar, '添加后端'))).pop();
+      } else {
+        Navigator.of(tester.element(find.text('添加后端'))).pop();
+      }
+      await settle(tester, 3);
+      expect(find.text('先写好的需求'), findsOneWidget, reason: 'back on 新对话');
+      app.slow.complete();
+      await settle(tester, 4);
+      expect(find.text('在哪个项目里对话？'), findsNothing, reason: 'the choice belonged to before $overlay');
+      expect(find.text('先写好的需求'), findsOneWidget);
+      await shot(tester, 'iphone-slow-setup-${overlay.startsWith('the connect') ? 'connect' : 'backends'}-closed');
+      // Asked again from here, it leads on.
+      await tester.tap(find.text('选择项目').first);
+      await settle(tester, 4);
+      expect(find.text('在哪个项目里对话？'), findsOneWidget);
+      await teardown(tester);
+    });
+  }
 }
 
 class _Notifier implements Notifier {

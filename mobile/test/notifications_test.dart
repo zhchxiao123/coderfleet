@@ -81,6 +81,23 @@ void main() {
     expect(placedScheduleEvents(null, [failure('old backend')], left, {}), isEmpty);
   });
 
+  test('task notices and what 领航 said: one rule with 定时, by each one\'s own time and stable key; on the boundary told', () {
+    final left = DateTime.utc(2026, 12, 16, 12);
+    TaskNotice task(String id, String verdict, DateTime? at) => TaskNotice.fromJson({'id': id, 'version': 'v1', 'verdict': verdict, 'title': id, if (at != null) 'at': at.toIso8601String()});
+    LeadNotice lead(String id, DateTime? at) => LeadNotice.fromJson({'id': id, 'kind': 'brief', 'text': id, if (at != null) 'at': at.toIso8601String()});
+    final told = <String>{};
+    final before = left.subtract(const Duration(milliseconds: 1));
+    final tasks = [task('in front', 'ready', before), task('on the boundary', 'ready', left), task('after', 'gap', left.add(const Duration(seconds: 1)))];
+    expect(placedTaskEvents(null, tasks, left, told, 'p').map((event) => event.task!.id), ['on the boundary', 'after']);
+    expect(placedTaskEvents(null, tasks, left, told, 'p'), isEmpty, reason: 'read again');
+    expect(placedTaskEvents(null, [task('after', 'ready', left.add(const Duration(seconds: 2)))], left, told, 'p').map((event) => event.task!.verdict), ['ready'],
+        reason: 'a new verdict is new');
+    expect(placedLeadEvents(null, [lead('in front', before), lead('b1', left)], left, told, 'p').map((event) => event.lead!.id), ['b1']);
+    expect(placedLeadEvents(null, [lead('b1', left)], left, told, 'p'), isEmpty);
+    // Undated (a backend from before): what the list before did not have.
+    expect(placedLeadEvents([lead('x', null)], [lead('x', null), lead('y', null)], left, {}, 'p').map((event) => event.lead!.id), ['y']);
+  });
+
   test('a turn that ends or a question that comes up is an event; nothing else is', () {
     final kinds = conversationEvents(
       [item('a', status: 'running'), item('b', status: 'running'), item('c'), item('d', status: 'running'), item('e'), item('f', status: 'running')],
@@ -167,7 +184,7 @@ void main() {
     await pumpApp(tester, backend, notifier: notifier);
     await lifecycle(tester, background);
     await settle(tester, 3);
-    backend.leadSaid({'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'kind': 'brief', 'text': '等你的有 1 件：「导出报表」失败了'});
+    backend.leadSaid({'id': 'b1', 'kind': 'brief', 'text': '等你的有 1 件：「导出报表」失败了'}); // dated now, as the backend dates it
     await settle(tester);
     backend.changed();
     await settle(tester);

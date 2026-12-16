@@ -338,8 +338,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (!turn.permission && mine[0]) {
           const card = helperCard(mine[0]);
           // The same request shown again (after a restart) keeps the time it was first shown.
-          const at = turn.asked?.id === card.id ? turn.asked.at : new Date().toISOString();
-          turn.asked = { id: card.id, at };
+          const at = turn.asked?.[card.id] ?? new Date().toISOString();
+          turn.asked = { ...turn.asked, [card.id]: at };
           turn.permission = { ...card, askedAt: at };
           store.saveTurn(turn);
         }

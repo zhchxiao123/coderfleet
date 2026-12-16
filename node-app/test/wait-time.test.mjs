@@ -48,3 +48,29 @@ test('a new request in the same turn is a new wait, with its own time', async ()
   assert.equal(turn.permission.id, 'ask-2');
   assert.ok(turn.permission.askedAt > first);
 });
+
+test('two waits in one turn, read again from an older log after a restart: each keeps its first time', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'wait-time-'));
+  try {
+    const store = new WorkspaceStore(workspace, () => undefined);
+    const turn = running();
+    store.createTurn(turn, '/p');
+    const events = [pending({}), { type: 'system', subtype: 'coderfleet_permission_closed', task_id: 't1', tool_call_id: 'ask-1', status: 'approved' }];
+    for (const event of events) { appendFileSync(store.logPath(turn.id), JSON.stringify(event) + '\n'); applyEvent(turn, event); }
+    store.saveTurn(turn);
+    const first = turn.asked['ask-1'];
+    await sleep(20);
+    const second = pending({ tool_call_id: 'ask-2' });
+    appendFileSync(store.logPath(turn.id), JSON.stringify(second) + '\n');
+    applyEvent(turn, second);
+    store.saveTurn(turn);
+    const waiting = turn.permission.askedAt;
+    assert.ok(waiting > first);
+    await sleep(30);
+    // The log is read again from its start: ask-1 first, then ask-2. Neither takes the other's time, nor the restart's.
+    const again = new WorkspaceStore(workspace, () => undefined).turn('t1');
+    assert.equal(again.permission.id, 'ask-2');
+    assert.equal(again.permission.askedAt, waiting);
+    assert.equal(again.asked['ask-1'], first);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});

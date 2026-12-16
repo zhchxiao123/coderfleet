@@ -158,6 +158,9 @@ test('统一交付: target recorded at the start, check before the one decision,
     // The phone and the desktop are told it waits for acceptance, as after an overall check.
     const notices = (await env.get('conversations/changes')).body.taskNotices;
     assert.deepEqual(notices.filter(notice => notice.id === t.id).map(notice => notice.verdict), ['ready']);
+    // When it came to be (its merge, after its turns ended): the phone tells it by this, not by comparing two lists.
+    const notice = notices.find(item => item.id === t.id);
+    assert.ok(Number.isFinite(Date.parse(notice.at)), 'at');
     const done = await env.post('lead/board', { action: 'done', id: t.id });
     assert.equal(done.status, 200, JSON.stringify(done.body));
     t = await r.task(id) ?? (await r.lead()).board.tasks.find(item => item.id === t.id);

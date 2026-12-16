@@ -29,6 +29,43 @@ import '../version.dart';
 
 enum _DraftAction { compose, attach }
 
+/// Counts every page and overlay put in front in the App (pushed, or replacing one): an asking that started before one
+/// came does not go on after it, even once it is gone again ([_Asking]).
+class RouteCount extends NavigatorObserver {
+  static final instance = RouteCount();
+  int shown = 0;
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => shown++;
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => shown++;
+}
+
+/// Where an asking (a project choice, 设置工作区) started, the one rule for all of them: the page (the feed, the selection,
+/// for one from a search that search), the overlay in front of it then (the iPad search, or none) and how many had been
+/// put in front by then. It goes on only while all are as they were: another page, a chat opened (a notification tapped),
+/// another section, the search closed, or a new overlay (添加后端, the backends, even closed again) end it.
+class _Asking {
+  _Asking(this.screen, BuildContext from, {bool search = false})
+      : feed = screen.feed, selection = screen._selection, session = search ? screen._searchSession : null,
+        route = ModalRoute.of(from), _shown = RouteCount.instance.shown;
+  final _ConversationsScreenState screen;
+  final ConversationFeed? feed;
+  final int selection;
+  final int? session;
+  final ModalRoute<dynamic>? route;
+  int _shown;
+
+  bool get still => screen.mounted && feed != null && screen.feed == feed && selection == screen._selection
+      && (session == null || session == screen._searchSession) && (route?.isCurrent ?? true) && _shown == RouteCount.instance.shown;
+
+  /// Puts this asking's own sheet (or picker) in front: not one that ends it.
+  Future<T?> sheet<T>(Future<T?> Function() show) {
+    final shown = show();
+    _shown = RouteCount.instance.shown;
+    return shown;
+  }
+}
+
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key, required this.state, this.feedWait = const Duration(seconds: 25), this.notifier});
   final AppState state;
@@ -119,22 +156,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
   }
 
-  /// Whether the page that started an asking (picking a project, setting up) is still the one shown, with nothing over
-  /// it: every move to another (a chat opened, a notification tapped, another section) counts a selection. An answer coming back to a page
-  /// left meanwhile does nothing (no picker, no settings over the chat the user went to).
-  bool _still(ConversationFeed? current, int selection) => mounted && current != null && feed == current && selection == _selection
-      // Nor while a page or sheet is over it (添加后端, the backends, a pushed page): the user is there now.
-      && (ModalRoute.of(context)?.isCurrent ?? true);
-
-  Future<void> _startChat(Project project, {_DraftAction? action}) async {
-    final current = feed, selection = _selection;
+  /// [asking]: the one that led here (a project picked), its page and overlay still in front.
+  Future<void> _startChat(Project project, _Asking asking, {_DraftAction? action}) async {
     if (project.choices.isEmpty) return _open(project: project, action: action);
-    final account = await showAdaptiveSheet<ProjectAccount>(
+    final account = await asking.sheet(() => showAdaptiveSheet<ProjectAccount>(
       context: context,
       isScrollControlled: true,
       builder: (context) => AccountPicker(project: project),
-    );
-    if (account != null && _still(current, selection)) _open(project: project, account: account.name, action: action);
+    ));
+    if (account != null && asking.still) _open(project: project, account: account.name, action: action);
   }
 
   Future<void> _archive() async {
@@ -172,6 +202,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   bool searching = false;
   Timer? _typing;
 
+  /// When the App stopped being in front (inactive, then hidden and paused), until it is in front again.
+  DateTime? _left;
   late final BackgroundWatch? _watch = widget.notifier == null ? null : BackgroundWatch(widget.notifier!);
   StreamSubscription<String>? _taps;
   String? _pendingOpen;
@@ -231,6 +263,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _left = null;
       _watch?.stop();
       final wasPaused = _paused;
       _paused = false;
@@ -242,8 +275,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (wasPaused) feed?.stop();
       _syncFeed();
       unawaited(_checkNotifying());
+    } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      // The way out (app switcher, home) passes here first, a while before paused: from here on is news.
+      _left ??= currentTime();
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
+      final left = _left ??= currentTime();
       // A search still reading history asks again every few seconds: not from the background.
       search?.pause();
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
@@ -256,7 +293,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         // had); from a chat (what ended there was seen there) the next answer is the start instead. A search stays as it
         // was (words, pages, filter).
         final known = _listShown || !_inChat;
-        _watch.start(feed!, current: known);
+        _watch.start(feed!, current: known, left: left);
         if (!known) feed!.resync();
         feed!.start();
       }
@@ -393,36 +430,36 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   /// 全部项目 or one project to search in, as the desktop's project line.
-  Future<void> _pickProject(ConversationFeed current, Search search) async {
-    final selection = _selection, session = _searchSession;
-    bool still() => _still(current, selection) && session == _searchSession;
+  /// [from]: where the chip is (the search page, or the iPad search over the workspace).
+  Future<void> _pickProject(ConversationFeed current, Search search, BuildContext from) async {
+    final asking = _Asking(this, from, search: true);
     // The list may be resting (search results hide it): projects added since must be choosable.
     if (current.projectsStale) await current.refreshProjects().catchError((_) {});
-    if (!mounted || !still()) return;
+    if (!asking.still) return;
     final pins = await projectPins(current.client);
-    if (!mounted || !still()) return;
+    if (!asking.still) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
-    final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+    final picked = await asking.sheet(() => showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(leading: Icon(search.project.isEmpty ? Icons.check : Icons.layers_outlined), title: const Text('全部项目'), onTap: () => Navigator.pop(sheet, '')),
       for (final item in projects)
         ListTile(leading: Icon(search.project == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
-    ])));
-    if (picked != null && still()) search.scope(project: picked);
+    ]))));
+    if (picked != null && asking.still) search.scope(project: picked);
   }
 
   Future<void> _pickListProject(ConversationFeed current) async {
-    final selection = _selection;
+    final asking = _Asking(this, context);
     final pins = await projectPins(current.client);
-    if (!mounted || !_still(current, selection)) return;
+    if (!asking.still) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
-    final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+    final picked = await asking.sheet(() => showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(leading: Icon(_projectScope.isEmpty ? Icons.check : Icons.layers_outlined), title: const Text('全部项目'), onTap: () => Navigator.pop(sheet, '')),
       for (final item in projects)
         ListTile(leading: Icon(_projectScope == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
-    ])));
-    if (picked != null && _still(current, selection)) setState(() => _projectScope = picked);
+    ]))));
+    if (picked != null && asking.still) setState(() => _projectScope = picked);
   }
 
   void _open({Conversation? conversation, Project? project, String? account, String? revealTurn, _DraftAction? action}) {
@@ -613,7 +650,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final menu = _menu(current, active: destination);
     final screen = Workbench(
       key: ValueKey((current.client, destination)), feed: current, servers: _backends,
-      schedules: _schedules, openChat: _startChat, sidebar: menu,
+      schedules: _schedules, openChat: (project) => unawaited(_startChat(project, _Asking(this, context))), sidebar: menu,
     );
     if (_section is Workbench) {
       _railState.value = (active: destination, board: _railState.value.board);
@@ -633,33 +670,35 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// 设置工作区 was offered because no project could chat when the page last knew: the feed rests on this page, so ask
   /// again first. One became usable meanwhile (enabled elsewhere): choose it for the draft instead.
   Future<void> _setupOrChoose() async {
-    final current = feed, selection = _selection;
+    final current = feed, asking = _Asking(this, context);
     if (current == null) return;
     await current.refreshProjects().catchError((_) {});
-    if (!mounted || !_still(current, selection)) return;
+    if (!asking.still) return;
     if (current.projects.any((project) => project.canChat)) {
-      await _newChat(action: _DraftAction.compose);
+      await _newChat(action: _DraftAction.compose, asking: asking);
     } else {
       _select(Destination.settings);
     }
   }
 
-  Future<void> _newChat({_DraftAction? action}) async {
-    final current = feed, selection = _selection;
+  /// [asking]: the one this goes on from (设置工作区), else one starting here.
+  Future<void> _newChat({_DraftAction? action, _Asking? asking}) async {
+    final current = feed;
     if (current == null) return;
+    asking ??= _Asking(this, context);
     FocusScope.of(context).unfocus();
     // The list may have been stopped for a while (no list on screen): projects added since must be choosable.
     if (current.projects.isEmpty || current.projectsStale) await current.refreshProjects().catchError((_) {});
-    if (!mounted || !_still(current, selection)) return;
+    if (!asking.still) return;
     final pins = await projectPins(current.client);
-    if (!mounted || !_still(current, selection)) return;
+    if (!asking.still) return;
     final eligible = current.projects.where((item) => item.canChat).toList()
       ..sort((a, b) => a.running != b.running ? (a.running ? -1 : 1) : a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
-    final picked = await showAdaptiveSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects));
-    if (picked == null || !_still(current, selection)) return;
+    final picked = await asking.sheet(() => showAdaptiveSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects)));
+    if (picked == null || !asking.still) return;
     // A project with several accounts: the conversation is with one of them, chosen here.
-    await _startChat(picked, action: action);
+    await _startChat(picked, asking, action: action);
   }
 
   void _backends() {
@@ -857,8 +896,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final chosen = current.project(search.project)?.name ?? search.project;
     return ListView(padding: const EdgeInsets.only(bottom: 24), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
       Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 0), child: Wrap(spacing: 8, children: [
-        ActionChip(key: const ValueKey('searchProject'), avatar: Icon(search.project.isEmpty ? Icons.layers_outlined : Icons.folder_outlined, size: 16),
-            label: Text(search.project.isEmpty ? '全部项目' : chosen), onPressed: () => unawaited(_pickProject(current, search))),
+        Builder(builder: (from) => ActionChip(key: const ValueKey('searchProject'), avatar: Icon(search.project.isEmpty ? Icons.layers_outlined : Icons.folder_outlined, size: 16),
+            label: Text(search.project.isEmpty ? '全部项目' : chosen), onPressed: () => unawaited(_pickProject(current, search, from)))),
         FilterChip(key: const ValueKey('searchArchived'), label: const Text('含已归档'), selected: search.archived, onSelected: (on) => search.scope(archived: on)),
       ])),
       if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: search.error == null ? Text(note, style: small)

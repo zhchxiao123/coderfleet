@@ -464,7 +464,7 @@ export class LeadBoard {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
-    t.overall = result;
+    t.overall = { ...result, at: result.at ?? new Date().toISOString() };
     if (result.verdict === 'ready') t.summary = result.summary;
     log(t, '整体核对 · ' + result.summary + (result.unconfirmed ? '（未确认：' + result.unconfirmed + '）' : ''), result.evidence, 'check');
     this.write(data);
@@ -617,7 +617,13 @@ export class LeadBoard {
       if (ids.some(id => !latest.get(id)?.finishedAt)) return [];
       const version = versionOf(ids, id => { const c = byId.get(id); return c && this.stampOf(c); });
       const result = t.overall?.turn === version ? t.overall : this.checkFor(t, this.workers(t, byId, new Map()).filter(w => !w.previous), version);
-      return result ? [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids}] : [];
+      if (!result) return [];
+      // `at`: when the notice came to be (this service's clock), for the Apps' notifications: the latest of its
+      // conversations' last turns ending, its check (an overall one records it) and its deliveries; '' when its check
+      // is from a record older than that (the Apps then go by what they had).
+      const dated = result === t.overall ? Boolean(t.overall.at) : true;
+      const at = dated ? [...ids.map(id => latest.get(id)?.finishedAt ?? ''), result.at ?? '', ...Object.values(t.deliveries ?? {}).map(d => d.at)].reduce((a, b) => b > a ? b : a, '') : '';
+      return [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids, at}];
     });
   }
 
