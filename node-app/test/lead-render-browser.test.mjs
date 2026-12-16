@@ -844,7 +844,7 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
     CF.state.backendId='local';
     const turns=['a','b'].map(id=>({id,run:'u:'+id,liveRun:'r'+id,phase:'thinking'}));
     CF.state.lead={board:{tasks:[],channels:[]},configured:true,enabled:true,working:'你的话',chatTurns:turns,
-      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i})),watching:[],items:[
+      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i,steps:i===3?[{id:'g1',title:'读取任务记录',status:'completed'}]:[]})),watching:[],items:[
         ...Array.from({length:198},(_,i)=>({type:i%2?'lead':'user',id:String(i),text:'历史消息'+i,requestId:i%2?String(i-1):undefined})),
         {id:'a',type:'user',text:'帮我分析慢请求'},{id:'b',type:'user',text:'另一件事，检查本周计划'},
       ]};
@@ -861,8 +861,13 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
     const bg=host.querySelector('.lead-background');
     const strip=bg.querySelector('summary').innerText;
     bg.querySelector('summary').click();
+    const expanded=bg.innerText;
+    // Each run's 执行过程 opens right there.
+    // (A step's row is chat.js's, not loaded on this page.)
+    CF.chat??={progressRow:step=>CF.h('div',step.title)};
+    bg.querySelector('.lead-why-toggle')?.click();
     document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,inFeed,strip,
-      expanded:bg.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+      expanded,steps:host.querySelector('.lead-background')?.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
   });
   assert.equal(result.crash,undefined,result.crash);
   t.diagnostic('mount to visible message layout (ms): '+result.ms);
@@ -871,6 +876,8 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
   assert.equal(result.inFeed,false);
   assert.match(result.strip,/后台 4 件/);
   assert.match(result.expanded,/在验证3/);
+  assert.match(result.expanded,/执行过程[\s\S]*1 步/);
+  assert.match(result.steps,/读取任务记录/);
   assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
 });
 

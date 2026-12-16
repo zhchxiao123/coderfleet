@@ -2263,6 +2263,17 @@ const rulesPage = (items = []) => {
   return { ...made, sheets, failures };
 };
 
+test('in the thread only what grants nothing is answered on its own buttons; approvals, projects, schedules, budget and merges open the card whole', () => {
+  const { CF } = rulesPage([]);
+  const card = (kind, more = {}) => ({ ...base, id: 'k-' + kind, type: 'ask', kind, conversationId: 'c1', conversation: '修登录页', projectId: 'app', turnId: 't1',
+    asked: '要新建：\n- 执行账号：production-account\n- 允许推送：是', why: '', lean: '', options: ['确认', '取消'], free: false, evidence: [], resolved: null, ...more });
+  const opens = node => node.classList.contains('waits');
+  for (const kind of ['approval', 'schedule', 'project', 'budget', 'grant']) assert.equal(opens(CF.lead.inlineAsk(card(kind))), true, kind);
+  assert.equal(opens(CF.lead.inlineAsk(card('job', { options: ['收下并合并', '我去看'], delivery: { branch: 'cf/x' } }))), true, 'merge');
+  for (const kind of ['finished', 'failed']) assert.equal(opens(CF.lead.inlineAsk(card(kind, { options: ['让它重试', '我去看'] }))), false, kind);
+  assert.equal(opens(CF.lead.inlineAsk(card('question'))), false, 'question');
+});
+
 test('a task\'s budget card: 领航\'s own question, its words open, answered with its two buttons; 等你 / 在跑 gives them at once', async () => {
   const budget = { ...base, id: 'bq1', type: 'ask', kind: 'budget', conversationId: '', conversation: '登录页改版', projectId: 'app', taskId: 'task1', channel: 'project:app', key: 'b:task1:1', turnId: '',
     title: '「登录页改版」的自动推进用完了，要不要接着推进？', asked: '这件任务我已经自己推进了 12 轮，还没做完。选「再给 12 轮」我接着办；选「先停下」这件任务就暂停自动推进，正在跑的对话不受影响。',

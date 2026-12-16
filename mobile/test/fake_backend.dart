@@ -132,6 +132,8 @@ class FakeBackend {
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
   http.Response? leadDown, leadSendFailure;
   Future<void>? leadSendGate;
+  /// While set, a message to 领航 is kept and its answer is lost on the way back (the connection closes before it): sent, not confirmed.
+  bool leadSendLosesAnswer = false;
   bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
   /// 规矩、记忆、打法 (GET lead/knowledge), as the backend keeps them: three texts, each with a version that is another whenever its
@@ -529,6 +531,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           if (body['channel'] != null) 'channel': body['channel'], if (leadQueued) 'queued': true, if (files.isNotEmpty) 'attachments': files};
         leadItems.add(item);
         _touch();
+        if (leadSendLosesAnswer) throw http.ClientException('connection closed before the answer', request.url);
         return _json({'item': item});
       case ('POST', ['lead', 'asks', final id]) when lead != null:
         final ask = leadItems.where((item) => item['id'] == id && item['type'] == 'ask').firstOrNull;

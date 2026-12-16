@@ -456,6 +456,48 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   final input = TextEditingController();
   int _inputRevision = 0;
   final scroller = ScrollController();
+  final _threadKey = GlobalKey();
+
+  /// Background updates never move what the user is reading. The thread is drawn from its end (reverse), so a line arriving below
+  /// would push everything above it up: while they read further up, the line at the top of the view is noted before the change is
+  /// drawn and put back where it was after (at the end of the thread, new lines come in as in any chat).
+  void _keepPlace() {
+    if (!mounted || !scroller.hasClients) return;
+    final position = scroller.position;
+    if (position.pixels <= 24 || position.isScrollingNotifier.value) return;
+    final before = _topLine();
+    if (before == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroller.hasClients) return;
+      final after = _topLine(id: before.$1);
+      if (after == null) return;
+      final shift = before.$2 - after.$2, now = scroller.position;
+      if (shift.abs() >= .5) scroller.jumpTo((now.pixels + shift).clamp(now.minScrollExtent, now.maxScrollExtent));
+    });
+  }
+
+  /// The line of the thread at the top of the view (or [id]'s): its id and where its top is, from the top of the list.
+  (String, double)? _topLine({String? id}) {
+    final context = _threadKey.currentContext, list = context?.findRenderObject();
+    if (context == null || list is! RenderBox || !list.hasSize) return null;
+    final ids = {...?lead.view?.items.map((item) => item.id)};
+    (String, double)? found;
+    void visit(Element element) {
+      final key = element.widget.key;
+      if (key is ValueKey<String> && ids.contains(key.value)) {
+        final box = element.renderObject;
+        if (box is RenderBox && box.attached && box.hasSize) {
+          final top = box.localToGlobal(Offset.zero, ancestor: list).dy;
+          final shown = top + box.size.height > 0 && top < list.size.height;
+          if (id != null ? key.value == id : shown && (found == null || top < found!.$2)) found = (key.value, top);
+        }
+        return;
+      }
+      element.visitChildren(visit);
+    }
+    context.visitChildElements(visit);
+    return found;
+  }
   /// 领航's uploads: it belongs to no project, so its files live with it on the backend.
   late final images = UploadCache(widget.client, null);
   late final attachments = Attachments(upload: (name, data, size) => widget.client.upload(null, name, data, size), cache: images)
@@ -519,6 +561,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     input.addListener(() => setState(() {}));
+    lead.addListener(_keepPlace);
     if (widget.screen.onWorkspace != null) {
       lead.addListener(_updateSidebar);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1194,7 +1237,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
               if (board != null)
                 // What waits for the user: a quiet icon when nothing does, an amber 等你 N capsule when something does.
                 view.countIn(_channel) > 0
-                    ? Tooltip(message: '待办 ${view.countIn(_channel)}', excludeFromSemantics: true, child: Semantics(button: true, label: '待办 ${view.countIn(_channel)}', excludeSemantics: true,
+                    ? Tooltip(message: '待办 ${view.countIn(_channel)}', excludeFromSemantics: true, child: Semantics(container: true, button: true, label: '待办 ${view.countIn(_channel)}', onTap: _openPanel, excludeSemantics: true,
                         child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Material(color: context.soft.emberSoft, shape: const StadiumBorder(), child: InkWell(
                           key: const ValueKey('leadInbox'), customBorder: const StadiumBorder(), onTap: () => _openPanel(),
                           child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 34, minWidth: 44), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1312,7 +1355,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
       if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
-        controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        key: _threadKey, controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
       ))),
       if (view.board != null && !_fullHistory && background.isNotEmpty) _backgroundStrip(palette, background),
@@ -1325,8 +1368,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Widget _backgroundStrip(Palette palette, List<LeadGoing> background) {
     final first = background.first;
     final name = first.conversation.isNotEmpty ? first.conversation : first.task.isNotEmpty ? first.task : _lead;
-    return Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 2), child: Align(alignment: Alignment.centerLeft, child: Semantics(button: true,
-      label: '领航后台在处理 ${background.length} 件', excludeSemantics: true, child: Material(color: palette.surface.withValues(alpha: .72), shape: const StadiumBorder(), child: InkWell(
+    return Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 2), child: Align(alignment: Alignment.centerLeft, child: Semantics(container: true, button: true,
+      label: '领航后台在处理 ${background.length} 件', onTap: _openBackground, excludeSemantics: true, child: Material(color: palette.surface.withValues(alpha: .72), shape: const StadiumBorder(), child: InkWell(
       key: const ValueKey('leadBackground'), customBorder: const StadiumBorder(), onTap: () => _openBackground(),
       child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 8, 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: palette.accent)),
@@ -1550,7 +1593,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final whole = !foldable || _groups.contains(wholeKey);
     Widget words = WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation));
     if (!whole) {
-      words = Semantics(button: true, label: '展开全文', child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
+      words = Semantics(button: true, label: '展开全文', onTap: () => _toggle(wholeKey), child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
         child: ShaderMask(blendMode: BlendMode.dstIn, shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
             colors: [Colors.black, Colors.black, Colors.transparent], stops: [0, .62, 1]).createShader(rect),
           child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 112), child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(),
@@ -1567,10 +1610,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         decoration: BoxDecoration(color: context.soft.accentSoft, borderRadius: BorderRadius.circular(999)),
         child: Text(tag, style: TextStyle(color: palette.accent, fontSize: 11.5, fontWeight: FontWeight.w600)))),
       if (earlierOpen) ...[
-        for (final old in earlier) Padding(key: ValueKey('earlier:${old.id}'), padding: const EdgeInsets.only(bottom: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (_stamp(old.at) case final time?) Padding(padding: const EdgeInsets.only(right: 8, top: 2), child: _Time(time)),
-          Expanded(child: Text(_plain(old.text), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.45))),
-        ])),
+        // Each whole, as a reply of its own (its links, its time and its 执行过程), set off by a faint rule as the task's history.
+        for (final old in earlier) Container(key: ValueKey('earlier:${old.id}'), margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.only(left: 10),
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 2))), child: _item(old)),
       ],
       words,
       if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _toggle(wholeKey), key: ValueKey('more:${item.id}'))),
@@ -2239,8 +2281,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed:()=>setState((){
           input.text=[if(input.text.isNotEmpty) input.text,failed.removeAt(0)].join('\n');
           _inputRevision++;
-        }), icon: Icon(Icons.error_outline, size: 15, color: palette.red),
-          label:Text('没发出去 · 放回输入框 · ${failed.first}',maxLines:1,overflow:TextOverflow.ellipsis, style: TextStyle(color: palette.red, fontSize: 12.5)))),
+        // No answer came back: it may have landed or not (the thread shows it if it did), so 未确认, not 没发出去.
+        }), icon: Icon(Icons.help_outline, size: 15, color: palette.amber),
+          label:Text('未确认 · 放回输入框 · ${failed.first}',maxLines:1,overflow:TextOverflow.ellipsis, style: TextStyle(color: palette.amber, fontSize: 12.5)))),
       Glass(
         // Glass paints the 1.5 border without adding it to the layout.
         padding: const EdgeInsets.all(7.5),
@@ -2693,25 +2736,27 @@ class _StartBlockState extends State<_StartBlock> {
     // (Flat, as a line of the conversation: what it is, then the conversation's name, which opens it. Under a reply that already says
     // what was handed over, the words it went with are under 查了什么, not repeated here.)
     return Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Icon(Icons.subdirectory_arrow_right_rounded, size: 15, color: palette.accent), const SizedBox(width: 4),
-        Text('已开新对话', maxLines: 1, softWrap: false, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12.5)),
-        const SizedBox(width: 8),
-        Flexible(child: InkWell(
-          key: const ValueKey('startedConversation'), borderRadius: BorderRadius.circular(6), onTap: widget.onOpen,
-          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Row(mainAxisSize: MainAxisSize.min, children: [
-            _Dot(colour: widget.colour), const SizedBox(width: 5),
-            Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: name)),
-          ])),
-        )),
-        if (item.undone) Padding(padding: const EdgeInsets.only(left: 6), child: Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12))),
+      // One line where it fits; on a narrow screen or with large text 查了什么 and 撤回 go to the next line, never over the edge.
+      LayoutBuilder(builder: (context, box) => Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+        ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.subdirectory_arrow_right_rounded, size: 15, color: palette.accent), const SizedBox(width: 4),
+          Text('已开新对话', maxLines: 1, softWrap: false, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12.5)),
+          const SizedBox(width: 8),
+          Flexible(child: InkWell(
+            key: const ValueKey('startedConversation'), borderRadius: BorderRadius.circular(6), onTap: widget.onOpen,
+            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _Dot(colour: widget.colour), const SizedBox(width: 5),
+              Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: name)),
+            ])),
+          )),
+          if (item.undone) Padding(padding: const EdgeInsets.only(left: 6), child: Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12))),
+        ])),
         // Under a reply (whose footer has the time): 查了什么 and 撤回 end this same line.
         if (widget.brief) ...[
-          const SizedBox(width: 4),
           _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
           if (item.canUndo) undo,
         ],
-      ]),
+      ])),
       if (!widget.brief && (item.said.isNotEmpty || item.attachments.isNotEmpty)) Padding(padding: const EdgeInsets.only(left: 19), child: Text(
           '${_clip(item.said, 140)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}', maxLines: 2, overflow: TextOverflow.ellipsis,
           style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
@@ -3246,9 +3291,16 @@ class _AskLine extends StatefulWidget {
 
   static const _marks = {'projectChoice': Icons.folder_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
-  /// Whether its options can be answered on the card itself: a few short ones, nothing to tick, no questions, no words needed, and no
-  /// branch to merge (what would land is shown only in the sheet, so a merge is never one tap from the thread; as on the desktop).
-  static bool inline(LeadItem item) => !item.archived && item.delivery == null && item.kind != 'tool' && item.kind != 'projectChoice' && item.questions.isEmpty && item.tick == null &&
+  /// Kinds answered on the card itself with one of their options as the answer: what to do next in work already allowed. Anything
+  /// that grants something (批准 an operation, a project or a schedule with its account and rights, a grant, more budget, a tool, a
+  /// merge) is answered only in the sheet, with all it would allow in front of the user (as on the desktop, lead.js `answersInline`).
+  /// A question is not one of them: the backend takes its picks as `answers`, question by question, which only the sheet sends.
+  static const _inlineKinds = {'finished', 'failed'};
+
+  /// Whether its options can be answered on the card itself: one of [_inlineKinds], a few short options, nothing to tick, no questions,
+  /// no words needed, and all of what was asked fits on the card (nothing in a quote, evidence or files that only the sheet shows).
+  static bool inline(LeadItem item) => !item.archived && item.delivery == null && _inlineKinds.contains(item.kind) && item.questions.isEmpty && item.tick == null &&
+      (item.quote ?? '').isEmpty && item.evidence.isEmpty && item.files.isEmpty && _askedOf(item).length <= 240 &&
       item.options.isNotEmpty && item.options.length <= 3 && item.options.every((option) => option.length <= 8) &&
       // Only 我去看 offered: the answer is words (处理 opens the box for them), not a button here.
       item.options.any((option) => option != leadMine);
@@ -3313,8 +3365,11 @@ class _AskLineState extends State<_AskLine> {
           head,
           const SizedBox(height: 6),
           // Said once: the kind is in the head, so the words go without a lead-in.
-          Text(said, maxLines: 4, overflow: TextOverflow.ellipsis,
+          // Answered here: all that was asked, unclipped (under 领航's own line when it has one); else a few lines and 处理 for the rest.
+          Text(answers ? (item.title.isNotEmpty ? said : _askedOf(item).trim()) : said, maxLines: answers ? null : 4, overflow: answers ? null : TextOverflow.ellipsis,
               style: TextStyle(color: resting ? palette.text2 : palette.text, fontSize: 15, height: 1.5)),
+          if (answers && item.title.isNotEmpty && _askedOf(item).trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2),
+              child: Text(_askedOf(item).trim(), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
           if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), maxLines: 2, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
           if (item.lean.isNotEmpty && answers) Padding(padding: const EdgeInsets.only(top: 2), child: Text('建议：${_clip(item.lean, 80)}', maxLines: 2, overflow: TextOverflow.ellipsis,

@@ -642,10 +642,13 @@
   const compactView = () => view()?.board && !fullHistory && !onlyConv;
   /**
    * Whether a waiting card is answered right where it came up (as on the phone, lead_screen.dart `_AskLine.inline`): a question (its box
-   * is on the card here, so it stays inline as before), or a plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) with nothing to tick and no typed words needed. Anything else is one line that opens it.
+   * is on the card here), or what to do next in work already allowed (停下来等你定 / 这一轮失败了) as a plain choice with nothing to tick.
+   * Anything that grants something (批准 an operation, a project or a schedule with its account and rights, a grant, more budget, a tool,
+   * a merge) stays one line that opens the card whole, with its evidence and version-bound controls together.
    */
+  const INLINE_KINDS = new Set(['finished', 'failed']);
   const answersInline = item => !item.archived && !item.dismissed && !item.delivery && !item.tool && (item.kind === 'question'
-    || (item.kind !== 'tool' && item.kind !== 'projectChoice' && !item.questions?.length && !item.tick
+    || (INLINE_KINDS.has(item.kind) && !item.questions?.length && !item.tick
       && item.options?.length > 0 && item.options.length <= 3 && item.options.every(option => option.length <= 8)
       // Only 我去看 offered: the answer is words, so it is one line that opens the card.
       && item.options.some(option => option !== MINE)));
@@ -1156,7 +1159,7 @@
       }) } }, '停止'));
   }
 
-  /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 (it opens upwards, over the thread). */
+  /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 and 执行过程 (it opens upwards, over the thread). */
   function backgroundStrip(entries) {
     const key = 'background:' + CF.state.backendId + ':' + CF.leadBoard?.channel();
     const first = entries[0];
@@ -1166,7 +1169,8 @@
       if (event.target.open) groups.add(key); else groups.delete(key);
     } } }, h('summary', { title: '领航在后台处理的事，不用你等' }, h('span.spinner'), h('b', '后台 ' + entries.length + ' 件'),
       h('span.what', name + ' ' + (first.step ? first.step + '…' : '在想…'))),
-    h('div.lead-background-list', entries.map(goingRow)));
+    // Each run with its own 执行过程 under it (folded), as it had in the thread.
+    h('div.lead-background-list', entries.flatMap(entry => [goingRow(entry), process({ ...entry, id: entry.id || 'going:' + entry.run })])));
   }
 
   function itemNode(item) {

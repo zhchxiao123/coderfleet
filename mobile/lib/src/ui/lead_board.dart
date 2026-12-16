@@ -168,7 +168,8 @@ Color taskColour(BuildContext context, LeadTask t) {
   final p = context.palette;
   if (t.needsDecision || t.status == 'wait') return p.amber;
   if (t.status == 'done') return p.green;
-  if (t.label.contains('失败')) return p.red;
+  // A round that failed: the backend's label says only 停着 (lead-board.ts), the failure is on its worker.
+  if (t.workers.any((w) => !w.previous && w.failure.isNotEmpty)) return p.red;
   if (t.status == 'run') return p.accent;
   return p.text3;
 }
@@ -183,7 +184,7 @@ class TaskChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette, colour = taskColour(context, task);
     final running = task.status == 'run' && !task.needsDecision;
-    return Semantics(button: true, label: '查看任务 ${task.title} ${task.label}', excludeSemantics: true, child: Material(
+    return Semantics(container: true, button: true, label: '查看任务 ${task.title} ${task.label}', onTap: onTap, excludeSemantics: true, child: Material(
       color: context.soft.block, shape: const StadiumBorder(),
       child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32),
         child: Padding(padding: const EdgeInsets.fromLTRB(10, 5, 8, 5), child: Row(mainAxisSize: MainAxisSize.min, children: [

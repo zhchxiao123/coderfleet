@@ -547,9 +547,9 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.byKey(const ValueKey('dock')), findsNothing);
     expect(find.byKey(const ValueKey('card:a1')), findsNothing);
-    // Each waiting card is one card in the thread: its plain answers on it, the rest one tap away (处理 / 详情 open it in the sheet).
+    // Each waiting card is one card in the thread. An approval grants something: it is answered only in the sheet (处理), with all of it.
     expect(find.byKey(const ValueKey('open:a1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('answer:a1:批准')), findsOneWidget);
+    expect(find.byKey(const ValueKey('answer:a1:批准')), findsNothing);
     expect(find.byKey(const ValueKey('a1')), findsOneWidget);
     // A card whose only offer is 我去看 wants words: no answer button on it, only 处理.
     expect(find.byKey(const ValueKey('answer:a4:我去看')), findsNothing);

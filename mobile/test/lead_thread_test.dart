@@ -1,7 +1,13 @@
 // The 领航 thread as one conversation (the redesign): each thing said once, a task as a chip, waiting cards answered where they are,
 // long unasked reports folded, background work in one strip above the box, and the earlier updates of a task one tap away.
+import 'dart:async';
+import 'dart:ui' show SemanticsAction;
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:coderfleet_mobile/src/models.dart';
+import 'package:coderfleet_mobile/src/ui/lead_board.dart';
+import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
@@ -10,19 +16,21 @@ import 'test_app.dart';
 
 List<Map<String, dynamic>> _posts(FakeBackend b, String path) => b.requests.where((r) => r['method'] == 'POST' && r['path'] == path).toList();
 
-Future<FakeBackend> _open(WidgetTester tester, {Size size = const Size(390, 844), void Function(Map<String, dynamic> a1)? a1}) async {
+Future<FakeBackend> _open(WidgetTester tester, {Size size = const Size(390, 844), void Function(FakeBackend b)? edit, bool background = true}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final b = FakeBackend();
-  seedLeadScenario(b);
-  if (a1 != null) a1(b.leadItems.firstWhere((item) => item['id'] == 'a1'));
+  seedLeadScenario(b, background: background);
+  edit?.call(b);
   await pumpApp(tester, b, openHistory: false);
   await workspacePage(tester, '领航');
   await settle(tester, 4);
   return b;
 }
 
+Map<String, dynamic> _line(FakeBackend b, String id) => b.leadItems.firstWhere((item) => item['id'] == id);
+bool _taps(WidgetTester tester, Finder finder) => tester.getSemantics(finder).getSemanticsData().hasAction(SemanticsAction.tap);
 Finder _in(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
 /// The thread's own list (the composer's field is a Scrollable too).
 Finder get _thread => find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
@@ -71,51 +79,64 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a plain card is answered on the card itself; one that needs more opens the sheet', (tester) async {
+  testWidgets('a plain choice is answered on the card itself, all of it shown; a question or an approval opens the sheet', (tester) async {
     final b = await _open(tester);
-    // The approval at the end: its question once, its answers on a row of their own under the words.
-    final card = find.byKey(const ValueKey('a1'));
+    // The failed round: what happened, 领航's view, then its answers on a row of their own under the words.
+    final card = find.byKey(const ValueKey('f1'));
     await tester.scrollUntilVisible(card, 300, scrollable: _thread);
-    expect(_in('a1', find.text('要你批准')), findsOneWidget);
-    expect(_in('a1', find.text('登录页按设计稿改版')), findsOneWidget);
-    expect(_in('a1', find.text('要执行 git push origin main')), findsOneWidget);
-    final allow = find.byKey(const ValueKey('answer:a1:批准'));
-    final words = _in('a1', find.text('要执行 git push origin main'));
-    expect(tester.getRect(allow).top, greaterThan(tester.getRect(words).bottom), reason: 'the buttons never sit beside the words');
-    await tester.tap(allow);
+    expect(_in('f1', find.text('这一轮失败了')), findsOneWidget);
+    final asked = _in('f1', find.text('构建脚本找不到 docs/ 目录，这一轮停了'));
+    expect(asked, findsOneWidget);
+    final retry = find.byKey(const ValueKey('answer:f1:让它重试'));
+    expect(tester.getRect(retry).top, greaterThan(tester.getRect(asked).bottom), reason: 'the buttons never sit beside the words');
+    await tester.tap(retry);
     await settle(tester);
-    expect(_posts(b, 'lead/asks/a1').single['body'], {'answer': '批准'});
-    // Settled, it is a flat row with the answer on it.
-    expect(find.byKey(const ValueKey('answer:a1:批准')), findsNothing);
-    expect(find.byKey(const ValueKey('resolved:a1')), findsOneWidget);
-    // 详情 opens the card whole in 等你's sheet.
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('open:q1')), -300, scrollable: _thread);
-    await tester.tap(find.byKey(const ValueKey('open:q1')));
+    expect(_posts(b, 'lead/asks/f1').single['body'], {'answer': '让它重试'});
+    expect(find.byKey(const ValueKey('answer:f1:让它重试')), findsNothing);
+    // A question (its picks go question by question) and an approval (it grants something): no answer on the thread.
+    for (final id in ['q1', 'a1']) {
+      await tester.scrollUntilVisible(find.byKey(ValueKey(id)), -300, scrollable: _thread);
+      expect(find.byWidgetPredicate((widget) => widget.key is ValueKey<String> && (widget.key! as ValueKey<String>).value.startsWith('answer:$id:')), findsNothing, reason: id);
+    }
+    await tester.tap(find.byKey(const ValueKey('open:a1')));
     await settle(tester, 4);
-    expect(find.byKey(const ValueKey('card:q1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card:a1')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });
 
+  testWidgets('what grants something (a schedule with its account and rights, a project, budget) is answered only where all of it shows', (tester) async {
+    const proposal = '要新建这个定时，你点「确认」才会生效：\n- 目标：每天跑回归\n- 执行账号：production-account\n- 允许推送：是';
+    await _open(tester, edit: (b) => _line(b, 'a1').addAll({'kind': 'schedule', 'asked': proposal, 'options': ['确认', '取消'], 'title': '', 'why': '', 'lean': '', 'conversation': '定时', 'conversationId': ''}));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('a1')), 300, scrollable: _thread);
+    expect(find.byKey(const ValueKey('answer:a1:确认')), findsNothing);
+    expect(find.byKey(const ValueKey('answer:bq1:再给 12 轮')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('open:a1')));
+    await settle(tester, 4);
+    expect(find.descendant(of: find.byKey(const ValueKey('card:a1')), matching: find.textContaining('production-account', findRichText: true)), findsWidgets);
+    await teardown(tester);
+  });
+
   testWidgets('the answer 领航 leans to is the filled one; a tap sends once', (tester) async {
-    final b = await _open(tester, a1: (a1) => a1['lean'] = '拒绝：先跑完测试再推');
-    final card = find.byKey(const ValueKey('a1'));
-    await tester.scrollUntilVisible(card, 300, scrollable: _thread);
-    expect(find.ancestor(of: find.text('拒绝'), matching: find.byType(FilledButton)), findsOneWidget);
-    expect(find.ancestor(of: find.text('批准'), matching: find.byType(OutlinedButton)), findsOneWidget);
+    final b = await _open(tester, edit: (b) => _line(b, 'f1')
+      ..['options'] = ['让它重试', '先跳过', '我去看']
+      ..['lean'] = '先跳过：文档不影响这次发布');
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('f1')), 300, scrollable: _thread);
+    expect(find.ancestor(of: find.text('先跳过'), matching: find.byType(FilledButton)), findsOneWidget);
+    expect(find.ancestor(of: find.text('让它重试'), matching: find.byType(OutlinedButton)), findsOneWidget);
     b.holdLeadAnswers = true;
-    await tester.tap(find.byKey(const ValueKey('answer:a1:拒绝')));
+    await tester.tap(find.byKey(const ValueKey('answer:f1:先跳过')));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('answer:a1:批准')), warnIfMissed: false);
+    await tester.tap(find.byKey(const ValueKey('answer:f1:让它重试')), warnIfMissed: false);
     await tester.pump();
     b.holdLeadAnswers = false;
     await settle(tester, 2);
-    expect(_posts(b, 'lead/asks/a1'), hasLength(1));
+    expect(_posts(b, 'lead/asks/f1'), hasLength(1));
     await teardown(tester);
   });
 
   testWidgets('a merge card (统一交付) is never one tap from the thread: 处理 opens it whole with what would land', (tester) async {
-    await _open(tester, a1: (a1) => a1
+    await _open(tester, edit: (b) => _line(b, 'a1')
       ..['kind'] = 'job'
       ..['options'] = ['收下并合并', '只交成果', '我去看']
       ..['delivery'] = {'binding': {'target': 'main', 'head': 'abc1234'}, 'branch': 'cf/login', 'landing': <String, dynamic>{}});
@@ -150,8 +171,10 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task\'s updates: the latest shows with the task chip, the earlier ones one tap away in its footer', (tester) async {
-    await _open(tester);
+  testWidgets('a task\'s updates: the latest shows with the task chip, the earlier ones one tap away in its footer, each whole', (tester) async {
+    await _open(tester, edit: (b) => _line(b, 'l5')
+      ..['steps'] = [{'id': 'check1', 'title': '读取对话', 'status': 'completed'}]
+      ..['text'] = '读完现有步骤了，一共 6 步。[查看执行对话](conv:xyz)');
     expect(find.text('读完现有步骤了，一共 6 步。'), findsNothing);
     final toggle = find.byKey(const ValueKey('updates:tReadme'));
     await tester.scrollUntilVisible(toggle, 300, scrollable: _thread);
@@ -159,7 +182,11 @@ void main() {
     expect(find.byKey(const ValueKey('ticket:tReadme')), findsOneWidget);
     await tester.tap(toggle);
     await settle(tester, 2);
-    expect(find.text('读完现有步骤了，一共 6 步。'), findsOneWidget);
+    expect(find.textContaining('读完现有步骤了，一共 6 步。', findRichText: true), findsWidgets);
+    // Its own 执行过程 and its link to the conversation, as when it was the latest.
+    expect(find.byKey(const ValueKey('steps:l5')), findsOneWidget);
+    expect(find.textContaining('查看执行对话', findRichText: true), findsWidgets);
+    expect(find.textContaining('[查看执行对话]', findRichText: true), findsNothing);
     await teardown(tester);
   });
 
@@ -174,5 +201,98 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$size');
       await teardown(tester);
     }
+  });
+
+  testWidgets('a screen reader reaches the background strip, the task chip and 等你 as buttons of their own', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _open(tester);
+    final strip = find.bySemanticsLabel('领航后台在处理 2 件');
+    expect(strip, findsOneWidget, reason: 'its own node, not merged with the box under it');
+    expect(_taps(tester, strip), isTrue);
+    expect(_taps(tester, find.bySemanticsLabel('待办 4')), isTrue);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('ticket:tReadme')), 300, scrollable: _thread);
+    expect(_taps(tester, find.bySemanticsLabel(RegExp('^查看任务 README'))), isTrue);
+    tester.semantics.tap(find.semantics.byLabel('领航后台在处理 2 件'));
+    await settle(tester, 3);
+    expect(find.byKey(const ValueKey('going:e1')), findsOneWidget);
+    semantics.dispose();
+    await teardown(tester);
+  });
+
+  testWidgets('the opened conversation\'s line fits a narrow screen with large text', (tester) async {
+    await _open(tester, size: const Size(320, 667), background: false, edit: (b) => b.leadItems.removeWhere((item) => !['d4', 'l4', 'u3'].contains(item['id'])));
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await settle(tester, 4);
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byKey(const ValueKey('startedConversation'))).width, greaterThan(60));
+    await teardown(tester);
+  });
+
+  testWidgets('no answer back after sending: 未确认 (it may well have landed), not 没发出去', (tester) async {
+    final b = await _open(tester);
+    final box = find.byType(EditableText).last;
+    final gate = Completer<void>();
+    b.leadSendGate = gate.future;
+    b.leadSendLosesAnswer = true;
+    await tester.enterText(box, '刚才的操作');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    // The next words are being written when the first one's answer is lost.
+    await tester.enterText(box, '另外一件事');
+    gate.complete();
+    await settle(tester, 6);
+    expect(b.leadItems.where((item) => item['text'] == '刚才的操作'), hasLength(1), reason: 'the backend kept it');
+    expect(find.textContaining('未确认 · 放回输入框 · 刚才的操作'), findsOneWidget);
+    expect(find.textContaining('没发出去'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('reading further up, updates arriving below never move what is read', (tester) async {
+    final b = await _open(tester, background: false, edit: (b) {
+      b.leadItems.clear();
+      for (var i = 0; i < 50; i++) {
+        b.leadItems.add({'id': 'h$i', 'type': 'user', 'text': '正在阅读的历史消息 $i', 'at': DateTime(2026, 12, 15, 20, i).toIso8601String()});
+      }
+    });
+    final anchor = find.text('正在阅读的历史消息 22');
+    await tester.scrollUntilVisible(anchor, 280, scrollable: _thread);
+    await settle(tester, 2);
+    await Scrollable.ensureVisible(tester.element(anchor), alignment: .5);
+    await settle(tester, 2);
+    final before = tester.getRect(anchor).top;
+    for (final id in ['tCard', 'tDocs', 'tBudget']) {
+      b.leadItems.add({'id': 'g$id', 'type': 'lead', 'threadRole': 'update', 'taskId': id, 'text': '后台进展信息' * 60, 'at': DateTime(2026, 12, 16).toIso8601String()});
+    }
+    b.changed();
+    await settle(tester, 30);
+    expect(tester.getRect(anchor).top, moreOrLessEquals(before, epsilon: 1));
+    // At the end of the thread new lines come in as in any chat.
+    await tester.drag(_thread, const Offset(0, -20000));
+    await settle(tester, 3);
+    expect(find.textContaining('后台进展信息', findRichText: true), findsWidgets);
+    await teardown(tester);
+  });
+
+  testWidgets('a task chip reads the task as the backend gives it: its label, red when a round of it failed (the label says only 停着)', (tester) async {
+    Map<String, dynamic> task(Map<String, dynamic> more) => {'id': 't', 'title': '部署文档补全', 'state': 'active', ...more};
+    final shown = <String, Color?>{};
+    late Palette palette;
+    for (final (name, data) in [
+      ('failed', task({'status': 'held', 'phase': 'held', 'label': '停着', 'workers': [{'id': 'c', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]})),
+      ('paused', task({'status': 'held', 'phase': 'held', 'label': '停着', 'paused': true, 'activity': '已暂停'})),
+      ('decide', task({'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'needsDecision': true})),
+      ('done', task({'status': 'done', 'label': '已完成', 'state': 'done'})),
+    ]) {
+      await tester.pumpWidget(MaterialApp(theme: softTheme(buildTheme(Brightness.light)), home: Scaffold(body: Builder(builder: (context) {
+        palette = context.palette;
+        return Center(child: TaskChip(task: LeadTask.fromJson(data), onTap: () {}));
+      }))));
+      expect(find.text('部署文档补全'), findsOneWidget);
+      expect(find.text('  ${data['label']}'), findsOneWidget, reason: name);
+      shown[name] = tester.widget<Text>(find.text('  ${data['label']}')).style?.color;
+    }
+    expect([shown['failed'], shown['paused'], shown['decide'], shown['done']], [palette.red, palette.text3, palette.amber, palette.green]);
   });
 }
