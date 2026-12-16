@@ -63,6 +63,22 @@ Future<void> reveal(WidgetTester tester, Finder what) async {
 }
 
 void main() {
+  testWidgets('任务同时展示执行进度、待决定事项、交付要求和追加决定', (tester) async {
+    await openTask(tester, backendWith({
+      ...task(delivery('reviewing', '复审中')),
+      'status': 'run', 'label': '复审中 · 待决定', 'activity': '复审中',
+      'deliveryStatus': '进行中', 'needsDecision': true, 'outcome': '交付去重后的项目页',
+      'decisions': [{'text': '另需支持竖屏'}],
+    }));
+    expect(find.text('进行中 · 复审中 · 有待决定事项'), findsOneWidget);
+    expect(find.text('交付要求 · 交付去重后的项目页'), findsOneWidget);
+    await tester.tap(find.text('后续要求与决定（1）'));
+    await settle(tester);
+    expect(find.text('另需支持竖屏'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
   testWidgets('交付 on the task page: start → target, the checkout left alone, waiting for 领航\'s check, what lands apart from what does not', (tester) async {
     await openTask(tester, backendWith(task(delivery('reviewing', '复审中', note: '等这件任务的整体核对，通过后才出合并决定'))));
     expect(find.text('交付'), findsOneWidget);

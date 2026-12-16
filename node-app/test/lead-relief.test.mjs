@@ -415,7 +415,8 @@ test('what cannot be taken back is read widely; a project named like an object\'
   try {
     r.seed(null, { ...on, grants: { other: { files: 99, lines: 9999 } } });
     const lead = r.lead();
-    r.host.projects=()=>[{id:'app',accounts:[],defaultAccount:''},{id:'constructor',accounts:[],defaultAccount:''}];
+    r.host.projects=()=>[{id:'app',accounts:[],defaultAccount:''},{id:'constructor',accounts:[{name:'reviewer',type:'codex',used:0}],defaultAccount:'reviewer'}];
+    r.w.verdict = '结论：通过\n测试：通过';
     const c = r.w.conv('大活', { projectId: 'constructor' });
     r.w.branch(c);
     (r.w.changes ??= {})[c.id] = sized(300, 90000);
@@ -429,9 +430,9 @@ test('what cannot be taken back is read widely; a project named like an object\'
     lead.resetLimits('constructor');
     assert.throws(() => lead.resetLimits('constructor'), /没有让我直接合/);
     // An answer named at the start of a longer thought is not that answer.
-    // (A small change that touches auth: it wants a review, so the merge is the user's, with no view.)
+    // An explicitly skipped review of a sensitive change still cannot authorize a merge.
     const d = r.w.conv('另一件');
-    r.w.branch(d);
+    r.w.branch(d,{owner:{taskId:'task',reviewPolicy:'skip'}});
     (r.w.changes ??= {})[d.id] = { files: [{ path: 'src/auth.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 };
     ended(r.w, d, 0, { answer: '做完了' });
     await r.scans(lead, 20);

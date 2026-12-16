@@ -80,7 +80,7 @@ export function review(turn: Pick<Turn,'id'>, input: Record<string, unknown>, ve
   const summary = text(input.summary).trim().slice(0,400);
   const evidence = text(input.evidence).trim().slice(0,600);
   const next = text(input.next).trim().slice(0,500);
-  const unconfirmed = text(input.unconfirmed).trim().slice(0,400);
+  const unconfirmed = text(input.unconfirmed).trim().slice(0,400) || (input.ui === 'unconfirmed' ? '界面尚未验证' : '');
   const verdict = input.verdict === 'ready' && evidence && summary ? 'ready'
     : input.verdict === 'gap' && next ? 'gap' : 'blocked';
   return { turn:turn.id, verdict, summary:summary || '没有明确的核对结论，需你查看',

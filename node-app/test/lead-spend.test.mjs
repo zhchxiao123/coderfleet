@@ -438,7 +438,7 @@ test('a task advances by itself for as many rounds as its budget; then what stop
     const cards = () => lead.view().items.filter(item => item.type === 'ask' && item.kind === 'budget');
     assert.equal(cards().length, 1, 'asked once, however often it looks');
     const [card] = cards();
-    assert.deepEqual([card.taskId, card.conversationId, card.options, card.free], [id, '', [BUDGET_MORE, BUDGET_STOP], false]);
+    assert.deepEqual([card.taskId, card.conversationId, card.options, card.free], [id, '', ['仅核对一次', BUDGET_MORE, BUDGET_STOP], false]);
     assert.match(card.title, /自动推进用完了/);
     assert.match(card.asked, /推进了 2 轮/);
     assert.equal(lead.view().waiting, 1);
@@ -519,4 +519,29 @@ test('what an older version kept still loads: a task\'s counted follow-ups are i
 test('the phone may set the cap and a task\'s budget, as it may pick the model', () => {
   assert.equal(deviceAllowed('PUT', 'lead/model'), true);
   assert.equal(deviceAllowed('POST', 'lead/board'), true);
+});
+
+test('budget offers a version-bound evidence check with no further execution, even when it reports a gap', async t=>{
+  const r=await rig({delegated:true}); t.after(r.close);
+  r.seed(null,on);
+  const lead=r.lead(), c=r.w.conv('更新 PR #511');
+  const id=lead.taskLinks().get(c.id).taskId;
+  lead.boardAction({action:'budget',id,budget:1});
+  r.w.script=({event,results})=>results?'':/这一轮结束了/.test(event)?[['reply',{conversation:c.id,text:'检查版本',reason:'缺少证据'}]]:[['nothing',{}]];
+  ended(r.w,c);
+  await r.settle(lead);
+  const turn=r.w.turns[c.id].at(-1);
+  turn.status=c.status='done';turn.answer='执行对话报告已更新 PR #511';
+  turn.finishedAt=c.last.finishedAt=ago(0);
+  await r.scans(lead,15);
+  const card=lead.view().items.find(i=>i.kind==='budget');
+  assert.match(card.asked,/已更新 PR #511/);
+  assert.ok(card.options.includes('仅核对一次'));
+  r.w.check=[['assess_task',{verdict:'gap',summary:'缺少远端记录',evidence:'仅有对话转述',next:'重新推送',conversation:c.id}]];
+  await lead.answerAsk(card.id,{answer:'仅核对一次'});
+  await r.scans(lead,15);
+  const task=lead.view().board.tasks.find(t=>t.id===id);
+  assert.deepEqual([task.assessment?.verdict,task.budget,task.rounds,r.w.counts.send,r.w.counts.accept],['gap',1,1,1,0]);
+  assert.deepEqual(lead.view().items.filter(i=>i.type==='ask'&&!i.resolved),[]);
+  assert.ok(!r.checks.at(-1).body.tools.some(tool=>['update_task','reply','start_work','bash','approve'].includes(tool.name)));
 });

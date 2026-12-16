@@ -671,6 +671,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // after that tells the agent so.
     const last = jobs.get(conversation.id);
     const job = last && jobOpen(last) ? last : undefined;
+    if (by.role === 'accept' && job?.owner && !lead.deliveryCurrent(job, job.approved?.revision))
+      throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
     if (by.automaticMerge && (job?.id !== by.automaticMerge || !lead.mayMerge(conversation.id)))
       throw new LeadError('任务或这个项目的合并规矩已变化');
     if (by.jobStart && job?.owner && lead.taskPaused(job.owner.taskId)) throw new LeadError('任务已暂停');
@@ -780,6 +782,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (fresh && !fresh.landing.files.length) throw new LeadError('没有要入库的改动：这件只交成果，不用合并');
     const approved = (again ? job.approved : binding) as Binding;
     const approvedTip = again ? job.approvedTip : await jobs.tip(target, approved.target);
+    if (!lead.deliveryCurrent(job, approved.revision)) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
     const patched = jobs.patch(job.conversationId, ['open'], { approved, approvedTip, mergeError: undefined });
     // (Closed or started over while the candidate was read: nothing to merge on that decision.)
     if (!patched) throw new HttpError(409, '这件活刚刚变了（已关掉或又开始做）：这次确认作废');
@@ -998,6 +1001,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
+    returnBranch: (taskId, id, candidate) => {
+      const job = jobs.get(id);
+      if (job?.owner?.taskId === taskId && job.candidate?.key === candidate && !job.approved)
+        jobs.patch(id, ['open'], { owner: undefined, candidate: undefined });
+    },
     closeDelivered: async (id, binding) => {
       const { job, target } = jobOf(id);
       // (An older 领航 job with nowhere to merge, lead.ts `NOWHERE`: its card only closes it, with what it sent archived.)
@@ -1009,6 +1017,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
       try { await assertContainer(config.dockerPath, target); }
       catch (error) { throw new LeadError(message(error)); }
+      if (!lead.deliveryCurrent(job, binding.revision)) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
       const closed = await jobCall(() => jobs.close(target, job));
       // The task keeps it as delivered (results only), as a merge is (`settleJob`).
       lead.delivered(closed);

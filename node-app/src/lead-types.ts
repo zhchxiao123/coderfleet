@@ -99,6 +99,8 @@ export interface Ask extends Base {
   readonly quote?: string;
   /** A job's card: what the independent reviewer wrote (its verdict line and reasons), what the user decides on. */
   readonly review?: string;
+  /** Only a repair decision. The verdict the user saw must still belong to this exact version. */
+  readonly repairReview?: string;
   /**
    * A delivery job's one decision (统一交付): the target, candidate and range it is for (`binding`, what answering it
    * authorizes and nothing else), and what the card shows of them.
@@ -284,6 +286,8 @@ export interface LeadHost {
    * 只交成果、不入库: a delivery job with nothing to merge is closed on the user's decision (`binding`, checked as for a
    * merge): what it sent is archived, then its worktree and branch are removed.
    */
+  /** Only once archived. The user can keep working on the checkout as an ordinary manual branch. */
+  readonly returnBranch?: (taskId: string, id: string, candidate: string) => void;
   readonly closeDelivered?: (conversationId: string, binding: Binding) => Promise<void>;
   /**
    * Where branch work in the project would deliver to (jobs.ts `resolveTarget`), checked before anything starts: `requested`

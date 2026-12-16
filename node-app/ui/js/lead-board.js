@@ -216,7 +216,7 @@
     const {tasks,channels} = board();
     const projects = shortcuts();
     const counts = new Map();
-    for (const t of tasks) if (t.status==='wait') counts.set(t.channel,(counts.get(t.channel)||0)+1);
+    for (const t of tasks) if (t.needsDecision || t.status==='wait') counts.set(t.channel,(counts.get(t.channel)||0)+1);
     const entry = c => projectRow(c,()=>scope(c.id),counts.get(c.id));
     return h('nav.lb-list.lb-side',
       row(h('h2','频道'),h('div.spacer'),iconButton('plus','新建频道',()=>editChannel())),
@@ -457,10 +457,14 @@
       row(h('span.lb-kicker.lb-status.'+t.status,statusText(t)),active && t.paused ? h('small.pn-paused','自动推进已暂停') : null,
         h('small',t.updated ? CF.shortTime(t.updated)+' 更新' : '')),
       h('h2',taskTitle(t)),
+      active && t.activity ? h('p.pn-goal',[t.deliveryStatus,t.activity,t.needsDecision?'有待决定事项':t.ready?'请验收':'无待决定事项'].filter(Boolean).join(' · ')) : null,
+      t.outcome ? h('div.lb-check','交付要求 · '+t.outcome) : null,
+      t.decisions?.length ? h('details.lb-assignment',{dataset:{at:'decisions-'+t.id}},h('summary','后续要求与决定（'+t.decisions.length+'）'),
+        t.decisions.map(d=>h('p',d.text))) : null,
       t.goal && t.goal !== t.title ? h('p.pn-goal',(suggestion?'领航提议的：':'你交代的：')+t.goal) : null,
       t.summary ? h('p.pn-summary',t.summary) : null,
       unconfirmed ? h('div.lb-verdict.blocked',h('b','未确认'),'　',unconfirmed) : null,
-      h('div.lb-next'+(t.status==='wait'?'.pn-wait':''),h('div',h('small','下一步'),t.guide,
+      h('div.lb-next'+(t.needsDecision || t.status==='wait'?'.pn-wait':''),h('div',h('small','下一步'),t.guide,
         t.phase==='ask' && t.line ? h('div',h('b',t.line)) : null,
         t.next && (active || later) ? h('div.lb-muted','接下来：'+t.next) : null),main),
       deliveries.length ? [h('h4','交付'),h('div.pn-deliveries',deliveries.map(w=>h('div.pn-delivery-item',deliveries.length>1?h('small.lb-muted',w.name):null,delivery(w))))] : null,

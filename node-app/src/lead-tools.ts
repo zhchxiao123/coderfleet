@@ -32,7 +32,7 @@ export const TASK_LOOK: readonly ToolSpec[] = [
   tool('list_tasks', '在当前范围内按标题、目标、项目、频道或执行对话搜索任务。可筛选等用户的（wait：有卡片要他定，或成果等他验收）、停着的（held：没人在推进）、正在做（run，含你在核对的）、建议、稍后、历史或有成果的任务。每页最多 20 件，有 next 时用其值作 offset。', {
     query:str, status:{type:'string',enum:['wait','held','run','suggested','later','done','results']}, offset:{type:'integer',minimum:0},
   }, []),
-  tool('read_task', '按任务 ID 查看它现在在哪一步、摘要、步骤、待决定的问题、执行对话和成果文件。汇报工作前先核实状态，核对通过仍需用户确认完成。', {task:str}),
+  tool('read_task', '按任务 ID 查看它现在在哪一步、摘要、步骤、待决定的问题、执行对话和成果文件。汇报工作前先核实状态，按任务的交付约定报告完成状态。', {task:str}),
 ];
 /**
  * What a task says of itself is written by the conversation kept for it, with this tool: its summary, what comes next, a line
@@ -50,8 +50,13 @@ export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容�
   }, required: ['text', 'by'] } },
 }, []);
 /** A task 领航 does by itself: opened with this, worked on in its 工作间, handed over for acceptance with deliver_task. */
+const AGREEMENT = {
+  outcome: { ...str, description: '每次必填。整件任务做到哪一步算交付，列明成果、必验项和排除项。以完整上下文为准，不能扩大授权。' },
+  confirm: { type: 'boolean', description: '仅用户明确要求亲自验收时填 true。其他任务达到约定终点、证据齐全并且没有待处理的操作时自动收尾。' },
+  resultOnly: { type: 'boolean', description: '交付止于分支、补丁、PR 或结果时填 true。只在任务本身要求集成代码时填 false。更新 PR 不等于合并。' },
+};
 export const OPEN_TASK = tool('open_task', '这件事你自己读、自己写就能交付（对比、汇总、查原因、写说明：不用改项目文件、不用跑项目的测试或联网）时用：开一件你自己做的任务，不开对话。开了以后把成果文件写到返回的目录里，用 update_task 写步骤和摘要，做完用 deliver_task 交给用户验收。要改代码、跑测试的事用 start_work。', {
-  goal: { ...str, description: '用户要的是什么，照用户的话写完整' } });
+  ...AGREEMENT, goal: { ...str, description: '用户要的是什么，照用户的话写完整' } }, ['goal']);
 /** What an overall check, or 领航's own delivery, says: the same fields, the same bounds (lead-progress.ts `review`). */
 export const CHECK_FIELDS = {
   summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么' },
@@ -59,7 +64,7 @@ export const CHECK_FIELDS = {
   unconfirmed: { ...str, description: '没有证据、没法确认的部分，照实写（如「手机端没有截图，没法确认界面」）；都确认了就不写' },
   ui: { type: 'string', enum: [...UI_CHECKS], description: '有界面改动时填，照「' + UI_PLAYBOOK + '」打法核对：passed 表示你这一轮打开过实际运行的截图、看过没问题（没打开过截图会被拒绝）；unconfirmed 表示拿不到截图、没法确认，并在 unconfirmed 里说明。没有界面改动不填' },
 };
-export const DELIVER_TASK = tool('deliver_task', '你自己做的任务（没有执行对话）做完了：对照目标核对一遍，交给用户验收，任务进「待验收」。成果文件先写好。没有证据的部分写进 unconfirmed，不要说成确认过。确认完成只有用户能点。', CHECK_FIELDS, ['summary', 'evidence']);
+export const DELIVER_TASK = tool('deliver_task', '你自己做的任务（没有执行对话）做完了：对照目标核对一遍，交付结果。成果文件先写好。没有证据的部分写进 unconfirmed，不要说成确认过。需要手动确认或证据不全时保留待验收。', CHECK_FIELDS, ['summary', 'evidence']);
 /** The tools that write the task a run is for (`taskTool`). */
 export const TASK_WRITES: ReadonlySet<string> = new Set([UPDATE_TASK.name, OPEN_TASK.name, DELIVER_TASK.name]);
 export const READ_PLAYBOOK = tool('read_playbook', '读一套打法的全文。', { name: { ...str, description: '「打法」里的名字' } });
@@ -84,6 +89,7 @@ export const workRequired = (rules: DispatchRules): string[] => ruledModels(rule
 export function workSpec(rules: DispatchRules): Record<string, unknown> {
   return {
     ...workFields(rules),
+    ...AGREEMENT,
     steps: {type:'array',items:str,description:'本对话内按依赖顺序执行的步骤，最多六项。简单工作可省略'},
     check: {...str,description:'本对话交回前如何验证已达到目标，需要什么证据'},
     text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },

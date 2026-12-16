@@ -52,7 +52,7 @@ export interface Candidate {
   readonly key: string; readonly at: string;
 }
 /** What a merge decision was given for: its target, candidate commit and range (`Candidate.key`). */
-export interface Binding { readonly target: string; readonly head: string; readonly key: string }
+export interface Binding { readonly revision?: number; readonly target: string; readonly head: string; readonly key: string }
 /** What a delivery job's merge actually did: the target it landed in, the candidate commit and the target's commit after. */
 export interface MergeResult { readonly target: string; readonly head: string; readonly commit: string; readonly landing: Changes; readonly at: string }
 

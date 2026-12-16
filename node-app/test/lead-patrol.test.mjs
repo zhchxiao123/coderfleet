@@ -572,3 +572,18 @@ test('what a patrol\'s run says to a conversation by itself is one of the task\'
     assert.deepEqual([r.w.counts.send, task().rounds, task().spent, r.state().patrolled], [2, 2, false, ['failed:t2', 'failed:t3']]);
   } finally { await r.close(); }
 });
+
+test('patrol notices an active repair with no new evidence even while a task is busy, once per investigation',()=>{
+  const now=Date.parse('2026-12-16T10:00:00Z');
+  const worker={id:'c1',name:'通知',status:'running',delegated:true,attention:false,job:true,card:false,account:'a',used:2,others:[],queued:[],
+    live:{id:'t1',activityAt:iso(now),waiting:false},
+    investigation:{id:'r1',since:iso(now-QUIET_MS-1),issues:['duplicate-alert']}};
+  const tasks=[{id:'k',title:'列表同步',busy:true,workers:[worker]}];
+  const [first]=findings(tasks,now);
+  assert.equal(first?.kind,'progress');
+  assert.match(first.text,/duplicate-alert/);
+  assert.equal(findings(tasks,now+QUIET_MS)[0].key,first.key);
+  assert.deepEqual(findings(tasks,now-QUIET_MS),[]);
+  worker.live.waiting=true;
+  assert.deepEqual(findings(tasks,now),[]);
+});

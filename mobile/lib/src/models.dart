@@ -734,6 +734,8 @@ class LeadTask {
   LeadTask.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
         updated = DateTime.tryParse(_text(data['updated']))?.toLocal(),
+        activity = _text(data['activity']), deliveryStatus = _text(data['deliveryStatus']), needsDecision = data['needsDecision'] == true,
+        outcome = _text(data['outcome']), decisions = _maps(data['decisions']).map((d) => _text(d['text'])).toList(),
         status = _text(data['status']), phase = _text(data['phase']), stands = _text(data['label']), guide = _text(data['guide']),
         project = _text(data['project']), summary = _text(data['summary']), next = _text(data['next']), line = _text(data['line']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
@@ -751,6 +753,9 @@ class LeadTask {
   /// [status]: the list's group (wait 等你, held 停着, run 正在做, suggested, later, done); [phase]: where an active task stands
   /// (ask, accept 待验收, work, check 领航在核对, held), [stands] in words, and [guide] whose move it is, in a sentence.
   /// [summary], [next] and [steps] are what the task's conversation wrote; [line] is the task in one line for the list.
+  final String activity, deliveryStatus, outcome;
+  final bool needsDecision;
+  final List<String> decisions;
   final String id, title, channel, goal, status, phase, stands, guide, project, summary, next, line;
   final DateTime? updated;
   final List<TaskWorker> workers;

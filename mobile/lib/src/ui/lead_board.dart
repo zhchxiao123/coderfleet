@@ -842,7 +842,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final done = t.status == 'done', later = t.status == 'later', suggestion = t.status == 'suggested';
     final ask = t.active ? widget.feed.view?.items.where((i) => i.waiting && (i.taskId == t.id || t.conversations.contains(i.conversationId))).firstOrNull : null;
     final p = context.palette;
-    final waits = t.status == 'wait';
+    final waits = t.needsDecision || t.status == 'wait';
     final color = done ? p.green : waits ? p.amber : t.status == 'run' ? p.accent : p.text2;
     final finished = t.steps.where((s) => s.state == 'done').length;
     final meta = [
@@ -884,13 +884,21 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             IconButton(tooltip: '手工操作', onPressed: busy ? null : () => _run(() => _options(t)), icon: const Icon(Icons.more_horiz)),
           ]),
           const SizedBox(height: 12),
-          Row(children: [
+          Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
             StatusPill(label: t.label, colour: color, size: 13),
             if (t.active && t.paused) ...[const SizedBox(width: 10), Text('自动推进已暂停', style: TextStyle(fontSize: 12, color: p.amber, fontWeight: FontWeight.w600))],
             if (t.updated != null) ...[const SizedBox(width: 10), _hint('${relativeTime(t.updated!)}更新')],
           ]),
           const SizedBox(height: 10),
           Text(_taskTitle(t), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 25, height: 1.25, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+          if (t.active && t.activity.isNotEmpty)
+            _hint([t.deliveryStatus, t.activity, t.needsDecision ? '有待决定事项' : t.ready ? '请验收' : '无待决定事项'].where((s) => s.isNotEmpty).join(' · ')),
+          if (t.outcome.isNotEmpty) Text('交付要求 · ${t.outcome}'),
+          if (t.decisions.isNotEmpty) ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('后续要求与决定（${t.decisions.length}）'),
+            children: [for (final decision in t.decisions) Align(alignment: Alignment.centerLeft, child: Text(decision))],
+          ),
           if (t.goal.isNotEmpty && t.goal != t.title) Padding(padding: const EdgeInsets.only(top: 4),
             child: _hint('${suggestion ? '领航提议的' : '你交代的'}：${t.goal}')),
           if (t.summary.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: SelectableText(t.summary, style: const TextStyle(fontSize: 15, height: 1.55))),
@@ -1209,7 +1217,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                     : t.status == 'held'
                     ? Icons.pause_circle_outline
                     : Icons.circle,
-                size: t.status == 'wait' ? 9 : 14,
+                size: t.needsDecision || t.status == 'wait' ? 9 : 14,
                 color: color,
               ),
             ),

@@ -865,7 +865,7 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     assert.equal((await env.post('lead/board', { action: 'budget', id: task, budget: 3 })).status, 200);
     // Three replies from 领航, each a turn of its own; then nothing more is put to the model: one card asks whether to go on.
     const [budget] = await until(() => items('ask'), value => value.length === 1, 'the budget card', 600);
-    assert.deepEqual([budget.kind, budget.taskId, budget.options], ['budget', task, [BUDGET_MORE, BUDGET_STOP]]);
+    assert.deepEqual([budget.kind, budget.taskId, budget.options], ['budget', task, ['仅核对一次', BUDGET_MORE, BUDGET_STOP]]);
     assert.match(budget.asked, /推进了 3 轮/);
     await new Promise(resolve => setTimeout(resolve, 1500));
     assert.deepEqual([replies, read, (await items('ask')).length], [3, 3, 1]);
@@ -1200,7 +1200,7 @@ test('what 领航 writes to the user shows as it comes, and what it is looking a
   try {
     const conversation = await talk('hello');
     await until(() => lastTurn(env, conversation), value => value.status === 'done', 'turn');
-    await env.post('lead/messages', { text: '现在怎么样' });
+    await env.post('lead/messages', { text: '运行命令检查一下工作间，再汇报结果' });
     const looking = await until(() => env.get('lead'), value => value.body.step, 'the look');
     assert.equal(looking.body.step, '正在运行命令');
     const [started] = looking.body.items.find(item => item.type === 'user').progress;

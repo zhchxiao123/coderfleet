@@ -180,7 +180,7 @@ test('what is the user\'s becomes a card and the work goes on: words that cannot
     assert.equal(r.w.counts.send, 1);
     const budget = asks(lead).filter(item => item.kind === 'budget');
     assert.equal(budget.length, 1);
-    assert.deepEqual([budget[0].taskId, budget[0].options[0]], [task, BUDGET_MORE]);
+    assert.deepEqual([budget[0].taskId, budget[0].options.slice(0,2)], [task, ['仅核对一次', BUDGET_MORE]]);
   } finally { await r.close(); }
 });
 

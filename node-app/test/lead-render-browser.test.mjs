@@ -367,7 +367,7 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     const delivery={branch:'cf/j1',start:'main',base:'b0',checkout:'main',target:'main',from:'user',fromLabel:'你指定的',stage:'review-failed',stageLabel:'复审要改，交回执行对话',note:'',
       loose:[],pending:[],reviews:[{conversation:'rev1',account:'b',state:'changes',label:'复审要改',version:'abcdef1234567',tests:'npm test 1 failed',reasons:'',by:'rule',at:'x'}]};
     const worker={id:'work',project:'app',state:'wait',name:'统一时区',delivery};
-    CF.state.lead={board:{tasks:[{id:'task',title:'统一时区',workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
+    CF.state.lead={board:{tasks:[{id:'task',title:'统一时区',outcome:'时区跟随系统',decisions:[{text:'补验竖屏'}],activity:'执行中',deliveryStatus:'进行中',needsDecision:true,workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
       steps:[],deliverables:[],history:[],budget:12,rounds:0}],channels:[]},items:[]};
     CF.state.backendId='local';
     CF.state.conversations=[{id:'rev1',projectId:'app'}];
@@ -379,10 +379,10 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     CF.leadBoard.navigate({section:'任务',taskId:'task'});
     CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
     const row=boardNode.querySelector('.pn-review');
-    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent];
+    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent,boardNode.textContent.includes('时区跟随系统') && boardNode.textContent.includes('补验竖屏') && boardNode.textContent.includes('执行中 · 有待决定事项')];
     row.querySelector('button').click();
   });
-  assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话','rev1']);
+  assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话',true,'rev1']);
 });
 
 test('成果 is one list on the task: what 领航 wrote opens from its directory, what a conversation sent from its turn; nothing is grouped by its name', {skip:!binary}, () => {

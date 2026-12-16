@@ -123,6 +123,10 @@ test('one review per version: review_of is refused while it runs and once it gav
     await r.scans(lead, 20);
     assert.equal(r.w.counts.review, 2);
     assert.deepEqual(reviews().map(item => item.state), ['changes', 'running']);
+    const followUp = r.w.reviews[1].prompt;
+    assert.ok(followUp.includes('git diff ' + reviews()[0].tree));
+    assert.match(followUp, /src\/f1.ts 少了时区/);
+    assert.match(followUp, /上轮.*回归/);
   } finally { await r.close(); }
 });
 
@@ -141,6 +145,78 @@ test('要改: the task\'s session is told to hand the reasons back to the author
     assert.match(told[0], /复审的理由：结论：要改\n- src\/f1\.ts 少了时区/);
     assert.equal(r.w.counts.send, 1, 'the reasons went back to the author');
     assert.equal(asks(lead).filter(ask => ask.delivery).length, 0);
+  } finally { await r.close(); }
+});
+
+test('handing back the same rejected version stops even at the budget limit; a moved branch voids the repair card', async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    const task = lead.view().board.tasks.find(t => t.conversations.includes(c.id));
+    lead.boardAction({ action: 'budget', id: task.id, budget: 1 });
+    r.w.script = ({ event, results }) => results ? '' : /结论是要改/.test(event)
+      ? [['reply', { conversation: c.id, text: '核实跨日刷新', reason: '复审要改' }]] : [['nothing', {}]];
+    await r.scans(lead, 15);
+    await finish('结论：要改\n- 跨日刷新有问题');
+    const turn = r.w.turns[c.id].at(-1);
+    Object.assign(turn, { status: 'done', answer: '没改', finishedAt: later() });
+    c.last = { id: turn.id, finishedAt: turn.finishedAt };
+    c.status = 'done';
+    await r.scans(lead, 15);
+    assert.deepEqual(asks(lead).map(card => card.kind), ['job']);
+    const [card] = asks(lead);
+    assert.match(card.asked, /版本没有变/);
+    assert.equal(r.w.counts.review, 1);
+    r.w.changes[c.id] = sized(7, 70);
+    await assert.rejects(lead.answerAsk(card.id, { answer: card.options[0] }), /失效/);
+    assert.equal(r.w.counts.send, 1);
+  } finally { await r.close(); }
+});
+
+test('a fallback review card never accepts a merge and carries the findings even with a short typed reply', async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 15);
+    await finish('结论：要改\n- 窄屏点击穿透');
+    const [card] = asks(lead);
+    await assert.rejects(lead.answerAsk(card.id, { answer: '收下并合并' }), /未通过/);
+    assert.equal(r.w.counts.accept, 0);
+    await lead.answerAsk(card.id, { answer: '按照推荐的来' });
+    assert.match(r.w.turns[c.id].at(-1).prompt, /按照推荐的来[\s\S]*窄屏点击穿透/);
+  } finally { await r.close(); }
+});
+
+test('a review needing a scope decision asks once, without a second fallback card for the same hand-back', async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    r.w.script = ({ event, results }) => results ? '' : /结论是要改/.test(event)
+      ? [['ask_user', { conversation: c.id, question: '要修改接口吗？', lean: '先保留兼容性' }]] : [['nothing', {}]];
+    await r.scans(lead, 15);
+    await finish('结论：要改\n- 需要决定接口范围');
+    assert.deepEqual(asks(lead).map(card => card.kind), ['decide']);
+  } finally { await r.close(); }
+});
+
+test('two distinct blockers still advance within budget without asking the user to manage review rounds', async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    r.w.script = ({ event, results }) => results ? '' : /结论是要改/.test(event)
+      ? [['reply', { conversation: c.id, text: '补上时区', reason: '复审要改' }]] : [['nothing', {}]];
+    await r.scans(lead, 15);
+    await finish('结论：要改\n- 缺时区');
+    const author = r.w.turns[c.id].at(-1);
+    assert.equal(author.status, 'running');
+    r.w.changes[c.id] = sized(7, 70);
+    Object.assign(author, { status: 'done', answer: '已改', finishedAt: later() });
+    c.last = { id: author.id, finishedAt: author.finishedAt };
+    c.status = 'done';
+    await r.scans(lead, 15);
+    await finish('结论：要改\n- 跨日刷新仍有问题');
+    assert.equal(r.w.counts.send, 2);
+    assert.equal(r.w.counts.accept, 0);
+    assert.equal(asks(lead).length, 0);
+    await r.scans(r.lead(), 10);
+    assert.equal(r.w.counts.send, 2);
   } finally { await r.close(); }
 });
 
@@ -213,5 +289,100 @@ test('an older 领航 branch that started without a branch checked out (no targe
     assert.deepEqual([card.kind, card.options, card.delivery.only, card.delivery.binding.key], ['job', ['归档成果并关闭分支', '我去看'], true, 'nowhere:j' + c.id]);
     assert.match(card.asked, /是旧版派的活，开分支时没有检出分支，认不出该合进哪里：归档成果后关掉分支 cf\/j\S+？/);
     assert.deepEqual([r.w.counts.review ?? 0, r.w.counts.accept ?? 0], [0, 0]);
+  } finally { await r.close(); }
+});
+
+test('stop cancels the independent review and ignores its late verdict, including after restart', async () => {
+  const {r, lead, c, reviews, finish} = await branchRig();
+  try {
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 12);
+    const id = lead.view().board.tasks.find(t => t.conversations.includes(c.id)).id;
+    await lead.stopTask(id);
+    assert.equal(r.w.reviews[0].turn.cancelRequested, true);
+    await finish('结论：通过');
+    await r.scans(r.lead(), 10);
+    assert.equal(reviews()[0].state, 'void');
+    assert.equal(r.w.counts.accept, 0);
+    assert.equal(r.w.counts.review, 1);
+  } finally { await r.close(); }
+});
+
+test('unchanged blocking issues get a diagnostic attempt, then a visible hold without a retry approval', async () => {
+  const {r, lead, c, finish} = await branchRig();
+  try {
+    const events = [];
+    r.w.script = ({event,results}) => {
+      if (results) return '';
+      if (!event.includes('结论是要改')) return [['nothing',{}]];
+      events.push(event);
+      return [['reply',{conversation:c.id, text:'检查跨日刷新', reason:'原条件未满足'}]];
+    };
+    await r.scans(lead, 12);
+    for(let n=0; n<3; n++) {
+      if(n) {
+        r.w.changes[c.id] = sized(6+n, 70);
+        const author=r.w.turns[c.id].at(-1);
+        Object.assign(author,{status:'done',answer:'已调整',finishedAt:later()});
+        c.last={id:author.id, finishedAt:author.finishedAt};
+        c.status='done';
+        await r.scans(lead,12);
+      }
+      await finish('结论：要改\n- [day-refresh] 第'+n+'版跨日仍有问题');
+    }
+    assert.match(events[1], /最小复现/);
+    assert.match(r.w.turns[c.id].at(-1).prompt,/最小复现/);
+    assert.deepEqual([r.w.counts.send,r.w.counts.accept,asks(lead).length],[2,0,0]);
+    const restarted=r.lead();
+    await r.scans(restarted,12);
+    const task=restarted.view().board.tasks.find(t=>t.conversations.includes(c.id));
+    assert.equal(task.phase,'held');
+    assert.match(task.line,/day-refresh/);
+    assert.equal(r.w.counts.send,2);
+  } finally { await r.close(); }
+});
+
+test('an inconclusive required review blocks delivery without offering a merge decision',async()=>{
+  const {r,lead,finish}=await branchRig();
+  try {
+    r.w.script=()=>[['nothing',{}]];
+    await r.scans(lead,12);
+    await finish('环境不可用，无法判断');
+    assert.deepEqual(asks(lead).map(card=>card.kind),[]);
+    assert.equal(r.w.counts.accept,0);
+    assert.equal(lead.view().board.tasks[0].phase,'held');
+    assert.match(lead.view().board.tasks[0].line,/复审没给出结论/);
+  } finally {await r.close();}
+});
+
+test('a sequence of different blockers calls for a cross-scenario regression check, not a retry vote',()=>{
+  const reviews=['首帧穿透','焦点误切','关闭快捷键失效'].map((reason,i)=>({
+    state:'changes',head:'h'+i,tree:'t'+i,after:'a'+i,reasons:'结论：要改\n- '+reason
+  }));
+  const step=reviewStep('required',{head:'h2',tree:'t2',landing:sized(7,90)},reviews,'a2');
+  assert.equal(step.next,'changes');
+  assert.equal(step.broaden,true);
+  assert.equal(step.stopRepair,'');
+});
+
+test('stop withdraws a pending branch decision and resume offers a fresh card for the current candidate', async () => {
+  const { r, lead, c } = await branchRig({ owner: { reviewPolicy: 'skip' } });
+  try {
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 20);
+    const id = lead.view().board.tasks.find(t => t.conversations.includes(c.id)).id;
+    const original = asks(lead).find(a => a.delivery);
+    assert.ok(original);
+    await lead.stopTask(id);
+    assert.equal(asks(lead).length, 0);
+    const restart = r.lead();
+    await r.scans(restart, 10);
+    assert.equal(asks(restart).length, 0);
+    restart.boardAction({ action: 'pause', id, paused: false });
+    await r.scans(restart, 20);
+    const fresh = asks(restart).filter(a => a.delivery);
+    assert.equal(fresh.length, 1);
+    assert.notEqual(fresh[0].id, original.id);
+    assert.equal(r.w.counts.accept, 0);
   } finally { await r.close(); }
 });

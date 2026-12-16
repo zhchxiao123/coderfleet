@@ -31,7 +31,7 @@ async function rig({ checks, branchCheckMs = undefined }) {
     const many = /大改/.test(said) ? 'do ' + Array.from({ length: 11 }, (_, index) => 'commit src/b' + index + '.ts 1').join(';') : '';
     const text = many || (/慢复审/.test(said) ? 'do commit src/slow.ts 1;state slow' : /要修/.test(said) ? 'do commit src/q.ts 1;shot shots/r.png;state bad' : /小改/.test(said) ? 'do commit src/tiny' + (said.match(/第(\d)处/)?.[1] ?? '') + '.ts 1' : /只要截图/.test(said) ? 'do shot shots/only.png;note only.log seen' : WORK);
     // (A small change is reviewed only when the user asks for it, 要复审.)
-    return [['start_work', { project: 'web', text, branch: true, ...(/小改/.test(said) && !/要复审/.test(said) ? {} : { review: true }), ...(target ? { target } : {}) }]];
+    return [['start_work', { project: 'web', text, branch: true, ...(/只交分支/.test(said) ? { outcome: '验证分支后保留，不合并', resultOnly: true } : {}), ...(/小改/.test(said) && !/要复审/.test(said) ? {} : { review: true }), ...(target ? { target } : {}) }]];
   });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
@@ -294,7 +294,9 @@ test('统一交付: paused tasks wait; the one merge rule: the user grants it on
     assert.match(job.mergeError, /还没有合并进 main（合进别的分支不算交付）/);
     assert.equal(git('show', 'research:src/tiny.ts'), '1');
     assert.throws(() => git('show', 'main:src/tiny.ts'));
-    t = await until(() => r.task(id), value => value.workers[0].delivery.stage === 'decide', 'the decision is the user\'s again');
+    t = await until(() => r.task(id), value => value.phase === 'ask' && value.workers[0].delivery.stage === 'stopped', 'the failed merge is the user\'s again');
+    assert.equal(t.workers[0].delivery.stageLabel, '合并未完成');
+    assert.ok((await r.open()).some(ask => ask.conversationId === id && !ask.delivery && /没合进去/.test(ask.why)));
     assert.match(t.workers[0].delivery.note, /还没合进 main/);
     const turns = (await env.get('conversations/' + id + '/turns')).body;
     assert.match(turns.find(turn => turn.role === 'accept').prompt, new RegExp('^合并已经确认：把分支 \\S+ 的提交 ' + job.approved.head + ' 合并进 main 分支'));
@@ -353,7 +355,7 @@ test('统一交付: a task of two conversations is checked once as a whole, read
     const prompt = r.llm.requests.find(request => request.prompt.includes(CHECKING)).prompt;
     assert.match(prompt, /不要自己重新评判代码/);
     t = await r.task(ids[0]);
-    assert.deepEqual(t.workers.map(w => w.delivery.stage), ['reviewing', 'reviewing']);
+    assert.deepEqual(t.workers.map(w => w.delivery.stageLabel), ['整体核对待补证', '整体核对待补证']);
     assert.match(t.workers[0].delivery.note, /没确认/);
     for (const card of waiting.filter(ask => /没确认/.test(ask.asked))) assert.equal((await env.post('lead/asks/' + card.id, { answer: '我去看' })).status, 200);
     // Checked again, passing: a decision for each branch.
@@ -388,4 +390,28 @@ test('统一交付: while a review reads the branch\'s worktree nothing closes i
     const closed = await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged once the review ended', 600);
     assert.equal(closed.mergedInto, 'main');
   } finally { await r.close(); }
+});
+
+test('a verified branch-only task finishes without offering a merge or deleting the checkout', {timeout:60000}, async()=>{
+  const r=await rig({checks:[]});
+  try {
+    const before=r.git('rev-parse','main');
+    await r.say('只交分支 小改 要复审，分支起点按合到 main 选');
+    const [start]=await until(()=>r.items('did'), list=>list.length===1,'started');
+    const id=start.conversationId;
+    const task=await until(async()=> {
+      const task=await r.task(id);
+      return task?.state==='done'||(await r.open()).length ? task : null;
+    },Boolean,'delivery or question',600);
+    assert.equal(task.state,'done');
+    assert.equal(r.checks(),1);
+    assert.deepEqual(await r.open(),[]);
+    assert.match(task.workers[0].delivery.stageLabel,/保留分支/);
+    assert.equal(r.git('rev-parse','main'),before);
+    const job=await r.jobOf(id);
+    assert.equal(job.state,'open');
+    assert.equal(r.git('show',job.branch+':src/tiny.ts'),'1');
+    assert.equal(task.workers[0].delivery.merged,undefined);
+    assert.equal(job.owner,undefined,'the checkout is now under user control');
+  } finally {await r.close();}
 });

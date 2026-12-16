@@ -453,3 +453,57 @@ test('a failed send never triggers the summary state and a missing summary is no
   assert.equal(r.w.queued.length, 1);
   assert.match(lead.view().items.at(-1).text, /消息已转发.*总结生成失败/);
 });
+
+test('a task amendment invalidates approval without a worker turn and reaches the next check across restart',async t=>{
+  const {r,lead,id,c,finish,task}=await launched(t);
+  finish('登录用例通过');
+  r.w.script=result(c.id,'ready');
+  await r.settle(lead);
+  const version=task().version;
+  assert.equal(task().ready,true);
+  r.w.script=()=>"已记录";
+  lead.boardAction({action:'reply',id,text:'目前进展如何？'});
+  await r.settle(lead);
+  assert.equal(task().version,version);
+  lead.boardAction({action:'reply',id,text:'验收要求变更：还要支持竖屏'});
+  assert.equal(task().ready,false);
+  assert.notEqual(task().version,version);
+  await r.settle(lead);
+  const next=r.lead();
+  assert.equal(next.view().board.tasks[0].assessment,undefined);
+  assert.match(r.llm.requests.filter(x=>x.prompt.includes(CHECKING)).at(-1).prompt,/还要支持竖屏/);
+});
+
+test('a verified outcome closes automatically, but confirmation and missing evidence each keep the task open',async t=>{
+  for (const [confirm,missing] of [[false,false],[true,false],[false,true]]) {
+    const r=await rig(); t.after(r.close);
+    const lead=r.lead();
+    lead.setEnabled(true);
+    r.w.script=({results})=>results?'已派':[['start_work',{project:'app',text:'核对登录回归',outcome:'提供回归结论',confirm,deliverable:'answer'}]];
+    lead.say('可以的');
+    await r.settle(lead);
+    const c=r.w.conversations[0], turn=r.w.turns[c.id].at(-1);
+    turn.status=c.status='done';
+    turn.answer='2/2';
+    turn.finishedAt=c.last.finishedAt=later();
+    r.w.script=({prompt,results})=>results||!prompt.includes(CHECKING)?'':[['assess_task',{verdict:'ready',summary:'登录正常',evidence:'读到两条记录',...(missing?{unconfirmed:'未核对移动端'}:{})}]];
+    await r.scans(lead,15);
+    const task=r.lead().view().board.tasks[0];
+    assert.equal(task.goal,'核对登录回归');
+    assert.equal(task.source,'可以的');
+    assert.equal(task.outcome,'提供回归结论');
+    assert.equal(task.state,confirm||missing?'active':'done');
+    if (!confirm&&!missing) {
+      assert.equal(task.assessment.summary,'登录正常');
+      assert.ok(!task.history.some(note=>note.text==='你确认完成'));
+      lead.boardAction({action:'reopen',id:task.id});
+      await r.scans(lead,10);
+      assert.equal(lead.view().board.tasks[0].state,'active');
+    }
+  }
+});
+
+test('an explicitly unverified interface cannot be silently delivered when the model omits the missing detail',()=>{
+  const checked=review({id:'t'},{verdict:'ready',summary:'布局已实现',evidence:'代码检查通过',ui:'unconfirmed'},[]);
+  assert.match(checked.unconfirmed,/界面/);
+});

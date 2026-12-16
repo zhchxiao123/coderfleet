@@ -221,7 +221,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   }
 
   Widget _channelsContextList(LeadBoard board) {
-    final pendingTasks = board.tasks.where((t) => t.status == 'wait').toList();
+    final pendingTasks = board.tasks.where((t) => t.needsDecision || t.status == 'wait').toList();
     final channels = [
       ...board.channels.where((c) => c.pinned),
       ...board.channels.where((c) => !c.pinned && !c.automatic),
@@ -1360,7 +1360,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children:[
           Expanded(child:Padding(padding: const EdgeInsets.only(top: 2), child: Text(task.title,style:TextStyle(fontWeight:FontWeight.w700, fontSize: 15, color: palette.text)))),
           const SizedBox(width: 8),
-          StatusPill(label: task.label, colour: task.status=='wait' ? palette.amber : task.status=='done' ? palette.green : task.status=='run' ? palette.accent : palette.text2),
+          StatusPill(label: task.label, colour: task.needsDecision || task.status=='wait' ? palette.amber : task.status=='done' ? palette.green : task.status=='run' ? palette.accent : palette.text2),
         ]),
         if (task.steps.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: StepBar(states: [for (final step in task.steps) step.state]))
         else const SizedBox(height: 6),
