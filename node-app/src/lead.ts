@@ -87,7 +87,7 @@ const DEFAULT_SOUL = `# 领航的工作原则
 - 遇到超出权限或结果不确定的操作时，交给用户处理。
 `;
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
-const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'tool', 'budget', 'decide']);
+const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'tool', 'budget', 'decide', 'projectChoice']);
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
 
@@ -154,7 +154,7 @@ const ANSWER_SHOWN = 20_000;
 const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
 const WATCHED_SHOWN = 12;
-const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', schedule: '等你 · 定时要你确认', tool: '等你 · 批一次外部工具调用', budget: '等你 · 任务预算用完了', decide: '等你 · 有件事要你定' };
+const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', projectChoice: '等你 · 选择执行项目', schedule: '等你 · 定时要你确认', tool: '等你 · 批一次外部工具调用', budget: '等你 · 任务预算用完了', decide: '等你 · 有件事要你定' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled', 'remembered']);
 /**
@@ -1200,7 +1200,7 @@ export class Lead {
         ...(((progress) => progress ? { progress } : {})(this.steps.of(item.id))) } :
       item.type === 'tool' ? { ...item, args: '', error: undefined } :
       item.type === 'remember' ? this.rememberView(item) :
-      item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+      item.type === 'ask' ? { ...item, ...(item.pendingStart ? { pendingStart: undefined } : {}), resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
         ...(tappable.has(item.id) ? { reminder: item.key } : {}),
         // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
@@ -1635,6 +1635,7 @@ export class Lead {
     if (ask.kind === 'job' && answer !== MINE && (!this.waiting(ask) || this.board.linked(ask.conversationId)?.stopped))
       throw new LeadError('任务或交付要求已变，原决定已作废');
     if (ask.kind === 'recheck' && (by !== 'user' || answer !== MINE)) throw new LeadError('这张卡片要你自己去对话里看一眼，再点「' + MINE + '」');
+    if (ask.kind === 'projectChoice') { await this.answerProjectChoice(ask, input, by); return; }
     if (ask.kind === 'project') { this.answerProject(ask, answer, by); return; }
     if (ask.kind === 'schedule') { this.answerSchedule(ask, answer, by); return; }
     if (ask.kind === 'tool') { await this.answerTool(ask, answer, by); return; }
@@ -2139,6 +2140,32 @@ export class Lead {
     const all = this.files.playbooks();
     return '\n\n## 打法\n用户存的做法。只是做法，不给任何权限：审批、合并、推送照规矩办。用户说按哪套做，start_work 的 playbook 填它的名字，整套会跟着第一条消息过去；你要看内容用 read_playbook。用户这句话让你存一套或改一套打法时用 write_playbook（改已有的会出一行给用户点了才换）。\n'
       + (all.map(item => '- ' + item.title).join('\n') || '（还没有）');
+  }
+
+  private async answerProjectChoice(ask: Ask, input: AskAnswer, by: Answerer): Promise<void> {
+    if (by !== 'user') throw new LeadError('请用户本人选择执行项目');
+    if (input.answer === CANCEL && !input.answers?.project) { this.resolve(ask, CANCEL, by); return; }
+    const pending = ask.pendingStart;
+    if (!pending) throw new LeadError('请重新询问执行项目');
+    const id = input.answers?.project || input.answer;
+    const project = this.host.projects().find(item => item.id === id);
+    if (!project || !ask.options.includes(project.id)) throw new LeadError('请选择卡片上的可用项目');
+    const task = this.board.task(pending.saved || ask.taskId || pending.from);
+    if ((ask.taskId && task?.state !== 'active') || task?.paused || task?.state === 'done' ||
+        (ask.channel && task && task.channel !== ask.channel)) throw new LeadError('任务已变化，请重新选择');
+    this.board.target(task?.channel || ask.channel || '', project.id, true);
+    if (pending.saved) {
+      if (task?.state !== 'later' || task.conversations.length) throw new LeadError('任务已开始或不在稍后清单');
+      this.boardAction({ action: 'start', id: pending.saved, project: project.id });
+      this.resolve(ask, project.id, by);
+      return;
+    }
+    await this.dispatch('c:' + ask.id, pending.input, project, {
+      scope: { channel: ask.channel, taskId: ask.taskId }, key: ask.taskId || pending.from,
+      said: pending.words, sent: pending.attachments, own: false,
+      // Consume the choice after preflight, before a start whose outcome could be unknown after a restart.
+      ready: () => this.resolve(ask, project.id, by),
+    });
   }
 
   /**
@@ -4526,7 +4553,7 @@ export class Lead {
       const route = started.delivery ? '分支 ' + started.delivery.branch + ' 从 ' + started.delivery.start + '@' + started.delivery.base.slice(0, 7)
         + (this.board.task(at.key)?.resultOnly ? ' 起，只交本地分支，不合并' : ' 起，交付到 ' + started.delivery.target + '（' + TARGET_FROM[started.delivery.from] + '）')
         + (started.delivery.checkout && started.delivery.checkout !== started.delivery.target ? '，项目当前检出的 ' + started.delivery.checkout + ' 不受影响' : '') : '';
-      this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words, ...(at.sent.length ? { attachments: [...at.sent] } : {}), reason: [mode.why, pickProject!==project?'按已保存的项目偏好选择账号和模型':'', route, playbook ? '按打法「' + playbook.title + '」' : '', ...workReason(pick, text(input.difficulty).trim(), retried)].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
+      this.did(opened, { ...at.scope, action: 'start', turnId: started.turnId, asked: '', said: words, ...(at.sent.length ? { attachments: [...at.sent] } : {}), reason: [mode.why, pickProject!==project?'按已保存的项目偏好选择账号和模型':'', route, playbook ? '按打法「' + playbook.title + '」' : '', ...workReason(pick, text(input.difficulty).trim(), retried)].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
     });
   }
 
@@ -4586,7 +4613,7 @@ export class Lead {
       '\n任务自己的内容由你来写：开工时用 update_task 列出步骤（每一步谁做）和摘要，之后有进展、做了决定就更新；用户在任务里说的要求也记一行。对话都交回后整体核对会自己做，不用用户点。' +
       '\n你自己读、自己写就能交付的事（对比、汇总、查原因、写说明）不用开对话：' + (scope.taskId ? '' : 'open_task 开一件自己做的任务，') + '成果写进 ' + WORKSPACE_HOME + '/deliverables/<任务 ID>/，做完 deliver_task 交给用户验收。' +
       '\n询问状态、成果或原因时只查看，不派工、不催促、不改变任务。补充同一件事优先找已有任务和执行对话，不重复开工。暂停表示当前执行继续，结束后等用户决定。建议未被采纳前不能执行。' +
-      '\n用户明确要开工才 start_work；先读相关对话和项目材料，按需分工，独立工作才并行，依赖工作排入同一对话的 steps，并给出可检验的 check。只处理已交代的范围。要开始稍后任务用 start_saved_task，不重复创建。项目不明确先问，不要猜。用户只想记下时用 save_task。可用 suggest_task 提议后续工作，等用户决定。' +
+      '\n用户明确要开工才 start_work；先读相关对话和项目材料，按需分工，独立工作才并行，依赖工作排入同一对话的 steps，并给出可检验的 check。只处理已交代的范围。要开始稍后任务用 start_saved_task，不重复创建。项目不明确时让 start_work 或 start_saved_task 的 project 留空，由项目选择卡询问。用户只想记下时用 save_task。可用 suggest_task 提议后续工作，等用户决定。' +
       (scope.targetProject ? '用户已在任务面板点击交给领航，执行项目为 ' + scope.targetProject + '，用 start_work 安排。' :
        task ? '仅在用户明确要求继续或更改工作时才用 send 转达给当前执行对话。' : '');
 
@@ -4607,6 +4634,7 @@ export class Lead {
     // Files go along with what is handed to a conversation: those of this message unless the model names others (or none).
     const carry = { attachments: { type: 'array', items: str, description: '一起交给那个对话的附件：用户发给你的 ' + LEAD_UPLOADS + '… 路径。不写就带上用户这句话的全部附件；一个都不带写 []' } };
     const inChannel = this.channelFilter(scope.channel);
+    let choosingProject = false;
     const given = new Set(this.items.flatMap(item => item.type === 'user' && inChannel(item) &&
       (!scope.taskId || item.taskId === scope.taskId) ? item.attachments ?? [] : []));
     const handed = (value: unknown): string[] => {
@@ -4630,8 +4658,8 @@ export class Lead {
       }, ['task']),
       tool('save_task', '用户要求先记下，不执行', { goal: str }, ['goal']),
       SUGGEST,
-      tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
-        project: { ...str, description: '项目名，必须是下面列出的之一' }, ...workSpec(rules), ...carry }, ['project', 'text', ...workRequired(rules)]),
+      tool('start_work', '开一个新对话去做一件事。项目不明确时 project 留空，让用户点选。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
+        project: { ...str, description: '用户指定的项目名，不明确时留空' }, ...workSpec(rules), ...carry }, ['text', ...workRequired(rules)]),
       READ_PLAYBOOK,
       tool('write_playbook', '存一套新打法，或提议改一套已有的（同名就是改，写改完的全文；改已有的不会直接换掉，会出一行「存成打法？」给用户点）。只有用户这句话让你存或改打法时才用；你自己看出来的做法先问用户要不要存。打法只是做法，不给任何权限。', {
         name: { ...str, description: '打法名，几个字，如「修 bug」「发版前检查」' },
@@ -4769,14 +4797,21 @@ export class Lead {
           if (call.name === 'start_saved_task' && (scope.taskId || !saved || saved.state !== 'later' || saved.conversations.length ||
               (scope.channel && saved.channel !== scope.channel))) throw new LeadError('请选择当前范围内尚未开工的稍后任务');
           const preferred = saved?.project || task?.project || this.board.target(saved?.channel || scope.channel || '', '');
-          const target = text(input.project) || (saved ? preferred : '');
-          if (!target) throw new RuleRequired('请先选择执行项目');
+          const target = text(input.project) || scope.targetProject || preferred;
           if (scope.targetProject && target !== scope.targetProject) throw new LeadError('请选择任务指定的执行项目');
           const project = projects.find(item => item.id === target);
-          if (!project) throw new LeadError('没有这个项目：' + text(input.project));
+          if (!projects.length || (target && !project)) throw new LeadError(target ? '没有这个项目：' + target : '没有可用项目');
           const mentioned = everything().match(/[A-Za-z0-9_.-]+/g) ?? [];
-          if (!scope.targetProject && !mentioned.some(name => name === target) && target !== preferred) {
-            throw new RuleRequired('在哪个项目执行？可选项目有 ' + projects.map(p => p.id).join('、'));
+          if (!project || (!scope.targetProject && !mentioned.some(name => name === target) && target !== preferred)) {
+            const allowed = saved ? this.board.channel(saved.channel)?.projects : undefined;
+            const options = this.board.projectOptions(projects.map(p => p.id).filter(id => !allowed?.length || allowed.includes(id)));
+            if (!options.length) throw new LeadError('没有可用项目');
+            this.append({ ...this.stamp(), type: 'ask', kind: 'projectChoice', key: 'pc:' + short(),
+              conversationId: '', conversation: saved?.title || task?.title || '领航', projectId: '', turnId: '',
+              asked: '在哪个项目执行？', why: '', lean: '', options, free: false, evidence: [],
+              pendingStart: { from, words, input, attachments: handed(input.attachments), ...(saved ? { saved: saved.id } : {}) } });
+            choosingProject = true;
+            return 'end';
           }
           if (saved) {
             this.boardAction({action:'start', id:saved.id, project:target});
@@ -4877,6 +4912,7 @@ export class Lead {
         ...(this.draft && !this.draftInProgress ? { partial: this.draft } : {}) });
       return;
     } finally { this.toolRun = undefined; }
+    if (choosingProject) return;
     const said = outcome.kind === 'ask' ? outcome.question
       : outcome.kind === 'none' ? outcome.text : outcome.kind === 'unsettled' ? '这件我提交了，但没收到确认，不知道办成没有，交给你看一眼（上面那张「要你看一眼」的卡片）。' : '好了。';
     if (scope.taskId) this.board.reply(scope.taskId, clip(said, TASK_TEXT.update * 2));

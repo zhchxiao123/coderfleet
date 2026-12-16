@@ -32,6 +32,7 @@
   let drawerMode = '';
   let drawer = '';
   let drawerIndex = 0;
+  let projectPicker;
   const panelFolds = new Set();
   const ruleChecked = new Set();
   let watching = 0;
@@ -341,7 +342,7 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', projectChoice: '选择执行项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
   /** A job's card offers a merge (收下并合并) or 只交成果 only when it is that decision; one that offers neither (领航 holds the merge until its check, the review wants changes, the work stopped) asks the user to look. */
   const kindOf = item => item.kind === 'job' && !(item.options || []).some(option => option === '收下并合并' || option === '归档成果并关闭分支') ? '要你看一眼' : KINDS[item.kind];
   const MINE = '我去看';
@@ -433,7 +434,7 @@
   const answer = (button, item, input) => CF.busy(button, async () => {
     await CF.api('POST', 'lead/asks/' + item.id, ruled(item, input));
     if (drawerMode === 'history' && drawer === item.id) closeDrawer();
-    else if ((drawerMode === 'pending' || drawerMode === 'overview') && input.answer === MINE) closeDrawer();
+    else if ((drawerMode === 'pending' || drawerMode === 'overview') && (input.answer === MINE || item.kind === 'projectChoice')) closeDrawer();
     await CF.lead.refresh();
   });
   /** 我知道了 on a card that waits: it leaves 等你 (the card stays in the thread, still answerable), until something newer happens there. */
@@ -468,6 +469,34 @@
   }
 
   // ── Actions shared by inline cards and drawer cards ──
+  function projectControls(item) {
+    const backend = CF.state.backendId;
+    const choose = h('button.btn.primary.small', { 'aria-haspopup': 'listbox', dataset: { projectAsk: item.id }, on: { click: () => {
+      const root = choose.closest('.lead-drawer, .transcript, .lb-host') ?? choose.parentElement;
+      const current = { choose, backend, root };
+      current.picker = CF.picker(choose, {
+        items: item.options.map(id => ({ id, label: id })), title: item.asked, className: '.lead-project-picker',
+        placeholder: '搜索项目', empty: '没有匹配的项目', onPick: option => {
+          if (backend === CF.state.backendId) void answer(current.choose, item, { answers: { project: option.id } });
+        },
+        onClose: () => { if (projectPicker === current) projectPicker = null; },
+      });
+      projectPicker = current;
+    } } }, CF.icon('folder', 14), '选择项目', CF.icon('down', 12));
+    return [choose, h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: '取消' }) } }, '取消')];
+  }
+
+  // Keep the search field and its list in place while their card is drawn again.
+  function syncProjectPicker(current) {
+    const id = current.choose.dataset.projectAsk;
+    const choose = current.root.isConnected && [...current.root.querySelectorAll('[data-project-ask]')].find(button => button.dataset.projectAsk === id);
+    if (!choose || current.backend !== CF.state.backendId) current.picker.close();
+    else if (choose !== current.choose) {
+      current.choose = choose;
+      current.picker.setAnchor(choose);
+    }
+  }
+
   /** The answers a card gives (all but 我去看). */
   const givenOptions = item => item.options.filter(option => option !== MINE);
   /** 领航's view means this answer: it starts with its words. */
@@ -502,6 +531,7 @@
 
   /** What the user can do about a card in the drawer (full) or inline on a pending card (!full). */
   function controls(item, full) {
+    if (item.kind === 'projectChoice') return h('div.lead-actions', projectControls(item));
     const options = givenOptions(item);
     const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
     const asOptions = list => list.map((option, index) => optionButton(item, option, index, index === 0));
@@ -554,7 +584,7 @@
     const questions = item.questions ?? [];
     const options = givenOptions(item);
     const lean = plain(item.lean ?? '');
-    const quick = !questions.length
+    const quick = item.kind === 'projectChoice' ? projectControls(item) : !questions.length
       ? options.map((option, index) => optionButton(item, option, index, index === 0))
       : questions.length === 1 && !questions[0].multiSelect
         ? questions[0].options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [questions[0].question]: option.label } }) } }, option.label, questions[0].lean && index === 0 ? h('span.lead-q-mine', '建议') : null))
@@ -666,7 +696,7 @@
   function openPending(id = '') { drawerMode = 'pending'; drawer = id; renderDrawer(); renderBar(); }
   function openDrawer(id) { drawerMode = 'history'; drawer = id; renderDrawer(); renderBar(); }
   function openLedger() { drawerMode = 'ledger'; drawer = ''; renderDrawer(); renderBar(); }
-  function closeDrawer() { drawerMode = ''; drawer = ''; renderDrawer(); renderBar(); }
+  function closeDrawer() { projectPicker?.picker.close(); drawerMode = ''; drawer = ''; renderDrawer(); renderBar(); }
 
   /** Typing an answer happens in the one box: it answers this card until sent or let go. */
   function startReply(item) {
@@ -708,7 +738,7 @@
     const ready = Object.keys(picked).length === questions.length;
     const submit = questions.length ? h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } },
       questions.length > 1 ? '提交回答（' + Object.keys(picked).length + '/' + questions.length + '）' : '就这样回它') : null;
-    const given = givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
+    const given = item.kind === 'projectChoice' ? projectControls(item) : givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const card = h('div.lead-panel-card',
       h('div.body',
         h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
@@ -784,6 +814,13 @@
 
   function renderDrawer() {
     if (!parts?.drawer) return;
+    drawDrawer();
+    if (projectPicker?.root === parts.drawer) syncProjectPicker(projectPicker);
+    if (drawerMode && drawerMode !== 'ledger' && !projectPicker?.picker.node.contains(document.activeElement)
+        && !parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
+  }
+
+  function drawDrawer() {
     if (!drawerMode) {
       parts.mask.hidden = true;
       parts.drawer.hidden = true;
@@ -808,7 +845,6 @@
         h('div.dh', h('div.tags', h('span.lead-drawer-title', run ? '在跑 ' : '等你 ', h('b' + (!run && panel.dataset.count !== '0' ? '.amber' : ''), panel.dataset.count)),
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕'))),
         h('div.db.overview-db', panel));
-      if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');
       if (body) body.scrollTop = scrolled;
       return;
@@ -857,7 +893,6 @@
           (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
             rest.map(waitingThereRow))
             : current || ready.length ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
-      if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');
       if (body) body.scrollTop = bodyScroll;
       const queue = parts.drawer.querySelector?.('.lead-drawer-queue');
@@ -867,7 +902,7 @@
       return;
     }
     const item = drawer ? view()?.items.find(entry => entry.id === drawer && entry.type === 'ask') : undefined;
-    if (!item) { drawerMode = ''; drawer = ''; renderDrawer(); return; }
+    if (!item) { drawerMode = ''; drawer = ''; drawDrawer(); return; }
     const sameHistory = parts.drawer.dataset.mode === 'history' && parts.drawer.dataset.ask === item.id;
     const scrolled = sameHistory ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
     parts.mask.hidden = false;
@@ -875,7 +910,6 @@
     parts.drawer.dataset.mode = 'history';
     parts.drawer.dataset.ask = item.id;
     parts.drawer.replaceChildren(...drawerBody(item));
-    if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
     const body = parts.drawer.querySelector?.('.db');
     if (body) body.scrollTop = scrolled;
   }
@@ -1684,11 +1718,12 @@
   }
 
   function render(force = false) {
-    if (!host?.isConnected) return;
+    if (!host?.isConnected) { projectPicker?.picker.close(); return; }
     const state = view();
     // Until its state comes, the page says why it is not there; the thread and the box are put back as soon as it does (a cold start
     // opens this page before the first read has come back).
     if (!state) {
+      projectPicker?.picker.close();
       host.replaceChildren(missing ? h('div.empty', h('h3', '这个后端还没有领航'), h('p', '把后端升级到和 App 一样的版本就有了。'))
         : problem ? h('div.empty', h('h3', '暂时读不到领航'), h('p', problem + '。会自己再试。'))
         : h('div.empty', h('div.spinner', { style: 'margin: 0 auto 12px' }), h('p', '正在读领航…')));
@@ -1770,6 +1805,7 @@
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
       // Its answer as it is being written is the reply it will be: this run's cards (a conversation opened) already sit under it, as they will once it is kept.
       ...pageThread(filtered));
+    if (projectPicker && !projectPicker.choose.isConnected) syncProjectPicker(projectPicker);
     if (channel && !transcript.hidden && !filtered.length && more && !older.requested && !onlyConv) {
       older.requested = true;
       void loadEarlier(inner.querySelector('.lead-earlier button'));
@@ -1885,6 +1921,7 @@
     spendItem,
 
     mount(container) {
+      projectPicker?.picker.close();
       const inner = h('div.transcript-inner');
       const transcript = h('div.transcript', inner);
       // A narrow thread lays its one-line rows out as two (theme.css, `.narrow`). A class and not a container query: inside a query

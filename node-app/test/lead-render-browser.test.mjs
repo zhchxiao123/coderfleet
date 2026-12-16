@@ -217,12 +217,12 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
   }
 });
 
-function checkBoard(run) {
+function checkBoard(run, hash = '') {
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-board-'));
   try {
     const file = page(dir, run);
     const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
-      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href + hash], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -618,4 +618,125 @@ test('conversation filters keep focus and a visible selection without colliding 
       visible, fits, focused: document.activeElement === buttons[1]});
   });
   assert.deepEqual(result, {first: ['全部'], changes: ['领航派发'], selected: ['领航派发'], visible: true, fits: true, focused: true});
+});
+
+function projectChoicePage() {
+  const { CF } = window;
+  const options = Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0'));
+  const card = { type: 'ask', kind: 'projectChoice', id: 'pick', conversation: '领航', conversationId: '', projectId: '', turnId: '',
+    asked: '在哪个项目执行？', options, free: false, why: '', lean: '', evidence: [] };
+  const state = { configured: true, enabled: true, waiting: 1, rest: 0, watching: [],
+    items: [{ type: 'user', id: 'request', text: '核对登录页的回归结果' }, card] };
+  CF.state.backendId = 'local';
+  CF.state.lead = state;
+  CF.getWithStatus = async () => state;
+  CF.app = { setBar() {}, rerender() {} };
+  CF.chat = { sync() {} };
+  const posts = [];
+  CF.api = async (method, path, body) => {
+    posts.push({ method, path, body });
+    card.resolved = { by: 'user', answer: body.answers?.project || body.answer };
+    state.waiting = 0;
+  };
+  const out = document.getElementById('out');
+  out.style.cssText = 'display:flex;height:100vh';
+  const pane = CF.h('div.pane', { style: 'width:100%;height:100%;display:flex;flex-direction:column' });
+  out.append(pane);
+  CF.lead.mount(pane);
+  CF.lead.openPending(card.id);
+  pane.querySelector('.lead-drawer .x').click();
+  if (posts.length || !pane.querySelector('.lead-drawer').hidden) throw Error('closing the card should leave it unanswered');
+  CF.lead.openPending(card.id);
+  const button = label => [...pane.querySelectorAll('.lead-panel-card button')].find(el => el.textContent === label);
+  button('选择项目').click();
+  const list = document.querySelector('.picker-list');
+  const input = document.querySelector('.picker-search input');
+  const rows = () => [...list.querySelectorAll('button')].map(el => el.textContent);
+  const all = rows();
+  list.scrollTop = list.scrollHeight;
+  const scrolls = list.scrollTop > 0;
+  list.scrollTop = 0;
+  const filter = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+  const stage = location.hash.slice(1);
+  if (stage === 'before') return;
+  filter('missing');
+  const empty = list.textContent;
+  filter(' CLIENT-6 ');
+  const matches = rows();
+  input.setSelectionRange(2, 4);
+  CF.lead.openPending(card.id);
+  if (stage === 'redraw') {
+    const result = {
+      focus: document.activeElement === input,
+      selection: [input.selectionStart, input.selectionEnd],
+      query: input.value,
+      matches: rows(),
+    };
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    result.escapeFocus = document.activeElement === button('选择项目');
+    const closed = () => !document.querySelector('.lead-project-picker');
+    button('选择项目').click();
+    pane.querySelector('.lead-drawer .x').click();
+    result.drawerClosed = closed() && pane.querySelector('.lead-drawer').hidden;
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    state.items.pop();
+    CF.lead.openPending(card.id);
+    result.removed = closed();
+    state.items.push(card);
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    card.resolved = { by: 'user', answer: 'client-01' };
+    CF.lead.openPending(card.id);
+    result.resolved = closed();
+    result.posts = posts;
+    document.getElementById('result').textContent = JSON.stringify(result);
+    return;
+  }
+  if (stage === 'filter') return;
+  if (stage === 'cancel') {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (posts.length || document.querySelector('.lead-project-picker')) throw Error('close submitted an answer');
+    button('取消').click();
+  } else {
+    list.querySelectorAll('button')[3].click();
+  }
+  setTimeout(() => {
+    document.getElementById('result').textContent = JSON.stringify({ all, scrolls, matches, empty, posts,
+      closed: !document.querySelector('.lead-project-picker') && !pane.querySelector('.lead-panel-card') });
+  }, 30);
+}
+
+test('desktop project picker keeps search focus across drawer redraw and closes with its card', { skip: !binary }, () => {
+  assert.deepEqual(checkBoard(projectChoicePage, '#redraw'), {
+    focus: true, selection: [2, 4], query: ' CLIENT-6 ',
+    matches: ['client-60', 'client-61', 'client-62', 'client-63', 'client-64'],
+    escapeFocus: true, drawerClosed: true, removed: true, resolved: true, posts: [],
+  });
+});
+
+test('desktop project question searches and scrolls through all 64 candidates, closes and submits one answer', { skip: !binary }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-project-choice-'));
+  try {
+    const url = pathToFileURL(page(dir, projectChoicePage)).href;
+    const args = ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1000,740', '--virtual-time-budget=1200'];
+    for (const stage of ['selected', 'cancel']) {
+      const dom = execFileSync(binary, [...args, '--dump-dom', url + '#' + stage], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const result = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
+      assert.equal(result.crash, undefined);
+      assert.deepEqual(result.all, Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0')));
+      assert.equal(result.scrolls, true);
+      assert.deepEqual(result.matches, ['client-60', 'client-61', 'client-62', 'client-63', 'client-64']);
+      assert.equal(result.empty, '没有匹配的项目');
+      assert.deepEqual(result.posts, [{ method: 'POST', path: 'lead/asks/pick', body: stage === 'cancel' ? { answer: '取消' } : { answers: { project: 'client-63' } } }]);
+      assert.equal(result.closed, true);
+    }
+    if (process.env.CF_PROJECT_SHOTS) {
+      for (const stage of ['before', 'filter', 'selected']) {
+        execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-' + stage + '.png'), url + '#' + stage], { timeout: 30000, stdio: 'ignore' });
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
