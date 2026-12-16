@@ -101,6 +101,8 @@ export interface Ask extends Base {
   readonly review?: string;
   /** Only a repair decision. The verdict the user saw must still belong to this exact version. */
   readonly repairReview?: string;
+  /** A request for evidence only. Superseded when this exact version is successfully verified. */
+  readonly proofVersion?: string;
   /**
    * A delivery job's one decision (统一交付): the target, candidate and range it is for (`binding`, what answering it
    * authorizes and nothing else), and what the card shows of them.
@@ -245,6 +247,7 @@ export interface LeadProject {
 }
 /** What 领航 reaches the rest of the backend through: the same functions the App's and the phone's requests call. */
 export interface LeadHost {
+  readPull?(url:string):Promise<import('./lead-watch.js').PullState>;
   llm(): SystemLLMConfig;
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
@@ -263,6 +266,8 @@ export interface LeadHost {
   liveTurns(): Turn[];
   job(conversationId: string): { job: Job } | undefined;
   changes(conversationId: string): Promise<Changes>;
+  /** Read-only check. Never cache a delivery or close a branch just because its worker failed. */
+  readonly untouchedBranch?: (id: string, jobId: string) => Promise<boolean>;
   answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
   /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
   send(conversationId: string, text: string, attachments?: readonly string[]): Promise<string>;

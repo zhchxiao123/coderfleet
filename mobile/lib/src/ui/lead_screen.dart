@@ -190,7 +190,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     }
     setState(() {
       _tab=tab;
-      _target='';
+      _selectedTask='';
       if (changed) {
         _drafts[_channel]=input.text;
         _channel=channel;
@@ -211,12 +211,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     openChannel: (id) => _navigate('对话', channel: id),
   );
 
-  String _selectedTask = '';
+  late String _selectedTask = widget.initialTask;
 
   Widget? _contextList() {
     final board = lead.view?.board;
     if (board == null || _tab == '频道') return null;
-    if (_tab == '任务') return _tasksContextList(board);
+    if (_tab == '任务') return board.tasks.any((t) => t.id == _selectedTask) ? _tasksContextList(board) : null;
     return _channelsContextList(board);
   }
 
@@ -322,9 +322,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   Widget _tasksContextList(LeadBoard board) {
     final tasks = board.tasks.where((t) => _channel.isEmpty || t.channel == _channel).toList();
-    final activeId = _selectedTask.isNotEmpty && tasks.any((t) => t.id == _selectedTask)
-        ? _selectedTask
-        : (tasks.isNotEmpty ? tasks.first.id : '');
+    final activeId = _selectedTask;
     const order = [('wait', '等你'), ('held', '停着'), ('run', '正在做'), ('suggested', '领航建议'), ('later', '稍后'), ('done', '已完成')];
     return Theme(
       data: widget.app,
@@ -422,8 +420,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     }
   }
 
-  late String _target = widget.initialTask;
-  var _panel = GlobalKey<LeadBoardPanelState>();
+  final _panel = GlobalKey<LeadBoardPanelState>();
 
   void _showTask(String id) {
     final task = lead.view?.board?.tasks.where((t) => t.id == id).firstOrNull;
@@ -436,10 +433,13 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       showMessage(context, '请先处理输入框里的附件或回复');
       return;
     }
+    if (_tab == '任务' && _selectedTask == id && _panel.currentState != null) {
+      _panel.currentState!.selectTask(id);
+      return;
+    }
     setState(() {
       _tab = '任务';
-      _target = id;
-      _panel = GlobalKey<LeadBoardPanelState>();
+      _selectedTask = id;
       if (_channel.isNotEmpty && task.channel != _channel) {
         _drafts[_channel] = input.text;
         _channel = '';
@@ -1161,10 +1161,14 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           ]),
           actions: [
             if (view != null) ...[
+              if (board != null)
+                IconButton(tooltip: '待办 ${view.inboxCount}', onPressed: () => _openPanel(),
+                  icon: Badge.count(count: view.inboxCount, isLabelVisible: view.inboxCount > 0,
+                    child: const Icon(Icons.inbox_outlined))),
               if (board == null) ...[
                 _waitButton(palette, view.waitingConversations.length),
                 _runButton(palette, view.watching.where((item) => item.status == 'running').length),
-              ] else if (_tab=='对话' && view.enabled)
+              ] else if (_tab=='对话')
                 IconButton(tooltip:'处理记录',icon:const Icon(Icons.history_rounded),onPressed:_openLedger)
               else if (_tab=='任务' && !dockSidebar(context))
                 IconButton(tooltip:'定时任务',icon:const Icon(Icons.alarm),onPressed:()=>_select(Destination.schedules)),
@@ -1174,8 +1178,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           ],
         ),
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
-          key: _panel, feed: lead, channel: _channel, tab: _tab, initialTask: _target, open: openConversation, decide: _openPanel,
-          masterDetail: dockSidebar(context),
+          key: _panel, feed: lead, channel: _channel, tab: _tab, initialTask: _selectedTask, open: openConversation, decide: _openPanel,
           onSelectTask: (id) {
             _selectedTask = id;
             _updateSidebar();
@@ -1212,6 +1215,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       );
 
   bool _requestedHistory = false;
+  bool _fullHistory = false;
   Widget _body(Palette palette, LeadView? view) {
     if (view == null) {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
@@ -1219,7 +1223,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     }
     // A tool audit with a progressId is already shown under its originating message.
     final shown = (view.board?.filter(lead.thread, _channel) ?? lead.thread)
-        .where((item) => item.progressId.isEmpty).toList();
+        .where((item) => item.progressId.isEmpty && (view.board == null || _fullHistory ||
+            !_settled(item) || item.files.isNotEmpty || item.attachments.isNotEmpty)).toList();
     if (shown.isEmpty && _channel.isNotEmpty && lead.earlier > 0 && !_requestedHistory && !lead.historyLoaded) {
       _requestedHistory = true;
       final channel = _channel;
@@ -1726,7 +1731,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           // What waits, and the card the sheet was opened at even if it was waved off with 我知道了 (it no longer counts, but is still answered).
           final palette = context.palette, list = [...?lead.view?.items.where((item) => item.open && !item.archived && (!item.dismissed || item.id == _panelItem))];
           // What 等你 counts: not the one waved off it was opened at (shown, still answerable, but neither counted nor listed).
-          final waiting = list.where((item) => !item.dismissed).length;
+          final ready = lead.view?.awaitingAcceptance ?? const <LeadTask>[];
+          final waiting = lead.view?.board == null ? list.where((item) => !item.dismissed).length : lead.view!.inboxCount;
           // The card unfolded was answered: the one that took its place unfolds.
           if (!list.any((item) => item.id == _panelItem)) _panelItem = list.isEmpty ? '' : list[min(_panelIndex, list.length - 1)].id;
           _panelIndex = max(0, list.indexWhere((item) => item.id == _panelItem));
@@ -1735,9 +1741,15 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           // And the ones the backend counts that 领航 has no row for (a conversation it does not follow, work the user stopped).
           final others = [...?lead.view?.waitingList.where((row) => !list.any((item) => item.conversationId == row.id) && !there.any((item) => item.id == row.id))];
           return _sheet(sheet, (context) => [
-            if (list.isNotEmpty || (there.isEmpty && others.isEmpty))
+            if (ready.isNotEmpty || list.isNotEmpty || (there.isEmpty && others.isEmpty))
               Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(waiting == 0 ? '没有等你的事了' : '等你 $waiting',
                   style: TextStyle(color: waiting == 0 ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
+            for (final task in ready)
+              ListTile(title: Text('验收 · ${task.title}'), trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _showTask(task.id);
+                }),
             // 这 N 件都按建议办: the cards whose view names an answer they take, answered with it at once; what could not be is said.
             if (list.where((item) => item.advised && !item.dismissed).length > 1)
               Padding(padding: const EdgeInsets.fromLTRB(0, 0, 0, 8), child: Align(alignment: Alignment.centerLeft, child: FilledButton.tonal(
@@ -1749,7 +1761,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                   final done = await act(() async { left = await widget.client.leadFollow(ids, ticked: [...ids.where(_ruleTicks.contains)]); });
                   if (!done || !mounted) return;
                   if (left.isNotEmpty) showMessage(this.context, '${left.length} 件没办成：${left.first}');
-                  final last = !(lead.view?.items.any((entry) => entry.waiting) ?? false);
+                  final last = lead.view?.inboxCount == 0;
                   if (last && sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop();
                 },
                 child: Text('这 ${list.where((item) => item.advised && !item.dismissed).length} 件都按建议办')))),
@@ -2016,6 +2028,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             child: Text(faint ? text : '· $text', style: TextStyle(color: faint ? palette.text3 : palette.text, fontSize: faint ? 12.5 : 14, height: 1.5)));
         return _sheet(sheet, (context) => [
           Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text('今天的账', style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
+          if (view.board != null)
+            SwitchListTile(title: const Text('完整来往'), value: _fullHistory,
+              onChanged: (value) {
+                setState(() => _fullHistory = value);
+                Navigator.of(sheet).pop();
+              }),
           Row(key: const ValueKey('ledgerNumbers'), children: [number(ledger.done.length, '替你办了'), number(ledger.asked.length, '交给你定'), number(ledger.waiting, '还在等你')]),
           head('替你办了的'),
           for (final part in leadTally(ledger.done).split('，').where((part) => part.isNotEmpty)) line(part),

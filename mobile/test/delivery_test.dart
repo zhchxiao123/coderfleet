@@ -63,15 +63,54 @@ Future<void> reveal(WidgetTester tester, Finder what) async {
 }
 
 void main() {
+  testWidgets('本地分支展示实际交付提交，人工确认独立于自动化检查', (tester) async {
+    final b = backendWith({
+      ...task({...delivery('closed','已交付，保留分支'), 'head':sha},phase:'accept'),
+      'resultOnly':true, 'criteria':[{'id':'A1','title':'交用户验收','status':'manual'}],
+    });
+    await openTask(tester,b);
+    await tester.tap(find.text('交付与验收'));
+    await settle(tester);
+    expect(find.text('仅交付分支，不合并 · cb52e15'),findsOneWidget);
+    expect(find.textContaining('分支改动 7 个文件',findRichText:true),findsOneWidget);
+    await tester.tap(find.textContaining('验收清单'));
+    await settle(tester);
+    expect(find.textContaining('待你确认'),findsOneWidget);
+    expect(find.text('本轮延期'),findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('项目经验和公开 PR 巡查在任务里可查', (tester) async {
+    final b=backendWith({
+      ...task(delivery('reviewing','复审中')),
+      'project':'web','watch':{'mode':'read','signals':['CI 失败']},
+    });
+    b.lead!['board']['lessons']=[{'project':'web','source':'t1','text':'切换竖屏时检查遮罩'}];
+    await openTask(tester,b);
+    await tester.tap(find.text('管理'));
+    await settle(tester);
+    final tile=find.text('项目经验 · 1');
+    await reveal(tester,tile);
+    await tester.tap(tile);
+    await settle(tester);
+    expect(find.text('切换竖屏时检查遮罩'),findsOneWidget);
+    expect(find.text('CI 失败'),findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('任务同时展示执行进度、待决定事项、交付要求和追加决定', (tester) async {
     await openTask(tester, backendWith({
       ...task(delivery('reviewing', '复审中')),
       'status': 'run', 'label': '复审中 · 待决定', 'activity': '复审中',
       'deliveryStatus': '进行中', 'needsDecision': true, 'outcome': '交付去重后的项目页',
       'decisions': [{'text': '另需支持竖屏'}],
+      'criteria':[{'id':'A1','title':'核验竖屏','status':'pending'}],
     }));
     expect(find.text('进行中 · 复审中 · 有待决定事项'), findsOneWidget);
     expect(find.text('交付要求 · 交付去重后的项目页'), findsOneWidget);
+    await tester.tap(find.text('交付与验收'));
+    await settle(tester);
+    expect(find.text('验收清单 · 已通过 0 / 1'),findsOneWidget);
     await tester.tap(find.text('后续要求与决定（1）'));
     await settle(tester);
     expect(find.text('另需支持竖屏'), findsOneWidget);
@@ -81,6 +120,8 @@ void main() {
 
   testWidgets('交付 on the task page: start → target, the checkout left alone, waiting for 领航\'s check, what lands apart from what does not', (tester) async {
     await openTask(tester, backendWith(task(delivery('reviewing', '复审中', note: '等这件任务的整体核对，通过后才出合并决定'))));
+    await tester.tap(find.text('交付与验收'));
+    await settle(tester);
     expect(find.text('交付'), findsOneWidget);
     expect(find.byKey(const ValueKey('delivery:c1')), findsOneWidget);
     expect(find.text('main@eb9dfa1'), findsOneWidget);
@@ -102,6 +143,8 @@ void main() {
       {'conversation': reviewer['id'], 'account': 'claude-b', 'state': 'changes', 'label': '复审要改', 'version': sha.substring(0, 12), 'tests': 'npm test 1 failed', 'reasons': '结论：要改', 'by': 'rule', 'at': '2026-12-15T07:00:00Z'},
     ]})).lead!['board'];
     await openTask(tester, b);
+    await tester.tap(find.text('交付与验收'));
+    await settle(tester);
     final row = find.byKey(ValueKey('review:${reviewer['id']}'));
     await reveal(tester, row);
     expect(find.textContaining('复审要改，交回执行对话', findRichText: true), findsOneWidget);
@@ -116,6 +159,8 @@ void main() {
     final b = backendWith(task(delivery('merged', '已合入 main', merged: true), archived: true, phase: 'accept'));
     b.archivedFiles['4bd973a3b8ea/48aca227/verify.log'] = utf8.encode('npm test\n7 passed\n');
     await openTask(tester, b);
+    await tester.tap(find.text('交付与验收'));
+    await settle(tester);
     expect(find.byKey(const ValueKey('merged:c1')), findsOneWidget);
     expect(find.text('已合入 main：提交 cb52e15，main 现在在 bc9db54'), findsOneWidget);
     // The stage is not said a second time next to the real result.
@@ -240,11 +285,11 @@ void main() {
       await settle(tester);
       await screenshot(tester, '$shots/$shot-top.png');
       if (scroll) {
-        await reveal(tester, find.text('成果').first);
+        if (find.text('成果').evaluate().isNotEmpty) await reveal(tester, find.text('成果').first);
         await screenshot(tester, '$shots/$shot.png');
       }
     }
-    // 复审中: the whole check of the task left a part unconfirmed: no merge decision yet.
+    // Before the first decision, a branch has only just been dispatched.
     var b = await stage('03-checking');
     await taskPage(b, 'phone-03-task-checking');
     await teardown(tester);
@@ -254,7 +299,7 @@ void main() {
     await workspacePage(tester, '任务');
     await tester.tap(find.text(title).first);
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '处理决定'));
+    await tester.tap(find.text('分支交付').first);
     await settle(tester);
     final other = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('other:'));
     if (other.evaluate().isNotEmpty) { await tester.tap(other.first); await settle(tester); }

@@ -4,7 +4,7 @@
 // What a task says of itself (摘要, 下一步, its steps, 决定与更新) is written by the conversation 领航 keeps for it (`record`,
 // update_task in lead.ts). Where it stands is never written: `view` reads it from what is the case (turns running, cards open,
 // the overall check), for both Apps alike (lead-progress.ts `phaseOf`, `stepStates`).
-import { PHASE_LABELS, STEP_LABELS, TASK_BUDGET, TASK_BUDGET_MAX, TASK_TEXT, failureHint, handoff, phaseOf, stepStates, stepsFrom,
+import { PHASE_LABELS, STEP_LABELS, TASK_BUDGET, TASK_BUDGET_MAX, TASK_TEXT, failureHint, startupFailure, handoff, phaseOf, stepStates, stepsFrom,
   type Assignment, type Phase, type Progress, type Review, type Step, type StepFacts } from './lead-progress.js';
 import type { CarriedNotes } from './lead-files.js';
 import { randomUUID } from 'node:crypto';
@@ -12,10 +12,12 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'nod
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
-import { branchStand, delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
-import { requirements, revisionOf, taskGoal, type Agreement } from './lead-agreement.js';
+import { changeLessons, type Lesson } from './lead-lessons.js';
+import { newWatch, type Watch } from './lead-watch.js';
+import { riskLevel, branchStand, delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
+import { acknowledge, checklist, currentCriteria, applyDecision, decideItem, evaluate, requirements, revisionOf, taskGoal, type Agreement } from './lead-agreement.js';
 import { archived, archiveRoot } from './lead-archive.js';
-import { handBack, reviewLabel, reviewRefusal, reviewStep, type BranchReview } from './lead-review.js';
+import { issueHistory, handBack, reviewEvidence, reviewLabel, reviewRefusal, reviewStep, type BranchReview } from './lead-review.js';
 
 export class BoardError extends Error {}
 export interface Scope { channel?: string; taskId?: string; targetProject?: string; verify?: boolean; verifyVersion?: string; transfer?: { from: string; turn?: string; account: string; checkout?: string } }
@@ -28,6 +30,9 @@ interface Channel { pinned?: boolean; id: string; name: string; purpose: string;
 export interface WorkerDelivery {
   branch: string; start: string; base: string; checkout: string; target: string; from: string; fromLabel: string;
   stage: DeliveryStage;
+  reviewRequired?: boolean;
+  reviewStatus?: string;
+  head?: string;
   stageLabel: string;
   /** Its reviews (复审, a step of the task each), oldest first: each with its own conversation, the version it looked at and its verdict. */
   reviews: ReviewShown[];
@@ -58,6 +63,8 @@ interface Worker {
 /** Who a line of 决定与更新 is by: the user (said or did it on the task), 领航 (did or wrote it), or a check's result. */
 type NoteKind = 'you' | 'lead' | 'check';
 interface Task extends Progress, Agreement {
+  watch?:Watch;
+  completedAt?:string;
   stopped?: boolean;
   retained?: Record<string, { key: string; version: string }>;
   delegated?: string[];
@@ -74,7 +81,7 @@ interface Task extends Progress, Agreement {
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
   history: { at: string; text: string; evidence?: string; kind?: NoteKind }[];
 }
-interface Data { pinnedProjects?: string[]; channels: Channel[]; tasks: Task[]; notes?: Record<string,string> }
+interface Data { lessons?:Lesson[]; pinnedProjects?: string[]; channels: Channel[]; tasks: Task[]; notes?: Record<string,string> }
 
 /**
  * What lead.ts knows of the moment and the board does not: which of its runs are going, which cards are open, whether it
@@ -227,6 +234,16 @@ export class LeadBoard {
       tasks: this.data.tasks.map(t => ({ title: t.title, note: text((t as { note?: unknown }).note) })),
     };
   }
+  lessons(project:string) { return (this.data.lessons??[]).filter(l=>l.project===project); }
+  hasWatches() { return this.data.tasks.some(t=>t.state==='active' && t.watch && !t.paused); }
+  updateWatch(key:string, watch:Watch) {
+    const data=structuredClone(this.data);
+    const t=data.tasks.find(t=>t.id===key);
+    if (t?.watch?.id!==watch.id || t.paused || t.state!=='active' || t.project!==watch.project) return false;
+    t.watch={...watch,attempted:watch.attempted??t.watch.attempted};
+    this.write(data);
+    return true;
+  }
   task(key: string) { return this.data.tasks.find(t => t.id === key); }
   /** The tasks the user confirmed done (历史). */
   finished() { return this.data.tasks.filter(t => t.state === 'done').map(t => t.id); }
@@ -268,7 +285,11 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     t.source ??= words;
-    if (!t.outcome && agreement?.outcome && !t.conversations.length) Object.assign(t, agreement);
+    if (!t.outcome && agreement && !t.conversations.length) {
+      if (agreement.outcome) Object.assign(t, agreement);
+      else if (agreement.criteria?.length) t.criteria = agreement.criteria;
+      if (agreement.confirm) t.confirm = true;
+    }
     if (!t.conversations.includes(conversation.id)) t.conversations.push(conversation.id);
     const job = this.host.job(conversation.id)?.job;
     const environment = job?.owner?.taskId === key ? {id:job.id,branch:job.branch,directory:job.directory,
@@ -315,7 +336,11 @@ export class LeadBoard {
     if (!t || t.state === 'done') throw new BoardError('这件任务不在了，或已经完成');
     const summary = clipped(input.summary, TASK_TEXT.summary), next = clipped(input.next, TASK_TEXT.next), update = clipped(input.update, TASK_TEXT.update);
     const steps = Array.isArray(input.steps) && input.steps.length ? stepsFrom(input.steps, new Set(currentIds(t))) : undefined;
-    if (!summary && !next && !update && !steps) throw new BoardError('summary、next、update、steps 至少写一样');
+    const expanded = checklist(input.criteria,t.criteria);
+    if (expanded.length > (t.criteria?.length??0)) {
+      t.criteria = expanded;
+      t.revision = (t.revision??0)+1;
+    } else if (!summary && !next && !update && !steps) throw new BoardError('summary、next、update、steps 至少写一样');
     if (summary) t.summary = summary;
     if (next) t.next = next;
     if (steps) t.steps = steps;
@@ -357,6 +382,7 @@ export class LeadBoard {
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active' || t.decisions?.some(d => d.source === source)) return;
     t.revision = (t.revision ?? 0) + 1;
+    applyDecision(t,words);
     (t.decisions ??= []).push({ source, text: words });
     log(t, words, undefined, 'you');
     this.write(data);
@@ -405,7 +431,7 @@ export class LeadBoard {
     const t = this.task(key);
     if (!t) return true;
     const byId = new Map(this.host.conversations().map(c => [c.id, c]));
-    return !!t.outcome || !!t.revision || this.checks(this.workers(t, byId, new Map()).filter(w => !w.previous));
+    return !!t.outcome || !!t.revision || !!t.recovered || this.checks(this.workers(t, byId, new Map()).filter(w => !w.previous));
   }
   /**
    * The check a task stands on (`version`: how it stands now): its overall check, when it holds for that; else, for a task of
@@ -413,12 +439,15 @@ export class LeadBoard {
    */
   private checkFor(t: Task, current: readonly Worker[], version: string): Review | undefined {
     if (t.overall?.turn === version) return t.overall;
-    const d = t.outcome || t.revision || this.checks(current) ? undefined : current[0]?.delivery;
+    const d = t.outcome || t.revision || t.recovered || this.checks(current) ? undefined : current[0]?.delivery;
     const review = d?.reviews.at(-1);
     return d?.merged ? { turn: version, verdict: 'ready', summary: t.summary || d.stageLabel,
       evidence: d.stageLabel + '：提交 ' + d.merged.head + '，' + d.merged.target + ' 现在在 ' + d.merged.commit + (review ? '；' + review.label + (review.tests ? '，测试：' + review.tests : '') : ''), next: '' } : undefined;
   }
   /** The reviews of a conversation's branch, on the task it is linked to (none: none). */
+  historyOf(conversation: string): BranchReview[] {
+    return this.linked(conversation)?.branchReviews?.[conversation] ?? [];
+  }
   reviewsOf(conversation: string): BranchReview[] {
     const t = this.linked(conversation);
     return (t?.branchReviews?.[conversation] ?? []).filter(r => r.state === 'running' || r.revision === t?.revision);
@@ -457,15 +486,27 @@ export class LeadBoard {
     this.write(data);
   }
   /** Delivery of the verified checkout itself. Never removes it or merges its contents. */
-  retain(key: string, conversation: string, candidate: string) {
+  canRetainInstead(key: string, conversation: string): boolean {
+    const t = this.task(key);
+    if (!t || t.state !== 'active' || t.paused || t.stopped || t.watch || t.resultOnly !== undefined ||
+        currentIds(t).length !== 1 || currentIds(t)[0] !== conversation || !this.checkout(t,conversation)) return false;
+    const job = this.host.job(conversation)?.job;
+    const step = this.stepOf(t,conversation,job);
+    const check = this.checkOf(key);
+    return !!job?.candidate?.landing.files.length && !job.approved && !job.candidate.pending.length &&
+      job.owner?.taskId === key && step?.next === 'go' && (!step.wanted || step.review?.state === 'pass') &&
+      check?.verdict === 'ready' && !!check.evidence && !check.unconfirmed;
+  }
+  retain(key: string, conversation: string, candidate: string, userChoice = false) {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     const check = this.checkOf(key);
-    if (!t?.resultOnly || t.paused || t.state !== 'active' || check?.verdict !== 'ready' || check.unconfirmed
+    if (!t || !(userChoice ? this.canRetainInstead(key,conversation) : t.resultOnly) || t.paused || t.state !== 'active' || check?.verdict !== 'ready' || check.unconfirmed
         || this.host.job(conversation)?.job.candidate?.key !== candidate) return;
     (t.retained ??= {})[conversation] = { key: candidate, version: check.turn };
-    log(t, '按约定保留分支，未合并。交付后可在原执行对话管理分支。', undefined, 'lead');
+    log(t, '按约定保留分支，未合并。交付后可在原执行对话管理分支。', undefined, userChoice ? 'you' : 'lead');
     this.write(data);
+    return true;
   }
   private kept(t: Task, id: string) {
     const item = t.retained?.[id];
@@ -501,19 +542,87 @@ export class LeadBoard {
     this.write(data);
   }
   // Bind a task-wide assessment to the exact set of per-worker results. One that passed is what the task comes to: its summary.
-  overall(key: string, result: Review) {
+  private proofStamp(t: Task, version: string) {
+    return (worker?: string) => {
+      if (!worker) return version;
+      const c = currentIds(t).includes(worker) && this.host.conversations().find(c => c.id === worker);
+      return c ? JSON.stringify([t.revision, worker, this.stampOf(c)]) : '';
+    };
+  }
+  overall(key: string, result: Review, checks?: unknown) {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
+    if (this.version(key) !== result.turn) throw new BoardError('任务已变化，请重新核对');
+    result = evaluate(t, this.proofStamp(t, result.turn), checks, result);
     t.overall = result;
     if (result.verdict === 'ready') t.summary = result.summary;
     log(t, '整体核对 · ' + result.summary + (result.unconfirmed ? '（未确认：' + result.unconfirmed + '）' : ''), result.evidence, 'check');
     this.write(data);
+    return result;
   }
   private checkout(t: Task, conversation: string) {
     const job = this.host.job(conversation)?.job;
     return job && job.owner?.taskId === t.id && job.id === t.assignments?.[conversation]?.environment?.id &&
       !job.approved ? job.id : undefined;
+  }
+  /** A retry that did no work is not a second deliverable. Keep its branch and history.
+   * A different assignment, mixed outputs, outstanding authority or uncertain Git state must stay put. */
+  async recoverAttempts(id: string, version: string, eligible: (worker: string) => boolean, confirmed = false): Promise<string[]> {
+    const inspect = this.host.untouchedBranch;
+    if (!inspect) return [];
+    const plan = () => {
+      const t = this.task(id);
+      if (!t || t.state !== 'active' || t.stopped || t.paused || this.version(id) !== version) return;
+      const ids = currentIds(t);
+      const byId = new Map(this.host.conversations().map(c => [c.id, c]));
+      if (t.watch || ids.length < 2 || ids.some(key => !eligible(key) || !this.checkout(t,key) ||
+          byId.get(key)?.attention || this.host.queued?.(key).length || this.host.turns(key).some(turn => active(turn) || turn.permission))) return;
+      const finished = ids.filter(key => byId.get(key)?.status === 'done');
+      if (finished.length !== 1) return;
+      const successor = finished[0]!;
+      const job = this.host.job(successor)?.job;
+      const part = t.assignments?.[successor];
+      if (!job?.candidate?.landing.files.length || job.state !== 'open' || !part || job.candidate.pending.length) return;
+      if (this.stepOf(t, successor, job)?.next !== 'go' || this.reviewsOf(successor).some(r => r.state === 'running')) return;
+      const failed = ids.filter(key => key !== successor);
+      for (const key of failed) {
+        const old = this.host.job(key)?.job;
+        const before = t.assignments?.[key];
+        const turns = this.host.turns(key);
+        if (!old || old.state !== 'open' || old.candidate || !before || !turns.length || !turns.every(startupFailure)
+            || t.branchReviews?.[key]?.length || old.projectId !== job.projectId ||
+            old.target !== job.target || old.base !== job.base || byId.get(key)?.status !== 'failed') return;
+        if (old.owner?.reviewPolicy === 'required' && job.owner?.reviewPolicy !== 'required' && job.owner?.reviewPolicy !== 'skip') return;
+        const exact = JSON.stringify(before.steps) === JSON.stringify(part.steps) && before.goal === part.goal && before.check === part.check;
+        if (!exact && !confirmed) return;
+      }
+      return { successor, failed, byId };
+    };
+    const before = plan();
+    if (!before) return [];
+    for (const key of before.failed) if (!await inspect(key, this.host.job(key)!.job.id)) return [];
+    const after = plan();
+    if (!after || after.successor !== before.successor) return [];
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === id)!;
+    const workers = this.workers(t, after.byId, new Map());
+    const recipient = t.assignments![after.successor]!;
+    const obligations = new Set<string>();
+    for (const key of after.failed) {
+      const old = t.assignments![key]!;
+      if (old.goal !== recipient.goal) obligations.add(old.goal);
+      if (old.check && old.check !== recipient.check) obligations.add(old.check);
+      for (const step of old.steps) if (!recipient.steps.includes(step)) obligations.add(step);
+      (t.retired ??= []).push(key);
+      (t.handedOff ??= {})[key] = {...workers.find(w => w.id === key)!, previous:true, canHandoff:false};
+      for (const step of t.steps ?? []) if (step.by === key) step.by = after.successor;
+    }
+    if (obligations.size) recipient.check = [recipient.check, '原分工仍须核对：', ...obligations].join('\n');
+    t.recovered = (t.recovered ?? 0) + 1;
+    log(t, '已核实 ' + after.failed.length + ' 个重复尝试启动失败且分支无改动。保留历史和分支，原验收要求由「' + after.byId.get(after.successor)!.name + '」一起交付。', undefined, 'lead');
+    this.write(data);
+    return after.failed;
   }
   transfer(id: string, conversation: string) {
     const t = this.task(id);
@@ -523,8 +632,10 @@ export class LeadBoard {
     const checkout = this.checkout(t,c.id);
     if (output.running || output.permission || (this.host.job(c.id) && !checkout) || c.attention) throw new BoardError('请先处理执行、审批或分支');
     const snapshot = this.workers({...t,conversations:[conversation]},new Map([[c.id,c]]),new Map())[0]!;
+    const step = this.stepOf(t,conversation,this.host.job(conversation)?.job);
+    const findings = step?.next === 'changes' && step.review ? '\n' + reviewEvidence(step.review) : '';
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
-      message:handoff([t.goal, requirements(t)].filter(Boolean).join('\n'),t.assignments?.[conversation],output.result,output.files) };
+      message:handoff([t.goal, requirements(t)].filter(Boolean).join('\n'),t.assignments?.[conversation],output.result,output.files) + findings };
   }
   /** A line of 决定与更新: what the user said in the task (`you`), or what 领航 answered or did there. */
   reply(key: string, note: string, kind: NoteKind = 'lead') {
@@ -583,7 +694,13 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
-    if (pending.has(t.id) && !['pin', 'pause', 'stop', 'budget'].includes(action)) throw new BoardError('领航还在处理这件事');
+    if (action==='lesson') {
+      try { data.lessons=changeLessons(data.lessons??[],t,this.host.projects().find(p=>p.id===t?.project),input); }
+      catch(error) { throw new BoardError((error as Error).message); }
+      this.write(data);
+      return t.id;
+    }
+    if (pending.has(t.id) && !['pin', 'pause', 'stop', 'budget','watch','criterion'].includes(action)) throw new BoardError('领航还在处理这件事');
     const workers = currentIds(t);
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status)
       || (this.host.job(c.id) && !(action === 'done' && this.kept(t, c.id)))));
@@ -621,6 +738,41 @@ export class LeadBoard {
         for (const r of Object.values(t.branchReviews ?? {}).flat()) if (r.state === 'running')
           Object.assign(r, { cancelled: true, state: 'void', done: new Date().toISOString(), why: '用户停止了任务' });
         note = '你停下了这件任务'; break;
+      case 'watch': {
+        if (t.state !== 'active') throw new BoardError('只能设置当前任务的巡查');
+        const worker = workers[0] ?? '';
+        const job = worker && this.host.job(worker)?.job;
+        const branch = t.resultOnly && workers.length === 1 && job && job.owner?.taskId === t.id && !job.approved
+          ? { worker, job: job.id, revision: t.revision } : undefined;
+        const dependency = text(input.dependency);
+        if (input.mode !== 'off' && dependency) {
+          const seen = new Set([t.id]);
+          let dep = data.tasks.find(other => other.id === dependency);
+          if (!dep || dep.project !== t.project) throw new BoardError('请选择同项目的前置任务');
+          while (dep) {
+            if (seen.has(dep.id)) throw new BoardError('任务不能循环依赖');
+            seen.add(dep.id);
+            const next: string | undefined = dep.watch?.dependency;
+            dep = data.tasks.find(other => other.id === next);
+          }
+        }
+        const previous = t.watch;
+        try { t.watch = newWatch(input, t.project, branch); }
+        catch (error) { throw new BoardError((error as Error).message); }
+        if (t.watch && t.watch.url === previous?.url && t.watch.branch?.job === previous.branch?.job)
+          t.watch.attempted = previous.attempted;
+        note = !t.watch ? '关闭任务巡查' : ({ observe: '仅记录本地巡查', read: '只读关注公开 PR', repair: '允许在指定独立分支处理 CI 失败' })[t.watch.mode];
+        break;
+      }
+      case 'criterion': {
+        const item = text(input.item);
+        if (t.state !== 'active' || typeof input.defer !== 'boolean' || !decideItem(t, item, input.defer))
+          throw new BoardError('验收项已变化，请刷新任务');
+        t.revision = (t.revision ?? 0) + 1;
+        note = (input.defer ? '延期' : '恢复') + item + ' · ' + t.criteria!.find(c => c.id === item)!.title;
+        (t.decisions ??= []).push({ source: 'criterion:' + t.revision, text: note });
+        break;
+      }
       case 'pin': t.pinned = !t.pinned; break;
       case 'budget': {
         const budget = typeof input.budget === 'number' ? input.budget : Number(text(input.budget).trim() || NaN);
@@ -632,21 +784,26 @@ export class LeadBoard {
       case 'move':
         this.channel(channel); t.channel = channel; note = '已调整频道，原执行项目不变'; break;
       case 'done':
+        if (t.stopped) throw new BoardError('请先恢复已停止的任务，再确认完成');
         if (t.state === 'done') throw new BoardError('这件事已经完成');
         if (t.state === 'suggested' || busy()) throw new BoardError('请先处理执行中的对话、审批或分支');
         t.snapshot = this.workers(t, new Map(this.host.conversations().map(c => [c.id,c])), new Map());
         if (t.snapshot.some(w => w.running)) throw new BoardError('请先处理执行中的对话');
         if (verified && (this.version(t.id) !== verified || t.confirm || !t.outcome || t.paused)) throw new BoardError('交付要求已变化');
+        if (!verified) acknowledge(t, this.version(t.id), t.overall);
+        t.completedAt = new Date().toISOString();
         t.state = 'done'; note = verified ? '已核对交付要求，任务完成' : '你确认完成'; break;
       case 'later':
         if (busy() || t.state === 'done') throw new BoardError('先停下执行或处理分支，再放到稍后');
         t.state = 'later'; note = '已放到稍后'; break;
       case 'resume':
         if (t.state !== 'later' || (!workers.length && !t.summary && !t.overall)) throw new BoardError('该任务没有可恢复的对话');
-        t.state = 'active'; note = '恢复跟进'; break;
+        t.state = 'active';
+        if (t.stopped) { delete t.stopped; t.paused = false; }
+        note = '恢复跟进'; break;
       case 'reopen':
         if (t.state !== 'done' || workers.some(c => this.linked(c))) throw new BoardError('任务未完成或对话已关联其他任务');
-        delete t.snapshot; t.confirm = true; t.paused = workers.length > 0;
+        delete t.snapshot; delete t.completedAt; delete t.watch; t.confirm = true; t.paused = workers.length > 0;
         t.state = workers.length ? 'active' : 'later'; note = '重新打开'; break;
       case 'start':
         if (workers.length || t.state === 'done') throw new BoardError('已有执行对话，请在任务中继续');
@@ -730,7 +887,7 @@ export class LeadBoard {
   /** Where the review of a delivery branch stands for the candidate it handed back (lead-review.ts `reviewStep`); none without one. */
   private stepOf(t: Task, id: string, job: Job | undefined) {
     if (!job || !delivers(job) || !job.candidate) return undefined;
-    return reviewStep(job.owner?.reviewPolicy ?? 'auto', job.candidate, this.reviewsOf(id), handBack(this.host.turns(id)));
+    return reviewStep(job.owner?.reviewPolicy ?? 'auto', job.candidate, this.reviewsOf(id), handBack(this.host.turns(id)), this.historyOf(id));
   }
   /** Where a facts' set of open delivery decisions is kept for `workers` (set by `view` for the call). */
   private deciding: ReadonlySet<string> = new Set();
@@ -751,7 +908,7 @@ export class LeadBoard {
     const stand = own ? branchStand(own, this.host.turns(id).at(-1)) : undefined;
     const step = own ? this.stepOf(t, id, own) : undefined;
     // (Whether the task is checked as a whole before this branch's merge decision: `checks`.)
-    const wants = !!t.outcome || !!t.revision || !(single && (done ? !done.only : !!own && (candidate?.landing.files.length ?? 1) > 0));
+    const wants = !!t.outcome || !!t.revision || !!t.recovered || !(single && (done ? !done.only : !!own && (candidate?.landing.files.length ?? 1) > 0));
     const checked = wants ? check() : undefined;
     let stage: WorkerDelivery['stage'];
     let stageLabel: string;
@@ -780,12 +937,14 @@ export class LeadBoard {
     else if (wants && !(checked?.verdict === 'ready' && !checked.unconfirmed?.trim())) {
       stage = 'pending';
       stageLabel = checked?.unconfirmed?.trim() ? '整体核对待补证' : checked ? '整体核对未通过' : '待整体核对';
-      note = checked?.unconfirmed?.trim() ? '没确认：' + checked.unconfirmed : checked?.summary || '等这件任务的整体核对，通过后才出合并决定';
+      note = checked?.unconfirmed?.trim() ? '没确认：' + checked.unconfirmed : checked?.summary || (t.resultOnly ? '核对通过后保留本地分支，不合并' : '等这件任务的整体核对，通过后才出合并决定');
     }
+    else if (t.resultOnly) { stage = 'pending'; stageLabel = '核对交付分支'; note = '仅保留本地分支，不合并'; }
     else { stage = 'pending'; stageLabel = candidate.landing.files.length ? '待处理合并' : '待归档成果'; }
     return {
       branch: own?.branch ?? done?.branch ?? env?.branch ?? '', start: own?.baseBranch ?? env?.start ?? '', base: (own?.base ?? env?.base ?? '').slice(0, 12),
       checkout: own?.checkout ?? env?.checkout ?? '', target, from, fromLabel: from ? TARGET_FROM[from] : '',
+      ...(step && candidate ? { reviewRequired: step.wanted, reviewStatus: step.label, head: candidate.head } : {}),
       stage, stageLabel, note: note || (step && stage !== 'merging' && stage !== 'working' ? step.label : ''),
       reviews: (t.branchReviews?.[id] ?? []).map(review => ({ conversation: review.conversation, account: review.account, state: review.state, label: reviewLabel(review),
         version: review.head.slice(0, 12), tests: review.tests ?? '', reasons: (review.reasons ?? '').slice(0, 600), by: review.by, at: review.at })),
@@ -859,7 +1018,7 @@ export class LeadBoard {
       const running = current.filter(w => (w.running && !w.attention) || w.reviewing).length;
       const version = revisionOf(t) + versionOf(current.map(w => w.id), id => { const w = current.find(w => w.id === id); return w && ((w.work || w.turn || '') + (w.mark ?? '')); });
       const assessment = snapshot ? overall : this.checkFor(t, current, version);
-      const checks = !!t.outcome || !!t.revision || this.checks(current);
+      const checks = !!t.outcome || !!t.revision || !!t.recovered || this.checks(current);
       // Handed back: every conversation stopped on a finished turn (or on a branch that passed its review), nothing pending in it.
       const back = current.every(w => (w.state === 'review' || (w.branchPending && !w.running)) && !!w.turn);
       const branch = current.some(w => w.branchPending && !this.kept(t, w.id));
@@ -875,29 +1034,44 @@ export class LeadBoard {
           const step = this.stepOf(t, w.id, this.host.job(w.id)?.job);
           return step?.next === 'blocked' ? step.held : step?.stopRepair;
         }).find(Boolean);
-      const stalled = t.paused ? '自动推进暂停了，这件任务停在这里' : failure || (unfollowed ? '有对话只是关联，领航不替你跟' : '') || facts.idle
+      const stalled = t.paused ? '自动推进暂停了，这件任务停在这里' : failure || (unfollowed ? '有对话只是关联，领航不替你跟' : '') || current.find(w => w.failure)?.failure || facts.idle
         || (!current.length ? '现在没有在推进的事' : !checks && branch ? '分支已交回，尚未合并' : facts.noCheck(t.id, version));
-      const phase: Phase | '' = active ? phaseOf({ card: !!asked, running: running > 0, arranging, attending, back, checked: assessment?.verdict ?? '', branch, stalled }) : '';
+      const watched=t.watch?.mode==='repair' && t.watch.branch;
+      const candidate=watched && this.host.job(watched.worker)?.job.candidate;
+      const waitForCI=!!(active && watched && (watched.revision!==t.revision || !candidate ||
+        t.watch?.pull?.head!==candidate.head || t.watch.pull.ci!=='passed' || t.watch.pull.state==='closed'));
+      const phaseBeforeCI: Phase | '' = active ? phaseOf({ card: !!asked, running: running > 0, arranging, attending, back, checked: assessment?.verdict ?? '', branch, stalled }) : '';
+      const stopped = active && !!t.stopped;
+      const awaitingCI = !stopped && waitForCI && phaseBeforeCI==='accept';
+      const phase = stopped || awaitingCI?'held':phaseBeforeCI;
       const needsDecision = active && !!asked;
-      const parallel = needsDecision && running > 0;
-      const deliveryStatus = t.state === 'done' ? '已交付' : !active ? '未开始' : phase === 'accept' ? '待验收' : '进行中';
-      const cancelling = t.stopped && (current.some(w => w.running)
+      const parallel = !stopped && needsDecision && running > 0;
+      const deliveryStatus = t.state === 'done' ? '已交付' : !active ? '未开始' : stopped ? '已停止' : phase === 'accept' && !waitForCI ? '待验收' : '进行中';
+      const cancelling = stopped && (current.some(w => w.running)
         || Object.values(branchReviews ?? {}).flat().some(r => r.cancelled && (!!r.conversation && this.host.turns(r.conversation).some(turn => turn.id === r.turn && ['running','starting'].includes(turn.status)))));
       const activity = !active ? '' : cancelling ? '仍有工作未停' : t.stopped ? '已停止' : current.some(w => w.reviewing) ? '复审中'
         : running ? '执行中' : t.paused ? '已暂停' : arranging ? '安排中' : phase === 'check' ? '核对中'
-        : needsDecision ? '等待决定' : phase === 'accept' ? '核对结束' : '已阻塞';
-      const status = !active ? t.state : parallel ? 'run' : phase === 'ask' || phase === 'accept' ? 'wait' : phase === 'held' ? 'held' : 'run';
+        : needsDecision ? '等待决定' : awaitingCI ? '等待 CI' : phase === 'accept' ? '核对结束' : '已阻塞';
+      const status = !active ? t.state : awaitingCI ? 'held' : parallel ? 'run' : phase === 'ask' || phase === 'accept' ? 'wait' : phase === 'held' ? 'held' : 'run';
       const ready = phase === 'accept';
+      const failed = current.filter(w => w.failure && w.delivery && !w.previous);
+      const recoverVersion = active && !t.watch && !stopped && !t.paused && !running && !arranging && failed.length > 0 &&
+        failed.length === current.length - 1 && current.some(w => w.delivery?.landing?.count && w.branchPending && this.stepOf(t,w.id,this.host.job(w.id)?.job)?.next === 'go') &&
+        current.every(w => w.delegated && !w.question && !w.attention) &&
+        failed.every(w => this.host.turns(w.id).every(startupFailure)) ? version : undefined;
       const why = phase !== 'held' ? '' : stalled && !(back && assessment) ? stalled
         : assessment && assessment.verdict !== 'ready' ? '核对没过：' + assessment.summary
         : assessment && branch ? '核对过了，分支还没合并' : current.some(w => w.state === 'missing') ? '有关联对话不可用' : stalled || '对话停下了，没有在推进';
-      const guide = t.state === 'suggested' ? '这是领航的建议，你点了才开工。'
+      const guide = stopped ? (cancelling ? '已请求停止，仍有执行没有结束，请查看执行对话。' : '已停止。恢复自动推进后才会继续核对或交付。')
+        : awaitingCI ? '等待当前分支的 CI 通过。若只需本地结果，可在设置巡查中关闭分支修复。'
+        : t.state === 'suggested' ? '这是领航的建议，你点了才开工。'
         : t.state === 'done' ? '已完成，随时可以回看成果。'
         : t.state === 'later' ? (t.conversations.length ? '放在稍后了，恢复后接着推进。' : '只是记下了，还没开工。')
         : phase === 'ask' ? '有一步等你定。' + (running ? '别的步骤在继续，不用等这一步。' : '')
         : phase === 'accept' ? '成果在下面。看过没问题就确认完成；哪里不对，在最下面直接说。'
         : phase === 'check' ? (back ? '对话都交回了，领航在核对。这一步不用你，核对完会更新结果。' : '对话停下了，领航在看。这一步不用你。')
         : phase === 'work' ? (arranging && !running ? '领航在安排。现在不用你做什么。' : '现在不用你做什么，做完或有事要你定会告诉你。')
+        : recoverVersion ? '有执行对话启动失败。若属于同一分工的重复尝试，可在右上角「⋯」选择「归并失败重试」。'
         : why + '。可以在最下面说一句让它接着做，或在右上角「⋯」里自己收掉。';
       const names = new Map(workers.map(w => [w.id, w.name]));
       const stepFacts = (id: string): StepFacts | undefined => {
@@ -940,15 +1114,15 @@ export class LeadBoard {
       const reviewing = current.find(w => w.reviewing);
       const reviewingOnly = current.length === 1 && (reviewing || current[0]?.delivery?.stage === 'review-failed');
       const next = t.state === 'done' || phase === 'accept' || reviewingOnly ? '' : t.next ?? '';
-      const line = (phase === 'ask' ? asked : phase === 'held' ? why : reviewing?.delivery?.stageLabel) || next || summary || t.history[0]?.text || '';
+      const line = stopped || awaitingCI?guide:(phase === 'ask' ? asked : phase === 'held' ? why : reviewing?.delivery?.stageLabel) || next || summary || t.history[0]?.text || '';
       // (As the `done` action holds it: nothing running, no approval pending, no branch left open.)
       const busy = !snapshot && current.some(w => w.attention || w.running || (w.state !== 'missing' && !!this.host.job(w.id) && !this.kept(t, w.id)));
-      return { ...fields, activity, deliveryStatus, needsDecision, conversations:current.map(w=>w.id), workers, arranging, status, phase,
-        label: parallel ? activity + ' · 有待决定事项' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+      return { ...fields,recoverVersion,waitForCI, issues:issueHistory(branchReviews), risk: current.flatMap(w=>{ const changes=this.host.job(w.id)?.job.candidate?.landing; return changes?[riskLevel(changes)]:[]; }), criteria: snapshot ? t.criteria??[] : currentCriteria(t,this.proofStamp(t,version)), activity, deliveryStatus, needsDecision, conversations:current.map(w=>w.id), workers, arranging, status, phase,
+        label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
         guide, summary, next, line, steps, deliverables, assessment, version, ready, running,
         // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)
-        canVerify: active && back && !arranging && !facts.checking.has(t.id) && (current.length > 0 || !!t.summary || deliverables.length > 0),
-        canFinish: (active || t.state === 'later') && !arranging && !busy,
+        canVerify: active && !stopped && back && !arranging && !facts.checking.has(t.id) && (current.length > 0 || !!t.summary || deliverables.length > 0),
+        canFinish: !t.stopped && (active || t.state === 'later') && !arranging && !busy,
         // (`budget`, `rounds`: how many rounds it may advance by itself and has; `spent`: none left, it waits for the user's word to go on.)
         budget:t.budget ?? TASK_BUDGET, rounds:t.rounds ?? 0, spent:this.spent(t.id),
         updated: [t.updated,...current.map(w => w.at)].sort().at(-1) };
@@ -965,6 +1139,6 @@ export class LeadBoard {
       .sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a))
         || (last.get(b) ?? 0) - (last.get(a) ?? 0) || a.localeCompare(b, 'zh-CN') || (a < b ? -1 : a > b ? 1 : 0));
     const accounts = Object.fromEntries(projects.map(p => [p.id,p.accounts.map(a => a.name)]));
-    return { channels, projectShortcuts, tasks, accounts };
+    return { channels, projectShortcuts, tasks, accounts, lessons:this.data.lessons??[] };
   }
 }

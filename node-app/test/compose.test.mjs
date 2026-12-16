@@ -35,6 +35,9 @@ test('docker-compose generation matches the recorded output', async () => {
     const actual = (await generateCompose(workspace, 'docker')).data;
     assert.deepEqual(Object.keys(expected.services).sort(),
       ['claude-project-alpha', 'codex-project-beta', 'ide-project-alpha', 'lead-tools', 'lead-tools-relay', 'opencode-project-gamma', 'proxy-relay']);
+    for (const key of ["claude-project-alpha", "codex-project-beta", "opencode-project-gamma", "lead-tools"]) {
+      assert.equal(actual.services[key].init, true, key + " needs an init process to reap orphaned children");
+    }
     assert.deepEqual(actual, expected);
     // 领航工具 holds nothing of the host or of any account, has no capabilities, and its network holds only its own relay: not the
     // projects' containers, not the main relay (with its bridges to the backend and the helper). Both start only when 领航 asks.

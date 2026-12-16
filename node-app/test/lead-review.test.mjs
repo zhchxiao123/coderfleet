@@ -386,3 +386,56 @@ test('stop withdraws a pending branch decision and resume offers a fresh card fo
     assert.equal(r.w.counts.accept, 0);
   } finally { await r.close(); }
 });
+
+test('a vague automatic repair reply carries the exact findings and changing blockers have a hard stop', async () => {
+  const { r, lead, c, finish } = await branchRig();
+  try {
+    r.w.script = ({event,results}) => results ? '' : event.includes('结论是要改')
+      ? [['reply',{conversation:c.id,text:'继续做上次说的修改',reason:'阻断项'}]] : [['nothing',{}]];
+    await r.scans(lead,12);
+    for(let n=1;n<=4;n++) {
+      await finish('结论：要改\n- [focus-'+n+'] 点击第'+n+'项后发送快捷键仍生效\n测试：node --test focus');
+      if(n===4) break;
+      const author=r.w.turns[c.id].at(-1);
+      assert.ok(author.prompt.includes('[focus-'+n+'] 点击第'+n+'项后发送快捷键仍生效'),author.prompt);
+      assert.match(author.prompt,/node --test focus/);
+      r.w.changes[c.id]=sized(6+n,70);
+      Object.assign(author,{status:'done',answer:'已改',finishedAt:later()});
+      c.last={id:author.id,finishedAt:author.finishedAt};
+      c.status='done';
+      await r.scans(lead,12);
+    }
+    assert.equal(r.w.counts.send,3);
+    assert.equal(r.w.counts.accept,0);
+    const [card]=asks(lead);
+    assert.ok(card.repairReview);
+    assert.match(card.asked,/自动返工/);
+    await r.scans(r.lead(),15);
+    assert.equal(r.w.counts.send,3);
+    assert.equal(r.w.counts.review,4);
+  } finally { await r.close(); }
+});
+
+test('an intervening task clarification cannot reset the repair cap or make a stale verdict apply',()=>{
+  const v={key:'k',head:'h',landing:sized(6,75)};
+  const reviews=Array.from({length:4},(_,i)=>({...v,revision:i<2?0:1,state:'changes',reasons:'问题'+i,after:'a'}));
+  assert.match(reviewStep('required',v,reviews.slice(2),'a',reviews).stopRepair||'',/已连续 4 次/);
+  assert.equal(reviewStep('required',v,[],'a',reviews).next,'arrange');
+});
+
+test('repeating the same disallowed automatic instruction stops at the card without sending',async()=>{
+  const {r,c,lead,finish}=await branchRig();
+  try {
+    let tries=0;
+    r.w.script=({event})=>{
+      if(!event.includes('结论是要改')||tries>=5)return '';
+      tries++;
+      return [['reply',{conversation:c.id,text:'推送分支',reason:'复审'}]];
+    };
+    await r.scans(lead,12);
+    await finish('结论：要改\n输入状态不对');
+    assert.equal(tries,2);
+    assert.equal(r.w.counts.send,0);
+    assert.ok(asks(lead).some(a=>a.repairReview));
+  } finally {await r.close();}
+});

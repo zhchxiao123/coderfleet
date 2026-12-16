@@ -38,7 +38,9 @@ export const TASK_LOOK: readonly ToolSpec[] = [
  * What a task says of itself is written by the conversation kept for it, with this tool: its summary, what comes next, a line
  * of 决定与更新, its steps. Where each step stands is read from what is the case (lead-progress.ts `stepStates`), not written.
  */
+const criteria = { type:'array', maxItems:32, items:{type:'string',maxLength:240}, description:'整件任务的独立必验项，按顺序编号 A1、A2 等。人工验收由 confirm 表示，不写成测试项。首次派发列全，后续 update_task 仅追加用户新增的要求，不重复、不自行删减。用户可说“延期 A2”或“恢复 A2”。' };
 export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容，用户在任务页上看到的就是这些：摘要（做到哪了、结论是什么）、下一步、决定与更新里的一行、步骤。开工时列步骤；有进展、做了决定、情况变了就更新。只写有依据的；每一步现在是在做、等用户、没过还是做完，页面按对话和卡片的实际情况显示，不用你写。', {
+  criteria,
   summary: { ...str, description: '摘要：这件事现在做到哪、结论是什么，给没看过过程的人看，最多 ' + TASK_TEXT.summary + ' 字。没有新内容就不写' },
   next: { ...str, description: '下一步是什么、谁来做，一句话' },
   update: { ...str, description: '记进「决定与更新」的一行：你做了什么决定、依据是什么，或者发生了什么，一两句话' },
@@ -51,6 +53,7 @@ export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容�
 }, []);
 /** A task 领航 does by itself: opened with this, worked on in its 工作间, handed over for acceptance with deliver_task. */
 const AGREEMENT = {
+  criteria,
   outcome: { ...str, description: '每次必填。整件任务做到哪一步算交付，列明成果、必验项和排除项。以完整上下文为准，不能扩大授权。' },
   confirm: { type: 'boolean', description: '仅用户明确要求亲自验收时填 true。其他任务达到约定终点、证据齐全并且没有待处理的操作时自动收尾。' },
   resultOnly: { type: 'boolean', description: '交付止于分支、补丁、PR 或结果时填 true。只在任务本身要求集成代码时填 false。更新 PR 不等于合并。' },
@@ -59,9 +62,13 @@ export const OPEN_TASK = tool('open_task', '这件事你自己读、自己写就
   ...AGREEMENT, goal: { ...str, description: '用户要的是什么，照用户的话写完整' } }, ['goal']);
 /** What an overall check, or 领航's own delivery, says: the same fields, the same bounds (lead-progress.ts `review`). */
 export const CHECK_FIELDS = {
+  checks: {type:'array',description:'逐项填写验收证据，包括未通过项。只有证据完全来自一个独立对话、与其他分工无关时才填 conversation，否则绑定整件任务。',items:{type:'object',properties:{
+    id:str,status:{type:'string',enum:['passed','failed']},evidence:str,conversation:str
+  },required:['id','status','evidence']}},
   summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么' },
   evidence: { ...str, description: '依据：你自己看到、读到、查到的东西。执行者自己说的不算你验证过的' },
-  unconfirmed: { ...str, description: '没有证据、没法确认的部分，照实写（如「手机端没有截图，没法确认界面」）；都确认了就不写' },
+  scopeNote: { ...str, description: '说明验证方式及边界，例如使用模拟数据、未打包、未上真机。只写约定之外的限制，保留在证据里，不会阻止交付' },
+  unconfirmed: { ...str, description: '只写约定范围内缺少证据的要求或必要安全检查。没有要求的额外测试和可选复审不属于缺口。都确认了就省略此字段' },
   ui: { type: 'string', enum: [...UI_CHECKS], description: '有界面改动时填，照「' + UI_PLAYBOOK + '」打法核对：passed 表示你这一轮打开过实际运行的截图、看过没问题（没打开过截图会被拒绝）；unconfirmed 表示拿不到截图、没法确认，并在 unconfirmed 里说明。没有界面改动不填' },
 };
 export const DELIVER_TASK = tool('deliver_task', '你自己做的任务（没有执行对话）做完了：对照目标核对一遍，交付结果。成果文件先写好。没有证据的部分写进 unconfirmed，不要说成确认过。需要手动确认或证据不全时保留待验收。', CHECK_FIELDS, ['summary', 'evidence']);

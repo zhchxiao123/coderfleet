@@ -23,7 +23,7 @@ export const QUOTA_OUT = 100;
 /** How many findings are remembered as told (lead/state.json `patrolled`), oldest first. */
 export const PATROLLED_KEPT = 300;
 
-export type FindingKind = 'progress' | 'quiet' | 'failed' | 'queued' | 'quota' | 'idle';
+export type FindingKind = 'ci' | 'progress' | 'quiet' | 'failed' | 'queued' | 'quota' | 'idle';
 /** One thing a patrol found. `key` names it as it stands now: the same key is told once; when what it is about changes, so does the key. */
 export interface Finding { readonly key: string; readonly kind: FindingKind; readonly taskId: string; readonly conversationId: string; readonly text: string }
 

@@ -410,7 +410,7 @@ void main() {
     expect(find.text('暂停自动推进（正在跑的对话照常做完）'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('taskProcess')));
+    await tester.tap(find.text('执行对话'));
     await settle(tester);
     await tester.ensureVisible(find.text('分工与操作'));
     await settle(tester);

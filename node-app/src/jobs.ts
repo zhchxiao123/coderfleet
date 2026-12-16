@@ -60,9 +60,12 @@ export interface MergeResult { readonly target: string; readonly head: string; r
  * Whether a change is risky enough to want an independent review: more than 4 files or 100 lines, a deleted file, or a path
  * that touches auth, migrations, dependencies, deployment and the like. A pure reading of the change; who reviews is the task's.
  */
+export function riskLevel(changes: Changes) {
+  const sensitive = changes.files.some(file => file.status === 'deleted' || /auth|permission|privacy|vault|security|secret|migration|schema|billing|payment|lockfile|lock\.|package\.json|\.github|deploy|docker|\.sql$/i.test(file.path));
+  return sensitive ? '敏感变更' : changes.files.length > 4 || changes.added + changes.removed > 100 ? '较大变更' : '小范围变更';
+}
 export function risky(changes: Changes): boolean {
-  return changes.files.length > 4 || changes.added + changes.removed > 100 ||
-    changes.files.some(file => file.status === 'deleted' || /auth|permission|security|secret|migration|schema|billing|payment|lockfile|lock\.|package\.json|\.github|deploy|docker|\.sql$/i.test(file.path));
+  return riskLevel(changes) !== '小范围变更';
 }
 
 export interface TaskWork {
@@ -433,6 +436,22 @@ export class Jobs {
    */
   public async snapshot(project: WorkspaceProject, job: Job) {
     return (await this.withSnapshot(project, job, ['g write-tree'], true)).trim();
+  }
+
+  /** Even ignored leftovers, a detached checkout, or an empty commit rule out an unused retry. */
+  public async untouched(project: WorkspaceProject, job: Job): Promise<boolean> {
+    if (!open(job) || !job.base || job.approved || job.candidate) return false;
+    const read = (...args: string[]) => this.git(project, job.directory, '--no-optional-locks', ...args);
+    if ((await read('symbolic-ref', 'HEAD')).trim() !== 'refs/heads/' + job.branch ||
+        (await read('rev-parse', 'HEAD')).trim() !== job.base) return false;
+    const status = await read('status', '--porcelain', '-z', '--untracked-files=all', '--ignored', '--ignore-submodules=none');
+    if (!status) return true;
+    // start() creates this one ignored symlink. A replacement, even an ignored file, belongs to the user.
+    if (status !== '!! .coderfleet-uploads\0') return false;
+    const result = await this.exec(project, ['bash', '-c',
+      'if [ -L "$1" ] && [ "$(readlink "$1"; echo .)" = "$(printf "%s\\n." "$2")" ]; then echo same; fi',
+      '_', job.directory + '/.coderfleet-uploads', ROOT + '/.coderfleet-uploads']);
+    return result.trim() === 'same';
   }
 
   /** Everything the worktree differs from its base by, committed or not (the index is left alone). */

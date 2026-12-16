@@ -135,11 +135,11 @@ void main() {
       await _open(tester, b, mode);
       await workspacePage(tester, '任务');
       await screenshot(tester, '$out/$name-07-task-list.png');
-      await tester.tap(find.text('待验收 1'));
-      await settle(tester);
+      expect(find.textContaining('待验收'), findsWidgets);
       await tester.tap(find.text('任务详情加成果预览（两端）').first);
       await settle(tester);
       await screenshot(tester, '$out/$name-08-task-accept.png');
+      await tester.ensureVisible(find.byKey(const ValueKey('taskProcess')));
       await tester.tap(find.byKey(const ValueKey('taskProcess')));
       await settle(tester);
       await tester.drag(find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first, const Offset(0, -600));

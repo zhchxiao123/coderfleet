@@ -32,6 +32,7 @@
       "platform": "linux/amd64",
       "pull_policy": "never",
       "container_name": "claude-alpha",
+      "init": true,
       "restart": "unless-stopped",
       "networks": {
         "intnet": {}
@@ -88,6 +89,7 @@
       "platform": "linux/amd64",
       "pull_policy": "never",
       "container_name": "codex-beta",
+      "init": true,
       "restart": "unless-stopped",
       "networks": {
         "extnet": {}
@@ -136,6 +138,7 @@
       "platform": "linux/amd64",
       "pull_policy": "never",
       "container_name": "coderfleet-lead-tools",
+      "init": true,
       "restart": "unless-stopped",
       "profiles": [
         "lead-tools"
@@ -209,6 +212,7 @@
       "platform": "linux/amd64",
       "pull_policy": "never",
       "container_name": "opencode-gamma",
+      "init": true,
       "restart": "unless-stopped",
       "networks": {
         "intnet": {}

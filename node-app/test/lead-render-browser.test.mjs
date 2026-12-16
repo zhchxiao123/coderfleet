@@ -161,7 +161,7 @@ function page(dir, run = check) {
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
   writeFileSync(join(dir, 'check.js'), `window.REPLY = ${JSON.stringify(REPLY)};\nconst REPLY = window.REPLY;\n(${run})();`);
   const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js', 'js/files.js', 'js/lead.js'];
-  if (run !== check) scripts.push('js/lead-board.js');
+  if (run !== check) scripts.push('js/lead-board.js', 'js/sidebar.js');
   // Two panes the width of a narrow App window's thread; the page's own frame (composer, drawer) is left as theme.css draws it.
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
@@ -244,8 +244,11 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     const host = CF.h('div.lb-host', { style: 'height:600px' });
     document.body.append(host);
     const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode: host, composerWrap: {}, transcript: {} }, draw);
+    CF.app.go = view => { CF.state.view = view; CF.leadBoard.navigate(view); draw(); };
     draw();
     const line = () => [...host.querySelectorAll('details')].find(el => el.dataset.at === new Date(18).toISOString() + '-evidence');
+    host.querySelector('.lb-index').scrollTop = 230;
+    host.querySelector('.lb-task').click();
     assertCollapsed();
     // 过程 starts folded into its line; the older lines of 决定与更新 are folded again inside it.
     function assertCollapsed() {
@@ -256,19 +259,22 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     }
     line().open = true;
     line().scrollIntoView({ block: 'center' });
-    host.querySelector('.lb-list').scrollTop = 230;
+
     const top = line().getBoundingClientRect().top;
     const states = [];
     for (let i = 0; i < 6; i++) {
       tasks[0].history.find(n => n.at === new Date(18).toISOString()).evidence = '更新' + i;
       if (i === 3) tasks[0].history.unshift({ text: '新增记录', at: new Date(90).toISOString() });
       draw();
-      states.push([Math.abs(line().getBoundingClientRect().top - top) < 1, line().open, line().innerText.includes('更新' + i), host.querySelector('.lb-list').scrollTop]);
+      states.push([Math.abs(line().getBoundingClientRect().top - top) < 1, line().open, line().innerText.includes('更新' + i)]);
     }
+    host.querySelector('[aria-label="返回任务列表"]').click();
+    const scroll=host.querySelector('.lb-index').scrollTop;
     host.querySelectorAll('.lb-task')[1].click();
-    document.querySelector('#result').textContent = JSON.stringify({ states, other: [host.querySelector('.lb-detail').scrollTop, line().open] });
+    document.querySelector('#result').textContent = JSON.stringify({ states, scroll, other: [host.querySelector('.lb-detail').scrollTop, line().open] });
   });
-  assert.deepEqual(result.states, Array(6).fill([true, true, true, 230]));
+  assert.deepEqual(result.states, Array(6).fill([true, true, true]));
+  assert.equal(result.scroll,230);
   assert.deepEqual(result.other, [0, false]);
 });
 
@@ -354,9 +360,11 @@ test('a just dispatched worker opens by id before the conversation poll catches 
       if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([view.conversationId,CF.findConversation(view.conversationId)?.id]);
     }};
     CF.leadBoard.navigate({section:'任务',taskId:'task'});
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
-    // (Its conversations are in 过程, folded until opened.)
-    boardNode.querySelector('.pn-process .lb-worker .lb-tile').click();
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
+    show('执行对话');
+    boardNode.querySelector('.lb-worker .lb-tile').click();
   });
   assert.deepEqual(result,['fresh','fresh']);
 });
@@ -367,7 +375,7 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     const delivery={branch:'cf/j1',start:'main',base:'b0',checkout:'main',target:'main',from:'user',fromLabel:'你指定的',stage:'review-failed',stageLabel:'复审要改，交回执行对话',note:'',
       loose:[],pending:[],reviews:[{conversation:'rev1',account:'b',state:'changes',label:'复审要改',version:'abcdef1234567',tests:'npm test 1 failed',reasons:'',by:'rule',at:'x'}]};
     const worker={id:'work',project:'app',state:'wait',name:'统一时区',delivery};
-    CF.state.lead={board:{tasks:[{id:'task',title:'统一时区',outcome:'时区跟随系统',decisions:[{text:'补验竖屏'}],activity:'执行中',deliveryStatus:'进行中',needsDecision:true,workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
+    CF.state.lead={board:{lessons:[{id:'m',project:'app',source:'task',text:'旋转屏幕再验证'}],accounts:{app:[]},tasks:[{id:'task',title:'统一时区',project:'app',watch:{mode:'read',signals:['CI 失败']},criteria:[{id:'A1',title:'核验竖屏',status:'pending'}],issues:[{status:'reopened',detail:'显示错位',events:[]}],outcome:'时区跟随系统',decisions:[{text:'补验竖屏'}],activity:'执行中',deliveryStatus:'进行中',needsDecision:true,workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
       steps:[],deliverables:[],history:[],budget:12,rounds:0}],channels:[]},items:[]};
     CF.state.backendId='local';
     CF.state.conversations=[{id:'rev1',projectId:'app'}];
@@ -377,9 +385,15 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     let said=[];
     CF.app={rerender(){},go(view){ if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([...said,view.conversationId]); }};
     CF.leadBoard.navigate({section:'任务',taskId:'task'});
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
+    const concise=!boardNode.querySelector('.pn-review,.lb-followup,.lb-worker') && boardNode.innerText.includes('执行中') && boardNode.innerText.includes('待决定');
+    show('管理');
+    const settings=boardNode.textContent.includes('CI 失败') && boardNode.textContent.includes('旋转屏幕再验证');
+    show('交付与验收');
     const row=boardNode.querySelector('.pn-review');
-    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent,boardNode.textContent.includes('时区跟随系统') && boardNode.textContent.includes('补验竖屏') && boardNode.textContent.includes('执行中 · 有待决定事项')];
+    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent,concise && settings && boardNode.textContent.includes('验收清单 · 已通过 0 / 1') && boardNode.textContent.includes('再次出现 · 显示错位') && boardNode.textContent.includes('时区跟随系统') && boardNode.textContent.includes('补验竖屏')];
     row.querySelector('button').click();
   });
   assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话',true,'rev1']);
@@ -403,7 +417,9 @@ test('成果 is one list on the task: what 领航 wrote opens from its directory
     CF.leadBoard.navigate({section:'任务',taskId:task.id});
     const boardNode = CF.h('div.lb-host');
     document.body.append(boardNode);
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
     const detail = boardNode.querySelector('.lb-detail');
     const before = detail.innerText;
     const requests = [];
@@ -423,7 +439,7 @@ test('成果 is one list on the task: what 领航 wrote opens from its directory
     requests:['lead/files?path=deliverables%2Fa%2F%E5%AF%B9%E6%AF%94.md&preview=1','turns/t1/files?path=sidebar.html&preview=1','projects/app/files/preview?path=desktop-review.png']});
 });
 
-test('a task\'s budget is changed in place under 过程: what is typed stays through a redraw, 保存 sends the number; there is no merge switch there', { skip: !binary }, () => {
+test('a task\'s budget is changed in place under 管理: what is typed stays through a redraw, 保存 sends the number; there is no merge switch there', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
     const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
@@ -441,9 +457,8 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     CF.leadBoard.navigate({ section: '任务' });
     CF.leadBoard.open('task');
     draw();
-    const process = () => boardNode.querySelector('.pn-process');
-    const line = process().querySelector('summary span').textContent;
-    process().querySelector('summary').click();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='管理').click();
+    const line = boardNode.querySelector('.lb-usage').textContent;
     const said = boardNode.querySelector('.pn-meta').textContent;
     [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '改').click();
     const input = () => boardNode.querySelector('.pn-meta input[type=number]');
@@ -452,7 +467,7 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     input().focus();
     task.rounds = 6;
     draw();
-    const kept = [input().value, document.activeElement === input(), process().open];
+    const kept = [input().value, document.activeElement === input(), boardNode.querySelector('nav [aria-current=page]').textContent==='管理'];
     const switches = boardNode.querySelectorAll('.pn-meta .switch').length;
     [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '保存').click();
     document.querySelector('#result').textContent = JSON.stringify({ line, said, kept, switches, sent });
@@ -497,7 +512,7 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
       unconfirmed: detail().querySelector('.lb-verdict').textContent, steps: visible.includes('读三个方案'),
       talk: [...detail().querySelectorAll('.pn-line')].map(n => n.lastChild.textContent), next: detail().querySelector('.lb-next').textContent });
   });
-  assert.deepEqual(result.shown, ['成果']);
+  assert.deepEqual(result.shown, [], 'no empty result section');
   assert.equal(result.steps, false, 'steps are under 过程');
   assert.deepEqual(result.typed, ['再加一个方案 D', true]);
   assert.deepEqual(result.menu, ['直接算完成', '再核对一次', '停下这件任务', '暂停自动推进', '放到稍后', '改名', '移动到频道']);
@@ -505,4 +520,102 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
   assert.equal(result.unconfirmed, '未确认　没跑过性能测试');
   assert.deepEqual(result.talk, ['只要对比，不要改代码', '好，我只写对比']);
   assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
+});
+
+test('focused task never becomes a different task on completion, and back restores the search', {skip: !binary}, () => {
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const tasks=['整理','回归','修复'].map((title,i)=>({id:String(i),title,state:'active',phase:'work',status:'run',workers:[],history:[],conversations:[],deliverables:[],rounds:0,budget:12}));
+    Object.assign(tasks[2],{needsDecision:true,activity:'正在回归'});
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks,channels:[]},items:[]};
+    const boardNode=CF.h('div.lb-host',{style:'width:450px;height:640px'});
+    document.body.append(boardNode);
+    CF.app={rerender(){}};
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,transcript:{},composerWrap:{}},draw);
+    CF.app.go = view => { CF.state.view = view; CF.leadBoard.navigate(view); draw(); };
+    CF.leadBoard.navigate({section:'任务'});
+    draw();
+    const index=[!boardNode.querySelector('.lb-detail'),boardNode.querySelector('.lb-task').innerText.includes('正在回归')];
+    const s=boardNode.querySelector('input[type=search]');
+    s.value='回归';s.dispatchEvent(new Event('input'));
+    boardNode.querySelector('.lb-task').click();
+    index.push(CF.state.view.taskId);
+    Object.assign(tasks[1],{state:'done',status:'done',phase:''});
+    draw();
+    const title=boardNode.querySelector('.lb-detail h2').textContent;
+    boardNode.querySelector('[aria-label="返回任务列表"]')?.click();
+    document.querySelector('#result').textContent=JSON.stringify([index,title,boardNode.querySelector('input[type=search]')?.value,boardNode.querySelectorAll('.lb-task').length]);
+  });
+  assert.deepEqual(result,[[true,true,'1'],'回归','回归',0]);
+});
+
+test('the main conversation keeps decisions actionable, separates work logs and includes acceptance in the shared inbox', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const bar=CF.h('div'),host=CF.h('div');
+    document.body.append(bar,host);
+    const task={id:'a',phase:'accept',state:'active',status:'wait',title:'审核结果',workers:[],conversations:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:true,watching:[],items:[
+      {id:'u',type:'user',text:'改布局'},
+      {id:'o',type:'seen',conversation:'草稿回归',conversationId:'z'},
+      {id:'q',type:'ask',kind:'question',conversation:'布局',conversationId:'i',asked:'窄屏如何显示',why:'空间有限',options:['浮层','双栏']},
+    ]};
+    CF.app={setBar:n=>bar.replaceChildren(n),rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.lead.mount(host);
+    const direct=host.querySelector('.transcript .lead-pending-card')?.innerText.includes('浮层');
+    const quiet=!host.querySelector('.transcript').innerText.includes('草稿回归');
+    bar.querySelector('[aria-label="待办"]')?.click();
+    document.querySelector('#result').textContent=JSON.stringify([direct,quiet,host.querySelector('.lead-drawer').textContent.includes('审核结果')]);
+  });
+  assert.deepEqual(result,[true,true,true]);
+});
+
+test('a retained local branch shows its commit and the outstanding user acceptance, never a merge target', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const delivery={branch:'cf/cart',start:'main',base:'b635c12',target:'main',head:'7bd258a1122',stage:'closed',stageLabel:'已保留',loose:[],pending:[],reviews:[],landing:{count:1,files:[],added:1,removed:1}};
+    const w={id:'w',state:'wait',name:'购物车',delivery};
+    const task={id:'t',title:'修复数量',resultOnly:true,state:'active',status:'wait',phase:'accept',criteria:[{id:'A1',title:'交用户验收',status:'manual'}],workers:[w],conversations:['w'],history:[],deliverables:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},items:[]};
+    const boardNode=CF.h('div.lb-host');
+    document.body.append(boardNode);
+    CF.app={rerender(){}};
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,transcript:{},composerWrap:{}},draw);
+    CF.leadBoard.navigate({section:'任务',taskId:'t'});
+    draw();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='交付与验收').click();
+    document.querySelector('#result').textContent=JSON.stringify([CF.leadBoard.workerText(w),boardNode.querySelector('.pn-route b').textContent,boardNode.innerText.includes('仅交付分支，不合并 · 7bd258a'),boardNode.innerText.includes('待你确认'),!boardNode.innerText.includes('本轮延期')]);
+  });
+  assert.deepEqual(result,['已交回','cf/cart',true,true,true]);
+});
+
+test('conversation filters keep focus and a visible selection without colliding with new chat at minimum width', {skip: !binary}, () => {
+  const result = checkBoard(() => {
+    const {h, sidebar} = window.CF;
+    const changes = [];
+    const tabs = sidebar.originTabs(name => { changes.push(name); tabs.select(name); });
+    const compose = h('button.new-chat');
+    const panel = h('aside.sidebar', h('div.sidebar-top.list-top', tabs.node, compose));
+    document.querySelector('#out').append(panel);
+    const buttons = [...tabs.node.querySelectorAll('button')];
+    const selected = () => buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
+    const first = selected();
+    buttons[1].focus();
+    buttons[1].click();
+    const styles = buttons.map(b => getComputedStyle(b));
+    const visible = styles[1].color !== styles[0].color && styles[1].borderBottomColor === styles[1].color &&
+      styles.every(s => s.borderTopWidth === '0px' && s.borderLeftWidth === '0px');
+    const fits = [220, 264, 328].every(width => {
+      panel.style.width = width + 'px';
+      return tabs.node.scrollWidth <= tabs.node.clientWidth && buttons.every(b =>
+        b.offsetHeight === 32 && b.getBoundingClientRect().right <= compose.getBoundingClientRect().left);
+    });
+    document.getElementById('result').textContent = JSON.stringify({first, changes, selected: selected(),
+      visible, fits, focused: document.activeElement === buttons[1]});
+  });
+  assert.deepEqual(result, {first: ['全部'], changes: ['领航派发'], selected: ['领航派发'], visible: true, fits: true, focused: true});
 });

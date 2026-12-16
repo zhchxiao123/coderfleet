@@ -507,3 +507,16 @@ test('an explicitly unverified interface cannot be silently delivered when the m
   const checked=review({id:'t'},{verdict:'ready',summary:'布局已实现',evidence:'代码检查通过',ui:'unconfirmed'},[]);
   assert.match(checked.unconfirmed,/界面/);
 });
+
+test('test scope is visible evidence context, never a substitute for evidence or a missing UI check',()=>{
+  const turn={id:'v1'};
+  const input={verdict:'ready',summary:'按约定模拟验证',scopeNote:'未使用真实账号或设备',evidence:'查看过运行截图',ui:'passed'};
+  const result=review(turn,input,[],['phone.png']);
+  assert.match(result.evidence,/验证范围：未使用真实账号或设备/);
+  assert.equal(result.unconfirmed,undefined);
+  assert.equal(result.verdict,'ready');
+  assert.throws(()=>review(turn,input,[]),/截图/);
+  assert.equal(review(turn,{...input,evidence:''},[],['phone.png']).verdict,'blocked');
+  assert.equal(review(turn,{...input,ui:'unconfirmed'},[]).unconfirmed,'界面尚未验证');
+  assert.equal(review(turn,{...input,unconfirmed:'约定的真机测试缺失'},[],['phone.png']).unconfirmed,'约定的真机测试缺失');
+});

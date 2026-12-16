@@ -447,3 +447,18 @@ test('while history is still being read, the search is asked again a little late
   assert.equal(calls.get.length, 2, 'asked again after a pause');
   assert.ok(!sidebar.list('部署').textContent.includes('还在整理'));
 });
+
+test('project counts and the dropdown follow the same origin filter as the conversation list', () => {
+  const { sidebar, calls } = load({conversations: [
+    conv('own', 'aiw', 0), conv('sent', 'dsh', 0, {dispatched:true}), conv('unknown', 'gone', 0, {dispatched:true}),
+  ]});
+  const dispatched = item => item.dispatched;
+  const line = sidebar.scope(dispatched);
+  assert.equal(line.one('count').textContent, '1个对话');
+  assert.deepEqual(ids(sidebar.list('', dispatched)), ['sent']);
+  line.click();
+  const menu = calls.menus.at(-1);
+  assert.equal(menu.find(item => item.label === '全部项目').trail, '1');
+  assert.equal(menu.find(item => item.label === 'ai-workspace').trail, '0');
+  assert.equal(menu.find(item => item.label === 'dsh-cubesandbox-verify').trail, '1');
+});

@@ -230,7 +230,10 @@ test('a question nobody answers in time closes by itself: the agent is told ther
 });
 
 test('a project image without agy fails the turn with a plain reason', async () => {
-  const env = await agyEnvironment({ bins: {} });
+  // Give only this simulated image's worker a private PATH. An agy installed on the
+  // developer's machine must never be started by the missing-CLI test.
+  const node = "#!/bin/sh\nPATH=\"$FAKE_BIN\" exec '" + process.execPath.replaceAll("'", "'\\''") + "' \"$@\"\n";
+  const env = await agyEnvironment({ bins: { node } });
   try {
     const conversation = (await env.post('conversations', { projectId: 'agy' })).body.id;
     assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' })).status, 200);

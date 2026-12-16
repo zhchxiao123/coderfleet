@@ -664,14 +664,14 @@ class Landing {
 /// 统一交付: where a 领航-dispatched branch goes and how far it got (`workers[].delivery` on the task page).
 class WorkerDelivery {
   WorkerDelivery.fromJson(Map<String, dynamic> data)
-      : branch = _text(data['branch']), start = _text(data['start']), base = _text(data['base']), checkout = _text(data['checkout']),
+      : head = _text(data['head']), branch = _text(data['branch']), start = _text(data['start']), base = _text(data['base']), checkout = _text(data['checkout']),
         target = _text(data['target']), from = _text(data['from']), fromLabel = _text(data['fromLabel']),
         stage = _text(data['stage']), stageLabel = _text(data['stageLabel']), note = _text(data['note']),
         landing = data['landing'] is Map ? Landing.fromJson(_map(data['landing'])) : null,
         loose = _strings(data['loose']), pending = _strings(data['pending']),
         reviews = _maps(data['reviews']).map(BranchReview.fromJson).toList(),
         merged = data['merged'] is Map ? (target: _text(_map(data['merged'])['target']), head: _text(_map(data['merged'])['head']), commit: _text(_map(data['merged'])['commit'])) : null;
-  final String branch, start, base, checkout, target, from, fromLabel, note;
+  final String head, branch, start, base, checkout, target, from, fromLabel, note;
   /// working 在做 / reviewing 复审中 / review-failed 复审要改 / decide 等你定合并 / merging 合并中 / merged 已合并, and closed 已收尾
   /// (results only, or closed without a merge); the rest of where it stands (stopped, not merged, uncommitted changes) is in [note].
   final String stage, stageLabel;
@@ -712,7 +712,7 @@ class TaskWorker {
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
         previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
         branch = _text(_map(_map(data['part'])['environment'])['branch']),
-        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
+        delegated = data['delegated'] == true, dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
         files = _strings(data['files']),
@@ -724,8 +724,8 @@ class TaskWorker {
   final WorkerDelivery? delivery;
   final List<String> steps;
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
-      : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
-  final bool dispatched, previous, canHandoff, running, linkedOnly;
+      : state == 'review' || delivery?.stage == 'closed' || delivery?.stage == 'merged' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
+  final bool delegated, dispatched, previous, canHandoff, running, linkedOnly;
   final String branch;
   final List<String> files;
 }
@@ -734,6 +734,9 @@ class LeadTask {
   LeadTask.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
         updated = DateTime.tryParse(_text(data['updated']))?.toLocal(),
+        criteria = _maps(data['criteria']), issues = _maps(data['issues']), inbox = _maps(data['inbox']),
+        risk = _strings(data['risk']), suggestions = _strings(data['suggestions']),
+        finishedToday = data['finishedToday']==true, watch = _map(data['watch']), resultOnly = data['resultOnly'] == true,
         activity = _text(data['activity']), deliveryStatus = _text(data['deliveryStatus']), needsDecision = data['needsDecision'] == true,
         outcome = _text(data['outcome']), decisions = _maps(data['decisions']).map((d) => _text(d['text'])).toList(),
         status = _text(data['status']), phase = _text(data['phase']), stands = _text(data['label']), guide = _text(data['guide']),
@@ -742,7 +745,8 @@ class LeadTask {
         steps = _maps(data['steps']).map(TaskStep.fromJson).toList(),
         deliverables = _maps(data['deliverables']).map(TaskDeliverable.fromJson).toList(),
         history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']), kind: _text(e['kind']))).toList(),
-        paused = data['paused'] == true, ready = data['ready'] == true,
+        paused = data['paused'] == true, stopped = data['stopped'] == true, ready = data['ready'] == true,
+        recoverVersion = _text(data['recoverVersion']),
         canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true,
         running = data['running'] is int ? data['running'] as int : 0,
         conversations = _strings(data['conversations']),
@@ -753,7 +757,11 @@ class LeadTask {
   /// [status]: the list's group (wait 等你, held 停着, run 正在做, suggested, later, done); [phase]: where an active task stands
   /// (ask, accept 待验收, work, check 领航在核对, held), [stands] in words, and [guide] whose move it is, in a sentence.
   /// [summary], [next] and [steps] are what the task's conversation wrote; [line] is the task in one line for the list.
-  final String activity, deliveryStatus, outcome;
+  final List<Map<String,dynamic>> criteria, issues, inbox;
+  final List<String> risk, suggestions;
+  final Map<String,dynamic> watch;
+  final bool resultOnly, finishedToday;
+  final String activity, deliveryStatus, outcome, recoverVersion;
   final bool needsDecision;
   final List<String> decisions;
   final String id, title, channel, goal, status, phase, stands, guide, project, summary, next, line;
@@ -765,7 +773,7 @@ class LeadTask {
   /// 决定与更新, newest first; [kind]: you (the user said or did it), lead (领航), check (a check's result).
   final List<({String at, String text, String evidence, String kind})> history;
   /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through.
-  final bool pinned, arranging, paused, ready, canVerify, canFinish;
+  final bool pinned, arranging, paused, stopped, ready, canVerify, canFinish;
   final int running;
   final List<String> conversations;
   final TaskAssessment? assessment;
@@ -785,7 +793,8 @@ class LeadTask {
 
 class LeadBoard {
   LeadBoard.fromJson(Map<String, dynamic> data)
-      : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
+      : lessons = data['lessons'] is List ? _maps(data['lessons']) : null,
+        tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
         accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
         projectShortcuts = data['projectShortcuts'] is List ? _strings(data['projectShortcuts']) : null,
         channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
@@ -796,6 +805,7 @@ class LeadBoard {
     return projectShortcuts?.map((id) => byId[id]).nonNulls.toList() ?? byId.values.toList();
   }
   final Map<String,List<String>> accounts;
+  final List<Map<String,dynamic>>? lessons;
   final List<LeadTask> tasks;
   final List<LeadChannel> channels;
   LeadChannel? channel(String id) => channels.where((c) => c.id == id).firstOrNull;
@@ -909,6 +919,13 @@ class LeadView {
           if (row.waiting) row.id,
         for (final row in waitingList) row.id,
       };
+  List<LeadTask> get awaitingAcceptance => [
+    for (final task in board?.tasks ?? const <LeadTask>[])
+      if (task.active && task.phase == 'accept' && !task.stopped) task,
+  ];
+
+  int get inboxCount => waitingConversations.length + awaitingAcceptance.length;
+
   /// Every conversation whose next move is the user's, as the backend counts them for the sidebar too (with what each
   /// waits for); empty from a backend that does not say, where the cards and the rows above are all there is.
   /// `reminder`: it may be waved off with 我知道了 (named for [BackendClient.leadDismiss]); '' when it has to be dealt with.

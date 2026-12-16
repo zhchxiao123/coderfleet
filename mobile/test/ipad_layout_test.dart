@@ -123,9 +123,10 @@ void main() {
     expect(find.text('移动客户端'), findsOneWidget);
     expect(find.byTooltip('收起侧栏'), findsOneWidget);
 
-    // Tasks: master-detail shows task list on left AND selected task detail on right.
+    // Open a task explicitly before showing a second pane.
     await tapRail('任务');
-    expect(find.text('验证任务双栏详情显示'), findsOneWidget);
+    expect(find.text('验证任务双栏详情显示'), findsNothing);
+    expect(find.text('桌面端同步收敛'), findsOneWidget);
     await tester.tap(find.text('桌面端同步收敛').first);
     await settle(tester);
     expect(find.text('收敛左轨到 52px'), findsOneWidget);

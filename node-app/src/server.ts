@@ -955,6 +955,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     liveTurns: () => store.liveTurns(),
     job: id => { const job = jobs.get(id); return job && jobOpen(job) ? { job } : undefined; },
     changes: async id => { const { job, target } = jobOf(id); return jobs.changes(target, job); },
+    untouchedBranch: async (id, jobId) => {
+      const { job, target } = jobOf(id);
+      return job.id === jobId && jobs.untouched(target, job);
+    },
     answer: async (turnId, input) => {
       const turn = store.turn(turnId);
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
@@ -2135,8 +2139,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // 领航: one thread between the user and every conversation it follows.
     ['POST', /^lead\/board$/, async request => leadCall(async () => {
       const input = await body(request);
-      // 停下这件任务 also stops the turns running there, which takes a moment; everything else is one write.
-      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id)) : lead.boardAction(input);
+      // Stopping running turns and verifying untouched retry branches require async work.
+      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id))
+        : text(input.action) === 'recover' ? await lead.recoverAttempts(text(input.id), text(input.version)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
     ['GET', /^lead$/, async () => lead.view()],

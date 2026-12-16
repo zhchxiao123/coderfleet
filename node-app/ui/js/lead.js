@@ -590,8 +590,18 @@
   /** Something 领航 hands to the user: a clear pending card while waiting, or a compact single-line row once resolved. */
   /** While the page's own thread is drawn: a card still waiting is one line there (its card is in 等你). */
   let waitLines = false;
+  let fullHistory = false;
+  const compactView = () => view()?.board && !fullHistory && !onlyConv;
+  // Only ordinary questions offer an inline answer. Keep the complete evidence and
+  // version-bound controls together for approvals, branch operations and tools.
+  function inlineAsk(item) {
+    return item.kind === 'question' && !item.archived && !item.dismissed && !item.delivery && !item.tool
+      ? pendingAskNode(item) : waitingRow(item);
+  }
+  const acceptance = state => state?.board?.tasks.filter(t=>t.phase==='accept' && t.state==='active') || [];
+  const restOfInbox = state => (state?.waitingList || []).filter(c=>!waitingAsks(state).some(a=>a.conversationId===c.id));
   function askNode(item) {
-    return item.resolved ? resolvedRow(item) : waitLines ? waitingRow(item) : pendingAskNode(item);
+    return item.resolved ? resolvedRow(item) : !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
   }
 
   /**
@@ -625,6 +635,7 @@
   /** Scrolls the thread to a card and marks it for a moment (clearing active project/conversation filters if hidden). */
   function jumpToAsk(id) {
     const find = () => parts?.inner?.querySelector?.('[data-ask="' + id + '"]') ?? (parts?.inner?.children ? [...parts.inner.children].find(node => node.dataset?.ask === id) : undefined);
+    if (!find() && compactView()) { fullHistory=true; render(true); }
     if (!find() && (only || onlyConv)) { only = ''; onlyConv = ''; render(true); }
     let node = find();
     if (!node) {
@@ -815,6 +826,8 @@
       // What waits: the title's count and the queue. A card waved off with 我知道了 is shown only when opened at (from its 已收起 line),
       // still answerable, but neither counted nor queued.
       const waiting = open.filter(item => !item.dismissed);
+      const ready=acceptance(view());
+      const count=waiting.length + ready.length + restOfInbox(view()).length;
       const list = [...waiting, ...open.filter(item => item.dismissed && item.id === drawer)];
       if (!list.some(item => item.id === drawer)) drawer = list[Math.min(drawerIndex, list.length - 1)]?.id ?? '';
       drawerIndex = Math.max(0, list.findIndex(item => item.id === drawer));
@@ -833,15 +846,17 @@
         h('div.dh',
           h('div.tags',
             h('button.lead-link.lead-back', { title: '回到等你', on: { click: () => openOverview() } }, '‹ 提醒'),
-            h('span.lead-drawer-title', waiting.length ? '等你的事（' + waiting.length + '）' : '等你的事'),
+            h('span.lead-drawer-title', count ? '等你的事（' + count + '）' : '等你的事'),
             h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
           waiting.length > (current?.dismissed ? 0 : 1) ? h('div.lead-drawer-queue', waiting.map(item => drawerQueueRow(item, item.id === current?.id))) : null,
           followAll(waiting.filter(item => item.advised))),
         h('div.db.pending-db', current ? panelCard(current) : null,
+          ready.map(t=>h('button.lb-tile',{on:{click:()=>{closeDrawer();CF.leadBoard.open(t.id);}}},
+            CF.icon('tasks'),h('span.lb-tile-name',h('b',t.title),h('small','待验收')),CF.icon('chevron'))),
           // Waiting with no card to answer here (taken with 我去看, or not followed): each opens its conversation.
           (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
             rest.map(waitingThereRow))
-            : current ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
+            : current || ready.length ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
       if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');
       if (body) body.scrollTop = bodyScroll;
@@ -997,7 +1012,7 @@
     const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
-    const head = flow(LEAD, YOU, '→');
+    const head = waitLines && compactView() ? h('div.lb-voice',CF.icon('leadCompass',18),LEAD) : flow(LEAD, YOU, '→');
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     return leadMsg(
       head,
@@ -1554,7 +1569,7 @@
       ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
       ...(more.length ? ['-', ...more] : []),
       '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
-    ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
+    ]) } }, CF.icon('spark', 13), state.board ? null : gone ? current + '（已删除）' : current);
     return button;
   }
 
@@ -1587,6 +1602,24 @@
     const waits = Math.max(state.waiting ?? 0, waitingAsks(state).length);
     // 在跑 M: followed conversations whose turn goes on; one waiting for the user is under 等你.
     const running = (state.watching ?? []).filter(item => item.status === 'running').length;
+    if (state.board) {
+      const count = waitingAsks(state).length + restOfInbox(state).length + acceptance(state).length;
+      const options = h('button.btn.ghost.icon.small', {title:'领航设置与记录','aria-label':'领航设置与记录',
+        on:{click:()=>CF.menu(options,[
+          {label:'完整来往',checked:fullHistory,run:()=>{fullHistory=!fullHistory; render(true);}},
+          {label:'处理记录',icon:'clock',run:openLedger},
+          {label:'正在跟进的对话',icon:'chats',run:()=>openOverview('run')},
+          '-',{label:'规矩与记忆',icon:'bookmark',run:()=>rulesSheet()},
+          {label:'定时任务',icon:'alarm',run:()=>CF.app.go({name:'schedules'})},
+        ])}},CF.icon('more',17));
+      CF.app.setBar(h('div.topbar.lead-bar',
+        h('div.title',CF.state.view?.section || '领航'),
+        CF.state.view?.section!=='频道' ? CF.leadBoard?.switcher() : null,h('div.spacer'),
+        h('button.btn.small.lb-inbox'+(count?'.waiting':'.ghost'),{'aria-label':'待办','aria-haspopup':'dialog',
+          on:{click:()=>drawerMode==='pending'?closeDrawer():openPending()}},CF.icon('tasks',15),'待办'+(count?' '+count:'')),
+        h('span.lead-switch', state.enabled?'自动推进':'已暂停', toggle),modelButton(state),options));
+      return;
+    }
     CF.app.setBar(h('div.topbar.lead-bar',
       h('div.title', CF.state.view?.section || '领航'), state.board && CF.state.view?.section !== '频道' ? CF.leadBoard?.switcher() : null,
       h('div.spacer'),
@@ -1690,7 +1723,16 @@
     for (const id of picks.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) picks.delete(id);
     const activeConv = onlyConv ? ((state.watching ?? []).find(item => item.id === onlyConv) ?? CF.findConversation?.(onlyConv)) : null;
     if (onlyConv && !activeConv) onlyConv = '';
-    const filtered = filterItems(threadItems(state), state).filter(item => !item.progressId);
+    const filtered = filterItems(threadItems(state), state).filter(item => {
+      if (item.progressId) return false;
+      if (!compactView()) return true;
+      // Files, failures, actionable messages and undo controls stay discoverable.
+      if (item.files?.length || item.undo || item.undone || item.error) return true;
+      if (item.type==='did' && item.action==='start') {
+        return !item.taskId || !state.items.some(i=>i.type==='lead' && i.taskId===item.taskId);
+      }
+      return !quiet(item) && item.type!=='tool';
+    });
     const draft = state.draftInProgress ? '' : state.draft;
     const turn = state.chatTurn;
     const requestId = turn?.id || (state.run?.startsWith('u:') ? state.run.slice(2) : '');
@@ -1715,6 +1757,8 @@
     }
     const more = older.loaded ? older.earlier : (state.earlier ?? 0);
     inner.replaceChildren(
+      state.board && fullHistory ? h('div.lead-filter-banner','完整来往',h('div.spacer'),
+        h('button.btn.ghost.small',{on:{click:()=>{fullHistory=false;render(true);}}},'只看对话')) : null,
       more ? h('div.lead-earlier', h('button.btn.ghost.small', { on: { click: event => loadEarlier(event.currentTarget) } }, channel && !older.loaded ? '查看频道历史' : '看更早的记录（还有 ' + more + ' 条）')) : null,
       activeConv ? h('div.lead-filter-banner', dot(activeConv.projectId), h('span', '正在只看「', h('b', activeConv.name), '」的来往'),
         h('button.btn.ghost.small', { on: { click: () => { onlyConv = ''; render(true); } } }, '恢复看全部')) : null,
@@ -1832,6 +1876,7 @@
     waitingCard: panelCard,
     /** An inline card, as shown in the thread. */
     pendingCard: pendingAskNode,
+    inlineAsk,
     /** What a run of settled lines came to, in a few words. */
     tally,
     /** 这 N 件都按建议办 for these waiting cards (null for fewer than two). */
@@ -1942,7 +1987,7 @@
       } } }, ...body);
       parts = { boardNode, composerWrap, sendButton, remount: () => CF.lead.mount(container), transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
-      shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
+      fullHistory=false; shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
       for (const stream of writing.values()) stream.stop();
       writing.clear(); idle = false;
       render(true);

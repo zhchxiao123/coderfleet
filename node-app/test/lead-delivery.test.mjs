@@ -6,7 +6,7 @@
 // before its worktree goes, and the task is done only when the user says so.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { environment, systemModel, until } from './helpers.mjs';
@@ -80,6 +80,14 @@ test('统一交付: target recorded at the start, check before the one decision,
 
     // Handed back: the branch stays open, with no review of its own: the task's review step reviews it (asked for).
     let t = await r.task(id);
+    // Opt-in replay for mobile/test/delivery_test.dart. Only the isolated test backend is serialized.
+    const dump = process.env.CF_DELIVERY_DUMP;
+    const snapshot = async name => {
+      if (!dump) return;
+      writeFileSync(join(dump,name+'.lead.json'),JSON.stringify(await r.lead()));
+      writeFileSync(join(dump,name+'.job.json'),JSON.stringify({job:await r.jobOf(id)}));
+    };
+    await snapshot('03-checking');
     assert.equal(t.target, 'main');
     assert.equal(t.workers[0].part.environment.target, 'main');
     // The task's one branch, and it changes code: its review is the task's check. Passed: one card at once, no overall check.
@@ -124,6 +132,11 @@ test('统一交付: target recorded at the start, check before the one decision,
     // Only one decision at a time, ever, for the branch.
     assert.equal((await r.open()).filter(ask => ask.delivery).length, 1);
 
+    if (dump) {
+      await snapshot('04-decide');
+      copyFileSync(join(work,'shots/project-page.png'),join(dump,'archive-project-page.png'));
+      copyFileSync(join(work,'verify.log'),join(dump,'archive-verify.log'));
+    }
     // Decided: exactly that commit goes into main (not the checked-out research branch); the real result is shown.
     assert.equal((await env.post('lead/asks/' + decision.id, { answer: '收下并合并' })).status, 200);
     job = await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged', 600);
@@ -152,6 +165,7 @@ test('统一交付: target recorded at the start, check before the one decision,
     // Merged is not done: the task waits for the user's own word.
     t = await until(() => r.task(id), value => value.phase === 'accept', '待验收');
     assert.equal(t.state, 'active');
+    await snapshot('06-merged');
     assert.match(t.guide, /确认完成/);
     assert.equal(t.assessment.verdict, 'ready');
     assert.equal(r.checks(), 0);
@@ -405,6 +419,7 @@ test('a verified branch-only task finishes without offering a merge or deleting 
     },Boolean,'delivery or question',600);
     assert.equal(task.state,'done');
     assert.equal(r.checks(),1);
+    assert.doesNotMatch(r.llm.requests.find(req=>req.prompt.includes(CHECKING)).prompt, /preloaded/);
     assert.deepEqual(await r.open(),[]);
     assert.match(task.workers[0].delivery.stageLabel,/保留分支/);
     assert.equal(r.git('rev-parse','main'),before);
@@ -414,4 +429,70 @@ test('a verified branch-only task finishes without offering a merge or deleting 
     assert.equal(task.workers[0].delivery.merged,undefined);
     assert.equal(job.owner,undefined,'the checkout is now under user control');
   } finally {await r.close();}
+});
+
+test('low-risk branch delivery distinguishes missing evidence from optional review, rechecking retires only the evidence request', {timeout:90000}, async()=>{
+  const checks=[{verdict:'ready',summary:'改完',evidence:'读过差异',unconfirmed:'未见测试输出'}];
+  const r=await rig({checks});
+  try {
+    await r.say('只交分支 小改，分支起点按合到 main 选');
+    const [card]=await until(r.open,list=>list.length===1,'evidence request',600);
+    const t=await r.task(card.conversationId);
+    const prompt=r.llm.requests.find(req=>req.prompt.includes(CHECKING)).prompt;
+    assert.match(prompt,/"reviewRequired":false/);
+    assert.match(prompt,/scopeNote/);
+    assert.doesNotMatch(prompt,/没复审到这个版本的/);
+    assert.doesNotMatch(card.asked,/合并决定/);
+    assert.equal(card.delivery,undefined);
+    assert.equal(t.state,'active');
+    assert.equal(t.workers[0].delivery.reviews.length,0);
+    checks.length=0;
+    assert.equal((await r.env.post('lead/board',{action:'verify',id:t.id})).status,200);
+    await until(()=>r.task(card.conversationId),task=>task?.state==='done','retained branch',600);
+    assert.deepEqual(await r.open(),[]);
+    assert.equal(r.checks(),2);
+    const recheck=r.llm.requests.filter(req=>req.prompt.includes(CHECKING)).at(-1);
+    assert.match(recheck.prompt,/"prior":\{[^}]*未见测试输出/);
+    assert.equal((await r.jobOf(card.conversationId)).state,'open');
+  } finally {await r.close();}
+});
+
+test('我去看 on a missing-proof notice no longer blocks a verified branch after restart', {timeout:90000}, async()=>{
+  const checks=[{verdict:'ready',summary:'交回了',evidence:'差异',unconfirmed:'没有测试结果'}];
+  const r=await rig({checks});
+  try {
+    await r.say('只交分支 小改，分支起点按合到 main 选');
+    const [card]=await until(r.open,list=>list.length===1,'missing proof',600);
+    const t=await r.task(card.conversationId);
+    assert.equal((await r.env.post('lead/asks/'+card.id,{answer:'我去看'})).status,200);
+    await r.env.restart();
+    assert.ok((await r.lead()).waitingList.some(w=>w.id===card.conversationId));
+    checks.length=0;
+    assert.equal((await r.env.post('lead/board',{action:'verify',id:t.id})).status,200);
+    await until(()=>r.task(card.conversationId),task=>task?.state==='done','completed after recovery',300);
+    assert.equal((await r.lead()).waitingList.some(w=>w.id===card.conversationId),false);
+    assert.equal((await r.jobOf(card.conversationId)).state,'open');
+  } finally {await r.close();}
+});
+
+test('automatic local delivery starts with evidence from the exact Git candidate, never the checkout or a second review', {timeout:60000},async()=>{
+  const r=await rig({checks:[]});
+  try {
+    await r.say('只交分支 小改，分支起点按合到 main 选');
+    const [start]=await until(()=>r.items('did'),list=>list.length===1,'started');
+    const id=start.conversationId;
+    const t=await until(()=>r.task(id),task=>task?.state==='done','local delivery',600);
+    const request=r.llm.requests.find(req=>req.prompt.includes(CHECKING));
+    const job=await r.jobOf(id);
+    assert.equal(r.checks(),1);
+    assert.match(request.prompt,/diff --git a\/src\/tiny.ts b\/src\/tiny.ts/);
+    const head=r.git("rev-parse",job.branch);
+    assert.ok(request.prompt.includes(head));
+    assert.ok(request.prompt.includes(r.git("merge-base","main",head)));
+    assert.doesNotMatch(request.prompt,/diff --git a\/research.md/);
+    assert.match(t.assessment.evidence,/git diff/);
+    assert.equal(t.workers[0].delivery.reviews.length,0);
+    assert.equal(t.rounds,1);
+    assert.deepEqual(await r.open(),[]);
+  } finally { await r.close(); }
 });
