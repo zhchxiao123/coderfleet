@@ -405,30 +405,49 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     sent:[['lead/board',{action:'done',id:'task'}]]});
 });
 
-test('a task ticket is red only while its label says 执行失败: the same failed round, once paused or done, takes that state\'s colour', {skip:!binary}, () => {
+test('a task has one colour wherever it shows (ticket, list row, its page), as on the phone: red only while its label says 执行失败, though the failed round stays on record', {skip:!binary}, () => {
   const result=checkBoard(()=>{
     const { CF,document }=window;
     const worker={id:'work',name:'失败用例',project:'app',state:'idle',failure:'额度用完了',part:{},files:[]};
-    const base={id:'task',title:'失败用例',state:'active',steps:[],deliverables:[],history:[],workers:[worker],conversations:['work']};
-    const states=[{status:'held',label:'执行失败',failed:true},{status:'held',label:'已暂停',paused:true,failed:false},{status:'held',label:'执行失败',failed:true},
-      {status:'done',label:'已完成',state:'done',failed:false}];
-    const boardNode=CF.h('div.lb-host'); document.body.append(boardNode);
+    const base={id:'task',title:'失败用例',channel:'',state:'active',steps:[],deliverables:[],history:[],workers:[worker],conversations:['work'],budget:12,rounds:0};
+    const states=[['failed',{status:'held',phase:'held',label:'执行失败',failed:true}],['paused',{status:'held',phase:'held',label:'已暂停',paused:true,failed:false}],
+      ['again',{status:'held',phase:'held',label:'执行失败',failed:true}],['decide',{status:'run',phase:'work',label:'执行中 · 有待决定事项',needsDecision:true,workers:[]}],
+      ['running',{status:'run',phase:'work',label:'执行中',workers:[]}],['done',{status:'done',label:'已完成',state:'done',failed:false}]];
     CF.state.backendId='local'; CF.api=async()=>({}); CF.lead={...CF.lead,refresh:async()=>{}};
-    const colours=states.map(extra=>{
-      CF.state.lead={board:{channels:[],tasks:[{...base,...extra}]},items:[]};
-      const kicker=CF.leadBoard.ticket('task').querySelector('.lb-kicker');
-      document.body.append(kicker);
-      const said=[kicker.textContent,getComputedStyle(kicker).color]; kicker.remove(); return said;
-    });
-    const red=getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')),{style:'color:var(--red)'})).color;
-    document.querySelector('#result').textContent=JSON.stringify({colours,red});
+    CF.app={rerender(){},go(){}};
+    const colour=node=>node?getComputedStyle(node).color:null;
+    const shown={};
+    for (const [name,extra] of states) {
+      const task={...base,...extra};
+      CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
+      const ticket=CF.leadBoard.ticket('task').querySelector('.lb-kicker');
+      document.body.append(ticket);
+      const boardNode=CF.h('div.lb-host.expanded',{style:'height:650px;width:1100px'}); document.body.append(boardNode);
+      const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+      CF.leadBoard.navigate({section:'任务'}); draw();
+      const row=boardNode.querySelector('.lb-task-side .lb-kicker'), dot=boardNode.querySelector('.lb-task .lb-signal');
+      const list=[colour(row),dot?[...dot.classList].join(' '):null];
+      CF.leadBoard.navigate({section:'任务',taskId:'task'}); draw();
+      const page=colour(boardNode.querySelector('.lb-detail .lb-status'));
+      shown[name]={label:ticket.textContent,ticket:colour(ticket),row:list[0],dot:list[1],page};
+      ticket.remove(); boardNode.remove();
+    }
+    const tone=v=>getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')),{style:'color:var('+v+')'})).color;
+    document.querySelector('#result').textContent=JSON.stringify({shown,red:tone('--red'),green:tone('--green'),amber:tone('--ember-ink'),accent:tone('--accent-ink')});
   });
-  const [failed,paused,again,done]=result.colours;
-  assert.deepEqual([failed[0],paused[0],again[0],done[0]],['执行失败','已暂停','执行失败','已完成']);
-  assert.equal(failed[1],result.red);
-  assert.equal(again[1],result.red);
-  assert.notEqual(paused[1],result.red);
-  assert.notEqual(done[1],result.red);
+  const {shown,red,green,amber,accent}=result;
+  assert.deepEqual(Object.values(shown).map(s=>s.label),['执行失败','已暂停','执行失败','执行中 · 有待决定事项','执行中','已完成']);
+  const expected={failed:red,again:red,decide:amber,running:accent,done:green};
+  for (const [name,s] of Object.entries(shown)) {
+    // Its page and its list row, where they show it, say it in the ticket's colour.
+    if (s.page) assert.equal(s.page,s.ticket,name+' page '+JSON.stringify(s));
+    if (s.row) assert.equal(s.row,s.ticket,name+' row '+JSON.stringify(s));
+    if (expected[name]) assert.equal(s.ticket,expected[name],name+' '+JSON.stringify(s));
+  }
+  assert.notEqual(shown.paused.ticket,red);
+  assert.ok(shown.failed.row && shown.paused.row, 'both held tasks are in the list: '+JSON.stringify(shown));
+  assert.match(shown.failed.dot,/failed/);
+  assert.doesNotMatch(shown.paused.dot,/failed/);
 });
 
 test('a just dispatched worker opens by id before the conversation poll catches up', {skip:!binary}, () => {

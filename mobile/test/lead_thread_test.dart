@@ -319,6 +319,36 @@ void main() {
     expect(seen, [palette.red, palette.text3, palette.green]);
   });
 
+  testWidgets('a task has one colour wherever it shows: its chip, its page and its row in the list, as the state the backend gives', (tester) async {
+    final worker = {'id': 'c', 'name': '失败用例', 'project': 'coderfleet', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'};
+    for (final (name, data, tone) in [
+      ('failed', {'status': 'held', 'phase': 'held', 'label': '执行失败', 'failed': true}, 'red'),
+      ('paused', {'status': 'held', 'phase': 'held', 'label': '已暂停', 'paused': true}, 'grey'),
+      ('decide', {'status': 'run', 'phase': 'work', 'label': '执行中 · 有待决定事项', 'needsDecision': true}, 'amber'),
+      ('done', {'status': 'done', 'phase': 'done', 'label': '已完成', 'state': 'done'}, 'green'),
+    ]) {
+      final b = await _open(tester, background: false, edit: (b) {
+        (b.lead!['board'] as Map)['tasks'] = [{'id': 'tOne', 'title': '部署文档补全', 'channel': 'project:coderfleet', 'state': 'active', 'conversations': ['c'],
+          'workers': [worker], 'updated': DateTime(2026, 12, 16).toIso8601String(), ...data}];
+        b.leadItems..clear()..add({'id': 'myLine', 'type': 'lead', 'taskId': 'tOne', 'text': '请看这件任务的结果', 'at': DateTime(2026, 12, 16).toIso8601String()});
+      });
+      final palette = tester.element(find.byType(Scaffold).first).palette;
+      final expected = {'red': palette.red, 'grey': palette.text3, 'amber': palette.amber, 'green': palette.green}[tone];
+      final chip = find.byKey(const ValueKey('ticket:tOne'));
+      expect(tester.widget<Text>(find.descendant(of: chip, matching: find.text('  ${data['label']}'))).style?.color, expected, reason: '$name chip');
+      await tester.tap(chip);
+      await settle(tester, 3);
+      expect(tester.widget<StatusPill>(find.byType(StatusPill).first).colour, expected, reason: '$name page');
+      await tester.tap(find.byTooltip('返回列表'));
+      await settle(tester, 4);
+      final row = find.ancestor(of: find.text('部署文档补全'), matching: find.byType(InkWell)).first;
+      final icons = tester.widgetList<Icon>(find.descendant(of: row, matching: find.byType(Icon))).where((icon) => icon.color != null && icon.size != null && icon.size! <= 14);
+      expect(icons.first.color, expected, reason: '$name list');
+      expect(b.requests.where((r) => r['method'] == 'POST'), isEmpty);
+      await teardown(tester);
+    }
+  });
+
   testWidgets('reading in pages brought in by 看更早的记录, updates arriving below never move what is read', (tester) async {
     final b = await _open(tester, background: false, edit: (b) {
       b.leadItems.clear();
@@ -482,6 +512,98 @@ void main() {
       await settle(tester, 4);
       await teardown(tester);
     }
+  });
+
+  /// 55 lines of the user's, one of 领航's activity among them (shown only in 完整来往).
+  Future<FakeBackend> longThread(WidgetTester tester) => _open(tester, background: false, edit: (b) {
+    b.leadItems.clear();
+    for (var i = 0; i < 55; i++) {
+      b.leadItems.add({'id': 'u$i', 'type': 'user', 'text': '记录 $i', 'at': DateTime(2026, 12, 14, 10, i).toIso8601String()});
+      if (i == 43) b.leadItems.add({'id': 'audit43', 'type': 'did', 'action': 'reply', 'threadRole': 'activity', 'said': '复核旧的执行记录', 'at': DateTime(2026, 12, 14, 10, i, 1).toIso8601String()});
+    }
+  });
+
+  testWidgets('a flick glides on as it would when a report arrives meanwhile: the pill floats over the thread, nothing stops or moves it', (tester) async {
+    final ends = <bool, double>{};
+    for (final arrives in [false, true]) {
+      final b = await longThread(tester);
+      final position = tester.state<ScrollableState>(_thread).position;
+      position.jumpTo(400);
+      await settle(tester, 2);
+      await tester.fling(_thread, const Offset(0, 260), 2000);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.isScrollingNotifier.value, isTrue);
+      if (arrives) {
+        b.leadItems.add({'id': 'newReport', 'taskId': 'tDocs', 'type': 'lead', 'text': '正在检查部署', 'at': DateTime(2026, 12, 16).toIso8601String()});
+        b.changed();
+      }
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(position.isScrollingNotifier.value, isTrue, reason: 'still gliding (arrives: $arrives)');
+      await settle(tester, 40);
+      ends[arrives] = position.pixels;
+      expect(find.byKey(const ValueKey('newLines')), arrives ? findsOneWidget : findsNothing);
+      await teardown(tester);
+    }
+    expect(ends[true], moreOrLessEquals(ends[false]!, epsilon: 2));
+  });
+
+  testWidgets('完整来往 shows at once the lines already there (领航\'s activity), not as new ones behind a pill', (tester) async {
+    final b = await longThread(tester);
+    tester.state<ScrollableState>(_thread).position.jumpTo(650);
+    await settle(tester, 3);
+    // Something changes while the user reads further up (what 领航 is on), so what arrives from now on waits below.
+    b.lead!['step'] = '刷新';
+    b.changed();
+    await settle(tester, 5);
+    await tester.tap(find.byTooltip('处理记录'));
+    await settle(tester, 3);
+    await tester.tap(find.text('完整来往'));
+    await settle(tester, 5);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('audit43')), 200, scrollable: _thread);
+    expect(find.byKey(const ValueKey('audit43')), findsOneWidget);
+    expect(find.byKey(const ValueKey('newLines')), findsNothing);
+    // What does arrive after is still held for the reader.
+    b.leadItems.add({'id': 'later', 'type': 'lead', 'taskId': 'tDocs', 'text': '新来的进展', 'at': DateTime(2026, 12, 16).toIso8601String()});
+    b.changed();
+    await settle(tester, 5);
+    expect(find.text('1 条新消息'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('the page\'s oldest line sliding out as a new one comes (the latest 200): what is read stays, counted once', (tester) async {
+    final b = await _open(tester, background: false, edit: (b) {
+      b.leadItems.clear();
+      for (var i = 0; i <= 200; i++) {
+        (i == 0 ? b.leadOlder : b.leadItems).add({'id': 'row$i', 'type': 'user', 'text': '记录 $i - 请核对这个历史结果', 'at': DateTime(2026, 12, 14, 10, i).toIso8601String()});
+      }
+    });
+    final position = tester.state<ScrollableState>(_thread).position;
+    for (var j = 0; j < 5; j++) {
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+    }
+    await settle(tester, 2);
+    final row = find.byKey(const ValueKey('row1'));
+    final before = tester.getRect(row).top;
+    expect(find.text('看更早的记录（还有 1 条）'), findsOneWidget);
+    b.leadOlder.add(b.leadItems.removeAt(0));
+    b.leadItems.add({'id': 'newReport', 'type': 'lead', 'threadRole': 'update', 'taskId': 'tDocs', 'text': '后台已修复部署', 'at': DateTime(2026, 12, 16).toIso8601String()});
+    b.changed();
+    await settle(tester, 4);
+    expect(row, findsOneWidget);
+    expect(tester.getRect(row).top, moreOrLessEquals(before, epsilon: 1));
+    expect(find.text('1 条新消息'), findsOneWidget);
+    // row1 slid out of the page but is still here: the older count does not count it again.
+    expect(find.text('看更早的记录（还有 1 条）'), findsOneWidget);
+    await tester.tap(find.text('看更早的记录（还有 1 条）'));
+    await settle(tester, 4);
+    expect(find.byKey(const ValueKey('row0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('row1')), findsOneWidget);
+    await teardown(tester);
   });
 
   testWidgets('a task chip keeps its name readable beside a long label on a narrow phone with large text', (tester) async {

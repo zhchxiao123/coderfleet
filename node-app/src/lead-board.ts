@@ -154,19 +154,36 @@ const log = (task: Task, note: string, evidence?: string, kind?: NoteKind) => {
   task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}), ...(kind ? {kind} : {}) }, ...task.history].slice(0, 60);
 };
 const clipped = (value: unknown, size: number): string => text(value).trim().slice(0, size);
-// Asking words that start a request (帮我、请、麻烦你…) and filler inside or after it (一下、就行了、吧…): not part of what the task is.
-const ASKING = /^(?:(?:请|麻烦|劳驾|拜托)?(?:你|您)?(?:帮(?:我|忙|我们)?|给我|替我)?(?:再|先|去|来)?)/;
-const FILLER = /(?:一下子?|下吧|一下吧|就行了?|就好了?|就可以了?|吧|呢|哈|啊|呀|嘛)$/;
-/** A title made from the goal when 领航 gave none: its first clause, without the asking words, at most 24 characters. */
+// Asking words that start a request (请、帮我、麻烦你…), as words: not 请假 or 帮助, which are what the task is about.
+const ASKING = /^(?:(?:请问|请(?![假教求客柬示])|麻烦|劳驾|拜托)\s*)?(?:(?:你|您)\s*)?(?:(?:能不能|可不可以|可以)\s*)?(?:(?:帮我们|帮我|帮忙|帮着|给我|替我)\s*)?(?:(?:再|先|去|来)(?=\S{2}))?/;
+/** Asks for something: starts with one of the asking words. */
+const ASKS = /^(?:请问|请(?![假教求客柬示])|麻烦|劳驾|拜托|(?:你|您)?(?:能不能|可不可以|可以)?(?:帮我们|帮我|帮忙|给我|替我))/;
+// Said before the request without being it: a greeting, 有个问题, 对了.
+const PREAMBLE = /^(?:你好|您好|hi|hello|嗨|哈喽|在吗|在不在|那个|嗯+|对了|另外|还有|老问题|我这边|我这里)*(?:有个|有一个|有件|有一件|一个)?(?:小)?(?:问题|事|事情|需求|请求)?(?:想问一下|问一下|想请你)?[啊呀哈哦]?$/i;
+// (A 一下 at the end stays: 补一下 without it is cut short.)
+const FILLER = /(?:就行了?|就好了?|就可以了?|吧|呢|哈|啊|呀|嘛)$/;
+const clip = (value: string, size: number) => [...value].length <= size ? value : `${[...value].slice(0, size - 1).join('')}…`;
+/** What a clause asks for, without the asking words and filler. */
+function asked(clause: string): string {
+  let head = clause.replace(ASKING, '').replace(/一下(\s*)(?=\S)/g, '$1').replace(/\s+/g, ' ').trim();
+  for (let before = ''; before !== head;) { before = head; head = head.replace(FILLER, '').trim(); }
+  return head;
+}
+/** A title made from the goal when 领航 gave none, keeping what the task is about: a short goal that is already a name stays as it is;
+ *  otherwise the clause that asks (past a greeting or 有个问题, after a short topic said before it), without the asking words, at most 24 characters. */
 export function goalSummary(goal: string): string {
   const flat = goal.replace(/\s+/g, ' ').trim();
-  const clauses = flat.split(/[。！？!?；;，,、\n]|(?:顺便|然后|并且|再用|再把|另外)/).map(c => c.trim()).filter(Boolean);
-  for (const clause of clauses) {
-    let head = clause.replace(ASKING, '').replace(/一下/g, '').replace(/\s+/g, ' ').trim();
-    for (let before = ''; before !== head;) { before = head; head = head.replace(FILLER, '').trim(); }
-    if ([...head].length >= 2) return [...head].length <= 24 ? head : `${[...head].slice(0, 23).join('')}…`;
-  }
-  return [...flat].length <= 24 ? flat : `${[...flat].slice(0, 23).join('')}…`;
+  const clauses = flat.split(/[。！？!?；;，,、\n]|(?:顺便|然后|并且|再用|再把|另外|, then )/).map(c => c.trim()).filter(Boolean);
+  if (clauses.length === 1 && !ASKS.test(flat) && [...flat].length <= 24) return flat;
+  const said = clauses.filter(c => !PREAMBLE.test(c));
+  if (!said.length) return clip(flat, 24);
+  const asking = said.findIndex(c => ASKS.test(c));
+  const main = (asking < 0 ? said[0] : said[asking]) ?? '', first = said[0] ?? '';
+  const what = asked(main);
+  // A short topic before the request (登录页，帮我看看为什么白屏): kept in front of it.
+  const topic = asking > 0 && [...first].length <= 10 ? first : '';
+  const title = [topic, [...what].length >= 2 ? what : main].filter(Boolean).join(' ');
+  return clip(title, 24);
 }
 /** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else a summary of the goal. */
 export function taskTitle(goal: string, title = ''): string {
@@ -760,7 +777,8 @@ export class LeadBoard {
           && task.state !== 'done' && normalize(task.goal) === normalize(goal));
         if (existing) return existing.id;
       }
-      t = create(goal, dest, project, id(), text(input.title));
+      // A conversation made a task keeps its name as the task's.
+      t = create(goal, dest, project, id(), text(input.title) || (action === 'convert' && !input.goal ? conv?.name ?? '' : ''));
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');

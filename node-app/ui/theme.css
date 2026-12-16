@@ -2124,6 +2124,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-signal { display:grid; place-items:center; align-self:flex-start; margin-top:5px; width:10px; height:10px; border:1px dashed var(--text-3); border-radius:50%; flex:none; }
 .lb-signal.run { border:2px solid var(--accent-soft); border-top-color:var(--accent); border-left-color:var(--accent); }
 .lb-signal.wait { border:none; background:var(--ember); }
+.lb-signal.failed { border:none; background:var(--red); }
 .lb-signal.review,.lb-signal.done { color:var(--green); background:var(--green-soft); width:15px; height:15px; margin:2px 0 0 -2px; border:0; }
 .lb-detail { padding:16px clamp(16px,3vw,44px) 0; overflow-wrap:anywhere; }
 .lb-detail h2 { font-size:clamp(24px,2.2vw,30px); font-weight:740; letter-spacing:-.03em; margin:0 0 8px; line-height:1.25; }

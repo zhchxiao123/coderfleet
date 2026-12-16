@@ -465,6 +465,19 @@ test('a task opened without a title is named by a summary of the goal, never the
   assert.equal(taskTitle('麻烦你帮我看下为什么 CI 挂了'), '看下为什么 CI 挂了');
   assert.equal(taskTitle('Fix the flaky login test, then open a PR'), 'Fix the flaky login test');
   assert.ok([...taskTitle('很'.repeat(80))].length <= 24);
+  // What the task is about stays: past a greeting or 有个问题, a short topic said before the request, words that only look like asking.
+  for (const [goal, title] of [
+    ['你好，帮我修复登录页断线后丢失草稿的问题', '修复登录页断线后丢失草稿的问题'],
+    ['有个问题，帮我修复登录页断线后丢失草稿的问题', '修复登录页断线后丢失草稿的问题'],
+    ['我这边有个小问题，能不能帮我把请假审批的导出改成 Excel', '把请假审批的导出改成 Excel'],
+    ['嗯，那个，部署文档补一下', '部署文档补一下'],
+    ['登录页，帮我看看为什么白屏', '登录页 看看为什么白屏'],
+    ['请问能不能把日志轮转加上', '把日志轮转加上'],
+    ['请检查一下部署脚本', '检查部署脚本'],
+    ['请假审批流程优化', '请假审批流程优化'],
+    ['帮助文档补全', '帮助文档补全'],
+    ['请教一下 Flutter 的路由怎么配置', '请教一下 Flutter 的路由怎么配置'],
+  ]) assert.equal(taskTitle(goal), title, goal);
   const goal = '帮我对比一下 app 两个分支的登录实现，顺便看看断线重连有什么区别，再用中文写个小结给我就行了';
   for (const tool of ['open_task', 'save_task', 'suggest_task', 'start_work']) for (const title of ['', '登录与重连差异']) {
     const r = await rig(); t.after(r.close);
@@ -478,6 +491,22 @@ test('a task opened without a title is named by a summary of the goal, never the
     assert.equal(tasks[0].title, title || '对比 app 两个分支的登录实现', `${tool} ${title || '(omitted)'}`);
     assert.equal(tasks[0].goal, goal);
   }
+  const preamble = '有个问题，帮我修复登录页断线后丢失草稿的问题';
+  for (const tool of ['open_task', 'save_task', 'suggest_task', 'start_work']) {
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead(); lead.setEnabled(true);
+    r.w.script = ({ results }) => results ? '记下了' : [[tool, tool === 'start_work' ? { project: 'app', text: preamble, deliverable: 'answer' } : { goal: preamble }]];
+    lead.say(preamble); await r.settle(lead);
+    assert.equal(lead.view().board.tasks[0]?.title, '修复登录页断线后丢失草稿的问题', tool);
+  }
+  // A conversation made a task, or a task the user named themselves: the name as it is.
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const conv = r.w.conv('请假审批流程优化');
+  const converted = lead.boardAction({ action: 'convert', conversation: conv.id });
+  const created = lead.boardAction({ action: 'create', goal: '请假审批流程优化' });
+  const titled = id => lead.view().board.tasks.find(task => task.id === id).title;
+  assert.deepEqual([titled(converted), titled(created)], ['请假审批流程优化', '请假审批流程优化']);
 });
 
 test('a task\'s colour state follows what its label says as it goes 执行失败 → 已暂停 → 已完成, though the failed round stays on record', async t => {

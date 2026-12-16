@@ -84,8 +84,12 @@
   };
   // Where a task stands, in the backend's words (`label`: 等你决定, 待验收, 正在做, 领航在核对, 停着, 稍后, …).
   const statusText = t => t.stopped ? t.activity || '已停止' : t.label || labels[t.status];
-  /** Red exactly when its label says 执行失败 (`failed`, lead-board.ts): not once it is paused or done, though the failed round stays on record (as on the phone, lead_board.dart `taskColour`). */
-  const kicker = t => '.' + t.status + (t.failed ? '.failed' : '');
+  /** A task's colour, one rule for its ticket in the thread, its row in the list and its page (as on the phone, lead_board.dart
+   *  `taskColour`): amber when it is the user's move, green when done, red exactly while its label says 执行失败 (`failed`,
+   *  lead-board.ts; not once it is paused or done, though the failed round stays on record), the accent while it is being done,
+   *  else grey (paused, held, later, suggested). */
+  const tone = t => t.needsDecision || t.status === 'wait' ? 'wait' : t.status === 'done' ? 'done' : t.failed ? 'failed' : t.status === 'run' ? 'run' : 'rest';
+  const kicker = t => '.' + tone(t);
   const workerText = w => w.previous ? '已交接' : w.failure ? '失败' : w.running ? '执行中'
     : w.state === 'review' || ['closed','merged'].includes(w.delivery?.stage) ? '已交回' : w.state === 'missing' ? '对话不可用' : '待处理';
   async function openWorker(w) {
@@ -670,10 +674,10 @@
         return h('button.lb-task',{on:{click:()=>{
           listTop=entries.closest('.lb-index').scrollTop;
           CF.app.go({name:'lead',section:'任务',channel,taskId:t.id});
-        }}},signal(attention(t)?'wait':t.status),
+        }}},signal(tone(t)),
           h('span.lb-task-body',h('b',t.pinned?'↑ ':'',taskTitle(t)),
             h('span',activity(t) || t.goal || status)),
-          h('span.lb-task-side',h('span.lb-kicker.'+(attention(t)?'wait':t.status),distinct(hint,status)),
+          h('span.lb-task-side',h('span.lb-kicker'+kicker(t),distinct(hint,status)),
             h('small',distinct(!channel && t.channel && channelName(t.channel),t.updated && CF.shortTime(t.updated)))));
       }));
       if (!found.length) entries.append(h('div.lb-blank',CF.icon(q?'search':'tasks',24),

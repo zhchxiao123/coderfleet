@@ -617,21 +617,35 @@ class LeadFeed extends Feed {
     if (current != null && next.earlier + next.items.length < current.earlier + current.items.length) return false;
     final now = {for (final item in next.items) item.id};
     _receipts.removeWhere((id, _) => now.contains(id));
-    if (older.isNotEmpty && current != null) {
+    // The page is the latest lines (a window of them): as new ones come, its oldest slide out. Those already here stay, as lines brought
+    // in by 看更早的记录 (what the user reads does not vanish under them); with a page that shares none of the last one's, nothing slides.
+    final slid = current == null || older.isNotEmpty || _viewScope != _scopeVersion ? const <LeadItem>[]
+        : current.items.takeWhile((item) => !now.contains(item.id)).toList();
+    if (slid.isNotEmpty && slid.length < current!.items.length) {
+      older = slid;
+      _slid = slid.length;
+    } else if (older.isNotEmpty && current != null) {
       final have = {for (final item in older) item.id};
-      older = [...older, ...current.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
+      final gone = current.items.where((item) => !now.contains(item.id) && !have.contains(item.id)).toList();
+      if (!historyLoaded) _slid += gone.length;
+      older = [...older, ...gone];
       if (next.olderAsks case final asks?) {
         final open = {for (final i in asks) i.id:i};
         older = [for (final i in older) ?(i.open && !i.archived ? open[i.id] : i)];
       }
     }
     view = next;
+    _viewScope = _scopeVersion;
     return true;
   }
 
   /// Lines older than the page's that the user asked for (看更早的记录), oldest first, and how many are older still.
   List<LeadItem> older = const [];
   int _olderEarlier = 0, _scopeVersion = 0;
+  /// Of the lines in [older], how many slid out of the page (still counted in its `earlier` until 看更早的记录 brings a page in).
+  int _slid = 0;
+  /// The history scope ([resetHistory]) the page shown was read in.
+  int _viewScope = 0;
   String _historyChannel = '';
   bool historyLoaded = false;
 
@@ -639,6 +653,7 @@ class LeadFeed extends Feed {
     _scopeVersion++;
     _historyChannel = channel;
     older = const [];
+    _slid = 0;
     historyLoaded = loadingEarlier = false;
   }
   bool loadingEarlier = false;
@@ -648,7 +663,7 @@ class LeadFeed extends Feed {
       ? (view?.items ?? const []) : [...older, ...?view?.items, ..._receipts.values];
 
   /// How many lines are older than the thread shown.
-  int get earlier => !historyLoaded ? (view?.earlier ?? 0) : _olderEarlier;
+  int get earlier => !historyLoaded ? max(0, (view?.earlier ?? 0) - _slid) : _olderEarlier;
 
   /// 看更早的记录: brings in the page before the oldest line shown.
   Future<void> loadEarlier() async {

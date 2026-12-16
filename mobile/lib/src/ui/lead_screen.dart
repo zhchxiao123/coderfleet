@@ -474,7 +474,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   int _fingers = 0;
   /// The thread's viewport, as last measured.
   RenderObject? _viewport;
-  /// The lines the thread showed when it was last drawn (what [_held] starts from).
+  /// The lines the thread had when it was last drawn, shown or not (what [_held] starts from).
   Set<String> _lastShown = const {};
   bool get _readingUp => scroller.hasClients && scroller.position.pixels > 24;
 
@@ -498,13 +498,15 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       final shift = after[id]!.$1 - before[id]!.$1, now = scroller.position;
       if (shift.abs() < .5) return;
       final to = (now.pixels + shift).clamp(now.minScrollExtent, now.maxScrollExtent);
-      final viewport = _viewport;
+      final viewport = _viewport, flinging = _fingers == 0 && now.isScrollingNotifier.value, speed = _speed;
       if (_fingers > 0 && viewport != null && viewport.attached) {
         // A finger on the screen: the offset is corrected under the drag (a jump would end the drag), which goes on from there.
         now.correctBy(to - now.pixels);
         viewport.markNeedsLayout();
       } else {
         scroller.jumpTo(to);
+        // Still gliding after a flick: it glides on from the corrected place at the speed it had (a jump alone would stop it).
+        if (flinging && now is ScrollPositionWithSingleContext && speed.abs() > 20) now.goBallistic(speed);
       }
     });
   }
@@ -519,7 +521,15 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     }
     setState(() => _held = null);
   }
+  /// How fast the thread moves now (pixels a second), from the last frames: what a glide goes on at after a correction.
+  double _speed = 0, _lastPixels = 0;
+  Duration? _lastAt;
   void _onScroll() {
+    if (scroller.hasClients) {
+      final at = SchedulerBinding.instance.currentSystemFrameTimeStamp, pixels = scroller.position.pixels, last = _lastAt;
+      if (last != null && at > last) _speed = (pixels - _lastPixels) / ((at - last).inMicroseconds / 1e6);
+      if (last == null || at > last) { _lastAt = at; _lastPixels = pixels; }
+    }
     if (_held == null || _readingUp) return;
     _release();
     // The list keeps the lines it had in place as the ones that waited go in under them (a sliver list's own correction),
@@ -1416,7 +1426,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       heldBack = news.length;
       shown.removeWhere((item) => news.contains(item.id));
     }
-    _lastShown = {for (final item in shown) item.id};
+    // (Every line received so far, not only those shown: lines kept out of this view, as 领航's activity, are not new when 完整来往 shows them.)
+    _lastShown = {for (final item in shown) item.id, for (final item in lead.thread) item.id, ...?held};
     final active = turns.isNotEmpty;
     _stoppingGoing.removeWhere((run) => !view.going.any((entry) => entry.run == run) && !turns.any((t)=>t.run==run));
     final reconnecting = lead.error != null && !lead.unauthorized;
@@ -1446,19 +1457,22 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         Container(width: double.infinity, color: context.soft.emberSoft, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
       if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
-      Expanded(child: Listener(onPointerDown: (_) => _fingers++, onPointerUp: (_) => _fingers = max(0, _fingers - 1),
+      // (The pill floats over the thread's foot: coming and going it changes nothing of the thread's room, so nothing moves or stops a glide.)
+      Expanded(child: Stack(fit: StackFit.expand, children: [
+        Listener(onPointerDown: (_) => _fingers++, onPointerUp: (_) => _fingers = max(0, _fingers - 1),
           onPointerCancel: (_) => _fingers = max(0, _fingers - 1), child: Align(alignment: Alignment.topCenter, child: ListView(
-        key: _threadKey, controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
-      )))),
-      if (heldBack > 0) _newLinesPill(palette, heldBack),
+          key: _threadKey, controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
+        ))),
+        if (heldBack > 0) Positioned(left: 0, right: 0, bottom: 4, child: _newLinesPill(palette, heldBack)),
+      ])),
       if (view.board != null && !_fullHistory && background.isNotEmpty) _backgroundStrip(palette, background),
       _composer(palette, view, room: box.maxHeight),
     ]));
   }
 
   /// N 条新消息: lines that came while the user read further up; a tap brings them in and goes to them.
-  Widget _newLinesPill(Palette palette, int count) => Padding(padding: const EdgeInsets.only(bottom: 4), child: Center(child: Semantics(container: true, button: true,
+  Widget _newLinesPill(Palette palette, int count) => Padding(padding: EdgeInsets.zero, child: Center(child: Semantics(container: true, button: true,
     label: '$count 条新消息，到最新', onTap: _toEnd, excludeSemantics: true, child: Material(color: palette.surface, elevation: 1, shape: const StadiumBorder(), child: InkWell(
       key: const ValueKey('newLines'), customBorder: const StadiumBorder(), onTap: _toEnd,
       child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.fromLTRB(12, 6, 10, 6), child: Row(mainAxisSize: MainAxisSize.min, children: [

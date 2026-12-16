@@ -1154,7 +1154,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final ask = t.active ? widget.feed.view?.withOlderAsks.where((i) => i.waiting && (i.taskId.isNotEmpty ? i.taskId == t.id : t.conversations.contains(i.conversationId))).firstOrNull : null;
     final p = context.palette;
     final waits = t.needsDecision || t.status == 'wait';
-    final color = done ? p.green : waits ? p.amber : t.status == 'run' ? p.accent : p.text2;
+    // One colour for a task wherever it shows (its chip in the thread, its row in the list, here): [taskColour].
+    final color = taskColour(context, t);
     final finished = t.steps.where((s) => s.state == 'done').length;
     final meta = [
       if (t.steps.isNotEmpty) '第 ${(finished + 1).clamp(1, t.steps.length)} / ${t.steps.length} 步',
@@ -1439,12 +1440,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   Widget _entry(LeadTask t) {
     final p = context.palette;
-    final color = switch (t.status) {
-      'wait' => p.amber,
-      'done' => p.green,
-      'later' => p.text3,
-      _ => p.accent,
-    };
+    final color = taskColour(context, t);
     final channel = board.channel(t.channel);
     final suggested = t.status == 'suggested';
     // (柔卡: every task is its own white card; one 领航 only suggests is an outline, not yet a card.)
