@@ -320,6 +320,8 @@ input:focus, select:focus, textarea:focus { box-shadow: inset 0 0 0 1px var(--ac
 .menu {
   position: fixed; z-index: 50; min-width: 190px; padding: 5px; border-radius: 12px;
   background: var(--surface); box-shadow: var(--shadow-lg);
+  /* A menu over the window bar takes its own clicks instead of the bar dragging the window. */
+  -webkit-app-region: no-drag; overscroll-behavior: contain;
 }
 .menu button { display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 8px; }
 .menu button:hover { background: var(--hover); }
@@ -728,6 +730,8 @@ button.flow-row.tool-toggle { cursor: default; }
   border-radius: 8px; background: var(--fill); color: var(--text-3);
 }
 .picker-search input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none; padding: 0; height: 32px; font-size: 13px; }
+.menu.lead-project-picker { width: min(360px, calc(100vw - 16px)); }
+.lead-project-picker .picker-item { min-height: 38px; }
 .picker-list { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .menu .picker-item { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; font-size: 13px; }
 .menu .picker-item:hover { background: none; }
@@ -2043,9 +2047,9 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-kicker.wait { color:var(--ember-ink); }
 .lb-kicker.run { color:var(--accent-ink); }
 .lb-kicker.done { color:var(--green); }
+.lb-kicker.failed { color:var(--red); }
 .lb-task:hover { background:var(--hover); }
 .lb-summary { margin:12px 0; color:var(--text-2); font-size:14px; }
-.lb-detail .lb-quick { margin-top:12px; }
 .lb-note { padding:10px 4px; border-top:1px solid var(--line); }
 .lb-note summary { color:var(--text-2); cursor:pointer; font-size:13px; margin-top:4px; }
 .lb-note .lb-evidence { overflow-wrap:anywhere; }
@@ -2060,14 +2064,13 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-verdict b { color:var(--ember-ink); }
 .lb-verdict.ready b { color:var(--green); }
 .lb-evidence { color:var(--text-2); white-space:pre-wrap; margin-top:4px; }
-.lb-detail>.lb-row+.lb-row { margin-top:10px; }
 .lb-side { padding:8px 3px; color:var(--text-2); }
 .lb-side hr { margin:14px 5px; border:0; border-top:1px solid var(--line); }
-.lb-nav,.lb-icon,.lb-slices button,.lb-group,.lb-task { cursor:pointer; display:flex; align-items:center; text-align:left; background:none; color:inherit; border:0; }
+.lb-nav,.lb-icon,.lb-task { cursor:pointer; display:flex; align-items:center; text-align:left; background:none; color:inherit; border:0; }
 .lb-nav,.lb-fold summary { width:100%; gap:10px; padding:10px 12px; border-radius:10px; font-size:14px; cursor:pointer; }
 .lb-nav span,.lb-task span>*,.lb-caption span,.lb-row h2 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .lb-nav span,.lb-caption span { flex:1; }
-.lb-nav:hover,.lb-fold summary:hover,.lb-icon:hover,.lb-task:hover,.lb-group:hover { background:var(--hover); }
+.lb-nav:hover,.lb-fold summary:hover,.lb-icon:hover,.lb-task:hover { background:var(--hover); }
 .lb-nav.active { color:var(--accent); background:var(--accent-soft); font-weight:600; }
 .lb-nav small { color:var(--ember-ink); }
 .lb-side>.lb-row,.lb-side>small { padding:8px 10px 4px; color:var(--text-3); }
@@ -2082,36 +2085,50 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-projects { margin-top:10px; overflow:auto; max-height:48vh; }
 .lb-fold .lb-nav { font-size:13px; padding:8px 12px; }
 .lb-icon { padding:5px; border-radius:8px; color:var(--text-2); }
-.lb-caption,.lb-slices { display:flex; align-items:center; gap:12px; }
+.lb-caption { display:flex; align-items:center; gap:12px; }
 .lb-caption { margin:10px 24px 0; font-size:14px; }
 .lb-caption span,.lb-muted { color:var(--text-3); font-size:13px; }
 .lb-panes { flex:1; min-height:0; display:grid; grid-template-columns:clamp(278px,43%,504px) minmax(0,1fr); }
 .lb-list { padding:22px clamp(14px,1.8vw,26px); border-right:1px solid var(--line); }
 .lb-host h2 { margin:0; font-size:22px; font-weight:720; letter-spacing:-.02em; }
-.lb-slices { border-bottom:1px solid var(--line); margin:14px 0 16px; gap:18px; color:var(--text-2); }
-.lb-slices button { padding:6px 0; border-bottom:2px solid transparent; font-size:14px; }
-.lb-slices button.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
-.lb-list input { margin-bottom:12px; }
 .lb-quick .lb-row textarea { min-width:0; flex:1; resize:none; }
 .lb-quick .lb-row+.lb-row { margin-top:8px; }
 .lb-quick .lb-row select { min-width:0; flex:1 1 84px; background:transparent; box-shadow:none; color:var(--text-2); padding:5px; }
-.lb-group { padding:6px 0; gap:5px; margin:12px 0 4px; font-size:12.5px; font-weight:600; }
-.lb-group.wait { color:var(--ember-ink); }
-.lb-task { width:calc(100% + 14px); margin-left:-7px; padding:12px 14px; gap:12px; border-radius:var(--soft-r-row); }
-.lb-task.selected { background:var(--soft-block); }
-.lb-task.idea { box-shadow:inset 0 0 0 1px var(--line-strong); }
-.lb-task.idea.selected { box-shadow:none; }
-.lb-task>span { min-width:0; flex:1; display:grid; gap:4px; }
+/* The task index and the selected task are distinct reading surfaces. */
+.lb-index,.lb-host>.pn-detail {
+  padding:30px max(24px,calc((100% - 760px) / 2)) 24px; flex:1; min-height:0; overflow:auto;
+  scrollbar-gutter:stable both-edges;
+}
+.lb-host>.pn-detail { display:flex; flex-direction:column; gap:14px; }
+.lb-host>.pn-detail>* { flex:none; min-width:0; }
+.lb-host>.pn-detail h2 { font-size:23px; margin:0; line-height:1.4; }
+.lb-index-tools { display:flex; align-items:center; gap:10px; margin:18px 0 12px; flex-wrap:wrap; }
+.lb-index-tools input { width:164px; height:32px; font-size:13px; }
+.lb-tabs { display:flex; align-items:center; flex:1; gap:20px; overflow:auto; border-bottom:1px solid var(--line); }
+.lb-tabs button,.lb-back,.lb-branch { background:none; color:var(--text-2); border:0; cursor:pointer; font-size:13.5px; padding:6px 0; }
+.lb-tabs button { white-space:nowrap; padding:10px 1px; border-bottom:2px solid transparent; }
+.lb-tabs button[aria-current] { color:var(--accent); border-color:var(--accent); font-weight:600; }
+.lb-tabs button:hover,.lb-back:hover,.lb-branch:hover { color:var(--accent); }
+.lb-branch { display:flex; align-items:center; gap:10px; text-align:left; }
+.lb-branch span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.lb-task { width:100%; padding:16px 5px; gap:14px; border-radius:0; border-bottom:1px solid var(--line); }
+.lb-task:last-child { border-bottom:none; }
+.lb-task>span { min-width:0; display:grid; gap:5px; }
+.lb-task-body { flex:1; }
+.lb-task-side { text-align:right; max-width:40%; }
 .lb-task b { font-weight:600; font-size:14px; }
 .lb-location { color:var(--text-3); }
-.lb-task span span,.lb-location { font-size:13px; color:var(--text-2); }
-.lb-task>svg { color:var(--text-3); }
+.lb-task-body span,.lb-location { font-size:13px; color:var(--text-2); }
+.lb-blank { display:grid; justify-items:center; color:var(--text-3); gap:12px; padding:64px 0; }
+.lb-host .lb-reply { display:flex; align-items:flex-end; gap:8px; padding:12px 15px; margin: auto 0 0; }
+.lb-host .lb-reply textarea { flex:1; min-width:0; max-height:150px; field-sizing:content; resize:none; }
+.lb-detail .lb-usage { font-size:13px; color:var(--text-2); }
 .lb-signal { display:grid; place-items:center; align-self:flex-start; margin-top:5px; width:10px; height:10px; border:1px dashed var(--text-3); border-radius:50%; flex:none; }
 .lb-signal.run { border:2px solid var(--accent-soft); border-top-color:var(--accent); border-left-color:var(--accent); }
 .lb-signal.wait { border:none; background:var(--ember); }
+.lb-signal.failed { border:none; background:var(--red); }
 .lb-signal.review,.lb-signal.done { color:var(--green); background:var(--green-soft); width:15px; height:15px; margin:2px 0 0 -2px; border:0; }
 .lb-detail { padding:16px clamp(16px,3vw,44px) 0; overflow-wrap:anywhere; }
-.lb-detail>.lb-row+.lb-row { margin:20px 0 10px; }
 .lb-detail h2 { font-size:clamp(24px,2.2vw,30px); font-weight:740; letter-spacing:-.03em; margin:0 0 8px; line-height:1.25; }
 .lb-detail h4 { color:var(--text-2); font-size:13px; font-weight:600; margin:26px 0 10px; }
 /* Where a task stands: a pill in the colour of its state, with a dot and the state in words. */
@@ -2145,21 +2162,20 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-history { border-top:1px solid var(--line); margin:23px 0; }
 .lb-history>summary { padding:16px 0; font-weight:600; }
 .lb-history>summary small { flex:1; font-weight:400; }
-/* The box under a task floats over the page's end; a rim in the page's colour keeps what scrolls under it from showing around it. */
-.lb-detail .lb-reply { position:sticky; bottom:12px; z-index:2; margin-top:26px; background:var(--surface); box-shadow:var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
-.lb-detail .lb-reply:focus-within { box-shadow:0 0 0 1.5px var(--accent),var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
+/* The box under a task sits in an opaque band after the page's end, kept at the pane's foot: at the end of the page the last line
+   is above the band, never under it. No shadow reaches up over the page. */
+.lb-detail .lb-dock { position:sticky; bottom:0; z-index:2; margin-top:auto; padding:10px 0 max(14px,env(safe-area-inset-bottom)); background:var(--canvas); }
+.lb-detail .lb-reply { margin:0; background:var(--surface); box-shadow:0 0 0 1px var(--line); }
+.lb-detail .lb-reply:focus-within { box-shadow:0 0 0 1.5px var(--accent); }
 .lb-results { overflow:auto; flex:1; padding:26px max(24px,calc(50% - 375px)); overflow-wrap:anywhere; }
 .lb-results article { margin:24px 0; padding:18px 20px; border-radius:var(--soft-r-block); background:var(--soft-block); }
 .lb-results .lead-files { margin:10px 0; }
 .lb-switch { display:flex; gap:5px; align-items:center; min-width:40px; max-width:155px; padding:4px; border:0; background:none; color:var(--text-2); font-size:13px; cursor:pointer; -webkit-app-region:no-drag; }
 .lb-switch span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .lb-switch:hover { color:var(--accent); }
-.lb-list .lb-quick .lb-row { flex-wrap:nowrap; gap:5px; }
-.lb-list .lb-quick button { flex:none; padding:0 7px; }
-.lb-list .lb-quick .lb-row select { flex:0 1 auto; }
-.lb-list .lb-quick .lb-row textarea { min-height:26px; }
 .lb-detail .lb-reply textarea { resize:none; }
-.lb-detail { scroll-padding-bottom:132px; }
+.lb-detail { scroll-padding-bottom:calc(var(--lb-dock,0px) + 12px); }
+.pn-detail:has(> .lb-dock) { padding-bottom:0; }
 .lb-nav.active[title="全部频道"] { color:var(--text); background:var(--hover); }
 
 /* Workspace navigation remains in place. Only work conversations have a second sidebar. */
@@ -2188,28 +2204,12 @@ dialog.lightbox::backdrop { background: transparent; }
 .sidebar-hidden .rail .rail-btn { justify-content:center; padding:0; }
 .sidebar-hidden .rail-btn.on::before { display:block; left:-6px; }
 .sidebar { border-left:0; border-radius:0; }
-.origin-tabs { padding:0 14px; margin:3px 0 8px; justify-content:space-between; }
-.origin-tabs button { font-size:12.5px; white-space:nowrap; }
-/* 当前 / 待验收 / 稍后 / 历史 above the task list: one pill-shaped track, the one shown raised in it. */
-.lb-list .lb-slices { border-bottom:0; gap:2px; padding:3px; border-radius:999px; background:var(--fill); }
-.lb-list .lb-slices button:not(.lb-icon) { flex:1 1 auto; justify-content:center; padding:6px 4px; border:0; border-radius:999px; font-size:13px; white-space:nowrap; }
-.lb-list .lb-slices button.active { background:var(--soft-raised); color:var(--text); box-shadow:var(--shadow-card); }
-.lb-list .lb-slices .lb-icon { border-radius:50%; padding:6px; }
 .conv-row .sub-line.origin { color:var(--accent); }
 .lb-context b { display:flex; align-items:center; gap:7px; }
 .lb-context b,.lb-context strong { white-space:nowrap; }
 .lb-context.task-context { flex-wrap:wrap; gap:8px; }
 .lb-context.task-context span { min-width:70px; }
 /* A task under 领航's words: a grey block; its state a pill with a dot, as on the task's own page. */
-.lb-ticket { margin-top:16px; width:min(630px,100%); border-radius:var(--soft-r-block); overflow:hidden; padding:16px 18px 0; background:var(--soft-block); }
-.lb-ticket>.lb-row:first-child { margin-bottom:6px; }
-.lb-ticket .lb-kicker { display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 8px; border-radius:999px; background:color-mix(in srgb,currentColor 10%,transparent); font-size:12px; }
-.lb-ticket .lb-kicker::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.lb-ticket>small { display:block; margin-bottom:12px; color:var(--text-3); }
-.lb-ticket>.lb-nav { border-top:1px solid var(--surface); border-radius:0; padding:12px 4px; }
-.lb-ticket>.lb-nav small { color:var(--text-2); }
-.lb-ticket>.lb-row:last-child { border-top:1px solid var(--surface); margin:0 -18px; padding:12px 18px; }
-.lb-ticket>.lb-row:last-child small { flex:1 1 120px; color:var(--text-2); }
 .lb-panes { grid-template-columns:clamp(272px,34%,390px) minmax(0,1fr); }
 .lb-list.lb-side { padding:22px 16px; }
 .view:has(.lead-bar), .view:has(.lb-host) { --chat-width:760px; }
@@ -2240,15 +2240,14 @@ body:has(.lead-chat) > dialog.sheet { border-radius: var(--soft-r-sheet); }
 body:has(.lead-chat) .menu { padding: 6px; border-radius: 16px; }
 body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 /* A plain button on a grey block is raised from it, or it would not be told from the block. */
-:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
-:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(.lb-next, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
+:is(.lb-next, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* The task page's parts (lead-board.js): the task under 领航's words as a bar of steps and what is on now, and the task's own page as
    its summary, 下一步 and 成果 with the rest folded under 过程 (the steps, 决定与更新, the conversations, what was said to it). */
 .pn-detail { padding-bottom:8px; }
 .pn-detail .pn-goal { color:var(--text-2); font-size:13px; margin:0 0 4px; }
 .pn-detail .pn-summary { font-size:15px; line-height:1.7; color:var(--text); margin:14px 0 0; }
-.pn-detail > :nth-last-child(2) { margin-bottom:26px; }
 .pn-mono { font-family:var(--mono); font-size:13px; font-weight:560; }
 .pn-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px 14px; font-size:13px; color:var(--text-2); margin:10px 0 2px; }
 .pn-meta .spacer { flex:1; }
@@ -2303,20 +2302,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-line small { display:block; color:var(--text-3); font-size:12px; margin-bottom:2px; }
 .pn-line.you { align-self:flex-end; background:var(--soft-block); border-radius:var(--soft-r-block); padding:8px 13px; }
 .pn-line.you small { display:none; }
-/* The box under the task is one line until it is typed in, so it does not cover the steps. */
-.pn-detail .lb-reply textarea { height:26px; min-height:0; resize:none; }
-.pn-detail .lb-reply:not(:focus-within) .lb-row { display:none; }
-.pn-detail .lb-reply:focus-within textarea { height:64px; }
 /* The task under 领航's words: its steps as a bar (done and being done in the accent, the user's and what did not pass in ember). */
-.pn-ticket .lb-row:last-child { margin-top:10px; }
-.pn-bar { display:flex; gap:4px; margin:10px 0 8px; }
-.pn-bar i { flex:1; height:5px; border-radius:3px; background:var(--line-strong); }
-.pn-bar i.done { background:var(--accent); }
-.pn-bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
-.pn-bar i.you, .pn-bar i.fail { background:var(--ember); }
-.pn-now { font-size:14px; line-height:1.6; margin:2px 0; }
-.pn-now em { font-style:normal; font-size:12px; font-weight:600; color:var(--accent-ink); margin-right:8px; }
-.pn-now.you em { color:var(--ember-ink); }
 .pn-tag { display:inline-block; margin:0 0 6px; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; color:var(--text-2); background:var(--fill); }
 .pn-tasklink { color:var(--accent-ink); text-decoration:none; font-weight:600; }
 .pn-tasklink:hover { text-decoration:underline; }
@@ -2338,9 +2324,18 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .card-head .list-search { width: 260px; height: 32px; border-radius: 9px; }
 
 /* The conversation list's top row: where they come from, and a new one (searching is the left column's). */
-.sidebar-top.list-top { gap: 8px; }
-.list-top .origin-tabs { flex: 1; min-width: 0; margin: 0; padding: 0 4px; border-bottom: 0; justify-content: flex-start; gap: 16px; height: 32px; }
-.list-top .origin-tabs button { padding: 0; height: 32px; border-bottom-width: 2px; }
+.sidebar-top.list-top { container-type: inline-size; gap: 8px; }
+.origin-tabs { display: flex; align-items: center; flex: 1; min-width: 0; gap: 14px; }
+.origin-tabs button {
+  appearance: none; height: 32px; padding: 2px 2px 0; border: 0; border-bottom: 2px solid transparent;
+  background: none; color: var(--text-2); font-size: 13px; white-space: nowrap; cursor: pointer;
+}
+.origin-tabs button:hover { color: var(--accent); }
+.origin-tabs button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; font-weight: 600; }
+@container (max-width: 220px) {
+  .origin-tabs { gap: 6px; }
+  .origin-tabs button { font-size: 12px; }
+}
 
 /* 统一交付: a branch 领航 dispatched, on the task page (lead-board.js `delivery`). */
 .pn-deliveries { display:flex; flex-direction:column; gap:10px; }
@@ -2404,3 +2399,44 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
   .app.folding, .app.folding.sidebar-hidden .sidebar, .app.folding:not(.sidebar-hidden) .sidebar { transition: none; }
   .app.folding .rail > *, .view.view-enter { animation: none; }
 }
+
+.lb-checklist,.lb-followup { margin:12px 0; padding:12px 14px; border:1px solid var(--line); border-radius:var(--soft-r-block); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.lb-checklist summary,.lb-followup summary { cursor:pointer; font-weight:600; }
+.lb-checklist .lb-check,.lb-followup .lb-check { border-top:1px solid var(--line); padding-top:10px; }
+.lb-followup .lb-row+details,.lb-followup div+details { margin-top:10px; }
+.lb-checklist button,.lb-followup button { margin-top:4px; }
+.lb-choices { display:grid; gap:6px; margin:10px 0; }
+.lb-choices button { white-space:normal; height:auto; overflow-wrap:anywhere; text-align:left; justify-content:flex-start; }
+
+.lb-voice { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:620; }
+.lb-voice svg { color:var(--accent); }
+.lead-bar .lb-inbox.waiting { color:var(--ember-ink); background:var(--ember-soft); }
+
+.lb-ticket { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; border:0; background:none; padding:4px 0; color:var(--text-2); font-size:13px; text-align:left; }
+.lb-ticket b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lb-ticket:hover, .lead-update summary:hover { color:var(--accent-ink); }
+.lb-ticket :is(svg,.lb-kicker) { flex:none; }
+.lead-update { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-left:16px; border-left:2px solid var(--line-strong); }
+.lead-update summary { cursor:pointer; color:var(--text-3); font-size:13px; }
+.lead-update details[open] { padding-bottom:12px; border-bottom:1px solid var(--line); }
+.lead-update details .lead-msg { margin-top:14px; }
+
+.lead-origin { color:var(--text-3); font-size:12px; margin-bottom:5px; overflow-wrap:anywhere; }
+.lead-stop-request { margin-left:8px; font-size:12px; }
+/* 领航's background work: one strip above the box (not lines of the conversation); open, the runs list over it. */
+.lead-background { position:relative; margin:0 0 6px; }
+.lead-background summary { list-style:none; cursor:pointer; display:inline-flex; align-items:center; gap:8px; max-width:100%; min-height:30px; padding:4px 12px; border-radius:999px;
+  background:var(--soft-raised, var(--surface)); color:var(--text-3); font-size:12.5px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+.lead-background summary::-webkit-details-marker { display:none; }
+.lead-background summary b { color:var(--text-2); font-weight:600; white-space:nowrap; }
+.lead-background summary .what { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lead-background summary .spinner { width:10px; height:10px; flex:none; }
+.lead-background-list { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:grid; gap:6px; padding:10px; border-radius:var(--soft-r-card, 16px);
+  background:var(--surface); box-shadow:0 8px 28px rgba(0,0,0,.14); max-height:50vh; overflow:auto; }
+/* A long report nobody asked for: its first lines, faded, and 展开全文. */
+.lead-clamped .lead-clamp { max-height:7.2em; overflow:hidden; cursor:pointer; -webkit-mask-image:linear-gradient(#000 55%, transparent); mask-image:linear-gradient(#000 55%, transparent); }
+.lead-more-text { font-size:12.5px; color:var(--text-3); }
+/* A conversation opened, under the reply of its run: one flat line (the reply already says what was handed over). */
+.lead-attach.start.brief { background:none; padding:2px 0; }
+.lead-outbox { max-height: 84px; overflow: auto; }
+.lead-outbox button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

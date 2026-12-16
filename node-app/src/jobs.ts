@@ -7,7 +7,7 @@
 // in the project's directory, and a later message can start the next job.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { type WorkspaceProject } from './conf.js';
@@ -52,7 +52,7 @@ export interface Candidate {
   readonly key: string; readonly at: string;
 }
 /** What a merge decision was given for: its target, candidate commit and range (`Candidate.key`). */
-export interface Binding { readonly target: string; readonly head: string; readonly key: string }
+export interface Binding { readonly revision?: number; readonly target: string; readonly head: string; readonly key: string }
 /** What a delivery job's merge actually did: the target it landed in, the candidate commit and the target's commit after. */
 export interface MergeResult { readonly target: string; readonly head: string; readonly commit: string; readonly landing: Changes; readonly at: string }
 
@@ -60,9 +60,12 @@ export interface MergeResult { readonly target: string; readonly head: string; r
  * Whether a change is risky enough to want an independent review: more than 4 files or 100 lines, a deleted file, or a path
  * that touches auth, migrations, dependencies, deployment and the like. A pure reading of the change; who reviews is the task's.
  */
+export function riskLevel(changes: Changes) {
+  const sensitive = changes.files.some(file => file.status === 'deleted' || /auth|permission|privacy|vault|security|secret|migration|schema|billing|payment|lockfile|lock\.|package\.json|\.github|deploy|docker|\.sql$/i.test(file.path));
+  return sensitive ? '敏感变更' : changes.files.length > 4 || changes.added + changes.removed > 100 ? '较大变更' : '小范围变更';
+}
 export function risky(changes: Changes): boolean {
-  return changes.files.length > 4 || changes.added + changes.removed > 100 ||
-    changes.files.some(file => file.status === 'deleted' || /auth|permission|security|secret|migration|schema|billing|payment|lockfile|lock\.|package\.json|\.github|deploy|docker|\.sql$/i.test(file.path));
+  return riskLevel(changes) !== '小范围变更';
 }
 
 export interface TaskWork {
@@ -219,18 +222,41 @@ export class Jobs {
 
   // ── Records ──────────────────────────────────────────
 
+  // The board looks up many branches synchronously. Parse each file generation once.
+  // Atomic replacements change inode even when the timestamp and length match.
+  private cached?: { key: string; jobs: Record<string, Job> };
+
   private read(): Record<string, Job> {
     try {
+      const stat = statSync(this.path, { bigint: true });
+      const key = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+      if (this.cached?.key === key) return this.cached.jobs;
       const raw = record(JSON.parse(readFileSync(this.path, 'utf8')));
-      return Object.fromEntries(Object.entries(raw).filter(([, value]) => text(record(value).id)).map(([key, value]) => [key, migrate(record(value))])) as unknown as Record<string, Job>;
-    } catch { return {}; }
+      const jobs = Object.fromEntries(Object.entries(raw).filter(([, value]) => text(record(value).id)).map(([key, value]) => [key, migrate(record(value))])) as unknown as Record<string, Job>;
+      this.cached = { key, jobs };
+      return jobs;
+    } catch {
+      this.cached = undefined;
+      return {};
+    }
+  }
+
+  /** Summary only, without copying branch diffs into each conversation list. */
+  public states(): Map<string, JobState> {
+    const states = new Map<string, JobState>();
+    for (const [id, job] of Object.entries(this.read())) if (id === job.conversationId) states.set(id, job.state);
+    return states;
   }
 
   /** One synchronous read-modify-write (no await between load and save). */
+  public onChange?: () => void;
   private update<T>(change: (all: Record<string, Job>) => T): T {
     const all = this.read();
+    // Transfer ownership before mutation, even if change or the save throws.
+    this.cached = undefined;
     const result = change(all);
     atomicJSON(this.path, all);
+    this.onChange?.();
     return result;
   }
 
@@ -239,16 +265,16 @@ export class Jobs {
 
   /** The current job of every conversation, newest first. */
   public list(): Job[] {
-    return Object.entries(this.read()).filter(([key, job]) => key === job.conversationId).map(([, job]) => job)
+    return Object.entries(this.read()).filter(([key, job]) => key === job.conversationId).map(([, job]) => structuredClone(job))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   /** The conversation's current job: the one being done, or the last one closed. */
-  public get(conversationId: string): Job | undefined { return this.read()[conversationId]; }
+  public get(conversationId: string): Job | undefined { const job = this.read()[conversationId]; return job && structuredClone(job); }
 
   /** The closed jobs the conversation had before its current one, oldest first. */
   public earlier(conversationId: string): Job[] {
-    return Object.entries(this.read()).filter(([key, job]) => key !== conversationId && job.conversationId === conversationId).map(([, job]) => job)
+    return Object.entries(this.read()).filter(([key, job]) => key !== conversationId && job.conversationId === conversationId).map(([, job]) => structuredClone(job))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
@@ -433,6 +459,22 @@ export class Jobs {
    */
   public async snapshot(project: WorkspaceProject, job: Job) {
     return (await this.withSnapshot(project, job, ['g write-tree'], true)).trim();
+  }
+
+  /** Even ignored leftovers, a detached checkout, or an empty commit rule out an unused retry. */
+  public async untouched(project: WorkspaceProject, job: Job): Promise<boolean> {
+    if (!open(job) || !job.base || job.approved || job.candidate) return false;
+    const read = (...args: string[]) => this.git(project, job.directory, '--no-optional-locks', ...args);
+    if ((await read('symbolic-ref', 'HEAD')).trim() !== 'refs/heads/' + job.branch ||
+        (await read('rev-parse', 'HEAD')).trim() !== job.base) return false;
+    const status = await read('status', '--porcelain', '-z', '--untracked-files=all', '--ignored', '--ignore-submodules=none');
+    if (!status) return true;
+    // start() creates this one ignored symlink. A replacement, even an ignored file, belongs to the user.
+    if (status !== '!! .coderfleet-uploads\0') return false;
+    const result = await this.exec(project, ['bash', '-c',
+      'if [ -L "$1" ] && [ "$(readlink "$1"; echo .)" = "$(printf "%s\\n." "$2")" ]; then echo same; fi',
+      '_', job.directory + '/.coderfleet-uploads', ROOT + '/.coderfleet-uploads']);
+    return result.trim() === 'same';
   }
 
   /** Everything the worktree differs from its base by, committed or not (the index is left alone). */

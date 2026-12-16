@@ -253,24 +253,40 @@ class ConversationFeed extends Feed {
 
   @override
   Future<void> step() async {
+    // An answer to a poll from before a stop (the list left the screen, the app came back, the page grew) is dropped:
+    // it may be older than what a later poll already showed.
+    final generation = _generation;
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
     if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
-      projects = await client.projects();
-      setWorkspaceZone(await client.timeZone());
-      _projectsAt = currentTime();
-      if (loaded) notifyListeners();
+      final ticket = ++_projectsAsked;
+      final fetched = await client.projects();
+      if (!isCurrent(generation)) return;
+      final zone = await client.timeZone();
+      if (!isCurrent(generation)) return;
+      if (_takeProjects(ticket, fetched, zone) && loaded) notifyListeners();
     }
     if (currentTime().difference(_updatesAt) > const Duration(minutes: 10)) {
-      _updatesAt = currentTime();
-      // Not what the list waits for: a backend that cannot say leaves the last answer as it was.
-      // …and is asked again in a minute.
-      try { updates = await client.updates(); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
+      // Not what the list waits for: a backend that cannot say leaves the last answer as it was, and is asked again in a
+      // minute. Only a current step marks when it asked: a stopped one's answer is dropped, so the next start asks again.
+      final asked = currentTime();
+      (Updates?,)? said;
+      try { said = (await client.updates(),); } on BackendError {
+        if (!isCurrent(generation)) return;
+        _updatesAt = asked.subtract(const Duration(minutes: 9));
+      }
+      if (!isCurrent(generation)) return;
+      if (said != null) {
+        _updatesAt = asked;
+        updates = said.$1;
+      }
       if (loaded) notifyListeners();
     }
+    // Stopped while those were asked: no list request from this step.
+    if (!isCurrent(generation)) return;
     final limit = _limit;
     final changes = await client.conversationChanges(_etag, wait: loaded && !pending ? wait : Duration.zero, limit: limit);
-    // An answer to a question no longer asked (the page grew) is dropped.
-    if (limit != _limit) return;
+    // An answer to a question no longer asked (the page grew, or the poll was stopped or started again) is dropped.
+    if (limit != _limit || !isCurrent(generation)) return;
     if (changes == null) {
       if (pending) {
         pending = false;
@@ -279,6 +295,16 @@ class ConversationFeed extends Feed {
       return;
     }
     _etag = changes.etag;
+    final now = changes.now;
+    if (now != null) {
+      // Each answer says the backend's time at its writing: ahead of this clock by at least that, read on arrival (it
+      // is late by the way back). The closest of them is the best; one much lower means a clock was set back.
+      final sample = now.difference(currentTime());
+      final best = _clock;
+      _clock = best == null || sample > best || best - sample > const Duration(minutes: 1) ? sample : best;
+    } else {
+      _clock = null;
+    }
     conversations = changes.conversations;
     scheduleFailures = changes.scheduleFailures;
     taskNotices = changes.taskNotices;
@@ -287,6 +313,21 @@ class ConversationFeed extends Feed {
     pending = false;
     loaded = true;
     notifyListeners();
+  }
+
+  /// How far the backend's clock is ahead of this one, by the answer that came back quickest (null when it does not say).
+  Duration? _clock;
+
+  /// The backend's clock now (a little early: by the time the quickest answer took to come back, and better with each
+  /// answer); null from a backend that does not say. What the list's `endedAt` and `waitingSince` are placed against.
+  DateTime? backendNow() => backendAt(currentTime());
+
+  /// What the backend's clock read at [moment] (this phone's), to the millisecond below: the backend stamps in whole
+  /// milliseconds, so an event in the same millisecond as [moment] is not placed before it. Null when it does not say.
+  DateTime? backendAt(DateTime moment) {
+    if (_clock == null) return null;
+    final at = moment.add(_clock!).toUtc();
+    return DateTime.fromMillisecondsSinceEpoch(at.millisecondsSinceEpoch, isUtc: true);
   }
 
   /// Asks for the whole list on the next step, even when it has not changed.
@@ -314,13 +355,32 @@ class ConversationFeed extends Feed {
   }
 
   Future<void> refreshProjects() async {
-    projects = await client.projects();
-    setWorkspaceZone(await client.timeZone());
-    _projectsAt = currentTime();
-    notifyListeners();
+    final ticket = ++_projectsAsked;
+    final fetched = await client.projects();
+    final zone = await client.timeZone();
+    if (_takeProjects(ticket, fetched, zone)) notifyListeners();
   }
 
+  /// Projects are asked for by the poll and by pickers (refreshProjects), each in its own time: an answer to a question
+  /// asked before the one already shown is dropped, so a slow first answer cannot put back the projects a later one
+  /// replaced. Says whether the answer was taken.
+  bool _takeProjects(int ticket, List<Project> fetched, String zone) {
+    // A feed given up (another workspace chosen meanwhile) sets nothing: the zone is the workspace's now shown.
+    if (_disposed || ticket < _projectsShown) return false;
+    _projectsShown = ticket;
+    projects = fetched;
+    setWorkspaceZone(zone);
+    _projectsAt = currentTime();
+    return true;
+  }
+
+  int _projectsAsked = 0, _projectsShown = 0;
+
   Project? project(String id) => projects.where((item) => item.id == id).firstOrNull;
+
+  /// The projects were last fetched longer ago than the feed would wait to fetch them again (it is stopped, or never
+  /// asked): a picker opening now asks first.
+  bool get projectsStale => currentTime().difference(_projectsAt) > const Duration(seconds: 20);
 }
 
 /// A search of conversations (GET search, the desktop's search and list too): those whose name or project has the
@@ -344,6 +404,47 @@ class Search extends ChangeNotifier {
   bool _paged = false;
   Timer? _again;
   bool _disposed = false;
+  /// The App is in the background: no search is asked (an answer already on its way is still taken, but asks nothing
+  /// more); [_due] the recheck that would have been asked meanwhile, asked on [resume].
+  bool _paused = false, _due = false;
+
+  /// In the background: what is shown stays (words, scope, pages), and the rechecks wait.
+  void pause() {
+    _paused = true;
+    if (_again?.isActive ?? false) _due = true;
+    _again?.cancel();
+  }
+
+  /// In front again: only what came due meanwhile is asked (words typed as the App left, a recheck: the first page,
+  /// while no further one was asked); a search that failed meanwhile (no network in the background) is asked once more.
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    if (_due) {
+      _due = false;
+      if (!_paged && query.isNotEmpty && !_disposed) unawaited(_ask(_round, more: false));
+    } else if (error != null) {
+      retry();
+    }
+  }
+
+  /// The page that failed, asked again (重试): the first, or the next one when that was what failed.
+  void retry() {
+    if (query.isEmpty || loading || error == null || _disposed || _paused) return;
+    error = null;
+    loading = true;
+    _notify();
+    unawaited(_ask(_round, more: _failedMore));
+  }
+
+  /// The last failure was of a further page (so 重试 asks for that one again).
+  bool _failedMore = false;
+
+  void _recheck(int round) {
+    if (round != _round || _paged || _disposed) return;
+    if (_paused) { _due = true; return; }
+    unawaited(_ask(round, more: false));
+  }
 
   /// Searches for [value] ('' clears it).
   void search(String value) {
@@ -362,6 +463,7 @@ class Search extends ChangeNotifier {
 
   void _restart() {
     _again?.cancel();
+    _due = false;
     hits = [];
     next = '';
     indexing = null;
@@ -370,6 +472,8 @@ class Search extends ChangeNotifier {
     final round = ++_round;
     loading = query.isNotEmpty;
     _notify();
+    // Typed as the App left (the pause in typing ran out in the background): asked when it is back.
+    if (_paused) { _due = query.isNotEmpty; return; }
     if (query.isNotEmpty) unawaited(_ask(round, more: false));
   }
 
@@ -377,6 +481,7 @@ class Search extends ChangeNotifier {
   Future<void> more() async {
     if (next.isEmpty || loading) return;
     _again?.cancel();
+    _due = false;
     _paged = true;
     loading = true;
     _notify();
@@ -393,14 +498,16 @@ class Search extends ChangeNotifier {
       indexing = page.indexing;
       error = null;
       if (!more && page.indexing != null) {
-        _again = Timer(recheck, () { if (round == _round && !_paged) unawaited(_ask(round, more: false)); });
+        if (_paused) { _due = true; } else { _again = Timer(recheck, () => _recheck(round)); }
       }
     } on BackendError catch (failure) {
       if (round != _round || _disposed) return;
       error = failure.message;
+      _failedMore = more;
     } catch (failure) {
       if (round != _round || _disposed) return;
       error = '$failure';
+      _failedMore = more;
     }
     loading = false;
     _notify();
@@ -608,24 +715,44 @@ class LeadFeed extends Feed {
   bool _apply(LeadView next) {
     final current = view;
     // A late refresh can carry an earlier state of the same tool on the same page.
-    if (current != null && next.progressVersion < current.progressVersion) return false;
+    final restarted = next.chatEpoch.isNotEmpty && current?.chatEpoch != next.chatEpoch;
+    if (!restarted && current != null && next.chatRevision < current.chatRevision) return false;
+    if (!restarted && current != null && next.progressVersion < current.progressVersion) return false;
     final turn = next.chatTurn, previous = current?.chatTurn;
-    if (turn != null && previous != null && turn.id == previous.id && turn.revision < previous.revision) return false;
+    if (!restarted && turn != null && previous != null && turn.id == previous.id && turn.revision < previous.revision) return false;
     // A late board operation can carry a page from before a send.
     if (current != null && next.earlier + next.items.length < current.earlier + current.items.length) return false;
     final now = {for (final item in next.items) item.id};
     _receipts.removeWhere((id, _) => now.contains(id));
-    if (older.isNotEmpty && current != null) {
+    // The page is the latest lines (a window of them): as new ones come, its oldest slide out. Those already here stay, as lines brought
+    // in by 看更早的记录 (what the user reads does not vanish under them); with a page that shares none of the last one's, nothing slides.
+    final slid = current == null || older.isNotEmpty || _viewScope != _scopeVersion ? const <LeadItem>[]
+        : current.items.takeWhile((item) => !now.contains(item.id)).toList();
+    if (slid.isNotEmpty && slid.length < current!.items.length) {
+      older = slid;
+      _slid = slid.length;
+    } else if (older.isNotEmpty && current != null) {
       final have = {for (final item in older) item.id};
-      older = [...older, ...current.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
+      final gone = current.items.where((item) => !now.contains(item.id) && !have.contains(item.id)).toList();
+      if (!historyLoaded) _slid += gone.length;
+      older = [...older, ...gone];
+      if (next.olderAsks case final asks?) {
+        final open = {for (final i in asks) i.id:i};
+        older = [for (final i in older) ?(i.open && !i.archived ? open[i.id] : i)];
+      }
     }
     view = next;
+    _viewScope = _scopeVersion;
     return true;
   }
 
   /// Lines older than the page's that the user asked for (看更早的记录), oldest first, and how many are older still.
   List<LeadItem> older = const [];
   int _olderEarlier = 0, _scopeVersion = 0;
+  /// Of the lines in [older], how many slid out of the page (still counted in its `earlier` until 看更早的记录 brings a page in).
+  int _slid = 0;
+  /// The history scope ([resetHistory]) the page shown was read in.
+  int _viewScope = 0;
   String _historyChannel = '';
   bool historyLoaded = false;
 
@@ -633,6 +760,7 @@ class LeadFeed extends Feed {
     _scopeVersion++;
     _historyChannel = channel;
     older = const [];
+    _slid = 0;
     historyLoaded = loadingEarlier = false;
   }
   bool loadingEarlier = false;
@@ -642,7 +770,7 @@ class LeadFeed extends Feed {
       ? (view?.items ?? const []) : [...older, ...?view?.items, ..._receipts.values];
 
   /// How many lines are older than the thread shown.
-  int get earlier => !historyLoaded ? (view?.earlier ?? 0) : _olderEarlier;
+  int get earlier => !historyLoaded ? max(0, (view?.earlier ?? 0) - _slid) : _olderEarlier;
 
   /// 看更早的记录: brings in the page before the oldest line shown.
   Future<void> loadEarlier() async {

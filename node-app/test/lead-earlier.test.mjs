@@ -35,3 +35,38 @@ test('channel history pages linked projects before slicing, excluding explicitly
   assert.deepEqual(lead.earlier('m4',channel).items.map(i=>i.id),['m0','m2','m3']);
   assert.equal(lead.earlier('m303').earlier,103);
 });
+
+test('unanswered cards remain actionable outside the latest page without changing pagination', async t => {
+  const r = await rig(); t.after(r.close);
+  const at = new Date().toISOString();
+  const card = {id:'old',at,type:'ask',kind:'decide',key:'q:old',conversationId:'',conversation:'领航',
+    projectId:'app',asked:'选什么？',options:[],free:true,why:'',lean:'',evidence:[]};
+  r.seed([card,...Array.from({length:200},(_,i)=>({type:'lead',id:'m'+i,at,text:'进展'}))]);
+  const view = r.lead().view();
+  assert.deepEqual([view.items.length,view.earlier,view.olderAsks?.map(a=>a.id)], [200,1,['old']]);
+});
+
+test('an explicit task wins over the project shared by two channels on older pages', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const channel = lead.boardAction({action:'channel', name:'第一组', projects:['app']});
+  const id = lead.boardAction({action:'convert',conversation:r.w.conv('第二组任务').id});
+  const line = {type:'lead', text:'测试', at:new Date().toISOString(), projectId:'app'};
+  r.seed([{...line,id:'project'},{...line,id:'task',taskId:id},{...line,id:'end'}]);
+  const next=r.lead();
+  assert.deepEqual(next.earlier('end',channel).items.map(i=>i.id),['project']);
+});
+
+test('an active request outside the page keeps its original question without shifting the cursor',async t=>{
+  const r=await rig(); t.after(r.close);
+  const at=new Date().toISOString();
+  r.seed([{id:'old',type:'user',text:'进度如何？',inquiry:true,at},
+    ...Array.from({length:200},(_,i)=>({id:'l'+i,type:'lead',text:'进展',at}))],
+    {enabled:false,pending:[{id:'old'}],handled:[],rules:[],manual:[],dismissed:{}});
+  r.w.script=()=>'查好了';
+  const lead=r.lead();
+  lead.scan();
+  const view=lead.view();
+  assert.deepEqual([view.items.length,view.earlier,view.chatTurns[0]?.owner?.text],[200,1,'进度如何？']);
+  await r.settle(lead);
+});

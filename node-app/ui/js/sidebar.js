@@ -58,20 +58,22 @@
     { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
   ];
 
-  /** How many listed conversations a project has; with no id, how many all chat projects have. */
-  const count = id => {
-    const listed = chatProjects();
-    return CF.state.conversations.filter(entry => id ? entry.projectId === id : listed.some(item => item.id === entry.projectId)).length;
-  };
-
   /**
    * One line saying which project the list is narrowed to (全部项目 when none). Clicking it lists every
    * project by its full name with how many conversations it has, pinned first.
    */
-  const scope = () => {
+  const scope = (accepts = () => true) => {
     const current = project();
     const list = chatProjects();
     const chosen = list.find(item => item.id === current);
+    const counts = new Map(list.map(item => [item.id, 0]));
+    let total = 0;
+    for (const entry of CF.state.conversations) {
+      if (!counts.has(entry.projectId) || !accepts(entry)) continue;
+      counts.set(entry.projectId, counts.get(entry.projectId) + 1);
+      total++;
+    }
+    const count = id => id ? counts.get(id) ?? 0 : total;
     const node = h('button.scope', {
       title: (chosen ? chosen.name + (CF.pins.has(chosen.id) ? ' · 已置顶' : '') : '全部项目') + ' · ' + count(current) + ' 个对话（点击按项目看）', 'aria-haspopup': 'menu',
       on: {
@@ -306,5 +308,14 @@
     return h('div', draft, parts, archivedPart);
   }
 
-  CF.sidebar = { sections, scope, list, project, width, searchMessages };
+  // Keep the controls mounted across conversation updates so keyboard focus survives.
+  function originTabs(onChange) {
+    const buttons = ['全部', '领航派发', '我发起的'].map(name =>
+      h('button', { type: 'button', on: { click: () => onChange(name) } }, name));
+    const select = value => buttons.forEach(button => button.setAttribute('aria-pressed', String(button.textContent === value)));
+    select('全部');
+    return { node: h('div.origin-tabs', { role: 'group', 'aria-label': '对话来源' }, buttons), select };
+  }
+
+  CF.sidebar = { sections, scope, list, project, width, searchMessages, originTabs };
 })();

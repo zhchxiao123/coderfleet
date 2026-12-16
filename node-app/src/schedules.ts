@@ -45,6 +45,8 @@ export interface Run {
   readonly note?: string;
   /** Started with 立即跑一次, not by the clock. */
   readonly manual?: boolean;
+  /** When it failed (`at` is the time it was due; a check or a start takes a while): what the Apps' notifications place. */
+  readonly failedAt?: string;
   /** What its 先检查 ran and printed. */
   readonly check?: CheckOutcome;
   /** held runs by the clock in a row are kept as one: how many, and when the first was (`at`: the latest). */
@@ -414,6 +416,7 @@ export class Schedules {
           at: text(run.at), result: text(run.result) as RunResult,
           ...(text(run.conversationId) ? { conversationId: text(run.conversationId) } : {}),
           ...(text(run.note) ? { note: text(run.note) } : {}), ...(run.manual === true ? { manual: true } : {}),
+          ...(text(run.failedAt) ? { failedAt: text(run.failedAt) } : {}),
           ...(checked ? { check: { command: text(checked.command), exitCode: number(checked.exitCode), ms: number(checked.ms) ?? 0, timedOut: checked.timedOut === true, output: text(checked.output) } } : {}),
           ...(number(run.count) && (number(run.count) as number) > 1 ? { count: number(run.count) as number, firstAt: text(run.firstAt) } : {}),
           ...(run.queued === true ? { queued: true } : {}),
@@ -458,6 +461,7 @@ export class Schedules {
    * 3. schedules.json again without the ones of step 1, once they are in schedules-checked.json.
    * An item whose check is taken off is in schedules.json (step 1) before it leaves schedules-checked.json (step 2).
    */
+  public onChange?: () => void;
   private save(file: File): void {
     const extended = file.schedules.filter(item => item.extended);
     const plain = file.schedules.filter(item => !item.check && !item.extended);
@@ -469,6 +473,7 @@ export class Schedules {
     if (checked.length || existsSync(this.checkedPath)) atomicJSON(this.checkedPath, { schedules: checked });
     if (moving.length) atomicJSON(this.path, { schedules: plain, ...head });
     file.stored = new Set(checked.map(item => item.id));
+    this.onChange?.();
     file.repair = false;
   }
 
@@ -619,7 +624,7 @@ export class Schedules {
       if (!run) return item;
       const runs = [...item.runs];
       if (verdict === 'passed') runs[index] = { ...run, result: 'starting', check };
-      else if (verdict === 'error') runs[index] = { ...run, result: 'failed', note, check };
+      else if (verdict === 'error') runs[index] = { ...run, result: 'failed', note, check, failedAt: new Date().toISOString() };
       else {
         const before = runs[index - 1];
         if (!run.manual && before?.result === 'held' && !before.manual && index === runs.length - 1) {
@@ -634,7 +639,8 @@ export class Schedules {
   public finish(id: string, at: string, outcome: { result: 'started'; conversationId: string; queued?: boolean } | { result: 'failed'; note: string }): void {
     this.update(file => {
       const item = Schedules.replace(file, id, current => ({
-        ...current, runs: current.runs.map(run => run.at === at && (run.result === 'starting' || run.result === 'checking') ? { ...run, ...outcome } : run),
+        ...current, runs: current.runs.map(run => run.at === at && (run.result === 'starting' || run.result === 'checking')
+          ? { ...run, ...outcome, ...(outcome.result === 'failed' ? { failedAt: new Date().toISOString() } : {}) } : run),
       }));
       // A conversation it only went on was not started by it: no mark.
       if (!item || outcome.result !== 'started' || item.conversationId) return;
@@ -650,11 +656,12 @@ export class Schedules {
   /** After a restart: a run that was checking or starting when the service stopped did not start. */
   public recover(): void {
     if (!this.list().some(item => item.runs.some(run => run.result === 'starting' || run.result === 'checking'))) return;
+    const failedAt = new Date().toISOString();
     this.update(file => {
       for (const item of [...file.schedules]) {
         Schedules.replace(file, item.id, current => ({
-          ...current, runs: current.runs.map((run): Run => run.result === 'starting' ? { ...run, result: 'failed', note: '后台在它开始的时候停了' }
-            : run.result === 'checking' ? { ...run, result: 'failed', note: '后台在检查的时候停了' } : run),
+          ...current, runs: current.runs.map((run): Run => run.result === 'starting' ? { ...run, result: 'failed', note: '后台在它开始的时候停了', failedAt }
+            : run.result === 'checking' ? { ...run, result: 'failed', note: '后台在检查的时候停了', failedAt } : run),
         }));
       }
     });

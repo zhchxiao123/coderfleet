@@ -17,6 +17,7 @@ import type { WorkspaceStore } from './store.js';
 export const PERMISSION_TIMEOUT_SECONDS = 600;
 const START_GRACE = 60_000;
 const PROBE_INTERVAL = 10_000;
+const EXIT_GRACE = 1_000;
 /** How long a stop request may go unanswered before the next, harder step: interrupt → TERM → KILL. */
 const STOP_ESCALATION = 20_000;
 const MAX_READ = 4 * 1024 * 1024;
@@ -190,6 +191,31 @@ function say(turn: Turn, paragraph: string): boolean {
 }
 
 /** Applies one worker event to the turn record. Returns true when the record changed. */
+/**
+ * When a wait began: the worker's time in the event (the log keeps it), else the time kept with the turn for this same
+ * request (a log from before that), else now (first seen). Recorded on the turn, so it is saved with it.
+ */
+export function askedAt(turn: Turn, event: RecordValue, now = new Date().toISOString()): string {
+  const id = text(event.tool_call_id);
+  const written = text(event.at);
+  // A wait seen before keeps its first time, whichever other waits were read in between.
+  const at = turn.asked?.[id] ?? (written && Number.isFinite(Date.parse(written)) ? written : now);
+  const kept = Object.entries({ ...turn.asked, [id]: at });
+  turn.asked = Object.fromEntries(kept.slice(-ASKED_KEPT));
+  return at;
+}
+
+/** A wait is over: its time is not kept any more. Only the waits still open are, so reading a long log again (each
+ * earlier wait opened and closed again on the way) never pushes out the one still waiting. */
+export function answered(turn: Turn, id: string): void {
+  if (!turn.asked || !(id in turn.asked)) return;
+  const { [id]: _over, ...open } = turn.asked;
+  if (Object.keys(open).length) turn.asked = open; else delete turn.asked;
+}
+
+/** Open waits of one turn whose times are kept (the latest; more are never open at once). */
+const ASKED_KEPT = 50;
+
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
   const type = event.type;
   if (type === 'system') {
@@ -211,7 +237,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_question_pending': {
         // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions) };
+        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: askedAt(turn, event) };
         if (text(event.tool_use_id)) setTool(turn, toolId, 'waiting');
         return true;
       }
@@ -233,12 +259,13 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
         const details = JSON.stringify(event.tool_input ?? {}, null, 2).slice(0, 16_000);
         // Claude reports the tool-use ID as the approval ID; Antigravity sends it separately.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId };
+        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: askedAt(turn, event) };
         setTool(turn, toolId, 'waiting');
         return true;
       }
       case 'coderfleet_question_closed':
       case 'coderfleet_permission_closed': {
+        answered(turn, text(event.tool_call_id));
         const permission = turn.permission;
         if (!permission || permission.id !== event.tool_call_id) return false;
         const toolId = permission.toolId;
@@ -335,7 +362,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
 export class TaskRunner {
   /** Turns being stopped: the last step taken and when. */
   private readonly signalled = new Map<string, { step: 'interrupt' | 'TERM' | 'KILL'; at: number }>();
-  private readonly lastProbe = new Map<string, number>();
+  private readonly lastProbe = new Map<string, {at:number; missing?:number}>();
   private readonly busy = new Set<string>();
   /** Called once a turn has settled (done, failed or cancelled). */
   public onFinish?: (turn: Turn) => void;
@@ -431,7 +458,9 @@ export class TaskRunner {
     if (error && !turn.error) turn.error = error;
     turn.controlReady = false;
     turn.finishedAt = new Date().toISOString();
+    // Nothing waits in a turn that is over.
     delete turn.permission;
+    delete turn.asked;
     this.store.saveTurn(turn);
     this.signalled.delete(turn.id);
     this.lastProbe.delete(turn.id);
@@ -521,9 +550,10 @@ export class TaskRunner {
   }
 
   private async probe(project: WorkspaceProject, turn: Turn, statePath: string, exitPath: string): Promise<void> {
-    const last = this.lastProbe.get(turn.id) ?? 0;
-    if (Date.now() - last < PROBE_INTERVAL) return;
-    this.lastProbe.set(turn.id, Date.now());
+    const last = this.lastProbe.get(turn.id);
+    const now=Date.now();
+    if (last && now-last.at < (last.missing ? EXIT_GRACE : PROBE_INTERVAL)) return;
+    this.lastProbe.set(turn.id,{at:now});
     const state = this.workerState(statePath);
     if (!state) {
       if (Date.now() - Date.parse(turn.launchedAt ?? turn.createdAt) > START_GRACE) {
@@ -534,6 +564,14 @@ export class TaskRunner {
     // A Docker failure throws here and leaves the turn active.
     if (await workerAlive(this.dockerPath, project.container, state.pid, turn.id)) return;
     if (existsSync(exitPath)) return;
+    // The PID belongs to the worker, the atomic .exit rename to its parent
+    // shell. A negative probe between the two says nothing about the result.
+    // Let ordinary ticks continue draining the log. Confirm the same missing
+    // PID after a grace period before declaring failure, without re-dispatch.
+    if (last?.missing !== state.pid) {
+      this.lastProbe.set(turn.id,{at:Date.now(),missing:state.pid});
+      return;
+    }
     this.finish(turn, 'failed', 'The worker stopped without a result. The prompt was not replayed.');
   }
 

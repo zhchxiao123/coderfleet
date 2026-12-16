@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>领航设计评审 · 一件事如何走到交付</title>
+<style>
+:root{--ink:#162e35;--sub:#455f65;--accent:#006956;--paper:#fbfaf6;--line:#d7dfdb;--mint:#e2f3eb;--amber:#89451f}
+*{box-sizing:border-box}html{scroll-padding-top:1em}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.82 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main{width:min(100% - 40px,990px);margin:auto;padding:32px 0 80px}
+header,section{padding:38px 0;border-bottom:1px solid #aabbba}
+header{padding-top:10px}nav,.meta{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px}
+.meta{justify-content:space-between;letter-spacing:.07em;color:var(--accent);font-weight:650}
+h1,h2,h3{line-height:1.38;letter-spacing:-.025em;text-wrap:balance}h1{font-size:clamp(2em,5.3vw,3.3em);margin:.8em 0 .4em}h2{font-size:clamp(1.45em,3vw,1.85em);margin:0 0 22px}h3{font-size:1.13em;margin:1.3em 0 .55em}
+h2 span{color:var(--accent);font:600 .65em ui-monospace,monospace;margin-right:14px}
+p{margin:.65em 0}a{color:var(--accent);text-underline-offset:4px}nav{margin-top:24px}
+.lede{font-size:1.18em;max-width:42em;color:var(--sub)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+article,aside{padding:20px 23px;border:1px solid var(--line);border-radius:12px;background:#fff}
+article h3,aside h3{margin-top:0}article p:last-child,aside p:last-child{margin-bottom:0}
+aside{background:var(--mint);border:none;margin-top:20px}
+small,.note,footer{font-size:14px;color:var(--sub)}.warn{color:var(--amber)}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:.96em}th,td{padding:13px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--accent);background:#edf1ed}td:first-child{font-weight:650;width:20%}td:nth-child(2){width:39%}
+ol,ul{padding-left:1.38em}li{padding:.25em 0}li::marker{color:var(--accent);font-weight:700}
+code{font: .91em/1.55 ui-monospace,monospace;color:var(--sub)}.tag{color:var(--accent);font-weight:650;font-size:.88em}
+footer{margin-top:24px}.sample{border-left:3px solid var(--accent);padding:0 0 0 16px;margin:16px 0}.sample b{color:var(--accent)}
+@media(max-width:690px){.grid{grid-template-columns:1fr}main{width:calc(100% - 32px)}section{padding:28px 0}article,aside{padding:16px}thead{display:none}table,tbody,tr,td{display:block}td,td:first-child,td:nth-child(2){width:100%;border:none;padding:3px 0}td:first-child{font-size:1.06em;color:var(--accent)}tr{border-bottom:1px solid var(--line);padding:14px 0}td[data-label]:before{content:attr(data-label) "　";font-weight:650;color:var(--sub)}}
+@media print{body{background:white;font-size:10pt}main{width:100%;padding:0}nav{display:none}section,header{padding:12pt 0}article,aside,tr,li,.sample{break-inside:avoid}h2,h3{break-after:avoid}a{color:inherit}}
+</style>
+<main id="top">
+<header>
+<div class="meta"><span>CODERFLEET　/　领航设计评审</span><span>2026.12.16　·　讨论稿</span></div>
+<h1>一件事，怎样才算做完？</h1>
+<p class="lede">用户交代一件事后，领航应该记得答应交付什么，能说明还差哪一步，并在授权范围内把它做完。任务即使换了执行对话、经过多次复审、跨过一次重启，这三个答案也要保持一致。</p>
+<nav><a href="#cases">现场样本</a><a href="#references">外部参考</a><a href="#product">对话和任务</a><a href="#proactive">主动工作</a><a href="#review">复审和交付</a><a href="#decisions">状态和审批</a><a href="#rollout">改造顺序</a></nav>
+</header>
+<section id="cases">
+<h2><span>01</span>领航知道做过什么，却常常说不清还欠什么</h2>
+<p>北京时间 12 月 16 日 07:44，任务板上有 4 件活跃任务、10 件已完成。活跃任务中有 3 件进入过独立复审，<b>已结束的 22 次复审全部要求修改</b>，另有 1 次在跑。已结束的复审累计约 146 分钟，含并行时间。这里只看仍在进行的任务，无法据此估计全量通过率。</p>
+<div class="grid">
+<article><h3>iPad 对话列表同步</h3><div class="tag">9 次退回 · 第 10 次在跑 · 7a63ac56</div>
+<p>目标字段只有 <code>ai-workspace</code>。交代给执行者的是让列表及时反映状态，按「在跑、等你回、时间」排序，并避免通知回归。后面多轮集中在漏通知、重复通知和后台切换。</p>
+<p><b>应该做</b>　用相同操作对照原版和新版，记录通知行为。用户已经有条件同意最小兼容接口，满足条件才动用该授权，保留证明，不重复询问。</p></article>
+<article><h3>iPad 和桌面端侧栏动画</h3><div class="tag">9 次退回 · e45b35bc</div>
+<p>目标同样只有 <code>ai-workspace</code>。反复出现关闭时误切对话、键盘焦点、遮罩首帧点击穿透等问题。多个具体缺陷集中在交互状态切换时。</p>
+<p><b>应该做</b>　统一验证横竖屏、键盘和触控、动画前中后。先把已知问题变成可重复检查，再整批修，避免一轮发现一个相邻场景。</p></article>
+<article><h3>Reminis iPad 适配</h3><div class="tag">4 次退回 · f59ad962</div>
+<p>任务仍叫「研究」，工作已进入实现。复审记录包括转入保险箱后正文仍可见、拖放写错空间、已排除空间的内容重新出现。不同页面都出现了私密内容失效不及时的问题。</p>
+<p><b>应该做</b>　把隐私和写入目标列为跨页面必验条件。覆盖显示、轮换和提问上下文。用户已经延期的跨应用拖出，移出本轮必验清单。绝不能按次数放行。</p></article>
+<article><h3>ByClaw 终态修复与 PR #511</h3><div class="tag">12 轮自动推进 · a8cfced8</div>
+<p>目标字段只有「可以的」。用户已同意更新 PR，执行者报告已推送，领航还计划核对远端版本和测试记录。此时预算卡问的是<b class="warn">「『可以的』的自动推进用完了，要不要接着推进？」</b></p>
+<p><b>应该做</b>　说明已报告的结果、尚未核实的部分和追加成本。更新 PR 的授权止于更新，不能据此合并。推进轮数和复审次数是两种计数。</p></article>
+</div>
+<p class="note">来源为本机任务板、分支复审记录和领航线程的只读快照。4 件任务累计出现过 23 张卡，其中 9 张工具审批、5 张分支处理、4 张任务决策、3 张执行结束、1 张提问、1 张预算。快照中仅预算卡未解决。执行者的报告与复审记录均按原记录归纳，本评审未重新验证业务代码或 PR。</p>
+<aside><b>在隔离测试中复现的两个问题</b>
+<p>① 独立复审执行期间按「停下这件任务」，任务已标记暂停，复审仍在跑，未收到取消请求。</p>
+<p>② 已待验收的任务收到「验收要求变更，另需支持竖屏」，模拟模型没有继续派活。消息被记录，验收版本没变，旧结论仍有效。</p>
+<p class="note">使用 <code>node-app/test/lead-world.mjs</code> 的模拟执行环境，没有停止或修改用户手上的任务。</p></aside>
+</section>
+<section id="references">
+<h2><span>02</span>Duet 管用户的注意力，DeepSeek 解释后台如何分工</h2>
+<div class="grid">
+<article><h3>Claude Duet 的用户体验</h3>
+<p>Anthropic 把判断拆成三问。什么时候值得联系用户？什么时候要先取得许可？什么时候算做完？主对话负责持续交流，任务页区分当前、稍后、历史并突出需要输入的事项。重要行动等待批准时，其他部分仍可继续。</p>
+<p>领航可以借用这个分工。用户在主对话中看结果和取舍，在任务页看进度，感兴趣时再进入执行现场。一次复审退回通常只需更新任务。</p>
+<small><a href="https://claude.com/resources/articles/claude-duet-waitlist-lifted">Anthropic 产品更新</a>　<a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">Duet 使用说明</a>　<a href="https://claude.com/resources/articles/claude-duet-safety-privacy-and-security">安全与授权</a></small></article>
+<article><h3>DeepSeek 的主动 Agent 设计</h3>
+<p>全局 Router 负责新任务和跨任务协调。归属明确的后续事件可直接进入对应 Worker。程序先筛事件，模型只判断有价值的候选。策略允许时先静默查证。独立 Watchdog 关注故障、目标偏移和实际进展。</p>
+<p>官方原型进一步区分授权依据 Mandate、任务 Ticket 和执行安排 Assignment。接收某个讨论的上下文，不会自动获得扩大工作的权限。一个任务可以经历多次执行。</p>
+<small><a href="https://vigenz.com/posts/deepseek-superagent-zh-full/">文章中文全文整理 §2–6</a>　<a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/000-philosophy.md">设计原则</a>　<a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md">领域模型</a>　<a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md">授权设计</a></small></article>
+</div>
+<p class="note">阅读边界　DeepSeek Harness 团队《Super-agent 设计探索：迈向更自主的 Agent 系统》的<a href="https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg">公众号原页</a>未能直接打开，文章观点依据中文全文整理，并与官方文档交叉核对。<a href="https://github.com/deepseek-ai/dsh-superagent-prototype">官方仓库</a>明确说明公开原型与内部版本及文章设想有差异。Duet 材料只说明对外行为。下文是针对领航提出的设计建议。</p>
+</section>
+<section id="product">
+<h2><span>03</span>让一个任务持续对一个结果负责</h2>
+<p>现有设计已经有主对话、按任务保留的会话、并行执行和独立复审。保留这套基础。关键改动是在派活前写清交付约定，让后续所有会话读同一版约定。产品上，用户只需要认识领航和自己交代的事。</p>
+<table><thead><tr><th>入口</th><th>由它负责</th><th>具体行为</th></tr></thead><tbody>
+<tr><td>主对话与频道</td><td data-label="职责">理解指代，接收新需求，处理跨项目取舍，给出结果。</td><td data-label="例子">「现在怎么样」直接回答。「可以的」只承接明确的上文提议。多个候选时只澄清指向，绝不凭这句话推断授权对象。</td></tr>
+<tr><td>任务</td><td data-label="职责">持久保存交付约定、当前判断、证据、阻塞和下一步。由同一个任务负责人协调执行与收尾。</td><td data-label="例子">标题写「修复 ByClaw 终态并更新 PR #511」。更新 PR 是终点时，远端验证成功后即可交付，合并不在本次范围。</td></tr>
+<tr><td>执行对话</td><td data-label="职责">在范围内查证、实现、测试。按需替换、并行或接管。保留用户直接开普通对话的能力。</td><td data-label="例子">任务内可跳到具体对话。用户接管后暂停该处自动指令，交回时同步改动和决定。单次问答无需建长任务。</td></tr>
+<tr><td>独立复审与巡查</td><td data-label="职责">复审验证产品风险。巡查检查运行健康和任务进展。各自输出事实，任务负责人据此决策。</td><td data-label="例子">有工具输出但同一错误持续重现，巡查提示换方法。巡查不能替代复审、批准合并或触发无穷重试。</td></tr>
+</tbody></table>
+<aside><h3>一份交付约定应当能读成一句人话</h3>
+<p>「让 iPad 列表在状态变化后及时更新，按在跑、等你回、时间排序，保住既有通知行为。先在分支上验证。只有证明确有必要时才动最小兼容接口，合并另按权限处理。」</p>
+<p>保存这段话对应的来源消息、目标对象、必验项、排除项、授权和终点。领航先自己从上下文整理，只有影响结果的歧义才问用户。任务页可随时查看和更正。</p></aside>
+<h3>用户中途补一句，系统怎样处理</h3>
+<ol>
+<li><b>先记录同一条消息。</b> 主对话、任务页、执行对话使用同一事件编号。已有任务的追问、反馈和决定直接回到对应任务。拒绝重复消费。</li>
+<li><b>把追问和改需求分开。</b> 查询进度不改变验收。尚未判明的指令先冻结相关交付动作。确认「还要支持竖屏」后，增加验收项并更新约定版本，旧结论不能继续代表整个任务。</li>
+<li><b>把范围和授权分开。</b> 原范围内更正保留任务，逐项沿用仍有效的证据。新增权限须有独立授权记录。独立的新目标另提关联任务。旧授权不能被模型改写或扩大。</li>
+<li><b>收尾校验同一份事实。</b> 对照约定版本、实际产物、适用证据和操作许可。晚到的旧复审只能进历史，旧版本按钮不可作用于新产物。</li>
+</ol>
+</section>
+<section id="proactive">
+<h2><span>04</span>主动工作的第一步是筛掉不值得做的事</h2>
+<p>建议先覆盖项目内部的明确事件。对每个来源指定允许读取什么、哪些人可以发起工作、静默操作的成本上限和可用动作。默认只记录未授权的候选，不因为看见一段文本就开始执行。</p>
+<table><thead><tr><th>看到了什么</th><th>后台怎么做</th><th>用户会看到什么</th></tr></thead><tbody>
+<tr><td>重复通知、过期回调</td><td data-label="处理">按来源、对象、版本和事件编号去重，已停止任务不自动唤醒。</td><td data-label="界面">不打扰，详情可追溯。</td></tr>
+<tr><td>已关联 PR 的 CI 失败</td><td data-label="处理">直接送到该任务。规则允许时比对提交、读取失败记录，在隔离环境复现。若已换版本，旧失败只归档。</td><td data-label="界面">任务更新为「已定位失败用例」。能在原授权内修复就继续，不生成第二件任务。</td></tr>
+<tr><td>另一个项目出现相似缺陷</td><td data-label="处理">先以程序过滤来源，再判断是否重复、是否有价值。仅在事先授权的范围内静默查证，限制时间和花费。</td><td data-label="界面">证据充分后在「建议」里给出影响、依据和建议操作。没有价值就不推送。未经委托不计入进行中。</td></tr>
+<tr><td>用户明确委托，或命中常设规则</td><td data-label="处理">记录授权来源和有效范围，归入已有任务或创建新任务，按约定执行。规则可查、可撤销。</td><td data-label="界面">简短确认一次。随后只在有可用结果、需要决定、或无法完成时主动联系。</td></tr>
+</tbody></table>
+<h3>同一个改动怎样避免两名执行者各做一遍</h3>
+<p>两个 iPad 任务都可能触及侧栏。主对话层只协调共享资源和先后关系，明确由哪个任务修改公共代码，另一个订阅交付版本后做集成验证。各任务保留自己的验收标准和预算，不能因为项目名相同就合成一件事。</p>
+</section>
+<section id="review">
+<h2><span>05</span>复审要能说明这一轮消除了什么风险</h2>
+<p>当前机制能防止同一个版本重复开审。新提交仍会产生新版本。上一轮补丁让复审读上次意见，并在连续两次退回时暂停问人。建议保留上下文和防重，把硬次数改为内部检查信号。判断进展时要能跨版本追踪同一个问题。</p>
+<ol>
+<li><b>先定验收。</b> 约定结束条件和必验项。研究类交付结论、依据和局限。代码类写清交到补丁、已验证分支、已更新 PR，还是已合并。单分支、多分支使用同一套任务终点，能复用分支证据就不再开一轮模型检查。</li>
+<li><b>先测再审。</b> 执行者随产物提交自测、未测项和变化范围。独立复审首次尽量一次覆盖相关风险，每个问题记录稳定编号、对应要求、复现步骤、基线与候选表现、严重性和关闭证据。核查失败与发现缺陷分开记。</li>
+<li><b>按影响决定下一轮。</b> 修复已知缺陷后复测原路径和受影响面。触及共享状态、隐私、数据写入，或范围大变时扩大检查。允许发现新的真实阻塞项。与约定无关且未被本次引入的普通旧问题，单独记录为建议。</li>
+<li><b>没有进展就换方法。</b> 同一缺陷、同一证据、同一方案不得再次自动派发。先建立最小复现，或改用不同实现和验证方式。新提交、新对话、模型仍在输出都不能单独算进展。</li>
+<li><b>到了边界就明确收尾。</b> 约定已满足且交付动作有回执，直接交付。仍有关键风险且无可行方案，停止自动尝试，报告已完成部分、剩余风险和恢复条件。预算是独立硬上限，不能靠重开对话绕过。</li>
+</ol>
+<div class="sample"><b>示例 · Reminis</b>
+<p>「转入保险箱后，受限内容不得继续显示或进入提问上下文」是一项跨页面要求。相框和手账各有复现步骤。相框修好只关闭对应问题，手账仍有泄漏就继续阻止交付。下一步应查两个页面共用的权限失效处理，再统一回归。</p></div>
+<p class="note">巡查单独跟踪上次实质进展，包括关闭阻塞项、新增可复现实验、验证交付回执。即使任务正忙也要能发现停滞。对限流等故障按恢复时间有限退避，恢复后只消费尚未处理的事件。模型调用失败不等于用户需要审批。</p>
+</section>
+<section id="decisions">
+<h2><span>06</span>用户要同时看清进度和自己要做的决定</h2>
+<p>任务页分「进行中、稍后、历史」。建议单列，只有采纳或命中已有授权后才进入执行。需要用户处理的项目可跨列表筛选。卡片出现时保留实际进度，只有全部可行路径都依赖该决定，才显示整件事在等用户。</p>
+<div class="grid">
+<article><h3>任务状态怎样读</h3><p><b>交付</b>　进行中、已交付、未完成结束、已取消。仅在事先约定由用户验收时，才要求手动确认。</p><p><b>活动</b>　排队、执行、验证、等待外部条件、暂停。可并存，例如一个执行者在测试，另一个等授权。</p><p><b>需要你</b>　有几件决定、影响什么、不回复会怎样。工具审批、产品选择、额度追加分开呈现。</p></article>
+<article><h3>任务列表样例 · 示意</h3>
+<div class="sample"><b>iPad 侧栏动画　·　验证中</b><p>正在复测收起侧栏时的键盘焦点。无需操作。</p></div>
+<div class="sample"><b>iPad 列表同步　·　执行中</b><p>在核对后台通知。最小接口变更的条件已记录。</p></div>
+<div class="sample"><b>ByClaw #511　·　已暂停</b><p>执行者报告已更新，远端结果待核验。需要你决定是否追加核验额度。</p></div>
+</article>
+</div>
+<h3>一件决定有一份记录，多个入口共用</h3>
+<p>每个决定绑定任务、对象、具体动作、版本、权限边界与失效条件。主对话、任务页和原对话都能处理同一条记录。四个关键阶段分别为待决定、已授权、执行中、结果已核实。失败、拒绝、过期和接管分别留痕。用户回答后，必须看到动作结果，不能仅靠卡片消失表示成功。</p>
+<aside><div class="tag">建议的预算卡 · 以 ByClaw 为例，需先支持按操作追加预算</div>
+<h3>允许再做一次只读核验，确认 PR #511 已更新吗？</h3>
+<p>执行对话报告修复已推送。本次 12 轮推进预算已用完，我还没独立核对远端提交和测试结果。</p>
+<p><b>建议允许一次只读核验。</b> 仅检查远端提交、变更范围与测试记录。不会再次推送或合并。若不追加，保留现有结果并注明远端未核实。</p>
+<p><b>允许一次核验　　保留当前结果　　查看证据</b></p>
+</aside>
+<p>优先在原预算内预留收尾核验。预算耗尽后必须尊重上限，只有确需额外资源才提出具体追加。若产品暂时只能追加 12 轮，必须如实展示实际授予的额度。</p>
+<ul>
+<li><b>产品选择</b>要写明影响范围和推荐理由。用户已决定的选项进入交付约定，下次复审直接读取。</li>
+<li><b>工具审批</b>保留删除、外发、推送、合并等操作各自的权限检查。能用新临时目录完成的验证可避开删除。批量决策逐项列明对象和影响，禁止用一句「继续」授予未说明的高影响动作。</li>
+<li><b>我来处理</b>表示转交控制权，不能视作同意。用户从执行对话直接解决后，同步原决定。双端同时点击只执行一次。回执丢失时先核查真实结果再决定是否重试。</li>
+<li><b>暂停与停止</b>分别表示保留待恢复工作、撤销后台继续执行的许可。停止先阻止新动作，取消归属本任务的执行、复审、排队和定时工作，确认已停再更新状态。失败显示「仍有工作未停」，已发生的外部操作另列。旧回调不能复活任务。</li>
+</ul>
+</section>
+<section id="rollout">
+<h2><span>07</span>先让现有任务可靠收尾，再放开主动发现</h2>
+<table><thead><tr><th>顺序</th><th>改动</th><th>通过条件</th></tr></thead><tbody>
+<tr><td>一　用户控制</td><td data-label="改动">统一任务下的运行清单和停止机制。区分用户追问与修改要求。给交付动作增加约定版本检查。</td><td data-label="验证">停止时复审一起停，重启不复活。补竖屏要求后旧验收立即失效。单问进度不重审。两个入口同时答只生效一次。</td></tr>
+<tr><td>二　任务和收尾</td><td data-label="改动">从来源消息、派工和后续决定整理可核对的交付约定。接入问题记录、风险分级、证据复用、进展巡查和预算控制。</td><td data-label="验证">用这四件任务逐事件回放。确认语不会成为目标。重复无进展不再派同样的活。隐私缺陷不放行。更新 PR 不误合并。相同成果拆成多个分支后终点不变。</td></tr>
+<tr><td>三　对话与决策</td><td data-label="改动">统一消息、审批和操作回执。任务列表同时显示进度、阻塞原因和待决定事项，提供进入现场及接管入口。</td><td data-label="验证">审批只阻塞依赖步骤。工具失败能看见，限流不要求产品选择。用户在一端回复，其他入口同步。已交付任务不强求再次点完成。</td></tr>
+<tr><td>四　主动能力</td><td data-label="改动">先只记录「本来会做什么」，检查误判和成本。按项目逐项开放只读查证，再开放有明确授权的隔离修改。</td><td data-label="验证">重复事件不重开任务。能追溯行动依据。撤销规则后不再自动执行。未经授权的写入和对外操作为零。</td></tr>
+</tbody></table>
+<h3>怎样判断改造有效</h3>
+<p>固定时间窗，纳入同期新建的全部任务，按研究、改代码、外部交付分别看。主指标是达到约定终点的比例、从委托到交付的中位时间和长尾时间。同步看每件任务打扰用户几次、重复返工消耗、等待原因和交付后重开率。取消、预算用尽、尚未结束分别列出。严重漏检、越权动作和停止后继续执行必须单独追踪。</p>
+<p><b>迁移方式</b>　先对历史数据只读回放，对照新旧判断。现有任务只补有来源的约定，缺失的权限不能推断。已完成任务不自动重开，旧复审保留历史。把仍有效的决定关联到当前任务，再逐项启用新逻辑。</p>
+<h3>本地代码核对位置</h3>
+<ul class="note">
+<li><code>node-app/src/lead.ts</code> 的 <code>board.opened</code> 传入用户原话，<code>openReview</code> 组合任务目标、初始派工和上次复审。后续决定缺少统一的当前版本输入。</li>
+<li><code>node-app/src/lead-board.ts</code> 的 <code>version / stampOf / checkFor</code> 用执行轮次和产物标识约束验收，单交付分支合并后可直接得到 ready。需求版本没有独立进入判断。</li>
+<li><code>node-app/src/lead-progress.ts</code> 的 <code>phaseOf</code> 优先返回卡片状态。<code>lead.ts</code> 的 <code>askBudget / answerOpen / stopTask</code> 分别涉及额度展示、不同类型回复去向及取消目标。</li>
+<li><code>node-app/src/lead-review.ts</code> 的 <code>reviewStep</code> 包含上一轮本地补丁的连续退回判断。<code>lead-patrol.ts</code> 的 <code>findings</code> 跳过领航正在处理的任务，当前更擅长发现沉默、失败和排队。</li>
+<li>项目既有方向见 <code>docs/plans/task-one-owner.md</code> 和 <code>docs/lead-architecture.md</code>。建议沿用按任务分工、独立分支隔离、版本校验、预算与安全检查。</li>
+</ul>
+</section>
+<footer>依据 571c9cba 上的本地工作树与 07:44 运行快照。两者可能处于不同版本。文中的建议及样例未部署，未代用户回复审批。　<a href="#top">回到开头 ↑</a></footer>
+</main></html>

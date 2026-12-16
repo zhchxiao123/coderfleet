@@ -99,6 +99,8 @@ void main() {
     await settle(tester);
     expect(state.client!.address, lan);
     expect(find.text('连不上后端'), findsNothing);
+    // The list on screen (it asks only while one shows): the new connection opens on 新对话.
+    await workspacePage(tester, '对话');
 
     // Away from home: only the tunnel answers. The lists' reads go on there without an error shown.
     backend.reachable..clear()..add(tunnel);

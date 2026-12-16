@@ -468,7 +468,7 @@ test('no brief is written when there is nothing to say; the brief may suggest a 
   try {
     r.seed(null, { ...on, briefAt: '09:00' });
     const lead = r.lead();
-    r.w.script = ({ prompt, results }) => !/今天的简报/.test(prompt) ? '没事' : results ? '今天建议先做「补测试」，我提了一条建议。' : [['suggest_task', { goal: '给导出补测试' }]];
+    r.w.script = ({ prompt, results }) => !/今天的简报/.test(prompt) ? '没事' : results ? '今天建议先做「补测试」，我提了一条建议。' : [['suggest_task', { goal: '给导出补测试', title: '导出补测试' }]];
     await look(lead);
     assert.equal(r.llm.requests.length, 0);
     assert.equal(r.state().briefed, iso(time.now).slice(0, 10), 'today is done with');
@@ -479,7 +479,7 @@ test('no brief is written when there is nothing to say; the brief may suggest a 
     assert.match(r.llm.requests[0].prompt, /放在「稍后」的任务（1）：\n- 补测试/);
     assert.deepEqual(unasked(lead, 'brief').map(item => item.text), ['今天建议先做「补测试」，我提了一条建议。']);
     const suggested = lead.view().board.tasks.filter(item => item.state === 'suggested');
-    assert.deepEqual(suggested.map(item => [item.goal, item.conversations.length, item.history[0].evidence]), [['给导出补测试', 0, '简报']]);
+    assert.deepEqual(suggested.map(item => [item.title, item.goal, item.conversations.length, item.history[0].evidence]), [['导出补测试', '给导出补测试', 0, '简报']]);
     assert.equal(r.w.counts.start, 0);
   } finally { await r.close(); }
 });
@@ -571,4 +571,19 @@ test('what a patrol\'s run says to a conversation by itself is one of the task\'
     await idle(lead);
     assert.deepEqual([r.w.counts.send, task().rounds, task().spent, r.state().patrolled], [2, 2, false, ['failed:t2', 'failed:t3']]);
   } finally { await r.close(); }
+});
+
+test('patrol notices an active repair with no new evidence even while a task is busy, once per investigation',()=>{
+  const now=Date.parse('2026-12-16T10:00:00Z');
+  const worker={id:'c1',name:'通知',status:'running',delegated:true,attention:false,job:true,card:false,account:'a',used:2,others:[],queued:[],
+    live:{id:'t1',activityAt:iso(now),waiting:false},
+    investigation:{id:'r1',since:iso(now-QUIET_MS-1),issues:['duplicate-alert']}};
+  const tasks=[{id:'k',title:'列表同步',busy:true,workers:[worker]}];
+  const [first]=findings(tasks,now);
+  assert.equal(first?.kind,'progress');
+  assert.match(first.text,/duplicate-alert/);
+  assert.equal(findings(tasks,now+QUIET_MS)[0].key,first.key);
+  assert.deepEqual(findings(tasks,now-QUIET_MS),[]);
+  worker.live.waiting=true;
+  assert.deepEqual(findings(tasks,now),[]);
 });

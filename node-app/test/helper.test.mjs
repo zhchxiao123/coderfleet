@@ -160,6 +160,12 @@ test('a project with machine access runs commands through the helper', { timeout
     assert.deepEqual(turn.permission.questions[0].options.map(option => option.label), ['允许这一次', '这个任务里同样的命令都允许', '拒绝']);
     assert.equal((await env.get('helper')).body.pending, 1);
     await env.restart();
+    /** No wait of a turn whose card was answered (or that ended) is kept: not on disk, not in what the App reads. */
+    const noWaitsKept = async (label, item) => {
+      const raw = JSON.parse(readFileSync(join(env.workspace, 'tasks', item.id + '.json'), 'utf8'));
+      const shown = (await env.get('conversations/' + conversation + '/turns')).body.find(value => value.id === item.id);
+      assert.deepEqual([raw.node.asked, item.asked, shown.asked], [undefined, undefined, undefined], label);
+    };
     // The card is rebuilt from what the helper still holds.
     turn = await until(() => lastTurn(env, conversation), value => value.permission, 'card after restart');
     assert.equal((await env.post('turns/' + turn.id + '/permission', { id: 'helper-nope', answers: {} })).status, 409);
@@ -168,6 +174,7 @@ test('a project with machine access runs commands through the helper', { timeout
     turn = await done(conversation, 'confirmed command');
     assert.equal(JSON.parse(turn.answer.split('|')[3]).stdout, 'careful one\n');
     assert.equal(turn.permission, undefined);
+    await noWaitsKept('allowed', turn);
 
     // Refused by the person; an answer that is none of the options is a refusal too.
     for (const answer of ['拒绝', '随便']) {
@@ -176,6 +183,7 @@ test('a project with machine access runs commands through the helper', { timeout
       const refused = await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { q: answer } });
       assert.equal(refused.body.decision, 'deny');
       turn = await done(conversation, 'refused by the person');
+      await noWaitsKept('refused', turn);
       assert.deepEqual([JSON.parse(turn.answer.split('|')[3]).ran, JSON.parse(turn.answer.split('|')[3]).stdout], [false, undefined]);
     }
 
@@ -201,6 +209,7 @@ test('a project with machine access runs commands through the helper', { timeout
     const direct = (await env.post('conversations', { projectId: 'direct' })).body.id;
     await ask(direct, 'machine say hi');
     assert.equal((await done(direct, 'direct turn')).answer, 'no-machine:0');
+    await noWaitsKept('stopped', turn);
 
     // The helper's own record: one line per call.
     const records = (await env.get('helper/audit?n=50')).body.records.filter(item => item.tool === 'run_command');

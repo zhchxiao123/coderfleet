@@ -106,7 +106,11 @@ export interface CodexSpec extends BaseSpec { vendor_directory: string }
 
 function codexPath(): string {
   try { return execFileSync('bash', ['-lc', 'command -v codex'], { encoding: 'utf8', timeout: 10_000 }).trim(); }
-  catch { throw new Error('Codex CLI is not installed in this container'); }
+  catch (error) {
+    // A failed fork or a timeout cannot tell us whether the CLI is installed.
+    if ((error as {status?:number}).status !== 1 || /Resource temporarily unavailable|EAGAIN/i.test(String(error))) throw error;
+    throw new Error('Codex CLI is not installed in this container');
+  }
 }
 
 const RPC_TIMEOUT = 60_000;
@@ -242,7 +246,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     const key = randomUUID().replaceAll('-', '');
     asked = { ...ask, key, timer: setTimeout(() => closeAsk('timed_out'), spec.permission_timeout * 1000) };
     system(spec, 'coderfleet_question_pending', {
-      tool_call_id: key, deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
+      tool_call_id: key, at: new Date().toISOString(), deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
       questions: ask.questions.map(question => ({ question: question.title, header: '', multiSelect: false, options: question.options.map(label => ({ label, description: '' })) })),
     });
   };

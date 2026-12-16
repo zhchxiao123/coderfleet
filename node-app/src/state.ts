@@ -132,6 +132,8 @@ export interface Permission {
   readonly questions?: readonly Question[];
   /** The tool call this approval belongs to, when the agent reports it. */
   readonly toolId?: string;
+  /** When this service took it up (its own clock): since when the turn waits for the user, for the Apps' notifications. */
+  readonly askedAt?: string;
 }
 
 export type Decision = 'allow' | 'deny';
@@ -177,6 +179,9 @@ export interface Turn {
   /** Text and tool calls in the order they happened; `answer` keeps the full text. */
   blocks?: Block[];
   permission?: Permission;
+  /** When each wait of the turn still open began, by its request id, kept with the turn's record: reading the log again
+   * after a restart gives the wait its first time, not the restart's (a log from before `at` was written in the event). */
+  asked?: Record<string, string>;
   error?: string;
   interrupted?: boolean;
   finishedAt?: string;

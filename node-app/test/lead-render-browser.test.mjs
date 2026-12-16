@@ -161,7 +161,7 @@ function page(dir, run = check) {
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
   writeFileSync(join(dir, 'check.js'), `window.REPLY = ${JSON.stringify(REPLY)};\nconst REPLY = window.REPLY;\n(${run})();`);
   const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js', 'js/files.js', 'js/lead.js'];
-  if (run !== check) scripts.push('js/lead-board.js');
+  if (run !== check) scripts.push('js/lead-board.js', 'js/sidebar.js');
   // Two panes the width of a narrow App window's thread; the page's own frame (composer, drawer) is left as theme.css draws it.
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
@@ -176,7 +176,7 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-render-'));
   try {
     const file = page(dir);
-    const args = ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1400,1000', '--virtual-time-budget=30000'];
+    const args = ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1400,1000', '--virtual-time-budget=30000'];
     const dom = execFileSync(binary, [...args, '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
     const raw = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(dom)?.[1];
     assert.ok(raw, 'the page left no result');
@@ -217,17 +217,78 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
   }
 });
 
-function checkBoard(run) {
+function checkBoard(run, hash = '') {
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-board-'));
   try {
     const file = page(dir, run);
-    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
-      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const dom = execFileSync(binary, ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+      '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href + hash], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** As checkBoard, for a check that writes its result after waiting (measurements after layout, a ResizeObserver). */
+function checkLater(run) {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-lead-later-'));
+  try {
+    const file = page(dir, run);
+    const dom = execFileSync(binary, ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+      '--window-size=1400,1000', '--virtual-time-budget=10000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('an unasked report is folded by the room it takes as laid out: four short paragraphs in a narrow window; a short one or an answer never', { skip: !binary, timeout: 90000 }, () => {
+  const result = checkLater(() => {
+    const { CF, document } = window;
+    const report = '已完成这轮回归，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话。\n\n断线重连后草稿仍在，已发送的消息只出现一次。\n\n修改保留在独立分支，等待你确认后再合并。';
+    const at = '2026-12-16T01:00:00Z';
+    const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [
+      { id: 'u0', type: 'user', text: '看看回归', at },
+      { id: 'r1', type: 'lead', taskId: 't1', text: report, at },
+      { id: 'r2', type: 'lead', taskId: 't2', text: '读完现有步骤了，一共 6 步。', at },
+      { id: 'r3', type: 'lead', taskId: 't3', requestId: 'u0', text: report, at },
+    ] };
+    CF.state.backendId = 'local'; CF.state.conversations = []; CF.state.lead = state;
+    CF.getWithStatus = async () => state; CF.api = async () => ({});
+    CF.app = { setBar() {}, rerender() {}, go() {}, refreshConversations: async () => {} };
+    CF.chat = { sync() {} };
+    const out = document.getElementById('out');
+    out.style.cssText = 'display:block;height:900px';
+    const pane = CF.h('div.pane', { style: 'width:320px;height:900px;display:flex;flex-direction:column' });
+    out.append(pane);
+    CF.lead.mount(pane);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    (async () => {
+      await wait(400);
+      const foldable = [...pane.querySelectorAll('.lead-foldable')];
+      const tall = foldable.find(node => node.textContent.includes('已完成这轮回归'));
+      const short = foldable.find(node => node.textContent.includes('一共 6 步'));
+      const more = tall?.querySelector('.lead-more-text');
+      const before = { count: foldable.length, folded: tall?.classList.contains('lead-clamped'), height: tall?.querySelector('.lead-clamp').getBoundingClientRect().height,
+        natural: tall?.querySelector('.lead-clamp').scrollHeight, moreShown: !!more && !more.hidden, short: short?.classList.contains('lead-clamped'),
+        // The answer to the user's own words: not foldable at all.
+        asked: [...pane.querySelectorAll('.lead-clamped')].length };
+      more?.click();
+      await wait(200);
+      const opened = [...pane.querySelectorAll('.lead-clamped')].length;
+      document.getElementById('result').textContent = JSON.stringify({ before, opened });
+    })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
+  });
+  assert.equal(result.crash, undefined, result.crash);
+  const { before } = result;
+  assert.equal(before.count, 2, 'the two unasked reports can fold, the answer to the user cannot');
+  assert.equal(before.folded, true, JSON.stringify(before));
+  assert.equal(before.moreShown, true);
+  assert.ok(before.height < 130 && before.natural > before.height * 1.4, JSON.stringify(before));
+  assert.equal(before.short, false);
+  assert.equal(before.asked, 1, 'only the tall unasked one');
+  assert.equal(result.opened, 0, '展开全文 opens it whole');
+});
 
 test('board redraws keep both scroll positions and the expanded record, switching tasks starts at the top', { skip: !binary }, () => {
   const result = checkBoard(() => {
@@ -244,8 +305,11 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     const host = CF.h('div.lb-host', { style: 'height:600px' });
     document.body.append(host);
     const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode: host, composerWrap: {}, transcript: {} }, draw);
+    CF.app.go = view => { CF.state.view = view; CF.leadBoard.navigate(view); draw(); };
     draw();
     const line = () => [...host.querySelectorAll('details')].find(el => el.dataset.at === new Date(18).toISOString() + '-evidence');
+    host.querySelector('.lb-index').scrollTop = 230;
+    host.querySelector('.lb-task').click();
     assertCollapsed();
     // 过程 starts folded into its line; the older lines of 决定与更新 are folded again inside it.
     function assertCollapsed() {
@@ -256,19 +320,22 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     }
     line().open = true;
     line().scrollIntoView({ block: 'center' });
-    host.querySelector('.lb-list').scrollTop = 230;
+
     const top = line().getBoundingClientRect().top;
     const states = [];
     for (let i = 0; i < 6; i++) {
       tasks[0].history.find(n => n.at === new Date(18).toISOString()).evidence = '更新' + i;
       if (i === 3) tasks[0].history.unshift({ text: '新增记录', at: new Date(90).toISOString() });
       draw();
-      states.push([Math.abs(line().getBoundingClientRect().top - top) < 1, line().open, line().innerText.includes('更新' + i), host.querySelector('.lb-list').scrollTop]);
+      states.push([Math.abs(line().getBoundingClientRect().top - top) < 1, line().open, line().innerText.includes('更新' + i)]);
     }
+    host.querySelector('[aria-label="返回任务列表"]').click();
+    const scroll=host.querySelector('.lb-index').scrollTop;
     host.querySelectorAll('.lb-task')[1].click();
-    document.querySelector('#result').textContent = JSON.stringify({ states, other: [host.querySelector('.lb-detail').scrollTop, line().open] });
+    document.querySelector('#result').textContent = JSON.stringify({ states, scroll, other: [host.querySelector('.lb-detail').scrollTop, line().open] });
   });
-  assert.deepEqual(result.states, Array(6).fill([true, true, true, 230]));
+  assert.deepEqual(result.states, Array(6).fill([true, true, true]));
+  assert.equal(result.scroll,230);
   assert.deepEqual(result.other, [0, false]);
 });
 
@@ -325,8 +392,8 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     CF.app.go({name:'lead'});
     const chat=!composerWrap.hidden && !transcript.hidden && boardNode.childElementCount===0;
     const ticket=CF.leadBoard.ticket(task.id);
-    const said=[ticket.querySelector('.lb-kicker').textContent,ticket.querySelectorAll('.pn-bar i').length,ticket.querySelector('.pn-now').textContent];
-    ticket.querySelector('.btn').click();
+    const said=[ticket.querySelector('.lb-kicker').textContent,ticket.querySelector('b').textContent,ticket.querySelector('.pn-bar')];
+    ticket.click();
     const dispatched=CF.leadBoard.dispatched(worker);
     const detail=boardNode.querySelector('.lb-detail');
     const next=detail.querySelector('.lb-next');
@@ -334,8 +401,53 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     document.querySelector('#result').textContent=JSON.stringify({chat,said,dispatched,
       summary:detail.querySelector('.pn-summary').textContent, waits:next.classList.contains('pn-wait'), button:next.querySelector('.primary').textContent, sent});
   });
-  assert.deepEqual(result,{chat:true,said:['待验收',2,'登录页改好了'],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
+  assert.deepEqual(result,{chat:true,said:['待验收','登录检查',null],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
     sent:[['lead/board',{action:'done',id:'task'}]]});
+});
+
+test('a task has one colour wherever it shows (ticket, list row, its page), as on the phone: red only while its label says 执行失败, though the failed round stays on record', {skip:!binary}, () => {
+  const result=checkBoard(()=>{
+    const { CF,document }=window;
+    const worker={id:'work',name:'失败用例',project:'app',state:'idle',failure:'额度用完了',part:{},files:[]};
+    const base={id:'task',title:'失败用例',channel:'',state:'active',steps:[],deliverables:[],history:[],workers:[worker],conversations:['work'],budget:12,rounds:0};
+    const states=[['failed',{status:'held',phase:'held',label:'执行失败',failed:true}],['paused',{status:'held',phase:'held',label:'已暂停',paused:true,failed:false}],
+      ['again',{status:'held',phase:'held',label:'执行失败',failed:true}],['decide',{status:'run',phase:'work',label:'执行中 · 有待决定事项',needsDecision:true,workers:[]}],
+      ['running',{status:'run',phase:'work',label:'执行中',workers:[]}],['done',{status:'done',label:'已完成',state:'done',failed:false}]];
+    CF.state.backendId='local'; CF.api=async()=>({}); CF.lead={...CF.lead,refresh:async()=>{}};
+    CF.app={rerender(){},go(){}};
+    const colour=node=>node?getComputedStyle(node).color:null;
+    const shown={};
+    for (const [name,extra] of states) {
+      const task={...base,...extra};
+      CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
+      const ticket=CF.leadBoard.ticket('task').querySelector('.lb-kicker');
+      document.body.append(ticket);
+      const boardNode=CF.h('div.lb-host.expanded',{style:'height:650px;width:1100px'}); document.body.append(boardNode);
+      const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+      CF.leadBoard.navigate({section:'任务'}); draw();
+      const row=boardNode.querySelector('.lb-task-side .lb-kicker'), dot=boardNode.querySelector('.lb-task .lb-signal');
+      const list=[colour(row),dot?[...dot.classList].join(' '):null];
+      CF.leadBoard.navigate({section:'任务',taskId:'task'}); draw();
+      const page=colour(boardNode.querySelector('.lb-detail .lb-status'));
+      shown[name]={label:ticket.textContent,ticket:colour(ticket),row:list[0],dot:list[1],page};
+      ticket.remove(); boardNode.remove();
+    }
+    const tone=v=>getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')),{style:'color:var('+v+')'})).color;
+    document.querySelector('#result').textContent=JSON.stringify({shown,red:tone('--red'),green:tone('--green'),amber:tone('--ember-ink'),accent:tone('--accent-ink')});
+  });
+  const {shown,red,green,amber,accent}=result;
+  assert.deepEqual(Object.values(shown).map(s=>s.label),['执行失败','已暂停','执行失败','执行中 · 有待决定事项','执行中','已完成']);
+  const expected={failed:red,again:red,decide:amber,running:accent,done:green};
+  for (const [name,s] of Object.entries(shown)) {
+    // Its page and its list row, where they show it, say it in the ticket's colour.
+    if (s.page) assert.equal(s.page,s.ticket,name+' page '+JSON.stringify(s));
+    if (s.row) assert.equal(s.row,s.ticket,name+' row '+JSON.stringify(s));
+    if (expected[name]) assert.equal(s.ticket,expected[name],name+' '+JSON.stringify(s));
+  }
+  assert.notEqual(shown.paused.ticket,red);
+  assert.ok(shown.failed.row && shown.paused.row, 'both held tasks are in the list: '+JSON.stringify(shown));
+  assert.match(shown.failed.dot,/failed/);
+  assert.doesNotMatch(shown.paused.dot,/failed/);
 });
 
 test('a just dispatched worker opens by id before the conversation poll catches up', {skip:!binary}, () => {
@@ -354,9 +466,11 @@ test('a just dispatched worker opens by id before the conversation poll catches 
       if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([view.conversationId,CF.findConversation(view.conversationId)?.id]);
     }};
     CF.leadBoard.navigate({section:'任务',taskId:'task'});
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
-    // (Its conversations are in 过程, folded until opened.)
-    boardNode.querySelector('.pn-process .lb-worker .lb-tile').click();
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
+    show('执行对话');
+    boardNode.querySelector('.lb-worker .lb-tile').click();
   });
   assert.deepEqual(result,['fresh','fresh']);
 });
@@ -367,7 +481,7 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     const delivery={branch:'cf/j1',start:'main',base:'b0',checkout:'main',target:'main',from:'user',fromLabel:'你指定的',stage:'review-failed',stageLabel:'复审要改，交回执行对话',note:'',
       loose:[],pending:[],reviews:[{conversation:'rev1',account:'b',state:'changes',label:'复审要改',version:'abcdef1234567',tests:'npm test 1 failed',reasons:'',by:'rule',at:'x'}]};
     const worker={id:'work',project:'app',state:'wait',name:'统一时区',delivery};
-    CF.state.lead={board:{tasks:[{id:'task',title:'统一时区',workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
+    CF.state.lead={board:{lessons:[{id:'m',project:'app',source:'task',text:'旋转屏幕再验证'}],accounts:{app:[]},tasks:[{id:'task',title:'统一时区',project:'app',watch:{mode:'read',signals:['CI 失败']},criteria:[{id:'A1',title:'核验竖屏',status:'pending'}],issues:[{status:'reopened',detail:'显示错位',events:[]}],outcome:'时区跟随系统',decisions:[{text:'补验竖屏'}],activity:'执行中',deliveryStatus:'进行中',needsDecision:true,workers:[worker],conversations:['work'],status:'run',phase:'work',state:'active',
       steps:[],deliverables:[],history:[],budget:12,rounds:0}],channels:[]},items:[]};
     CF.state.backendId='local';
     CF.state.conversations=[{id:'rev1',projectId:'app'}];
@@ -377,12 +491,18 @@ test('复审 is a step of the task on its branch: each review with its verdict a
     let said=[];
     CF.app={rerender(){},go(view){ if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([...said,view.conversationId]); }};
     CF.leadBoard.navigate({section:'任务',taskId:'task'});
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
+    const concise=!boardNode.querySelector('.pn-review,.lb-followup,.lb-worker') && boardNode.innerText.includes('执行中') && boardNode.innerText.includes('待决定');
+    show('管理');
+    const settings=boardNode.textContent.includes('CI 失败') && boardNode.textContent.includes('旋转屏幕再验证');
+    show('交付与验收');
     const row=boardNode.querySelector('.pn-review');
-    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent];
+    said=[boardNode.querySelector('.pn-stage b').textContent,row.className,row.textContent,concise && settings && boardNode.textContent.includes('验收清单 · 已通过 0 / 1') && boardNode.textContent.includes('再次出现 · 显示错位') && boardNode.textContent.includes('时区跟随系统') && boardNode.textContent.includes('补验竖屏')];
     row.querySelector('button').click();
   });
-  assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话','rev1']);
+  assert.deepEqual(result,['复审要改，交回执行对话','pn-review fail','复审 复审要改 · 版本 abcdef1 · b · 测试：npm test 1 failed打开复审对话',true,'rev1']);
 });
 
 test('成果 is one list on the task: what 领航 wrote opens from its directory, what a conversation sent from its turn; nothing is grouped by its name', {skip:!binary}, () => {
@@ -403,7 +523,9 @@ test('成果 is one list on the task: what 领航 wrote opens from its directory
     CF.leadBoard.navigate({section:'任务',taskId:task.id});
     const boardNode = CF.h('div.lb-host');
     document.body.append(boardNode);
-    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    const show=name=>[...boardNode.querySelectorAll('nav button')].find(n=>n.textContent===name).click();
     const detail = boardNode.querySelector('.lb-detail');
     const before = detail.innerText;
     const requests = [];
@@ -423,7 +545,7 @@ test('成果 is one list on the task: what 领航 wrote opens from its directory
     requests:['lead/files?path=deliverables%2Fa%2F%E5%AF%B9%E6%AF%94.md&preview=1','turns/t1/files?path=sidebar.html&preview=1','projects/app/files/preview?path=desktop-review.png']});
 });
 
-test('a task\'s budget is changed in place under 过程: what is typed stays through a redraw, 保存 sends the number; there is no merge switch there', { skip: !binary }, () => {
+test('a task\'s budget is changed in place under 管理: what is typed stays through a redraw, 保存 sends the number; there is no merge switch there', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
     const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
@@ -441,9 +563,8 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     CF.leadBoard.navigate({ section: '任务' });
     CF.leadBoard.open('task');
     draw();
-    const process = () => boardNode.querySelector('.pn-process');
-    const line = process().querySelector('summary span').textContent;
-    process().querySelector('summary').click();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='管理').click();
+    const line = boardNode.querySelector('.lb-usage').textContent;
     const said = boardNode.querySelector('.pn-meta').textContent;
     [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '改').click();
     const input = () => boardNode.querySelector('.pn-meta input[type=number]');
@@ -452,7 +573,7 @@ test('a task\'s budget is changed in place under 过程: what is typed stays thr
     input().focus();
     task.rounds = 6;
     draw();
-    const kept = [input().value, document.activeElement === input(), process().open];
+    const kept = [input().value, document.activeElement === input(), boardNode.querySelector('nav [aria-current=page]').textContent==='管理'];
     const switches = boardNode.querySelectorAll('.pn-meta .switch').length;
     [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '保存').click();
     document.querySelector('#result').textContent = JSON.stringify({ line, said, kept, switches, sent });
@@ -497,7 +618,7 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
       unconfirmed: detail().querySelector('.lb-verdict').textContent, steps: visible.includes('读三个方案'),
       talk: [...detail().querySelectorAll('.pn-line')].map(n => n.lastChild.textContent), next: detail().querySelector('.lb-next').textContent });
   });
-  assert.deepEqual(result.shown, ['成果']);
+  assert.deepEqual(result.shown, [], 'no empty result section');
   assert.equal(result.steps, false, 'steps are under 过程');
   assert.deepEqual(result.typed, ['再加一个方案 D', true]);
   assert.deepEqual(result.menu, ['直接算完成', '再核对一次', '停下这件任务', '暂停自动推进', '放到稍后', '改名', '移动到频道']);
@@ -505,4 +626,386 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
   assert.equal(result.unconfirmed, '未确认　没跑过性能测试');
   assert.deepEqual(result.talk, ['只要对比，不要改代码', '好，我只写对比']);
   assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
+});
+
+test('focused task never becomes a different task on completion, and back restores the search', {skip: !binary}, () => {
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const tasks=['整理','回归','修复'].map((title,i)=>({id:String(i),title,state:'active',phase:'work',status:'run',workers:[],history:[],conversations:[],deliverables:[],rounds:0,budget:12}));
+    Object.assign(tasks[2],{needsDecision:true,activity:'正在回归'});
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks,channels:[]},items:[]};
+    const boardNode=CF.h('div.lb-host',{style:'width:450px;height:640px'});
+    document.body.append(boardNode);
+    CF.app={rerender(){}};
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,transcript:{},composerWrap:{}},draw);
+    CF.app.go = view => { CF.state.view = view; CF.leadBoard.navigate(view); draw(); };
+    CF.leadBoard.navigate({section:'任务'});
+    draw();
+    const index=[!boardNode.querySelector('.lb-detail'),boardNode.querySelector('.lb-task').innerText.includes('正在回归')];
+    const s=boardNode.querySelector('input[type=search]');
+    s.value='回归';s.dispatchEvent(new Event('input'));
+    boardNode.querySelector('.lb-task').click();
+    index.push(CF.state.view.taskId);
+    Object.assign(tasks[1],{state:'done',status:'done',phase:''});
+    draw();
+    const title=boardNode.querySelector('.lb-detail h2').textContent;
+    boardNode.querySelector('[aria-label="返回任务列表"]')?.click();
+    document.querySelector('#result').textContent=JSON.stringify([index,title,boardNode.querySelector('input[type=search]')?.value,boardNode.querySelectorAll('.lb-task').length]);
+  });
+  assert.deepEqual(result,[[true,true,'1'],'回归','回归',0]);
+});
+
+test('the main conversation keeps decisions actionable, separates work logs and includes acceptance in the shared inbox', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const bar=CF.h('div'),host=CF.h('div');
+    document.body.append(bar,host);
+    const task={id:'a',phase:'accept',state:'active',status:'wait',title:'审核结果',workers:[],conversations:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:true,watching:[],items:[
+      {id:'u',type:'user',text:'改布局'},
+      {id:'o',type:'seen',conversation:'草稿回归',conversationId:'z'},
+      {id:'q',type:'ask',kind:'question',conversation:'布局',conversationId:'i',asked:'窄屏如何显示',why:'空间有限',options:['浮层','双栏']},
+    ]};
+    CF.app={setBar:n=>bar.replaceChildren(n),rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.lead.mount(host);
+    const direct=host.querySelector('.transcript .lead-pending-card')?.innerText.includes('浮层');
+    const quiet=!host.querySelector('.transcript').innerText.includes('草稿回归');
+    bar.querySelector('[aria-label="待办"]')?.click();
+    document.querySelector('#result').textContent=JSON.stringify([direct,quiet,host.querySelector('.lead-drawer').textContent.includes('审核结果')]);
+  });
+  assert.deepEqual(result,[true,true,true]);
+});
+
+test('a retained local branch shows its commit and the outstanding user acceptance, never a merge target', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const delivery={branch:'cf/cart',start:'main',base:'b635c12',target:'main',head:'7bd258a1122',stage:'closed',stageLabel:'已保留',loose:[],pending:[],reviews:[],landing:{count:1,files:[],added:1,removed:1}};
+    const w={id:'w',state:'wait',name:'购物车',delivery};
+    const task={id:'t',title:'修复数量',resultOnly:true,state:'active',status:'wait',phase:'accept',criteria:[{id:'A1',title:'交用户验收',status:'manual'}],workers:[w],conversations:['w'],history:[],deliverables:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},items:[]};
+    const boardNode=CF.h('div.lb-host');
+    document.body.append(boardNode);
+    CF.app={rerender(){}};
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,transcript:{},composerWrap:{}},draw);
+    CF.leadBoard.navigate({section:'任务',taskId:'t'});
+    draw();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='交付与验收').click();
+    document.querySelector('#result').textContent=JSON.stringify([CF.leadBoard.workerText(w),boardNode.querySelector('.pn-route b').textContent,boardNode.innerText.includes('仅交付分支，不合并 · 7bd258a'),boardNode.innerText.includes('待你确认'),!boardNode.innerText.includes('本轮延期')]);
+  });
+  assert.deepEqual(result,['已交回','cf/cart',true,true,true]);
+});
+
+test('conversation filters keep focus and a visible selection without colliding with new chat at minimum width', {skip: !binary}, () => {
+  const result = checkBoard(() => {
+    const {h, sidebar} = window.CF;
+    const changes = [];
+    const tabs = sidebar.originTabs(name => { changes.push(name); tabs.select(name); });
+    const compose = h('button.new-chat');
+    const panel = h('aside.sidebar', h('div.sidebar-top.list-top', tabs.node, compose));
+    document.querySelector('#out').append(panel);
+    const buttons = [...tabs.node.querySelectorAll('button')];
+    const selected = () => buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
+    const first = selected();
+    buttons[1].focus();
+    buttons[1].click();
+    const styles = buttons.map(b => getComputedStyle(b));
+    const visible = styles[1].color !== styles[0].color && styles[1].borderBottomColor === styles[1].color &&
+      styles.every(s => s.borderTopWidth === '0px' && s.borderLeftWidth === '0px');
+    const fits = [220, 264, 328].every(width => {
+      panel.style.width = width + 'px';
+      return tabs.node.scrollWidth <= tabs.node.clientWidth && buttons.every(b =>
+        b.offsetHeight === 32 && b.getBoundingClientRect().right <= compose.getBoundingClientRect().left);
+    });
+    document.getElementById('result').textContent = JSON.stringify({first, changes, selected: selected(),
+      visible, fits, focused: document.activeElement === buttons[1]});
+  });
+  assert.deepEqual(result, {first: ['全部'], changes: ['领航派发'], selected: ['领航派发'], visible: true, fits: true, focused: true});
+});
+
+function projectChoicePage() {
+  const { CF } = window;
+  const options = Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0'));
+  const card = { type: 'ask', kind: 'projectChoice', id: 'pick', conversation: '领航', conversationId: '', projectId: '', turnId: '',
+    asked: '在哪个项目执行？', options, free: false, why: '', lean: '', evidence: [] };
+  const state = { configured: true, enabled: true, waiting: 1, rest: 0, watching: [],
+    items: [{ type: 'user', id: 'request', text: '核对登录页的回归结果' }, card] };
+  CF.state.backendId = 'local';
+  CF.state.lead = state;
+  CF.getWithStatus = async () => state;
+  CF.app = { setBar() {}, rerender() {} };
+  CF.chat = { sync() {} };
+  const posts = [];
+  CF.api = async (method, path, body) => {
+    posts.push({ method, path, body });
+    card.resolved = { by: 'user', answer: body.answers?.project || body.answer };
+    state.waiting = 0;
+  };
+  const out = document.getElementById('out');
+  out.style.cssText = 'display:flex;height:100vh';
+  const pane = CF.h('div.pane', { style: 'width:100%;height:100%;display:flex;flex-direction:column' });
+  out.append(pane);
+  CF.lead.mount(pane);
+  CF.lead.openPending(card.id);
+  pane.querySelector('.lead-drawer .x').click();
+  if (posts.length || !pane.querySelector('.lead-drawer').hidden) throw Error('closing the card should leave it unanswered');
+  CF.lead.openPending(card.id);
+  const button = label => [...pane.querySelectorAll('.lead-panel-card button')].find(el => el.textContent === label);
+  button('选择项目').click();
+  const list = document.querySelector('.picker-list');
+  const input = document.querySelector('.picker-search input');
+  const rows = () => [...list.querySelectorAll('button')].map(el => el.textContent);
+  const all = rows();
+  list.scrollTop = list.scrollHeight;
+  const scrolls = list.scrollTop > 0;
+  list.scrollTop = 0;
+  const filter = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+  const stage = location.hash.slice(1);
+  if (stage === 'before') return;
+  filter('missing');
+  const empty = list.textContent;
+  filter(' CLIENT-6 ');
+  const matches = rows();
+  input.setSelectionRange(2, 4);
+  CF.lead.openPending(card.id);
+  if (stage === 'redraw') {
+    const result = {
+      focus: document.activeElement === input,
+      selection: [input.selectionStart, input.selectionEnd],
+      query: input.value,
+      matches: rows(),
+    };
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    result.escapeFocus = document.activeElement === button('选择项目');
+    const closed = () => !document.querySelector('.lead-project-picker');
+    button('选择项目').click();
+    pane.querySelector('.lead-drawer .x').click();
+    result.drawerClosed = closed() && pane.querySelector('.lead-drawer').hidden;
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    state.items.pop();
+    CF.lead.openPending(card.id);
+    result.removed = closed();
+    state.items.push(card);
+    CF.lead.openPending(card.id);
+    button('选择项目').click();
+    card.resolved = { by: 'user', answer: 'client-01' };
+    CF.lead.openPending(card.id);
+    result.resolved = closed();
+    result.posts = posts;
+    document.getElementById('result').textContent = JSON.stringify(result);
+    return;
+  }
+  if (stage === 'filter') return;
+  if (stage === 'cancel') {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (posts.length || document.querySelector('.lead-project-picker')) throw Error('close submitted an answer');
+    button('取消').click();
+  } else {
+    list.querySelectorAll('button')[3].click();
+  }
+  setTimeout(() => {
+    document.getElementById('result').textContent = JSON.stringify({ all, scrolls, matches, empty, posts,
+      closed: !document.querySelector('.lead-project-picker') && !pane.querySelector('.lead-panel-card') });
+  }, 30);
+}
+
+test('desktop project picker keeps search focus across drawer redraw and closes with its card', { skip: !binary }, () => {
+  assert.deepEqual(checkBoard(projectChoicePage, '#redraw'), {
+    focus: true, selection: [2, 4], query: ' CLIENT-6 ',
+    matches: ['client-60', 'client-61', 'client-62', 'client-63', 'client-64'],
+    escapeFocus: true, drawerClosed: true, removed: true, resolved: true, posts: [],
+  });
+});
+
+test('desktop project question searches and scrolls through all 64 candidates, closes and submits one answer', { skip: !binary }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-project-choice-'));
+  try {
+    const url = pathToFileURL(page(dir, projectChoicePage)).href;
+    const args = ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1000,740', '--virtual-time-budget=1200'];
+    for (const stage of ['selected', 'cancel']) {
+      const dom = execFileSync(binary, [...args, '--dump-dom', url + '#' + stage], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const result = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
+      assert.equal(result.crash, undefined);
+      assert.deepEqual(result.all, Array.from({ length: 64 }, (_, i) => 'client-' + String(i + 1).padStart(2, '0')));
+      assert.equal(result.scrolls, true);
+      assert.deepEqual(result.matches, ['client-60', 'client-61', 'client-62', 'client-63', 'client-64']);
+      assert.equal(result.empty, '没有匹配的项目');
+      assert.deepEqual(result.posts, [{ method: 'POST', path: 'lead/asks/pick', body: stage === 'cancel' ? { answer: '取消' } : { answers: { project: 'client-63' } } }]);
+      assert.equal(result.closed, true);
+    }
+    if (process.env.CF_PROJECT_SHOTS) {
+      for (const stage of ['before', 'filter', 'selected']) {
+        execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-' + stage + '.png'), url + '#' + stage], { timeout: 30000, stdio: 'ignore' });
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a task read to its end shows its last line above the reply: the reply is laid out after the page, no shadow reaches over it', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const long = '核对完成，结论和依据都写进了交付说明。'.repeat(14) + '最后一行：PR 上也没有审查记录和远端检查。';
+    const task = { id: 't', title: '长正文任务', summary: '摘要', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
+      budget: 12, rounds: 3, conversations: [], workers: [], deliverables: [],
+      steps: Array.from({ length: 11 }, (_, i) => ({ text: '步骤' + i, by: 'lead', who: '领航', state: i < 8 ? 'done' : 'todo', label: '', note: '' })),
+      history: [{ text: long, kind: 'lead', at: '2026-12-16T09:05:00.000Z' }] };
+    CF.state.backendId = 'local';
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [{ id: 'u1', type: 'user', taskId: 't', text: '继续', at: '2026-12-16T09:00:00.000Z' }], run: '', draft: '', step: '' };
+    CF.app = { rerender() {} };
+    const boardNode = CF.h('div.lb-host.expanded', { style: 'height:520px' });
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap: {}, transcript: {} }, draw);
+    CF.leadBoard.navigate({ section: '任务', taskId: 't' });
+    draw();
+    const pane = boardNode.querySelector('.lb-detail');
+    pane.querySelector('.pn-process summary').click();
+    pane.scrollTop = pane.scrollHeight;
+    const band = pane.querySelector(':scope > .lb-dock');
+    const answer = pane.querySelector('.pn-line.lead');
+    const box = band.querySelector('.lb-reply');
+    document.querySelector('#result').textContent = JSON.stringify({
+      atEnd: Math.abs(pane.scrollTop + pane.clientHeight - pane.scrollHeight) < 2,
+      lastAbove: answer.getBoundingClientRect().bottom <= band.getBoundingClientRect().top,
+      bandAtFoot: Math.abs(band.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom) < 1,
+      bandOpaque: getComputedStyle(band).backgroundColor === getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()
+        || !/rgba\(.*,\s*0(\.\d+)?\)$/.test(getComputedStyle(band).backgroundColor),
+      shadow: getComputedStyle(box).boxShadow,
+    });
+  });
+  assert.deepEqual([result.atEnd, result.lastAbove, result.bandAtFoot, result.bandOpaque], [true, true, true, true], JSON.stringify(result));
+  // Only a hairline round the box: nothing offset upward over the page.
+  assert.doesNotMatch(result.shadow, /-\d+px/, result.shadow);
+});
+
+test('main thread keeps replies, groups only background updates per task and opens the actual task', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const host=CF.h('div',{style:'width:420px;height:850px'});
+    document.body.append(host);
+    const task={id:'a',phase:'work',state:'active',status:'run',title:'旋转后保留草稿',workers:[],conversations:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:false,watching:[],items:[
+      {id:'u',type:'user',text:'现在怎么样？',taskId:'a'},
+      {id:'r',type:'lead',requestId:'u',text:'已确认复现',taskId:'a'},
+      {id:'x',type:'lead',text:'第一轮已完成',taskId:'a'},
+      {id:'b',type:'lead',text:'今日简报',proactive:'brief',taskId:'a'},
+      {id:'y',type:'lead',text:'横屏测试全部通过',taskId:'a'},
+    ]};
+    let opened;
+    CF.app={setBar(){},rerender(){},go:view=>{opened=view.taskId;}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.lead.mount(host);
+    const feed=host.querySelector('.transcript');
+    const before=host.innerText;
+    const group=feed.querySelector('.lead-update');
+    group?.querySelector('summary')?.click();
+    group?.querySelector('details')?.dispatchEvent(new Event('toggle'));
+    const after=feed.innerText;
+    group?.querySelector('button')?.click();
+    document.querySelector('#result').textContent=JSON.stringify({before,after,opened,count:feed.querySelectorAll('.lead-update').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.match(result.before,/现在怎么样[\s\S]*已确认复现[\s\S]*今日简报[\s\S]*旋转后保留草稿[\s\S]*横屏测试全部通过/);
+  assert.doesNotMatch(result.before,/第一轮已完成|领航还没开始/);
+  assert.match(result.after,/第一轮已完成/);
+  assert.deepEqual([result.opened,result.count,result.overflow],['a',1,false]);
+});
+
+test('channel inbox counts exactly its cards, acceptances and remaining conversations', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const bar=CF.h('div'),host=CF.h('div');
+    document.body.append(bar,host);
+    const tasks=['alpha','beta'].map(channel=>({id:channel,channel,phase:'accept',state:'active',status:'wait',title:channel+'验收',workers:[],conversations:[]}));
+    const card=(id,channel)=>({id,type:'ask',channel,kind:'question',conversation:id,conversationId:id,projectId:'app',asked:id+'选择布局',options:['双栏','浮层'],why:'窄屏',lean:'',evidence:[]});
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks,channels:tasks.map(t=>({id:t.id,name:t.title,projects:['app']}))},
+      configured:true,enabled:true,watching:[],items:[card('outside','beta'),{...card('otherTask',undefined),taskId:'beta'}],olderAsks:[card('inside','alpha')],
+      waitingList:[{id:'inside',name:'重复',projectId:'app'},{id:'outside',name:'越界',projectId:'app'},{id:'loose',name:'待回复',projectId:'app'}]};
+    CF.app={setBar:n=>bar.replaceChildren(n),rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.leadBoard.navigate({channel:'alpha'});
+    CF.lead.mount(host);
+    const button=bar.querySelector('[aria-label="待办"]');
+    button.click();
+    document.querySelector('#result').textContent=JSON.stringify({count:button.textContent,drawer:host.querySelector('.lead-drawer').innerText});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.equal(result.count,'待办 3');
+  for(const word of ['inside','alpha验收','待回复']) assert.ok(result.drawer.includes(word),result.drawer);
+  assert.doesNotMatch(result.drawer,/outside|otherTask|beta验收|重复|越界/);
+});
+
+test('200 rows in a narrow lead pane, concurrent requests own their controls and background runs stay folded', {skip:!binary},t=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const host=CF.h('div',{style:'width:390px;height:780px'});
+    document.getElementById('out').append(host);
+    CF.state.backendId='local';
+    const turns=['a','b'].map(id=>({id,run:'u:'+id,liveRun:'r'+id,phase:'thinking'}));
+    CF.state.lead={board:{tasks:[],channels:[]},configured:true,enabled:true,working:'你的话',chatTurns:turns,
+      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i,steps:i===3?[{id:'g1',title:'读取任务记录',status:'completed'}]:[]})),watching:[],items:[
+        ...Array.from({length:198},(_,i)=>({type:i%2?'lead':'user',id:String(i),text:'历史消息'+i,requestId:i%2?String(i-1):undefined})),
+        {id:'a',type:'user',text:'帮我分析慢请求'},{id:'b',type:'user',text:'另一件事，检查本周计划'},
+      ]};
+    CF.app={setBar(){},rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    const start=performance.now();
+    CF.lead.mount(host);
+    const feed=host.querySelector('.transcript');
+    const bounds=feed.getBoundingClientRect(), last=feed.querySelectorAll('.user-msg')[100].getBoundingClientRect();
+    const ms=performance.now()-start;
+    const text=feed.innerText;
+    // Background runs are one strip above the box, not lines of the thread.
+    const inFeed=!!feed.querySelector('.lead-background');
+    const bg=host.querySelector('.lead-background');
+    const strip=bg.querySelector('summary').innerText;
+    bg.querySelector('summary').click();
+    const expanded=bg.innerText;
+    // Each run's 执行过程 opens right there.
+    // (A step's row is chat.js's, not loaded on this page.)
+    CF.chat??={progressRow:step=>CF.h('div',step.title)};
+    bg.querySelector('.lead-why-toggle')?.click();
+    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,inFeed,strip,
+      expanded,steps:host.querySelector('.lead-background')?.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  t.diagnostic('mount to visible message layout (ms): '+result.ms);
+  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中/);
+  assert.doesNotMatch(result.text,/在验证|后台/);
+  assert.equal(result.inFeed,false);
+  assert.match(result.strip,/后台 4 件/);
+  assert.match(result.expanded,/在验证3/);
+  assert.match(result.expanded,/执行过程[\s\S]*1 步/);
+  assert.match(result.steps,/读取任务记录/);
+  assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
+});
+
+test('external discussion stays in task management, offers a draft and never executes markup', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const sources=[{id:'s',label:'邮件',events:[{text:'<img onerror="document.body.remove()">',draft:'待确认',suggestion:'建议复查',status:'new',thread:'thread1'}]}];
+    const task={id:'t',title:'支付',project:'app',state:'active',status:'run',phase:'work',workers:[],conversations:[],steps:[],deliverables:[],history:[],budget:12,rounds:0,sources};
+    CF.state.lead={board:{tasks:[task],channels:[],lessons:[]},items:[],tools:[]};
+    CF.state.backendId='local';
+    const boardNode=CF.h('div.lb-host',{style:'width:375px;height:780px'});
+    document.body.append(boardNode);
+    CF.app={rerender(){},go(){}};
+    CF.leadBoard.navigate({section:'任务',taskId:'t'});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='管理').click();
+    for(const d of boardNode.querySelectorAll('details')) d.open=true;
+    document.querySelector('#result').textContent=JSON.stringify({text:boardNode.innerText,markup:!!boardNode.querySelector('img[onerror]')});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.equal(result.markup,false);
+  assert.match(result.text,/建议复查[\s\S]*thread1[\s\S]*待确认/);
+  assert.doesNotMatch(result.text,/审阅并回复/);
 });

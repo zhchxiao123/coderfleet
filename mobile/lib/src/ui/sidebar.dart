@@ -146,6 +146,10 @@ class WorkspaceLayout extends StatefulWidget {
   static bool hasContextListOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_SidebarScope>()?.hasContextList ?? false;
 
+  /// Whether the context list is on screen now (docked and not collapsed, or slid over); false outside a layout.
+  static bool listShownOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SidebarScope>()?.listVisible ?? false;
+
   @override
   State<WorkspaceLayout> createState() => _WorkspaceLayoutState();
 }

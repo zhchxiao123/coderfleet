@@ -31,6 +31,7 @@ class CoderFleetApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'CoderFleet',
         debugShowCheckedModeBanner: false,
+        navigatorObservers: [RouteCount.instance],
         themeMode: themeMode,
         theme: buildTheme(Brightness.light, fontFamily: fontFamily, fontFamilyFallback: fontFamilyFallback),
         darkTheme: buildTheme(Brightness.dark, fontFamily: fontFamily, fontFamilyFallback: fontFamilyFallback),

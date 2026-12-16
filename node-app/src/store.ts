@@ -35,9 +35,19 @@ const TO_PYTHON: Readonly<Record<Status, string>> = {
 /** Node-only Task fields, kept under the Task's "node" key. */
 interface NodeFields {
   launchedAt?: string; controlReady?: boolean; logOffset?: number; cancelRequested?: boolean; error?: string; requestedModel?: string; requestedEffort?: string; checkRound?: number; role?: 'review' | 'review-feedback' | 'accept'; sentAt?: string;
+  /** Turn.asked: when each wait began, by its request id. */
+  asked?: Record<string, string>;
 }
 
 interface Entry { readonly mtime: number; readonly raw: Raw }
+
+/** Turn.asked as kept: by request id; a record from before (one `{ id, at }`, the latest wait) read as that one wait. */
+function openWaits(value: object): Record<string, string> {
+  const old = value as { id?: unknown; at?: unknown };
+  const entries: [string, unknown][] = typeof old.id === 'string' && typeof old.at === 'string' && Object.keys(value).length === 2
+    ? [[old.id, old.at]] : Object.entries(value);
+  return Object.fromEntries(entries.filter((entry): entry is [string, string] => typeof entry[1] === 'string' && Number.isFinite(Date.parse(entry[1]))));
+}
 
 function forkOf(raw: Raw): ConversationFork {
   return {
@@ -159,6 +169,7 @@ export class WorkspaceStore {
     };
     writeJson(path, next);
     this.conversationIndex.set(value.id, { mtime: statSync(path).mtimeMs, raw: next });
+    this.onChange?.(value.id,'list');
   }
 
   /**
@@ -171,6 +182,7 @@ export class WorkspaceStore {
     if (!raw || !change(raw)) return;
     writeJson(path, raw);
     this.conversationIndex.set(id, { mtime: statSync(path).mtimeMs, raw });
+    this.onChange?.(id,'list');
   }
 
   /** The conversation's title state (Python ConversationTitle), read fresh from disk. */
@@ -209,6 +221,7 @@ export class WorkspaceStore {
       logOffset: node.logOffset ?? Number(raw.sdk_source_offset ?? 0), launchedAt: node.launchedAt, cancelRequested: node.cancelRequested,
       ...(node.requestedEffort ? { requestedEffort: node.requestedEffort } : {}),
       ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
+      ...(node.asked && typeof node.asked === 'object' ? { asked: openWaits(node.asked) } : {}),
     };
     let content = '';
     try { content = readFileSync(this.logPath(id), 'utf8'); } catch { /* no log yet */ }
@@ -217,7 +230,7 @@ export class WorkspaceStore {
     for (const event of normalizeLog(text(raw.type), native, content)) applyEvent(turn, event);
     if (turn.status !== 'running' && turn.status !== 'starting') releaseHeld(turn);
     if (node.error) turn.error = node.error;
-    if (turn.status !== 'running' && turn.status !== 'starting') delete turn.permission;
+    if (turn.status !== 'running' && turn.status !== 'starting') { delete turn.permission; delete turn.asked; }
     return turn;
   }
 
@@ -238,21 +251,21 @@ export class WorkspaceStore {
   }
 
   /** Turn summaries of a conversation (or of all), without reading logs except for live turns. */
-  public turnIds(conversationId?: string): { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; projectId: string }[] {
+  public turnIds(conversationId?: string): { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; askedId: string; projectId: string }[] {
     this.refresh();
-    const result: { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; projectId: string }[] = [];
+    const result: { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; askedId: string; projectId: string }[] = [];
     for (const { raw } of this.taskIndex.values()) {
       const id = text(raw.id);
       if (conversationId !== undefined && text(raw.conversation_id) !== conversationId) continue;
       const live = this.live.get(id);
       result.push({
-        id, createdAt: text(raw.created), finishedAt: live?.finishedAt ?? text(raw.finished), status: live?.status ?? FROM_PYTHON[text(raw.status)] ?? 'failed', attention: Boolean(live?.permission),
+        id, createdAt: text(raw.created), finishedAt: live?.finishedAt ?? text(raw.finished), status: live?.status ?? FROM_PYTHON[text(raw.status)] ?? 'failed', attention: Boolean(live?.permission), askedAt: live?.permission?.askedAt ?? '', askedId: live?.permission?.id ?? '',
         projectId: text(raw.project_name) || this.projectForPath(text(raw.project)) || '',
       });
     }
     for (const live of this.live.values()) {
       if ((conversationId === undefined || live.conversationId === conversationId) && !result.some(item => item.id === live.id)) {
-        result.push({ id: live.id, createdAt: live.createdAt, finishedAt: live.finishedAt ?? '', status: live.status, attention: Boolean(live.permission), projectId: live.projectId });
+        result.push({ id: live.id, createdAt: live.createdAt, finishedAt: live.finishedAt ?? '', status: live.status, attention: Boolean(live.permission), askedAt: live.permission?.askedAt ?? '', askedId: live.permission?.id ?? '', projectId: live.projectId });
       }
     }
     return result.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -270,6 +283,8 @@ export class WorkspaceStore {
   public liveTurns(): Turn[] { return [...this.live.values()]; }
 
   /** Called with a turn's ID when this service saves it finished (the search index picks it up). */
+  public onChange?: (id:string, kind:'turn'|'list'|'text') => void;
+  private readonly turnState = new Map<string,string>();
   public onTurnFinished?: (id: string) => void;
 
   /**
@@ -306,6 +321,7 @@ export class WorkspaceStore {
     const node: NodeFields = {
       launchedAt: turn.launchedAt, controlReady: turn.controlReady, logOffset: turn.logOffset, cancelRequested: turn.cancelRequested,
       error: turn.error, requestedModel: turn.requestedModel, requestedEffort: turn.requestedEffort, checkRound: turn.checkRound, role: turn.role, sentAt: turn.sentAt,
+      asked: turn.asked,
     };
     const finished = turn.status === 'done' || turn.status === 'failed' || turn.status === 'cancelled';
     const next: Raw = {
@@ -327,6 +343,10 @@ export class WorkspaceStore {
     this.taskIndex.set(turn.id, { mtime: statSync(path).mtimeMs, raw: next });
     if (finished) this.live.delete(turn.id); else this.live.set(turn.id, turn);
     this.parsed.delete(turn.id);
+    const key = turn.status + ':' + (turn.permission?.id ?? '');
+    const boundary = finished || this.turnState.get(turn.id) !== key;
+    if (finished) this.turnState.delete(turn.id); else this.turnState.set(turn.id,key);
+    this.onChange?.(turn.conversationId,boundary ? 'turn' : 'text');
     if (finished) this.onTurnFinished?.(turn.id);
   }
 

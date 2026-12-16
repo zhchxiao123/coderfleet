@@ -20,7 +20,7 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 /** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
 /** `decide`: a task's session asks the user to settle something (a scope, a choice, what it is unsure of); their answer goes back to that session, which acts on it. */
 /** `budget`: a task has used up its rounds of automatic advancing (lead-progress.ts) and is not finished; only the user, on the card, says whether it goes on. */
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide';
+export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide' | 'projectChoice';
 /** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
 export type ScheduleChange =
   | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
@@ -66,7 +66,9 @@ export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 
  */
 export interface Intent extends Base {
   readonly type: 'intent';
-  /** `<event key>#<action>#<n>` or `u:<the user's line>#<action>#<n>`: n counts the intents before it with that start. */
+  /** Only new, prepared user calls can be resumed before the outbound marker. */
+  readonly retry?: { input: Record<string,unknown>; guard: string };
+  /** Source, action and stable destination/content digest. Old sequence keys still replay. */
   readonly key: string;
   readonly action: IntentAction;
   /** The event or the user's line (`u:<id>`) it came from. */
@@ -99,6 +101,10 @@ export interface Ask extends Base {
   readonly quote?: string;
   /** A job's card: what the independent reviewer wrote (its verdict line and reasons), what the user decides on. */
   readonly review?: string;
+  /** Only a repair decision. The verdict the user saw must still belong to this exact version. */
+  readonly repairReview?: string;
+  /** A request for evidence only. Superseded when this exact version is successfully verified. */
+  readonly proofVersion?: string;
   /**
    * A delivery job's one decision (统一交付): the target, candidate and range it is for (`binding`, what answering it
    * authorizes and nothing else), and what the card shows of them.
@@ -109,6 +115,8 @@ export interface Ask extends Base {
   /** What 领航 would do, when it has a view. */
   readonly lean: string;
   readonly options: readonly string[];
+  /** Pending start behind a projectChoice card. options holds the permitted project IDs in display order. */
+  readonly pendingStart?: { readonly from: string; readonly words: string; readonly input: Record<string, unknown>; readonly attachments: readonly string[]; readonly saved?: string };
   readonly questions?: readonly LeadQuestion[];
   /** A 每次问 tool's card (lead-mcp.ts): the call the user approves, and the words of theirs it was for (what 领航 goes on with after). */
   readonly tool?: { readonly server: string; readonly serverName: string; readonly name: string; readonly args: Record<string, unknown>; readonly words: string; readonly from?: string };
@@ -132,12 +140,13 @@ export interface Ask extends Base {
 /** What 领航 comes to the user with by itself. */
 export type Proactive = 'brief' | 'patrol' | 'alarm';
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
     readonly proactive?: Proactive })
   | Did | Ask | Intent
+  | (Base & {readonly type: 'outbound'; readonly key: string})
   /**
    * A step of a run (lead-steps.ts), as it began or as it ended: never a line of the thread, only what is shown with one. `userId`:
    * the user's line the run was for; without it the steps are the run's own (`run`: an event's), shown with what it wrote.
@@ -243,6 +252,7 @@ export interface LeadProject {
 }
 /** What 领航 reaches the rest of the backend through: the same functions the App's and the phone's requests call. */
 export interface LeadHost {
+  readPull?(url:string):Promise<import('./lead-watch.js').PullState>;
   llm(): SystemLLMConfig;
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
@@ -261,6 +271,8 @@ export interface LeadHost {
   liveTurns(): Turn[];
   job(conversationId: string): { job: Job } | undefined;
   changes(conversationId: string): Promise<Changes>;
+  /** Read-only check. Never cache a delivery or close a branch just because its worker failed. */
+  readonly untouchedBranch?: (id: string, jobId: string) => Promise<boolean>;
   answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
   /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
   send(conversationId: string, text: string, attachments?: readonly string[]): Promise<string>;
@@ -284,6 +296,8 @@ export interface LeadHost {
    * 只交成果、不入库: a delivery job with nothing to merge is closed on the user's decision (`binding`, checked as for a
    * merge): what it sent is archived, then its worktree and branch are removed.
    */
+  /** Only once archived. The user can keep working on the checkout as an ordinary manual branch. */
+  readonly returnBranch?: (taskId: string, id: string, candidate: string) => void;
   readonly closeDelivered?: (conversationId: string, binding: Binding) => Promise<void>;
   /**
    * Where branch work in the project would deliver to (jobs.ts `resolveTarget`), checked before anything starts: `requested`

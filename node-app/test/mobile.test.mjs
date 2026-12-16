@@ -199,6 +199,31 @@ test('change feeds answer at once on a change and wait otherwise', { timeout: 12
   } finally { await env.close(); }
 });
 
+test('the change feed tells the Apps, on its own clock, which turn is newest, when it ended and since when one waits', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
+  });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    const fresh = (await env.get('conversations/changes?limit=30')).body;
+    assert.ok(Number.isFinite(Date.parse(fresh.now)), 'the answer says the time it was made');
+    assert.deepEqual(['turnId', 'endedAt', 'waitingSince', 'waitingId'].map(key => fresh.conversations[0][key]), ['', '', '', ''], 'no turn yet');
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'first' });
+    const turn = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.at(-1), item => item?.status === 'done', 'first turn');
+    const ended = await until(async () => (await env.get('conversations/changes?limit=30')).body, value => value.conversations[0].endedAt !== '', 'ended');
+    assert.deepEqual([ended.conversations[0].turnId, ended.conversations[0].endedAt, ended.conversations[0].waitingSince], [turn.id, turn.finishedAt, '']);
+    assert.ok(ended.now >= turn.finishedAt);
+    // `now` is not part of what changed: an unchanged list still waits.
+    assert.equal((await env.get('conversations/changes?limit=30&since=' + ended.etag + '&wait=600')).body.unchanged, true);
+    // A second turn: a new newest turn, not ended while it runs.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'second' });
+    const second = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.at(-1), item => item?.status === 'done', 'second turn');
+    const again = await until(async () => (await env.get('conversations/changes?limit=30')).body, value => value.conversations[0].turnId === second.id && value.conversations[0].endedAt !== '', 'second ended');
+    assert.equal(again.conversations[0].endedAt, second.finishedAt);
+  } finally { await env.close(); }
+});
+
 test('a phone asks for a page of conversations and the latest turns, then for more', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
@@ -312,4 +337,31 @@ test("another computer's address list: the phone's rule for each, no repeats, ne
   assert.throws(() => linkedUrls(['https://cf.example.com/path']), /路径/);
   assert.throws(() => linkedUrls([]), /至少留一个/);
   assert.throws(() => linkedUrls([42]), /地址格式/);
+});
+
+test('desktop and a paired phone race on the same worker, only a fresh owner can delegate again',async t=>{
+  const env=await environment({
+    accounts:'NAME=a TYPE=claude\n',projects:path=>'NAME=app ACCOUNT=a PATH='+path+'\n',
+    containers:{'claude-app':'running'},bins:{claude:fakeClaude}
+  });
+  t.after(()=>env.close());
+  await env.put('mobile',{addresses:[{url:'https://cf.example.com/'}]});
+  const pair=(await env.post('devices',{name:'临时设备'})).body;
+  const phone=new URL(pair.link).searchParams.get('token');
+  const conversation=(await env.post('conversations',{projectId:'app'})).body.id;
+  const created=await env.post('lead/board',{action:'convert',conversation,delegate:true});
+  assert.equal(created.status,200);
+  const id=created.body.id;
+  const post=data=>env.as(phone,'POST','lead/board',data);
+  const worker=async()=> (await env.as(phone,'GET','lead')).body.board.tasks.find(t=>t.id===id).workers[0];
+  const control=(await worker()).control;
+  assert.ok(control);
+  assert.equal((await post({action:'source.bind',id,kind:'github',url:'https://github.com/org/repo/pull/1'})).status,403);
+  const take={action:'takeover',id,conversation,control};
+  const results=await Promise.all([post(take),env.post('lead/board',take)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await worker()).delegated,false);
+  assert.equal((await post({...take,action:'delegate'})).status,409);
+  assert.equal((await post({...take,action:'delegate',control:(await worker()).control})).status,200);
+  assert.equal((await worker()).delegated,true);
 });

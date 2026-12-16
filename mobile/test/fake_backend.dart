@@ -14,6 +14,10 @@ const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9
 class FakeBackend {
   FakeBackend({this.token = 'cfd_test', this.reachable = const {'http://192.168.1.20:8877'}});
   final String token;
+  /// This device was removed on the desktop: every request is refused (401) from now on.
+  bool revoked = false;
+  /// Every request that reached this backend, refused ones too.
+  int received = 0;
   final Set<String> reachable;
   final List<Map<String, dynamic>> requests = [];
   /// Every request that reached an address that answers, as 'METHOD origin/path' (which address was asked what).
@@ -48,7 +52,11 @@ class FakeBackend {
   final taskNotices = <Map<String, dynamic>>[];
   /// What 领航 said unasked lately (a brief, what a patrol or an alarm turned up), as the conversation feed lists it.
   final leadNotices = <Map<String, dynamic>>[];
-  void leadSaid(Map<String, dynamic> notice) { leadNotices.add(notice); _touch(); }
+  void leadSaid(Map<String, dynamic> notice) { leadNotices.add({if (placed) 'at': _now(), ...notice}); _touch(); }
+  /// A task notice (a version handed over, a verdict), dated as the backend dates it when [placed].
+  void taskNoticed(Map<String, dynamic> notice) { taskNotices.add({if (placed) 'at': _now(), ...notice}); _touch(); }
+  /// The time as the backend writes it: Node's toISOString, whole milliseconds.
+  String _now() => DateTime.fromMillisecondsSinceEpoch(currentTime().millisecondsSinceEpoch, isUtc: true).toIso8601String();
   String Function(Map<String, dynamic>)? boardAction;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -63,6 +71,13 @@ class FakeBackend {
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
+  /// Set to hold answers back (a slow backend): called with each request's URL once it is counted in [queries].
+  Future<void> Function(Uri url)? hold;
+  /// The list's answers carry the times notifications are placed by (`now`, `turnId`, `endedAt`, `waitingSince`), as
+  /// the backend does since it says them; false: an older backend.
+  bool placed = true;
+  final _turnsSeen = <String, ({String status, bool waits, int run, String endedAt, String waitingSince})>{};
+  static const _active = {'queued', 'starting', 'running'};
   /// Hits in one page of GET search.
   int searchPage = 20;
   /// GET search's answer by query, as the real backend gave it (test/fixtures/search_ranking.json), instead of the one
@@ -134,6 +149,9 @@ class FakeBackend {
   Future<void>? leadSendGate;
   /// While set, GET lead/changes waits for it before answering (a slow first load of 领航).
   Future<void>? leadChangesGate;
+
+  /// While set, a message to 领航 is kept and its answer is lost on the way back (the connection closes before it): sent, not confirmed.
+  bool leadSendLosesAnswer = false;
   bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
   /// 规矩、记忆、打法 (GET lead/knowledge), as the backend keeps them: three texts, each with a version that is another whenever its
@@ -165,7 +183,26 @@ class FakeBackend {
   /// Conversations whose reminder was waved off (POST lead/dismiss).
   final dismissed = <String>[];
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
-  void _touch() => _version++;
+  void _touch() {
+    _version++;
+    _stamp();
+  }
+
+  /// As the backend stamps them, at the moment they happen (each change a test makes ends in [changed]): a turn's end,
+  /// a wait's start, a new run (first seen: the row's own time).
+  void _stamp() {
+    final now = _now();
+    for (final row in conversations) {
+      final id = row['id'] as String, status = '${row['status']}', waits = row['attention'] == true;
+      final ended = status == 'done' || status == 'failed' || status == 'cancelled';
+      final was = _turnsSeen[id];
+      _turnsSeen[id] = was == null
+          ? (status: status, waits: waits, run: 0, endedAt: ended ? '${row['updatedAt']}' : '', waitingSince: waits ? '${row['updatedAt']}' : '')
+          : (status: status, waits: waits, run: was.run + (!ended && was.status != status && !_active.contains(was.status) ? 1 : 0),
+              endedAt: !ended ? '' : was.status == status && was.endedAt.isNotEmpty ? was.endedAt : now,
+              waitingSince: !waits ? '' : was.waits ? was.waitingSince : now);
+    }
+  }
   /// After a test changed a turn in place: the feeds see it.
   void changed() => _touch();
 
@@ -233,7 +270,11 @@ class FakeBackend {
   }
 
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
-  void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
+  /// A 定时's run failed just now (`failedAt`, as the backend stamps it, unless given; [placed] off: none).
+  void failSchedule(Map<String, dynamic> failure) {
+    scheduleFailures.add({if (placed) 'failedAt': _now(), ...failure});
+    _touch();
+  }
 
   static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {
@@ -282,10 +323,14 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
 
   http.Response _json(Object? value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
 
+  /// While set, an answer to a card (`POST lead/asks/<id>`) waits until it is cleared: the moment it is on its way.
+  bool holdLeadAnswers = false;
+
   late final http.Client client = MockClient((request) async {
     final base = request.url.origin;
     if (!reachable.contains(base)) throw http.ClientException('connection refused', request.url);
-    if (request.headers['Authorization'] != 'Bearer $token') return _json({'error': 'Invalid backend token'}, 401);
+    received++;
+    if (revoked || request.headers['Authorization'] != 'Bearer $token') return _json({'error': 'Invalid backend token'}, 401);
     final path = request.url.path.replaceFirst('/v1/', '');
     arrivals.add('${request.method} $base/$path');
     if (cut.contains(base) && path != 'health') throw http.ClientException('connection closed before the answer', request.url);
@@ -293,10 +338,15 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     final raw = request.headers['Content-Type'] == 'application/octet-stream';
     final body = raw || request.body.isEmpty ? <String, dynamic>{} : (jsonDecode(request.body) as Map).cast<String, dynamic>();
     queries.add(request.url);
+    // A slow answer: the request is in (counted above), its answer waits for what [hold] returns.
+    if (hold case final slow?) await slow(request.url);
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
     if (path == 'lead/changes' && leadChangesGate != null) await leadChangesGate;
     if (path == 'lead/changes' && leadDown != null) return leadDown!;
+    if (request.method == 'POST' && parts.length == 3 && parts[0] == 'lead' && parts[1] == 'asks') {
+      while (holdLeadAnswers) { await Future<void>.delayed(const Duration(milliseconds: 20)); }
+    }
     switch ((request.method, parts)) {
       case ('GET', ['health']):
         return _json({'service': 'coderfleet-node', 'version': 1});
@@ -331,7 +381,16 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices, 'leadNotices': leadNotices});
+        // As the backend tells the Apps for their notifications, on its clock (`now`): the newest turn, when it ended,
+        // since when the conversation waits ([placed] off: an older backend, which says none of it).
+        _stamp();
+        Map<String, dynamic> told(Map<String, dynamic> row) {
+          final seen = _turnsSeen[row['id']];
+          if (!placed || seen == null) return row;
+          return {'turnId': '${row['id']}:${seen.run}', 'endedAt': seen.endedAt, 'waitingSince': seen.waitingSince, ...row};
+        }
+        return _json({'etag': etag, 'conversations': [for (final row in ordered.take(limit)) told(row)], 'total': found.length, 'scheduleFailures': scheduleFailures,
+          'taskNotices': taskNotices, 'leadNotices': leadNotices, if (placed) 'now': _now()});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
@@ -526,6 +585,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           if (body['channel'] != null) 'channel': body['channel'], if (leadQueued) 'queued': true, if (files.isNotEmpty) 'attachments': files};
         leadItems.add(item);
         _touch();
+        if (leadSendLosesAnswer) throw http.ClientException('connection closed before the answer', request.url);
         return _json({'item': item});
       case ('POST', ['lead', 'asks', final id]) when lead != null:
         final ask = leadItems.where((item) => item['id'] == id && item['type'] == 'ask').firstOrNull;

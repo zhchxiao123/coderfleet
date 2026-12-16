@@ -475,7 +475,7 @@ test('lead acknowledges a second saved message as queued only until its turn sta
   try {
     const lead = r.lead();
     const first = lead.say('开始');
-    const second = lead.say('继续');
+    const second = lead.say('批准');
     assert.equal(lead.view().run, 'u:' + first.id);
     assert.equal(second.queued, true);
     assert.equal(r.lines().find(item => item.id === second.id).queued, undefined);

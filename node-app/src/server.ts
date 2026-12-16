@@ -20,6 +20,7 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
+import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
@@ -42,7 +43,7 @@ import { findPythonService, stopPythonTask, type PythonService } from './python-
 import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
-import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
+import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -333,9 +334,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       for (const turn of machineTurns()) {
         const mine = pending.filter(item => item.task === turn.id);
         const shown = turn.permission?.id.startsWith(HELPER_CARD) ? turn.permission.id : '';
-        if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; store.saveTurn(turn); }
+        if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; answered(turn, shown); store.saveTurn(turn); }
         // One card at a time: the worker's own approval, when there is one, is answered first.
-        if (!turn.permission && mine[0]) { turn.permission = helperCard(mine[0]); store.saveTurn(turn); }
+        if (!turn.permission && mine[0]) {
+          const card = helperCard(mine[0]);
+          // The same request shown again (after a restart) keeps the time it was first shown.
+          const at = turn.asked?.[card.id] ?? new Date().toISOString();
+          turn.asked = { ...turn.asked, [card.id]: at };
+          turn.permission = { ...card, askedAt: at };
+          store.saveTurn(turn);
+        }
       }
     } finally { helperSyncing = false; }
   };
@@ -421,11 +429,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Like the Python service (Conversation.touch at a task's start and end): a conversation's time is
     // its latest activity — the newest turn's finish, or its start while it runs. Status is the newest turn's.
     const time = (value: string): number => Date.parse(value) || 0;
-    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean }>();
+    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean; turnId: string; finishedAt: string; askedAt: string; askedId: string }>();
     for (const item of store.turnIds()) {
       const conversationId = store.turnConversation(item.id);
       if (!conversationId) continue;
-      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false };
+      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false, turnId: '', finishedAt: '', askedAt: '', askedId: '' };
       const activity = time(item.finishedAt) > time(item.createdAt) ? item.finishedAt : item.createdAt;
       const newest = time(item.createdAt) >= time(current.latest);
       if (newest) latest?.set(conversationId, { id: item.id, finishedAt: item.finishedAt });
@@ -435,11 +443,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         status: newest ? item.status : current.status,
         turns: current.turns + 1,
         attention: current.attention || item.attention,
+        turnId: newest ? item.id : current.turnId,
+        finishedAt: newest ? item.finishedAt : current.finishedAt,
+        // The newest wait of any turn (one waits at a time, as `attention` reads it).
+        askedAt: item.attention && item.askedAt > current.askedAt ? item.askedAt : current.askedAt,
+        askedId: item.attention && item.askedAt > current.askedAt ? item.askedId : current.askedId,
       });
     }
-    const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
-    const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
+    const jobStates = jobs.states();
     const handed = lead.handed();
+    const handedSince = own ? new Map<string, { at: string; id: string }>() : lead.handedSince();
     const waved = lead.waved();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
@@ -469,6 +482,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // Waiting for the user. What stops in a conversation 领航 follows waits for 领航, until it hands it over as a card
         // (`own`: 领航's own reading, which sees every stop).
         attention: !own && followed(item.id) ? handed.has(item.id) : summary?.attention ?? false,
+        // For the Apps' notifications, on this service's clock (the answer's `now`): the newest turn (`turnId`), when it
+        // ended ('' while it runs), and since when the conversation waits for the user ('' when it does not, or unknown)
+        // and on what (`waitingId`: the request's id, or 领航's card: the same wait keeps it). Older Apps read none of them.
+        turnId: summary?.turnId ?? '',
+        endedAt: summary && ['done', 'failed', 'cancelled'].includes(summary.status) ? summary.finishedAt : '',
+        waitingSince: !own && followed(item.id) ? handedSince.get(item.id)?.at ?? '' : summary?.attention ? summary.askedAt : '',
+        waitingId: !own && followed(item.id) ? handedSince.get(item.id)?.id ?? '' : summary?.attention ? summary.askedId : '',
         // 我知道了: what it waits with only tells the user something (a failed turn, a job done); POST lead/dismiss with it waves it off.
         ...(followed(item.id) && reminders.has(item.id) ? { reminder: reminders.get(item.id) } : {}),
         // 做完为止: the state of the job this conversation works on ('' when it has none).
@@ -510,21 +530,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), ...(marks ? { lead: marks } : {}) }];
   });
   const conversationTurns = (id: string): Record<string, unknown>[] => publicTurns(turnSequence(id));
+  const inboxFeed = new ChangeFeed(), leadFeed = new ChangeFeed(), turnFeed = new ChangeFeed();
   /** Polls `check` until it returns a value, `wait` ms pass (at most 30 s), or the client goes away. */
-  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined, subscribe?: (wake: () => void) => () => void): Promise<T | undefined> => {
+  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined, feed:ChangeFeed): Promise<T | undefined> => {
     const wait = Math.min(Math.max(Number(url.searchParams.get('wait')) || 0, 0), LONG_POLL_MAX);
     const deadline = Date.now() + wait;
     let gone = false;
-    const onClose = (): void => { gone = true; };
+    let interrupt: (()=>void) | undefined;
+    const onClose = (): void => { gone = true; interrupt?.(); };
+    const key = url.pathname + '?' + [...url.searchParams].filter(([k])=>k!=='wait').map(pair=>JSON.stringify(pair)).join('&');
     request.socket.once('close', onClose);
     try {
       for (;;) {
-        const value = check();
+        // An explicit refresh reads current files. Pollers with the same cursor share work.
+        const value = wait ? feed.read(key,check) : check();
         if (value !== undefined || gone || Date.now() >= deadline) return value;
         await new Promise<void>(resolve => {
           const wake = (): void => { clearTimeout(timer); unsubscribe?.(); resolve(); };
-          const timer = setTimeout(wake, 250);
-          const unsubscribe = subscribe?.(wake);
+          const timer = setTimeout(wake, Math.min(1600,Math.max(0,deadline-Date.now())));
+          const unsubscribe = feed.listen(wake);
+          interrupt = wake;
         });
       }
     } finally { request.socket.removeListener('close', onClose); }
@@ -671,6 +696,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // after that tells the agent so.
     const last = jobs.get(conversation.id);
     const job = last && jobOpen(last) ? last : undefined;
+    if (by.role === 'accept' && job?.owner && !lead.deliveryCurrent(job, job.approved?.revision))
+      throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
     if (by.automaticMerge && (job?.id !== by.automaticMerge || !lead.mayMerge(conversation.id)))
       throw new LeadError('任务或这个项目的合并规矩已变化');
     if (by.jobStart && job?.owner && lead.taskPaused(job.owner.taskId)) throw new LeadError('任务已暂停');
@@ -780,6 +807,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (fresh && !fresh.landing.files.length) throw new LeadError('没有要入库的改动：这件只交成果，不用合并');
     const approved = (again ? job.approved : binding) as Binding;
     const approvedTip = again ? job.approvedTip : await jobs.tip(target, approved.target);
+    if (!lead.deliveryCurrent(job, approved.revision)) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
     const patched = jobs.patch(job.conversationId, ['open'], { approved, approvedTip, mergeError: undefined });
     // (Closed or started over while the candidate was read: nothing to merge on that decision.)
     if (!patched) throw new HttpError(409, '这件活刚刚变了（已关掉或又开始做）：这次确认作废');
@@ -848,7 +876,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const decision = HELPER_ANSWERS.find(item => item.label === answer)?.decision ?? 'deny';
       try { await helper.decide(key.slice(HELPER_CARD.length), decision); }
       catch (error) { throw new HttpError(409, message(error)); }
-      if (turn.permission?.id === key) { delete turn.permission; store.saveTurn(turn); }
+      if (turn.permission?.id === key) delete turn.permission;
+      answered(turn, key);
+      store.saveTurn(turn);
       return { accepted: true, decision };
     }
     if (turn.permission.questions) {
@@ -952,6 +982,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     liveTurns: () => store.liveTurns(),
     job: id => { const job = jobs.get(id); return job && jobOpen(job) ? { job } : undefined; },
     changes: async id => { const { job, target } = jobOf(id); return jobs.changes(target, job); },
+    untouchedBranch: async (id, jobId) => {
+      const { job, target } = jobOf(id);
+      return job.id === jobId && jobs.untouched(target, job);
+    },
     answer: async (turnId, input) => {
       const turn = store.turn(turnId);
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
@@ -998,6 +1032,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
+    returnBranch: (taskId, id, candidate) => {
+      const job = jobs.get(id);
+      if (job?.owner?.taskId === taskId && job.candidate?.key === candidate && !job.approved)
+        jobs.patch(id, ['open'], { owner: undefined, candidate: undefined });
+    },
     closeDelivered: async (id, binding) => {
       const { job, target } = jobOf(id);
       // (An older 领航 job with nowhere to merge, lead.ts `NOWHERE`: its card only closes it, with what it sent archived.)
@@ -1009,6 +1048,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
       try { await assertContainer(config.dockerPath, target); }
       catch (error) { throw new LeadError(message(error)); }
+      if (!lead.deliveryCurrent(job, binding.revision, 'close')) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
       const closed = await jobCall(() => jobs.close(target, job));
       // The task keeps it as delivered (results only), as a merge is (`settleJob`).
       lead.delivered(closed);
@@ -1082,6 +1122,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   }, undefined, options.leadGatherMs);
+  const invalidate = () => { inboxFeed.change(); leadFeed.change(); };
+  const reconcile = () => { lead.changed(); invalidate(); };
+  lead.onProgress(activity => {
+    leadFeed.change();
+    if (activity) { inboxFeed.change(); turnFeed.change(); }
+  });
+  store.onChange = (id,kind) => {
+    turnFeed.change();
+    if (kind === 'text') return;
+    if (kind === 'turn') lead.changed(id);
+    invalidate();
+  };
+  jobs.onChange = reconcile;
+  schedules.onChange = invalidate;
   try { lead.noteOldScheduleMerges(oldScheduleMerges); schedules.forgetMerges(); }
   catch (error) { console.error('Older 定时 merges not told of:', message(error)); }
   // 定时
@@ -1450,7 +1504,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const leadAttachments = (value: unknown): string[] => attached(value, LEAD_UPLOAD_PATH, leadUploads(config.stateDirectory), '在领航里');
 
   const routes: [string, RegExp, Handler][] = [
-    ['GET', /^health$/, async () => ({ service: 'coderfleet-node', version: 1, build: VERSION, buildId: BUILD_ID, pid: process.pid })],
+    ['GET', /^health$/, async () => ({ service: 'coderfleet-node', version: 1, build: VERSION, buildId: BUILD_ID, pid: process.pid,
+      ...(process.env.CODERFLEET_MANAGED==='1' ? {supervised:process.connected} : {}) })],
     ['POST', /^shutdown$/, async () => {
       if (!options.onShutdown) throw new HttpError(404, 'Unknown API endpoint');
       setTimeout(options.onShutdown, 100).unref();
@@ -1827,18 +1882,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
-          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
+          // `failedAt`: when it failed, on this service's clock (the phone places its notification by it; '' for older runs).
+          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '', failedAt: last.failedAt ?? '' }] : [];
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
-          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices };
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices, now: new Date().toISOString() };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
-        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices };
-      });
+        // `now`: this service's clock as it answers (not in the etag): what the Apps place `endedAt` / `waitingSince` against.
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices, now: new Date().toISOString() };
+      }, inboxFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     // Search (search.ts): conversations whose name or project has every word of ?q=, or with a message that has
@@ -1961,7 +2018,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           etag, full: !known, order: turns.map(turn => turn.id), followUps: queued, ...(last ? { earlier } : {}),
           turns: known ? turns.filter(turn => known.get(String(turn.id)) !== hashes.get(String(turn.id))) : turns,
         };
-      });
+      }, turnFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     // Project environment variables (applied when the project's container is recreated).
@@ -2126,8 +2183,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // 领航: one thread between the user and every conversation it follows.
     ['POST', /^lead\/board$/, async request => leadCall(async () => {
       const input = await body(request);
-      // 停下这件任务 also stops the turns running there, which takes a moment; everything else is one write.
-      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id)) : lead.boardAction(input);
+      const device=(request as AuthedRequest).device;
+      if (input.action==='source.bind' && device && device.access!=='full')
+        throw new HttpError(403,'请在电脑上关联外部来源');
+      if (['takeover','delegate'].includes(text(input.action)) && !text(input.control))
+        throw new HttpError(409,'请刷新后再更换任务接管人');
+      // Stopping running turns and verifying untouched retry branches require async work.
+      const id = text(input.action).startsWith('source.') ? await lead.sourceAction(input)
+        : text(input.action) === 'stop' ? await lead.stopTask(text(input.id))
+        : text(input.action) === 'recover' ? await lead.recoverAttempts(text(input.id), text(input.version)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
     ['GET', /^lead$/, async () => lead.view()],
@@ -2139,7 +2203,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const view = lead.view();
         const etag = digest(view);
         return etag === since ? undefined : { etag, ...view };
-      }, wake => lead.onProgress(wake));
+      }, leadFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
@@ -2290,6 +2354,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
+        if (method !== 'GET') {
+          invalidate();
+          turnFeed.change();
+          if (/^lead\/(board|asks|follow|model|limits)(\/|$)/.test(path)) lead.changed();
+        }
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
@@ -2324,8 +2393,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (Date.now() - titlesTicked > 1_000) {
       titlesTicked = Date.now(); titles.tick();
-      try { lead.scan(); } catch (error) { console.error('Lead scan failed:', message(error)); }
     }
+    try { lead.tick(); } catch (error) { console.error('Lead scan failed:', message(error)); }
     if (Date.now() - helperSynced > 1_000) {
       helperSynced = Date.now();
       void syncHelperCards().catch(error => console.error('Helper confirmations not read:', message(error)));
@@ -2343,7 +2412,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
+  server.once('close', () => { inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
