@@ -58,7 +58,7 @@ import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
-import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec } from './lead-tools.js';
+import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -4767,7 +4767,7 @@ export class Lead {
       const { pick, result: started, retried } = await this.attempt(project.id, plan, item => '用账号 ' + item.account + ' 开对话没成功：',
         item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...(mode.reviewPolicy ? { reviewPolicy: mode.reviewPolicy } : {}), taskId: at.key, ...(delivery && requested ? { target: requested } : {}) }, item.model));
       const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words), status: '', attention: false, job: '', account: pick.account };
-      this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement);
+      this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement, text(input.title));
       // A withdrawal may have arrived while awaiting start. It belongs to the
       // original user line even if the model hasn't seen the supplement yet.
       if (!at.own && !at.scope.taskId) {
@@ -4886,7 +4886,7 @@ export class Lead {
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
         task: str, project: { ...str, description: '用户在这条消息中明确选择的项目，没说就留空' },
       }, ['task']),
-      tool('save_task', '用户要求先记下，不执行', { goal: str }, ['goal']),
+      tool('save_task', '用户要求先记下，不执行', { goal: str, title: TASK_TITLE }, ['goal']),
       SUGGEST,
       tool('start_work', '开一个新对话去做一件事。项目不明确时 project 留空，让用户点选。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
         project: { ...str, description: '用户指定的项目名，不明确时留空' }, ...workSpec(rules), ...carry }, ['text', ...workRequired(rules)]),
@@ -5020,7 +5020,7 @@ export class Lead {
         }
         if (call.name === 'save_task' || call.name === 'suggest_task') {
           if (scope.taskId && call.name === 'save_task') throw new LeadError('这件任务已经记下了');
-          this.boardAction({ action: call.name === 'save_task' ? 'create' : 'suggest', channel: scope.channel, goal: input.goal, source: words });
+          this.boardAction({ action: call.name === 'save_task' ? 'create' : 'suggest', channel: scope.channel, goal: input.goal, title: input.title, source: words });
           return true;
         }
         if (call.name === 'start_work' && text(input.review_of).trim()) {

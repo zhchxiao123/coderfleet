@@ -427,3 +427,23 @@ test('one scan shares a conversation list across event detection, reviews and ch
   lead.scan();
   assert.equal(reads.mock.callCount(), 2);
 });
+
+test('a task is named by the short title 领航 wrote, not the user\'s words; without one (or one too long) the goal\'s start stays', async t => {
+  const { taskTitle } = await import('../dist/lead-board.js');
+  assert.equal(taskTitle('发到对应的项目里面去里面可以做', ' iOS 测试版上传  TestFlight '), 'iOS 测试版上传 TestFlight');
+  assert.equal(taskTitle('跑回归'), '跑回归');
+  assert.equal(taskTitle('跑回归', '很'.repeat(41)), '跑回归');
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const id = lead.boardAction({ action:'create', goal:'帮我把 iOS 测试版打包传到 TestFlight，发到对应的项目里面去里面可以做', title:'iOS 测试版上传 TestFlight', channel:'project:app' });
+  const task = r.lead().view().board.tasks.find(item => item.id === id);
+  assert.equal(task.title, 'iOS 测试版上传 TestFlight');
+  assert.match(task.goal, /发到对应的项目里面去/);
+});
+
+test('the tools that open a task ask 领航 for a short title', async () => {
+  const { SUGGEST, workSpec } = await import('../dist/lead-tools.js');
+  const spec = workSpec({ order: [], models: {} });
+  assert.match(spec.title.description, /不要照搬用户原话/);
+  assert.ok(JSON.stringify(SUGGEST).includes('title'));
+});

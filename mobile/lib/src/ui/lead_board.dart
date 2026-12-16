@@ -162,6 +162,43 @@ class StatusPill extends StatelessWidget {
   );
 }
 
+/// The colour of where a task stands, one rule for the chip in the thread, the list and the task page: amber when it is the user's
+/// move, red when it failed, grey when it rests (paused, later, held), green when done, the accent while it is being done.
+Color taskColour(BuildContext context, LeadTask t) {
+  final p = context.palette;
+  if (t.needsDecision || t.status == 'wait') return p.amber;
+  if (t.status == 'done') return p.green;
+  if (t.label.contains('失败')) return p.red;
+  if (t.status == 'run') return p.accent;
+  return p.text3;
+}
+
+/// A task named in the thread: one small capsule with its state (a dot and a word) and its short title; a tap opens the task.
+/// It never repeats what the message above it says; the summary, steps and results stay on the task's page.
+class TaskChip extends StatelessWidget {
+  const TaskChip({super.key, required this.task, required this.onTap});
+  final LeadTask task;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette, colour = taskColour(context, task);
+    final running = task.status == 'run' && !task.needsDecision;
+    return Semantics(button: true, label: '查看任务 ${task.title} ${task.label}', excludeSemantics: true, child: Material(
+      color: context.soft.block, shape: const StadiumBorder(),
+      child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32),
+        child: Padding(padding: const EdgeInsets.fromLTRB(10, 5, 8, 5), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (task.status == 'done') Icon(Icons.check_circle, size: 14, color: colour)
+          else if (running) SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: colour))
+          else Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle)),
+          const SizedBox(width: 7),
+          Flexible(child: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w600))),
+          if (task.label.isNotEmpty) Text('  ${task.label}', maxLines: 1, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500)),
+          Icon(Icons.chevron_right, size: 16, color: p.text3),
+        ])))),
+    ));
+  }
+}
+
 /// A task's steps as one bar of short segments: done and being done in the accent (the one being done paler), waiting for the
 /// user or not passed in ember, the rest grey. It only draws what the step list says in words.
 class StepBar extends StatelessWidget {

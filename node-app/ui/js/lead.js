@@ -251,20 +251,24 @@
    * 领航 opened a conversation, in one line: the conversation (its name opens it), and at the end what can be done with it,
    * 撤回 last and apart; what it was told under it.
    */
-  function startBlock(item, redraw) {
+  /**
+   * A conversation 领航 opened. [brief]: under the reply of its run, which already says what was handed over: one flat line (what it is,
+   * the conversation, 查了什么, 撤回); what it was told and why that account go under 查了什么.
+   */
+  function startBlock(item, redraw, brief = false) {
     const open = opened.has(item.id);
-    const node = h('div.lead-attach.start' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
+    const node = h('div.lead-attach.start' + (item.undone ? '.undone' : '') + (brief ? '.brief' : ''), { dataset: { project: item.projectId } },
       h('div.lead-start-line',
         h('span.lead-attach-tag', CF.icon('compose', 13), '已开新对话'),
         ref(item, item.conversation),
         item.undone ? h('span.lead-tag', '已撤回') : null,
         h('span.lead-start-acts',
-          item.run ? null : link(open ? '收起' : '查了什么', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startBlock(item, redraw)); }),
+          item.run && !brief ? null : link(open ? '收起' : '查了什么', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startBlock(item, redraw, brief)); }),
           item.undo ? h('button.lead-link.undo', { on: { click: event => CF.busy(event.currentTarget, async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) } }, '撤回') : null)),
-      h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+      brief ? null : h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
       // Why this account and model, in the open: all a line of a run keeps besides what it was told (above). An older line has its 依据 link.
-      item.run && item.reason ? h('div.lead-start-why', item.reason) : null,
-      open && !item.run ? stored(item) : null);
+      !brief && item.run && item.reason ? h('div.lead-start-why', item.reason) : null,
+      open && (brief || !item.run) ? stored(item) : null);
     return node;
   }
   /** On its own in the thread: the block, then its time and what its run did (folded) at bottom-left. */
@@ -273,7 +277,7 @@
   }
   /** Under a 领航 → 你 reply of the same run: the block alone (the reply's footer has the time). */
   function startAttach(item) {
-    return startBlock(item, startAttach);
+    return startBlock(item, startAttach, true);
   }
 
   function relayedAttach(item) {
@@ -638,9 +642,17 @@
   const compactView = () => view()?.board && !fullHistory && !onlyConv;
   // Only ordinary questions offer an inline answer. Keep the complete evidence and
   // version-bound controls together for approvals, branch operations and tools.
+  /**
+   * Whether a waiting card is answered right where it came up (as on the phone, lead_screen.dart `_AskLine.inline`): a question, or a
+   * plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) with nothing to tick and no typed words needed. Anything else is one line that opens it.
+   */
+  const answersInline = item => !item.archived && !item.dismissed && !item.delivery && !item.tool && (item.kind === 'question'
+    || (item.kind !== 'tool' && item.kind !== 'projectChoice' && !item.questions?.length && !item.tick
+      && item.options?.length > 0 && item.options.length <= 3 && item.options.every(option => option.length <= 8)
+      // Only 我去看 offered: the answer is words, so it is one line that opens the card.
+      && item.options.some(option => option !== MINE)));
   function inlineAsk(item) {
-    return item.kind === 'question' && !item.archived && !item.dismissed && !item.delivery && !item.tool
-      ? pendingAskNode(item) : waitingRow(item);
+    return answersInline(item) ? pendingAskNode(item) : waitingRow(item);
   }
   function askNode(item) {
     return item.resolved ? resolvedRow(item) : !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
@@ -1091,7 +1103,14 @@
     if (item.live) return leadMsg(head, CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => liveRequests(view()).find(t=>t.id===item.requestId)?.draft || item.text), ...attachedNodes);
     // Kept while its words were still being written out: they go on where they were.
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
-    const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
+    let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
+    // A report nobody asked for (a task's update) that runs long: its first lines, the whole one click away (and on the task's page).
+    const wholeKey = 'whole:' + item.id;
+    if (!item.requestId && item.taskId && !groups.has(wholeKey) && plain(item.text).length > 160) {
+      const more = h('button.lead-link.lead-more-text', { type: 'button', on: { click: () => { groups.add(wholeKey); render(true); } } }, '展开全文');
+      said = h('div.lead-clamp', { on: { click: event => { if (!event.target.closest('a,button')) { groups.add(wholeKey); render(true); } } } }, said);
+      said = h('div.lead-clamped', said, more);
+    }
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
@@ -1139,6 +1158,19 @@
       }) } }, '停止'));
   }
 
+  /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 (it opens upwards, over the thread). */
+  function backgroundStrip(entries) {
+    const key = 'background:' + CF.state.backendId + ':' + CF.leadBoard?.channel();
+    const first = entries[0];
+    const name = first.conversation || first.task || LEAD;
+    return h('details.lead-background', { open: groups.has(key) || null, on: { toggle: event => {
+      if (!event.target.isConnected) return;
+      if (event.target.open) groups.add(key); else groups.delete(key);
+    } } }, h('summary', { title: '领航在后台处理的事，不用你等' }, h('span.spinner'), h('b', '后台 ' + entries.length + ' 件'),
+      h('span.what', name + ' ' + (first.step ? first.step + '…' : '在想…'))),
+    h('div.lead-background-list', entries.map(goingRow)));
+  }
+
   function itemNode(item) {
     // The user's words, and when they were sent on a line under them, on their side (as in a conversation).
     if (item.type === 'user') {
@@ -1163,13 +1195,6 @@
     if (item.type === 'thinking') return h('div.running-status.lead-thinking', {role:'status'},
       h('span.lead-compass', CF.icon('leadCompass',18)), '思考中…');
     if (item.type === 'status') return h('div.running-status',item.text);
-    if (item.type === 'background') {
-      const key='background:'+CF.state.backendId+':'+CF.leadBoard?.channel();
-      return h('details.lead-background',{open:groups.has(key)||null,on:{toggle:event=>{
-        if (!event.target.isConnected) return;
-        if (event.target.open) groups.add(key); else groups.delete(key);
-      }}},h('summary','后台处理中 · '+item.entries.length+' 件'),...thread(item.entries));
-    }
     if (item.type === 'going') return goingRow(item);
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') {
@@ -1875,8 +1900,10 @@
     }
     const background = (state.going ?? []).filter(entry=>(!channel || entry.channel===channel) && (!onlyConv || entry.conversationId===onlyConv))
       .map(entry=>({...entry,type:'going',id:'going:'+entry.run}));
-    if (compactView() && background.length) filtered.push({type:'background',entries:background});
-    else filtered.push(...background);
+    // With a board, what goes on in the background is one quiet strip above the box, not lines in the conversation: it never moves
+    // what the user is reading (the phone's `_backgroundStrip`). An older backend keeps its rows at the end of the thread.
+    if (!compactView()) filtered.push(...background);
+    const strip = compactView() && background.length ? backgroundStrip(background) : null;
     const more = older.loaded ? older.earlier : (state.earlier ?? 0);
     inner.replaceChildren(
       state.board && fullHistory ? h('div.lead-filter-banner','完整来往',h('div.spacer'),
@@ -1901,7 +1928,7 @@
     for (const [run, stream] of writing) if (!stream.node.isConnected) { stream.stop(); writing.delete(run); }
     restore();
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
-    notice.replaceChildren(!state.configured
+    notice.replaceChildren(strip, !state.configured
       ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
         h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
       : null);

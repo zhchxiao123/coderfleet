@@ -856,15 +856,20 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
     const bounds=feed.getBoundingClientRect(), last=feed.querySelectorAll('.user-msg')[100].getBoundingClientRect();
     const ms=performance.now()-start;
     const text=feed.innerText;
-    const bg=feed.querySelector('.lead-background');
+    // Background runs are one strip above the box, not lines of the thread.
+    const inFeed=!!feed.querySelector('.lead-background');
+    const bg=host.querySelector('.lead-background');
+    const strip=bg.querySelector('summary').innerText;
     bg.querySelector('summary').click();
-    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,
+    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,inFeed,strip,
       expanded:bg.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
   });
   assert.equal(result.crash,undefined,result.crash);
   t.diagnostic('mount to visible message layout (ms): '+result.ms);
-  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中[\s\S]*后台处理中/);
-  assert.doesNotMatch(result.text,/在验证/);
+  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中/);
+  assert.doesNotMatch(result.text,/在验证|后台/);
+  assert.equal(result.inFeed,false);
+  assert.match(result.strip,/后台 4 件/);
   assert.match(result.expanded,/在验证3/);
   assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
 });

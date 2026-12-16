@@ -2397,7 +2397,20 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 
 .lead-origin { color:var(--text-3); font-size:12px; margin-bottom:5px; overflow-wrap:anywhere; }
 .lead-stop-request { margin-left:8px; font-size:12px; }
-.lead-background summary { cursor:pointer; color:var(--text-3); font-size:13px; padding:6px 0; }
-.lead-background .lead-going { margin-top:6px; }
+/* 领航's background work: one strip above the box (not lines of the conversation); open, the runs list over it. */
+.lead-background { position:relative; margin:0 0 6px; }
+.lead-background summary { list-style:none; cursor:pointer; display:inline-flex; align-items:center; gap:8px; max-width:100%; min-height:30px; padding:4px 12px; border-radius:999px;
+  background:var(--soft-raised, var(--surface)); color:var(--text-3); font-size:12.5px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+.lead-background summary::-webkit-details-marker { display:none; }
+.lead-background summary b { color:var(--text-2); font-weight:600; white-space:nowrap; }
+.lead-background summary .what { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lead-background summary .spinner { width:10px; height:10px; flex:none; }
+.lead-background-list { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:grid; gap:6px; padding:10px; border-radius:var(--soft-r-card, 16px);
+  background:var(--surface); box-shadow:0 8px 28px rgba(0,0,0,.14); max-height:50vh; overflow:auto; }
+/* A long report nobody asked for: its first lines, faded, and 展开全文. */
+.lead-clamped .lead-clamp { max-height:7.2em; overflow:hidden; cursor:pointer; -webkit-mask-image:linear-gradient(#000 55%, transparent); mask-image:linear-gradient(#000 55%, transparent); }
+.lead-more-text { font-size:12.5px; color:var(--text-3); }
+/* A conversation opened, under the reply of its run: one flat line (the reply already says what was handed over). */
+.lead-attach.start.brief { background:none; padding:2px 0; }
 .lead-outbox { max-height: 84px; overflow: auto; }
 .lead-outbox button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

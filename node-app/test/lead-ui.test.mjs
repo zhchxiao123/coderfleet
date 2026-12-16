@@ -1401,7 +1401,9 @@ test('v2: single-run grouping attaches relayed answers and newly opened conversa
   assert.equal(page.all('lead-receipt').length, 0);
   const [r1, r2] = page.all('lead-msg');
   assert.match(r1.one('lead-attach').textContent, /已转达给.*先不开工，保持仓库不变/);
-  assert.match(r2.one('lead-attach').textContent, /已开新对话.*方案复审.*只读复审方案/);
+  // Under the reply that says what was handed over: one flat line; what it was told is under 查了什么, not repeated.
+  assert.match(r2.one('lead-attach').textContent, /已开新对话.*方案复审.*查了什么.*撤回/);
+  assert.doesNotMatch(r2.one('lead-attach').textContent, /只读复审方案/);
 });
 
 test('v2: single-conversation filter (只看它) narrows the thread within the same project and restores on 恢复看全部', () => {

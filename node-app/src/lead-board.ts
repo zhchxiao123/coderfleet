@@ -154,8 +154,13 @@ const log = (task: Task, note: string, evidence?: string, kind?: NoteKind) => {
   task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}), ...(kind ? {kind} : {}) }, ...task.history].slice(0, 60);
 };
 const clipped = (value: unknown, size: number): string => text(value).trim().slice(0, size);
-function create(goal: string, channel: string, project: string, key = id()): Task {
-  return { id: key, createdAt: new Date().toISOString(), title: goal.replace(/\s+/g, ' ').slice(0, 65), goal, channel, project,
+/** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else the goal's start. */
+export function taskTitle(goal: string, title = ''): string {
+  const own = title.replace(/\s+/g, ' ').trim();
+  return own && own.length <= 40 ? own : goal.replace(/\s+/g, ' ').trim().slice(0, 65);
+}
+function create(goal: string, channel: string, project: string, key = id(), title = ''): Task {
+  return { id: key, createdAt: new Date().toISOString(), title: taskTitle(goal, title), goal, channel, project,
     state: 'later', conversations: [], history: [], pinned: false, updated: '' };
 }
 
@@ -314,12 +319,12 @@ export class LeadBoard {
     return result;
   }
   // One user message can open several workers. Only a successful start creates an implicit task.
-  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation, part: Assignment, replace?: Worker, agreement?: Agreement) {
+  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation, part: Assignment, replace?: Worker, agreement?: Agreement, title = '') {
     const data = structuredClone(this.data);
     const key = scope.taskId || origin;
     let t = data.tasks.find(x => x.id === key);
     if (!t) {
-      t = create(taskGoal(words, conversation.projectId, part.goal), scope.channel || projectChannel(conversation.projectId), conversation.projectId, key);
+      t = create(taskGoal(words, conversation.projectId, part.goal), scope.channel || projectChannel(conversation.projectId), conversation.projectId, key, title);
       data.tasks.unshift(t);
     }
     t.source ??= words;
@@ -739,7 +744,7 @@ export class LeadBoard {
           && task.state !== 'done' && normalize(task.goal) === normalize(goal));
         if (existing) return existing.id;
       }
-      t = create(goal, dest, project);
+      t = create(goal, dest, project, id(), text(input.title));
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
