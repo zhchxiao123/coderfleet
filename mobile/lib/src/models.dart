@@ -748,7 +748,7 @@ class LeadTask {
         steps = _maps(data['steps']).map(TaskStep.fromJson).toList(),
         deliverables = _maps(data['deliverables']).map(TaskDeliverable.fromJson).toList(),
         history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']), kind: _text(e['kind']))).toList(),
-        paused = data['paused'] == true, stopped = data['stopped'] == true, ready = data['ready'] == true,
+        paused = data['paused'] == true, failed = data['failed'] == true, stopped = data['stopped'] == true, ready = data['ready'] == true,
         recoverVersion = _text(data['recoverVersion']),
         canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true,
         running = data['running'] is int ? data['running'] as int : 0,
@@ -778,7 +778,8 @@ class LeadTask {
   /// 决定与更新, newest first; [kind]: you (the user said or did it), lead (领航), check (a check's result).
   final List<({String at, String text, String evidence, String kind})> history;
   /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through.
-  final bool pinned, arranging, paused, stopped, ready, canVerify, canFinish;
+  /// [failed]: exactly when [stands] says 执行失败 (not once paused or done, though the failed round stays on its worker).
+  final bool pinned, arranging, paused, failed, stopped, ready, canVerify, canFinish;
   final int running;
   final List<String> conversations;
   final TaskAssessment? assessment;

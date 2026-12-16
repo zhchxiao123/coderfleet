@@ -154,12 +154,26 @@ const log = (task: Task, note: string, evidence?: string, kind?: NoteKind) => {
   task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}), ...(kind ? {kind} : {}) }, ...task.history].slice(0, 60);
 };
 const clipped = (value: unknown, size: number): string => text(value).trim().slice(0, size);
-/** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else the goal's start. */
+// Asking words that start a request (帮我、请、麻烦你…) and filler inside or after it (一下、就行了、吧…): not part of what the task is.
+const ASKING = /^(?:(?:请|麻烦|劳驾|拜托)?(?:你|您)?(?:帮(?:我|忙|我们)?|给我|替我)?(?:再|先|去|来)?)/;
+const FILLER = /(?:一下子?|下吧|一下吧|就行了?|就好了?|就可以了?|吧|呢|哈|啊|呀|嘛)$/;
+/** A title made from the goal when 领航 gave none: its first clause, without the asking words, at most 24 characters. */
+export function goalSummary(goal: string): string {
+  const flat = goal.replace(/\s+/g, ' ').trim();
+  const clauses = flat.split(/[。！？!?；;，,、\n]|(?:顺便|然后|并且|再用|再把|另外)/).map(c => c.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    let head = clause.replace(ASKING, '').replace(/一下/g, '').replace(/\s+/g, ' ').trim();
+    for (let before = ''; before !== head;) { before = head; head = head.replace(FILLER, '').trim(); }
+    if ([...head].length >= 2) return [...head].length <= 24 ? head : `${[...head].slice(0, 23).join('')}…`;
+  }
+  return [...flat].length <= 24 ? flat : `${[...flat].slice(0, 23).join('')}…`;
+}
+/** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else a summary of the goal. */
 export function taskTitle(goal: string, title = ''): string {
   const own = title.replace(/\s+/g, ' ').trim();
-  // The model's own name, clipped when it ran long; the goal's start only when it gave none.
+  // The model's own name, clipped when it ran long; a summary of the goal only when it gave none (never the whole sentence).
   if (own) return own.length <= 40 ? own : `${own.slice(0, 39)}…`;
-  return goal.replace(/\s+/g, ' ').trim().slice(0, 65);
+  return goalSummary(goal);
 }
 function create(goal: string, channel: string, project: string, key = id(), title = ''): Task {
   return { id: key, createdAt: new Date().toISOString(), title: taskTitle(goal, title), goal, channel, project,
@@ -1215,10 +1229,13 @@ export class LeadBoard {
             screenshots:assessment?.screenshots};
         return {...item,source};
       });
+      const heldFailed = active && !stopped && !awaitingCI && !parallel && phase === 'held' && !t.paused && current.some(w => w.failure);
       return { ...fields,learning:this.insights().forTask(t.project,t.goal),dependencies:links,recoverVersion,waitForCI, issues:issueHistory(branchReviews), risk: current.flatMap(w=>{ const changes=this.host.job(w.id)?.job.candidate?.landing; return changes?[riskLevel(changes)]:[]; }), criteria, primary, activity, deliveryStatus, needsDecision, conversations:current.map(w=>w.id), workers, arranging, status, phase,
         // Held, said apart: paused by the user, or a round of it failed (its reason in guide); otherwise just 停着.
+        // `failed` is exactly when the label says 执行失败, so both clients colour red from the same state the label states.
         label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase === 'held' && t.paused ? '已暂停'
-          : phase === 'held' && current.some(w => w.failure) ? '执行失败' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+          : heldFailed ? '执行失败' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+        failed: heldFailed,
         guide, summary, next, line, steps, deliverables, assessment, version, ready, running,
         // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)
         canVerify, canFinish,

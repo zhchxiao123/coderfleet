@@ -277,13 +277,16 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task chip reads the task as the backend gives it: its label, 执行失败 in red, 已暂停 in grey, as the backend words them', (tester) async {
-    Map<String, dynamic> task(Map<String, dynamic> more) => {'id': 't', 'title': '部署文档补全', 'state': 'active', ...more};
+  testWidgets('a task chip\'s colour follows its state as the backend gives it: 执行失败 red, then 已暂停 grey and 已完成 green with the failed round still on its worker', (tester) async {
+    // The failed round stays on the worker through every later state (as lead-board.ts sends it); only `failed` says the task stands failed.
+    final worker = {'id': 'c', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'};
+    Map<String, dynamic> task(Map<String, dynamic> more) => {'id': 't', 'title': '部署文档补全', 'state': 'active', 'workers': [worker], ...more};
     final shown = <String, Color?>{};
     late Palette palette;
     for (final (name, data) in [
-      ('failed', task({'status': 'held', 'phase': 'held', 'label': '执行失败', 'workers': [{'id': 'c', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]})),
+      ('failed', task({'status': 'held', 'phase': 'held', 'label': '执行失败', 'failed': true})),
       ('paused', task({'status': 'held', 'phase': 'held', 'label': '已暂停', 'paused': true, 'activity': '已暂停'})),
+      ('resumed', task({'status': 'held', 'phase': 'held', 'label': '执行失败', 'failed': true})),
       ('decide', task({'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'needsDecision': true})),
       ('done', task({'status': 'done', 'label': '已完成', 'state': 'done'})),
     ]) {
@@ -295,7 +298,25 @@ void main() {
       expect(find.text('  ${data['label']}'), findsOneWidget, reason: name);
       shown[name] = tester.widget<Text>(find.text('  ${data['label']}')).style?.color;
     }
-    expect([shown['failed'], shown['paused'], shown['decide'], shown['done']], [palette.red, palette.text3, palette.amber, palette.green]);
+    expect([shown['failed'], shown['paused'], shown['resumed'], shown['decide'], shown['done']], [palette.red, palette.text3, palette.red, palette.amber, palette.green]);
+    // The same chip, rebuilt in place as the task moves on (no stale colour from the state before).
+    var data = task({'status': 'held', 'phase': 'held', 'label': '执行失败', 'failed': true});
+    late StateSetter update;
+    await tester.pumpWidget(MaterialApp(theme: softTheme(buildTheme(Brightness.light)), home: Scaffold(body: StatefulBuilder(builder: (context, set) {
+      update = set;
+      return Center(child: TaskChip(task: LeadTask.fromJson(data), onTap: () {}));
+    }))));
+    final seen = <Color?>[];
+    for (final next in [
+      task({'status': 'held', 'phase': 'held', 'label': '已暂停', 'paused': true}),
+      task({'status': 'done', 'label': '已完成', 'state': 'done'}),
+    ]) {
+      seen.add(tester.widget<Text>(find.textContaining(data['label'] as String)).style?.color);
+      update(() => data = next);
+      await tester.pump();
+    }
+    seen.add(tester.widget<Text>(find.textContaining(data['label'] as String)).style?.color);
+    expect(seen, [palette.red, palette.text3, palette.green]);
   });
 
   testWidgets('reading in pages brought in by 看更早的记录, updates arriving below never move what is read', (tester) async {
@@ -328,6 +349,141 @@ void main() {
     await teardown(tester);
   });
 
+
+  /// A thread read in pages (看更早的记录 twice), the line h5 of the earlier pages in the middle of the view.
+  Future<(FakeBackend, Finder)> pagedReading(WidgetTester tester, {required bool tall, bool regroup = false}) async {
+    final b = await _open(tester, background: false, edit: (b) {
+      b.leadItems.clear();
+      for (var i = 0; i < 28; i++) {
+        final older = i < 8;
+        (older ? b.leadOlder : b.leadItems).add({'id': 'h$i', 'type': 'user', 'text': older ? '正在阅读的归档记录 $i\n${'旧的阅读段落。' * (tall ? 80 : 2)}' : '近期记录 $i',
+          'at': DateTime(2026, 12, 15, 20, i).toIso8601String()});
+      }
+      // A task's update below what is read: a newer one for the same task would fold it into its footer (a regroup).
+      if (regroup) b.leadItems.insert(4, {'id': 'gOld', 'type': 'lead', 'threadRole': 'update', 'taskId': 'tDocs', 'text': '部署文档进展：已读完旧目录\n${'细节。' * 40}', 'at': DateTime(2026, 12, 15, 20, 12, 30).toIso8601String()});
+    });
+    for (var i = 0; i < 2; i++) {
+      final more = find.byKey(const ValueKey('earlier'));
+      await tester.scrollUntilVisible(more, 370, scrollable: _thread);
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await settle(tester, 3);
+    }
+    final anchor = find.byKey(const ValueKey('h5'));
+    await Scrollable.ensureVisible(tester.element(anchor), alignment: .5);
+    await settle(tester, 3);
+    return (b, anchor);
+  }
+
+  void arrive(FakeBackend b, int count, {String task = ''}) {
+    final tasks = (b.lead!['board'] as Map)['tasks'] as List;
+    for (var j = 0; j < count; j++) {
+      final id = task.isNotEmpty ? task : 'bg$j';
+      if (task.isEmpty) tasks.add(<String, Object>{...Map<String, Object>.from(tasks.first as Map), 'id': id, 'title': '后台任务 $j'});
+      b.leadItems.add({'id': 'g$id$j', 'type': 'lead', 'threadRole': 'update', 'taskId': id, 'text': '后台进展信息' * 60, 'at': DateTime(2026, 12, 16, 0, j).toIso8601String()});
+    }
+    b.changed();
+  }
+
+  testWidgets('reading further up, what arrives never moves what is read: any amount, a regroup, with a finger on the screen or not, until the user goes to it', (tester) async {
+    // Each case: how the thread is read (tall or short earlier lines), what arrives, and whether a finger holds the list meanwhile.
+    for (final (name, tall, count, task, dragging) in [
+      ('3 tall updates, idle', true, 3, '', false),
+      ('3 tall updates, mid-drag', true, 3, '', true),
+      ('10 updates of new tasks over short lines', false, 10, '', false),
+      ('10 updates of new tasks over short lines, mid-drag', false, 10, '', true),
+      ('6 updates over short lines, mid-drag', false, 6, '', true),
+      ('a newer update of a task shown below (regroup)', false, 1, 'tDocs', false),
+      ('a regroup mid-drag', false, 1, 'tDocs', true),
+    ]) {
+      final (b, anchor) = await pagedReading(tester, tall: tall, regroup: task.isNotEmpty);
+      TestGesture? finger;
+      if (dragging) {
+        // (Up, towards the newer lines: the earlier pages end at the top of the list.)
+        finger = await tester.startGesture(tester.getCenter(find.byType(ListView).last));
+        await finger.moveBy(const Offset(0, -35));
+        await tester.pump();
+      }
+      final before = tester.getRect(anchor).top;
+      arrive(b, count, task: task);
+      await settle(tester, 30);
+      expect(anchor, findsOneWidget, reason: name);
+      expect(tester.getRect(anchor).top, moreOrLessEquals(before, epsilon: 1), reason: name);
+      // What came is said, not shown under the reader.
+      expect(find.text('$count 条新消息'), findsOneWidget, reason: name);
+      expect(find.textContaining('后台进展信息', findRichText: true), findsNothing, reason: name);
+      if (finger != null) {
+        // The finger goes on moving the same lines, and lets go where it is.
+        await finger.moveBy(const Offset(0, -20));
+        await tester.pump();
+        expect(tester.getRect(anchor).top, moreOrLessEquals(before - 20, epsilon: 1), reason: name);
+        await finger.up();
+        await settle(tester, 8);
+        expect(anchor, findsOneWidget, reason: name);
+      }
+      // More arriving while it waits: counted with the rest, and still nothing moves.
+      final still = tester.getRect(anchor).top;
+      arrive(b, 1, task: 'tCard');
+      await settle(tester, 10);
+      expect(tester.getRect(anchor).top, moreOrLessEquals(still, epsilon: 1), reason: name);
+      expect(find.text('${count + 1} 条新消息'), findsOneWidget, reason: name);
+      // The pill: to the newest line, with all that waited; then it is gone.
+      await tester.tap(find.byKey(const ValueKey('newLines')));
+      await settle(tester, 4);
+      expect(find.textContaining('后台进展信息', findRichText: true), findsWidgets, reason: name);
+      expect(find.byKey(const ValueKey('newLines')), findsNothing, reason: name);
+      expect(tester.takeException(), isNull, reason: name);
+      await teardown(tester);
+    }
+  });
+
+  testWidgets('what waited comes in by itself when the user scrolls back to the end, and right away when they send something', (tester) async {
+    var (b, anchor) = await pagedReading(tester, tall: false);
+    arrive(b, 2);
+    await settle(tester, 10);
+    expect(find.text('2 条新消息'), findsOneWidget);
+    for (var i = 0; i < 20 && find.byKey(const ValueKey('newLines')).evaluate().isNotEmpty; i++) {
+      await tester.drag(_thread, const Offset(0, -900));
+      await settle(tester, 2);
+    }
+    expect(find.byKey(const ValueKey('newLines')), findsNothing);
+    expect(find.textContaining('后台进展信息', findRichText: true), findsWidgets);
+    await teardown(tester);
+    (b, anchor) = await pagedReading(tester, tall: false);
+    arrive(b, 2);
+    await settle(tester, 10);
+    await tester.enterText(find.byType(EditableText).last, '接着说');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await settle(tester, 6);
+    expect(find.byKey(const ValueKey('newLines')), findsNothing);
+    expect(find.textContaining('后台进展信息', findRichText: true), findsWidgets);
+    expect(find.textContaining('接着说', findRichText: true), findsWidgets);
+    await teardown(tester);
+  });
+
+  testWidgets('a line shown that grows in place below what is read is made up for, also with a finger on the screen', (tester) async {
+    for (final dragging in [false, true]) {
+      final (b, anchor) = await pagedReading(tester, tall: false);
+      TestGesture? finger;
+      if (dragging) {
+        finger = await tester.startGesture(tester.getCenter(find.byType(ListView).last));
+        await finger.moveBy(const Offset(0, -35));
+        await tester.pump();
+      }
+      final before = tester.getRect(anchor).top;
+      // A line already shown, below the one read, gets far longer (as a reply being written does).
+      b.leadItems.firstWhere((item) => item['id'] == 'h12')['text'] = '近期记录 12\n${'补上的内容。' * 120}';
+      b.changed();
+      await settle(tester, 30);
+      expect(tester.getRect(anchor).top, moreOrLessEquals(before, epsilon: 1), reason: 'dragging: $dragging');
+      expect(find.byKey(const ValueKey('newLines')), findsNothing, reason: 'nothing new, only changed');
+      await finger?.up();
+      await settle(tester, 4);
+      await teardown(tester);
+    }
+  });
+
   testWidgets('a task chip keeps its name readable beside a long label on a narrow phone with large text', (tester) async {
     tester.view.physicalSize = const Size(320, 667);
     tester.view.devicePixelRatio = 1;
@@ -356,6 +512,63 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     await tester.pump();
     expect(tester.getCenter(find.text('登录页改版推送')).dy, moreOrLessEquals(tester.getCenter(find.textContaining('有待决定事项')).dy, epsilon: 2));
+  });
+
+  testWidgets('the top bar keeps the channel it shows reachable on a narrow phone with large text; 等你 gives way to its count', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (size, scale, words) in [(const Size(320, 667), 1.0, true), (const Size(320, 667), 1.5, false), (const Size(320, 667), 2.0, false),
+        (const Size(375, 667), 2.0, false), (const Size(390, 844), 1.0, true)]) {
+      final name = '$size at $scale';
+      await _open(tester, size: size, background: false);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await settle(tester, 3);
+      expect(tester.takeException(), isNull, reason: name);
+      final picker = find.byKey(const ValueKey('channelPicker'));
+      expect(tester.getSize(picker).width, greaterThanOrEqualTo(44), reason: name);
+      // Its name shows (in part at the least), not squeezed away.
+      expect(tester.getSize(find.descendant(of: picker, matching: find.byType(Text))).width, greaterThan(12), reason: name);
+      expect(find.text(words ? '等你 4' : '4'), findsOneWidget, reason: name);
+      // The bar's buttons, whole and inside the screen.
+      for (final key in ['leadInbox', 'leadMore']) {
+        final rect = tester.getRect(find.byKey(ValueKey(key)));
+        expect(rect.right, lessThanOrEqualTo(size.width), reason: '$name $key');
+      }
+      await tester.tap(picker);
+      await settle(tester, 3);
+      expect(tester.takeException(), isNull, reason: name);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await teardown(tester);
+    }
+  });
+
+  testWidgets('a hand-back is folded by the room it takes as laid out: four short paragraphs at 320 points, at any text size; a short one never', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const report = '已完成这轮回归，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话。\n\n断线重连后草稿仍在，已发送的消息只出现一次。\n\n修改保留在独立分支，等待你确认后再合并。';
+    for (final (text, scale, folds) in [(report, 1.0, true), (report, 1.5, true), (report, 2.0, true), ('已完成这轮回归，可以验收。', 1.0, false), ('已完成这轮回归，可以验收。', 2.0, false),
+        ('回归通过。\n\n已交回。', 2.0, false)]) {
+      final name = '${text.length} chars at $scale';
+      await _open(tester, size: const Size(320, 667), background: false, edit: (b) {
+        b.leadItems.removeWhere((item) => item['id'] != 'l2');
+        b.leadItems.first['text'] = text;
+      });
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await settle(tester, 4);
+      final reply = find.byKey(const ValueKey('l2'));
+      expect(find.byKey(const ValueKey('more:l2')), folds ? findsOneWidget : findsNothing, reason: name);
+      expect(tester.takeException(), isNull, reason: name);
+      if (folds) {
+        // At most a third of the screen, with its first lines readable.
+        expect(tester.getSize(reply).height, lessThan(667 / 2), reason: name);
+        expect(find.textContaining('已完成这轮回归', findRichText: true), findsWidgets, reason: name);
+        final folded = tester.getSize(reply).height;
+        await tester.tap(find.byKey(const ValueKey('more:l2')));
+        await settle(tester, 2);
+        expect(find.byKey(const ValueKey('more:l2')), findsNothing, reason: name);
+        expect(tester.getSize(reply).height, greaterThan(folded + 40), reason: name);
+      }
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await teardown(tester);
+    }
   });
 
   testWidgets('a hand-back of many short lines is folded too, not only one of many words', (tester) async {

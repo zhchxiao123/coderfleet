@@ -84,8 +84,8 @@
   };
   // Where a task stands, in the backend's words (`label`: 等你决定, 待验收, 正在做, 领航在核对, 停着, 稍后, …).
   const statusText = t => t.stopped ? t.activity || '已停止' : t.label || labels[t.status];
-  /** A round of it failed (its label then says 执行失败): marked red, apart from one the user paused (as on the phone, lead_board.dart `taskColour`). */
-  const kicker = t => '.' + t.status + ((t.workers ?? []).some(w => !w.previous && w.failure) ? '.failed' : '');
+  /** Red exactly when its label says 执行失败 (`failed`, lead-board.ts): not once it is paused or done, though the failed round stays on record (as on the phone, lead_board.dart `taskColour`). */
+  const kicker = t => '.' + t.status + (t.failed ? '.failed' : '');
   const workerText = w => w.previous ? '已交接' : w.failure ? '失败' : w.running ? '执行中'
     : w.state === 'review' || ['closed','merged'].includes(w.delivery?.stage) ? '已交回' : w.state === 'missing' ? '对话不可用' : '待处理';
   async function openWorker(w) {

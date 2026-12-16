@@ -229,6 +229,67 @@ function checkBoard(run, hash = '') {
   }
 }
 
+/** As checkBoard, for a check that writes its result after waiting (measurements after layout, a ResizeObserver). */
+function checkLater(run) {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-lead-later-'));
+  try {
+    const file = page(dir, run);
+    const dom = execFileSync(binary, ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+      '--window-size=1400,1000', '--virtual-time-budget=10000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('an unasked report is folded by the room it takes as laid out: four short paragraphs in a narrow window; a short one or an answer never', { skip: !binary, timeout: 90000 }, () => {
+  const result = checkLater(() => {
+    const { CF, document } = window;
+    const report = '已完成这轮回归，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话。\n\n断线重连后草稿仍在，已发送的消息只出现一次。\n\n修改保留在独立分支，等待你确认后再合并。';
+    const at = '2026-12-16T01:00:00Z';
+    const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [
+      { id: 'u0', type: 'user', text: '看看回归', at },
+      { id: 'r1', type: 'lead', taskId: 't1', text: report, at },
+      { id: 'r2', type: 'lead', taskId: 't2', text: '读完现有步骤了，一共 6 步。', at },
+      { id: 'r3', type: 'lead', taskId: 't3', requestId: 'u0', text: report, at },
+    ] };
+    CF.state.backendId = 'local'; CF.state.conversations = []; CF.state.lead = state;
+    CF.getWithStatus = async () => state; CF.api = async () => ({});
+    CF.app = { setBar() {}, rerender() {}, go() {}, refreshConversations: async () => {} };
+    CF.chat = { sync() {} };
+    const out = document.getElementById('out');
+    out.style.cssText = 'display:block;height:900px';
+    const pane = CF.h('div.pane', { style: 'width:320px;height:900px;display:flex;flex-direction:column' });
+    out.append(pane);
+    CF.lead.mount(pane);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    (async () => {
+      await wait(400);
+      const foldable = [...pane.querySelectorAll('.lead-foldable')];
+      const tall = foldable.find(node => node.textContent.includes('已完成这轮回归'));
+      const short = foldable.find(node => node.textContent.includes('一共 6 步'));
+      const more = tall?.querySelector('.lead-more-text');
+      const before = { count: foldable.length, folded: tall?.classList.contains('lead-clamped'), height: tall?.querySelector('.lead-clamp').getBoundingClientRect().height,
+        natural: tall?.querySelector('.lead-clamp').scrollHeight, moreShown: !!more && !more.hidden, short: short?.classList.contains('lead-clamped'),
+        // The answer to the user's own words: not foldable at all.
+        asked: [...pane.querySelectorAll('.lead-clamped')].length };
+      more?.click();
+      await wait(200);
+      const opened = [...pane.querySelectorAll('.lead-clamped')].length;
+      document.getElementById('result').textContent = JSON.stringify({ before, opened });
+    })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
+  });
+  assert.equal(result.crash, undefined, result.crash);
+  const { before } = result;
+  assert.equal(before.count, 2, 'the two unasked reports can fold, the answer to the user cannot');
+  assert.equal(before.folded, true, JSON.stringify(before));
+  assert.equal(before.moreShown, true);
+  assert.ok(before.height < 130 && before.natural > before.height * 1.4, JSON.stringify(before));
+  assert.equal(before.short, false);
+  assert.equal(before.asked, 1, 'only the tall unasked one');
+  assert.equal(result.opened, 0, '展开全文 opens it whole');
+});
+
 test('board redraws keep both scroll positions and the expanded record, switching tasks starts at the top', { skip: !binary }, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
@@ -342,6 +403,32 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
   });
   assert.deepEqual(result,{chat:true,said:['待验收','登录检查',null],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
     sent:[['lead/board',{action:'done',id:'task'}]]});
+});
+
+test('a task ticket is red only while its label says 执行失败: the same failed round, once paused or done, takes that state\'s colour', {skip:!binary}, () => {
+  const result=checkBoard(()=>{
+    const { CF,document }=window;
+    const worker={id:'work',name:'失败用例',project:'app',state:'idle',failure:'额度用完了',part:{},files:[]};
+    const base={id:'task',title:'失败用例',state:'active',steps:[],deliverables:[],history:[],workers:[worker],conversations:['work']};
+    const states=[{status:'held',label:'执行失败',failed:true},{status:'held',label:'已暂停',paused:true,failed:false},{status:'held',label:'执行失败',failed:true},
+      {status:'done',label:'已完成',state:'done',failed:false}];
+    const boardNode=CF.h('div.lb-host'); document.body.append(boardNode);
+    CF.state.backendId='local'; CF.api=async()=>({}); CF.lead={...CF.lead,refresh:async()=>{}};
+    const colours=states.map(extra=>{
+      CF.state.lead={board:{channels:[],tasks:[{...base,...extra}]},items:[]};
+      const kicker=CF.leadBoard.ticket('task').querySelector('.lb-kicker');
+      document.body.append(kicker);
+      const said=[kicker.textContent,getComputedStyle(kicker).color]; kicker.remove(); return said;
+    });
+    const red=getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')),{style:'color:var(--red)'})).color;
+    document.querySelector('#result').textContent=JSON.stringify({colours,red});
+  });
+  const [failed,paused,again,done]=result.colours;
+  assert.deepEqual([failed[0],paused[0],again[0],done[0]],['执行失败','已暂停','执行失败','已完成']);
+  assert.equal(failed[1],result.red);
+  assert.equal(again[1],result.red);
+  assert.notEqual(paused[1],result.red);
+  assert.notEqual(done[1],result.red);
 });
 
 test('a just dispatched worker opens by id before the conversation poll catches up', {skip:!binary}, () => {

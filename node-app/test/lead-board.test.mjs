@@ -459,6 +459,45 @@ test('a held task says why it is held: 已暂停 when the user paused it, 执行
   assert.deepEqual(shown(linkedId), ['held', '停着']);
 });
 
+test('a task opened without a title is named by a summary of the goal, never the whole sentence (open_task, save_task, suggest_task, start_work)', async t => {
+  const { taskTitle } = await import('../dist/lead-board.js');
+  assert.equal(taskTitle('请把 README 的安装步骤改成中文吧'), '把 README 的安装步骤改成中文');
+  assert.equal(taskTitle('麻烦你帮我看下为什么 CI 挂了'), '看下为什么 CI 挂了');
+  assert.equal(taskTitle('Fix the flaky login test, then open a PR'), 'Fix the flaky login test');
+  assert.ok([...taskTitle('很'.repeat(80))].length <= 24);
+  const goal = '帮我对比一下 app 两个分支的登录实现，顺便看看断线重连有什么区别，再用中文写个小结给我就行了';
+  for (const tool of ['open_task', 'save_task', 'suggest_task', 'start_work']) for (const title of ['', '登录与重连差异']) {
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead(); lead.setEnabled(true);
+    const args = tool === 'start_work' ? { project: 'app', text: goal, deliverable: 'answer' } : { goal };
+    if (title) args.title = title;
+    r.w.script = ({ results }) => results ? '记下了' : [[tool, args]];
+    lead.say(goal); await r.settle(lead);
+    const tasks = lead.view().board.tasks;
+    assert.equal(tasks.length, 1, tool);
+    assert.equal(tasks[0].title, title || '对比 app 两个分支的登录实现', `${tool} ${title || '(omitted)'}`);
+    assert.equal(tasks[0].goal, goal);
+  }
+});
+
+test('a task\'s colour state follows what its label says as it goes 执行失败 → 已暂停 → 已完成, though the failed round stays on record', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const conv = r.w.conv('失败后暂停再完成的');
+  const turn = r.w.turn(conv, { status: 'running' });
+  const id = lead.boardAction({ action: 'convert', conversation: conv.id });
+  Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: new Date().toISOString() }); conv.status = 'failed';
+  const shown = () => { const task = lead.view().board.tasks.find(item => item.id === id);
+    return [task.status, task.label, task.failed, task.workers.some(w => !w.previous && w.failure)]; };
+  assert.deepEqual(shown(), ['held', '执行失败', true, true]);
+  lead.boardAction({ action: 'pause', id, paused: true });
+  assert.deepEqual(shown(), ['held', '已暂停', false, true]);
+  lead.boardAction({ action: 'pause', id, paused: false });
+  assert.deepEqual(shown(), ['held', '执行失败', true, true]);
+  lead.boardAction({ action: 'done', id });
+  assert.deepEqual(shown().slice(0, 3), ['done', '已完成', false]);
+});
+
 test('the tools that open a task ask 领航 for a short title', async () => {
   const { SUGGEST, workSpec } = await import('../dist/lead-tools.js');
   const spec = workSpec({ order: [], models: {} });

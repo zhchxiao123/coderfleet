@@ -168,8 +168,9 @@ Color taskColour(BuildContext context, LeadTask t) {
   final p = context.palette;
   if (t.needsDecision || t.status == 'wait') return p.amber;
   if (t.status == 'done') return p.green;
-  // A round that failed (the backend's label then says 执行失败, lead-board.ts): from the failure on its worker, as the desktop's kicker.
-  if (t.workers.any((w) => !w.previous && w.failure.isNotEmpty)) return p.red;
+  // Red exactly while the label says 执行失败 (`failed`, lead-board.ts), as the desktop's kicker: not from the failure left on its
+  // worker, which stays after the user pauses or finishes the task.
+  if (t.failed) return p.red;
   if (t.status == 'run') return p.accent;
   return p.text3;
 }

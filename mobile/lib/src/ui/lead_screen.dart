@@ -18,6 +18,8 @@ import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide Thumb;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:flutter/rendering.dart' show ClipRectLayer, PaintingContext, RenderAbstractViewport, RenderObject, RenderProxyBox;
 
 import '../backend.dart';
 import '../models.dart';
@@ -459,44 +461,101 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   final _threadKey = GlobalKey();
 
   /// Background updates never move what the user is reading. The thread is drawn from its end (reverse), so a line arriving below
-  /// would push everything above it up: while they read further up, where each line drawn stands is noted before the change is
-  /// drawn, and after it the view is moved back by what one of them (the one at the top of the view if it is still drawn) moved.
-  /// What arrives may be taller than the lines kept drawn around the view, so any of them will do. At the end of the thread, new
-  /// lines come in as in any chat.
+  /// would push everything above it up. Two parts, for any timing (idle, a finger on the screen, a fling) and any amount:
+  /// - New lines at the end are held back while the user reads further up ([_held]: the lines shown when that began); a pill above
+  ///   the box says how many wait, and they come in when it is tapped, when the user reaches the end, or when they send something.
+  ///   Holding them back also keeps the lines read from regrouping (a task's newer update folding its older one into its footer).
+  /// - A line shown that changes in place (a card answered, a reply still being written): where each line drawn stands is noted
+  ///   before the change is drawn, and after it the view is moved back by what the line nearest the top of the view moved.
+  /// At the end of the thread, new lines come in as in any chat.
+  Set<String>? _held;
+  String _heldChannel = '';
+  /// Fingers on the thread now.
+  int _fingers = 0;
+  /// The thread's viewport, as last measured.
+  RenderObject? _viewport;
+  /// The lines the thread showed when it was last drawn (what [_held] starts from).
+  Set<String> _lastShown = const {};
+  bool get _readingUp => scroller.hasClients && scroller.position.pixels > 24;
+
   void _keepPlace() {
-    if (!mounted || !scroller.hasClients) return;
-    final position = scroller.position;
-    if (position.pixels <= 24 || position.isScrollingNotifier.value) return;
+    if (!mounted || !scroller.hasClients || !_readingUp) return;
+    _held ??= _lastShown;
+    _heldChannel = _channel;
     final before = _linePlaces();
     if (before.isEmpty) return;
-    String? top;
-    for (final MapEntry(key: id, value: (place, shown)) in before.entries) {
-      if (shown && (top == null || place < before[top]!.$1)) top = id;
-    }
+    // The line read: the one nearest the top of the view, among those shown. When what changed pushed it out of the lines kept
+    // drawn, the one nearest it that still is (between it and the change, everything moves as it does).
+    final read = before.values.where((place) => place.$2).map((place) => place.$3).fold<double?>(null, (a, b) => a == null || b.abs() < a.abs() ? b : a);
+    if (read == null) return;
+    final order = before.keys.toList()..sort((a, b) => (before[a]!.$3 - read).abs().compareTo((before[b]!.$3 - read).abs()));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroller.hasClients) return;
       final after = _linePlaces();
-      final id = after.containsKey(top) ? top : before.keys.where(after.containsKey).firstOrNull;
+      final id = order.where(after.containsKey).firstOrNull;
       if (id == null) return;
-      final shift = before[id]!.$1 - after[id]!.$1, now = scroller.position;
-      if (shift.abs() >= .5) scroller.jumpTo((now.pixels + shift).clamp(now.minScrollExtent, now.maxScrollExtent));
+      // By how much the line's place in the list changed (not where it is on screen, which a finger may have moved meanwhile).
+      final shift = after[id]!.$1 - before[id]!.$1, now = scroller.position;
+      if (shift.abs() < .5) return;
+      final to = (now.pixels + shift).clamp(now.minScrollExtent, now.maxScrollExtent);
+      final viewport = _viewport;
+      if (_fingers > 0 && viewport != null && viewport.attached) {
+        // A finger on the screen: the offset is corrected under the drag (a jump would end the drag), which goes on from there.
+        now.correctBy(to - now.pixels);
+        viewport.markNeedsLayout();
+      } else {
+        scroller.jumpTo(to);
+      }
     });
   }
 
-  /// Each line of the thread that is drawn (shown, or kept just out of view): where its top is from the top of the list, and whether it shows.
-  Map<String, (double, bool)> _linePlaces() {
+  /// Back at the end of the thread: what was held back comes in.
+  void _release() {
+    if (_held == null || !mounted) return;
+    // (From a scroll in the middle of a frame's layout, on the next frame.)
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _release());
+      return;
+    }
+    setState(() => _held = null);
+  }
+  void _onScroll() {
+    if (_held == null || _readingUp) return;
+    _release();
+    // The list keeps the lines it had in place as the ones that waited go in under them (a sliver list's own correction),
+    // so once they are drawn the view goes on to the newest, unless a finger still holds it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && scroller.hasClients && _fingers == 0) scroller.jumpTo(0);
+    });
+  }
+  /// To the newest line, with all that waited (again once they are drawn, see [_onScroll]).
+  void _toEnd() {
+    _release();
+    if (!scroller.hasClients) return;
+    scroller.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && scroller.hasClients) scroller.jumpTo(0);
+    });
+  }
+
+  /// Each line of the thread that is drawn (shown, or kept just out of view): the scroll offset that puts its top at the top of the view
+  /// (its place in the list, whatever the offset now; the view's own height counts, so a pill or a strip appearing under it is made up for),
+  /// whether it shows, and where its top is from the top of the view.
+  Map<String, (double, bool, double)> _linePlaces() {
     final context = _threadKey.currentContext, list = context?.findRenderObject();
     if (context == null || list is! RenderBox || !list.hasSize) return const {};
     // The whole thread as drawn, the pages of 看更早的记录 too (not only the latest lines the view holds).
     final ids = {for (final item in lead.thread) item.id};
-    final places = <String, (double, bool)>{};
+    final places = <String, (double, bool, double)>{};
     void visit(Element element) {
       final key = element.widget.key;
       if (key is ValueKey<String> && ids.contains(key.value)) {
         final box = element.renderObject;
-        if (box is RenderBox && box.attached && box.hasSize) {
+        final viewport = box == null ? null : RenderAbstractViewport.maybeOf(box);
+        if (box is RenderBox && box.attached && box.hasSize && viewport != null) {
+          _viewport = viewport as RenderObject;
           final top = box.localToGlobal(Offset.zero, ancestor: list).dy;
-          places[key.value] = (top, top + box.size.height > 0 && top < list.size.height);
+          places[key.value] = (viewport.getOffsetToReveal(box, 1).offset, top + box.size.height > 0 && top < list.size.height, top);
         }
         return;
       }
@@ -540,6 +599,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   final _picks = <String, Map<String, Set<String>>>{};
   /// Runs of settled lines unfolded, by their first line.
   final _groups = <String>{};
+  /// Unasked reports found taller than their fold as laid out ([_HeightFold]), by id.
+  final _tall = <String>{};
   /// Ticks with every rebuild of the page, so the background sheet (its own route) follows folds and 正在停止… too.
   final _pageTick = ValueNotifier(0);
   @override
@@ -569,6 +630,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     input.addListener(() => setState(() {}));
     lead.addListener(_keepPlace);
+    scroller.addListener(_onScroll);
     if (widget.screen.onWorkspace != null) {
       lead.addListener(_updateSidebar);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -681,6 +743,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Future<void> say() async {
     final words = input.text.trim(), files = attachments.paths;
     if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
+    // What the user says goes at the end, with what waited there.
+    _toEnd();
     final channel = _channel, revision = _inputRevision;
     if (files.isEmpty) {
       final ticket = Object(), typed = input.text;
@@ -703,7 +767,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           }
         }
       });
-      if(sent && channel==_channel && scroller.hasClients) scroller.jumpTo(0);
+      if(sent && channel==_channel) _toEnd();
       return;
     }
     setState(() => sending = true);
@@ -717,7 +781,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     if (!sent || channel != _channel) return;
     if (revision == _inputRevision && input.text.trim() == words) input.clear();
     for (final file in submitted) { attachments.remove(file); }
-    if (scroller.hasClients) scroller.jumpTo(0);
+    _toEnd();
   }
 
   /// The card the box answers, while it still waits and takes words; once it does not, the box is 领航's again.
@@ -733,6 +797,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// The list builds only the rows near what is in sight, so it is walked a screen at a time until the card's row exists.
   Future<void> _jumpToAsk(String id) async {
     BuildContext? found() => _askKeys[id]?.currentContext;
+    _release();
     await WidgetsBinding.instance.endOfFrame;
     // Towards the older rows from where the page stands, then once more from the newest.
     for (var pass = 0; pass < 2 && found() == null; pass++) {
@@ -763,6 +828,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Future<void> reply(LeadItem target) async {
     final words = input.text.trim(), files = attachments.paths;
     if (words.isEmpty || sending || attachments.uploading) return;
+    _toEnd();
     setState(() => sending = true);
     final rule = _ruleTicks.contains(target.id) && leadTickGoes(target, words);
     final sent = await act(() => widget.client.leadAnswer(target.id, answer: words, attachments: files, rule: rule));
@@ -774,7 +840,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     if (!sent) return;
     input.clear();
     attachments.clear();
-    if (scroller.hasClients) scroller.jumpTo(0);
+    _toEnd();
   }
 
   /// 停下 on a followed conversation: ends the turn going on there, with the conversation's own cancel.
@@ -1208,6 +1274,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     ];
   }
 
+  /// The top bar has little room: a narrow phone, or large text on a phone.
+  bool _tightBar(BuildContext context) => MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) < 300;
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -1225,9 +1294,13 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           shape: rail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children:[
-              Text(board==null || _tab=='对话'?'领航':_tab),
-              if(board!=null && _tab!='频道') Flexible(child:TextButton(
+              // Where the bar is tight (a narrow phone with large text) the channel it shows has the room, not the page's name
+              // (both do not fit beside its buttons; the page is named in the sidebar and the tab bar).
+              if (board == null || _tab == '频道' || !_tightBar(context))
+                Flexible(child: Text(board==null || _tab=='对话'?'领航':_tab, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if(board!=null && _tab!='频道') Flexible(flex: 2, child:TextButton(
                 key:const ValueKey('channelPicker'),onPressed:()=>_panel.currentState?.chooseChannel(),
+                style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 6)),
                 child:Row(mainAxisSize:MainAxisSize.min,children:[
                   Flexible(child:Text(board.channel(_channel)?.name ?? '全部',maxLines:1,overflow:TextOverflow.ellipsis,
                     style:TextStyle(fontSize:13,color:palette.text2))),
@@ -1247,8 +1320,10 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                     ? Tooltip(message: '待办 ${view.countIn(_channel)}', excludeFromSemantics: true, child: Semantics(container: true, button: true, label: '待办 ${view.countIn(_channel)}', onTap: _openPanel, excludeSemantics: true,
                         child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Material(color: context.soft.emberSoft, shape: const StadiumBorder(), child: InkWell(
                           key: const ValueKey('leadInbox'), customBorder: const StadiumBorder(), onTap: () => _openPanel(),
-                          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 34, minWidth: 44), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: Center(widthFactor: 1, child: Text('等你 ${view.countIn(_channel)}', style: TextStyle(color: palette.amber, fontSize: 13.5, fontWeight: FontWeight.w700))))))))))
+                          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 34, minWidth: 44), child: Padding(padding: EdgeInsets.symmetric(horizontal: _tightBar(context) ? 8 : 12),
+                            // Where the bar is tight, the count alone (a screen reader still hears 待办 N): the channel keeps its room.
+                            child: Center(widthFactor: 1, child: Text(_tightBar(context) ? '${view.countIn(_channel)}' : '等你 ${view.countIn(_channel)}',
+                                key: const ValueKey('leadInboxCount'), style: TextStyle(color: palette.amber, fontSize: 13.5, fontWeight: FontWeight.w700))))))))))
                     : IconButton(key: const ValueKey('leadInbox'), tooltip: '待办 0', onPressed: () => _openPanel(), icon: const Icon(Icons.inbox_outlined)),
               if (board == null) ...[
                 _waitButton(palette, view.waitingConversations.length),
@@ -1332,6 +1407,16 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final turns = view.activeIn(_channel).where((t)=>!shown.any((i)=>i.id==t.id && i.queued)).toList();
     final visible = shown.map((item) => item.id).toSet();
     shown.insertAll(0, turns.where((t) => !visible.contains(t.id)).map((t) => t.owner).whereType<LeadItem>());
+    // Lines new since the user began reading further up wait below ([_keepPlace]); the pages of 看更早的记录 come in as asked.
+    if (_heldChannel != _channel) _held = null;
+    final held = _held, earlierPages = {for (final item in lead.older) item.id};
+    var heldBack = 0;
+    if (held != null) {
+      final news = shown.where((item) => !held.contains(item.id) && !earlierPages.contains(item.id)).map((item) => item.id).toSet();
+      heldBack = news.length;
+      shown.removeWhere((item) => news.contains(item.id));
+    }
+    _lastShown = {for (final item in shown) item.id};
     final active = turns.isNotEmpty;
     _stoppingGoing.removeWhere((run) => !view.going.any((entry) => entry.run == run) && !turns.any((t)=>t.run==run));
     final reconnecting = lead.error != null && !lead.unauthorized;
@@ -1361,14 +1446,26 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         Container(width: double.infinity, color: context.soft.emberSoft, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
       if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
-      Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
+      Expanded(child: Listener(onPointerDown: (_) => _fingers++, onPointerUp: (_) => _fingers = max(0, _fingers - 1),
+          onPointerCancel: (_) => _fingers = max(0, _fingers - 1), child: Align(alignment: Alignment.topCenter, child: ListView(
         key: _threadKey, controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
-      ))),
+      )))),
+      if (heldBack > 0) _newLinesPill(palette, heldBack),
       if (view.board != null && !_fullHistory && background.isNotEmpty) _backgroundStrip(palette, background),
       _composer(palette, view, room: box.maxHeight),
     ]));
   }
+
+  /// N 条新消息: lines that came while the user read further up; a tap brings them in and goes to them.
+  Widget _newLinesPill(Palette palette, int count) => Padding(padding: const EdgeInsets.only(bottom: 4), child: Center(child: Semantics(container: true, button: true,
+    label: '$count 条新消息，到最新', onTap: _toEnd, excludeSemantics: true, child: Material(color: palette.surface, elevation: 1, shape: const StadiumBorder(), child: InkWell(
+      key: const ValueKey('newLines'), customBorder: const StadiumBorder(), onTap: _toEnd,
+      child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.fromLTRB(12, 6, 10, 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: Text('$count 条新消息', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontSize: 13, fontWeight: FontWeight.w600))),
+        const SizedBox(width: 2),
+        Icon(Icons.arrow_downward, size: 15, color: palette.accent),
+      ]))))))));
 
   /// What 领航 is doing in the background (events it handles by itself), as one line above the box: a spinner, how many, and the
   /// first one's step. A tap opens them in a sheet, each with its own 停止. It changes in place and never moves the thread.
@@ -1595,18 +1692,24 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final tag = const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? '';
     final stepsKey = 'steps:${item.id}', earlierKey = 'updates:${item.taskId}', wholeKey = 'whole:${item.id}';
     final stepsOpen = _groups.contains(stepsKey), earlierOpen = _groups.contains(earlierKey);
-    // Long and unasked: folded to its first lines (the whole stays one tap away, and on the task's page).
-    // (Tall either way: many words, or many short lines, as a hand-back listing what passed; as on the desktop, lead.js.)
-    final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty && (_plain(item.text).length > 120 || item.text.split('\n').where((line) => line.trim().isNotEmpty).length > 5);
-    final whole = !foldable || _groups.contains(wholeKey);
+    // Unasked (a task's update or hand-back): folded to its first lines when it takes more room than that as laid out, at this width
+    // and text size (the whole stays one tap away, and on the task's page). Not by how many characters or lines it has: four short
+    // paragraphs on a narrow phone with large text are as tall as many words.
+    final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty;
+    final open = _groups.contains(wholeKey), folded = foldable && !open && _tall.contains(item.id);
     Widget words = WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation));
-    if (!whole) {
-      words = Semantics(button: true, label: '展开全文', onTap: () => _toggle(wholeKey), child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
-        child: ShaderMask(blendMode: BlendMode.dstIn, shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [Colors.black, Colors.black, Colors.transparent], stops: [0, .62, 1]).createShader(rect),
-          child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 112), child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(),
-              child: IgnorePointer(child: words))))));
+    if (foldable) {
+      final room = MediaQuery.sizeOf(context).height;
+      words = _HeightFold(limit: min(112 * MediaQuery.textScalerOf(context).scale(1), max(112.0, room * .25)), open: open,
+          onTall: (tall) { if (mounted && tall != _tall.contains(item.id)) setState(() => tall ? _tall.add(item.id) : _tall.remove(item.id)); },
+          child: folded ? IgnorePointer(child: words) : words);
+      if (folded) {
+        words = Semantics(button: true, label: '展开全文', onTap: () => _toggle(wholeKey), child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
+          child: ShaderMask(blendMode: BlendMode.dstIn, shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: [Colors.black, Colors.black, Colors.transparent], stops: [0, .62, 1]).createShader(rect), child: words)));
+      }
     }
+    final whole = !folded;
     Widget foot(String label, VoidCallback onTap, {Key? key, bool? open}) => Semantics(button: true, expanded: open, child: InkWell(key: key, borderRadius: BorderRadius.circular(6), onTap: onTap,
         child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text(label, style: TextStyle(color: palette.text3, fontSize: 12)),
@@ -3706,4 +3809,52 @@ class _ToolLine extends StatelessWidget {
       ])),
     );
   }
+}
+
+
+/// Lays its child out at its full height and, unless [open], shows only [limit] of it when that full height is well over [limit]
+/// (a fold that hides a line or two saves nothing). [onTall] hears whether it is, after the frame, whenever that changes.
+class _HeightFold extends SingleChildRenderObjectWidget {
+  const _HeightFold({required this.limit, required this.open, required this.onTall, super.child});
+  final double limit;
+  final bool open;
+  final ValueChanged<bool> onTall;
+  @override
+  _RenderHeightFold createRenderObject(BuildContext context) => _RenderHeightFold(limit, open, onTall);
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightFold box) => box..limit = limit..open = open..onTall = onTall;
+}
+
+class _RenderHeightFold extends RenderProxyBox {
+  _RenderHeightFold(this._limit, this._open, this.onTall);
+  double _limit;
+  bool _open;
+  ValueChanged<bool> onTall;
+  bool? _tall;
+  set limit(double value) { if (value != _limit) { _limit = value; markNeedsLayout(); } }
+  set open(bool value) { if (value != _open) { _open = value; markNeedsLayout(); } }
+  bool get _clipped => (_tall ?? false) && !_open;
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) { size = constraints.smallest; return; }
+    child.layout(constraints.copyWith(minHeight: 0, maxHeight: double.infinity), parentUsesSize: true);
+    final tall = child.size.height > _limit * 1.4;
+    if (tall != _tall) {
+      _tall = tall;
+      final tell = onTall;
+      SchedulerBinding.instance.addPostFrameCallback((_) => tell(tall));
+    }
+    size = constraints.constrain(Size(child.size.width, _clipped ? _limit : child.size.height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_clipped) return super.paint(context, offset);
+    layer = context.pushClipRect(needsCompositing, offset, Offset.zero & size, super.paint, oldLayer: layer as ClipRectLayer?);
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => _clipped ? Offset.zero & size : null;
 }

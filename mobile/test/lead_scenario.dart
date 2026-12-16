@@ -58,7 +58,7 @@ LeadScenario seedLeadScenario(FakeBackend b, {bool background = true}) {
           'workers': [{'id': login['id'], 'name': login['name'], 'project': 'reminis-app', 'state': 'run'}]},
         {'id': 'tCard', 'title': '卡片展开跳动', 'channel': 'project:coderfleet', 'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'state': 'active', 'needsDecision': true,
           'line': '修法有两种，等你选', 'updated': at(6)},
-        {'id': 'tDocs', 'title': '部署文档补全', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '执行失败', 'activity': '已阻塞', 'state': 'active',
+        {'id': 'tDocs', 'title': '部署文档补全', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '执行失败', 'failed': true, 'activity': '已阻塞', 'state': 'active',
           'line': '构建脚本找不到 docs/ 目录', 'updated': at(20), 'conversations': [docs['id']],
           'workers': [{'id': docs['id'], 'name': docs['name'], 'project': 'coderfleet', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]},
         {'id': 'tBudget', 'title': '依赖升级到 undici 7', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '已暂停', 'activity': '已暂停', 'state': 'active', 'paused': true,

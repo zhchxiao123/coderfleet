@@ -395,6 +395,19 @@
   }
   /** A line said in plain text: strips markdown links `[name](conv:id)` / `[label](url)`, bold and code, one line. */
   const plain = text => String(text ?? '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  /** Folds [wrap] (class lead-clamped: the fold's height, faded, and 展开全文) while what [clamp] holds is well over that height as laid out
+   *  (a fold hiding a line or two saves nothing); measured again whenever its size changes (the window's width, the text size). */
+  const foldByHeight = (wrap, clamp, more) => {
+    const measure = () => {
+      if (!clamp.isConnected) return;
+      const fold = 7.2 * (parseFloat(getComputedStyle(clamp).fontSize) || 14);
+      const tall = clamp.scrollHeight > fold * 1.4;
+      wrap.classList.toggle('lead-clamped', tall);
+      more.hidden = !tall;
+    };
+    if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(clamp);
+    else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(measure);
+  };
   /** 领航 says something: no avatar and no slot for one, so every message on its side starts at the same edge (its flow says whose words they are). */
   const leadMsg = (...body) => h('div.lead-msg', h('div.lead-body', body));
   // Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
@@ -1105,13 +1118,16 @@
     // Kept while its words were still being written out: they go on where they were.
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
-    // A report nobody asked for (a task's update) that runs long: its first lines, the whole one click away (and on the task's page).
+    // A report nobody asked for (a task's update or hand-back) that takes much room as laid out: its first lines, the whole one click
+    // away (and on the task's page). By its height at this width and text size, not by how many characters or lines it has (as on the phone).
     const wholeKey = 'whole:' + item.id;
-    // (Tall either way: many words, or many short lines, as a hand-back listing what passed; as on the phone.)
-    if (!item.requestId && item.taskId && !groups.has(wholeKey) && (plain(item.text).length > 120 || item.text.split('\n').filter(line => line.trim()).length > 5)) {
-      const more = h('button.lead-link.lead-more-text', { type: 'button', on: { click: () => { groups.add(wholeKey); render(true); } } }, '展开全文');
-      said = h('div.lead-clamp', { on: { click: event => { if (!event.target.closest('a,button')) { groups.add(wholeKey); render(true); } } } }, said);
-      said = h('div.lead-clamped', said, more);
+    if (!item.requestId && item.taskId && !groups.has(wholeKey)) {
+      const open = () => { groups.add(wholeKey); render(true); };
+      const more = h('button.lead-link.lead-more-text', { type: 'button', hidden: true, on: { click: open } }, '展开全文');
+      const clamp = h('div.lead-clamp', { on: { click: event => { if (wrap.classList.contains('lead-clamped') && !event.target.closest('a,button')) open(); } } }, said);
+      const wrap = h('div.lead-foldable', clamp, more);
+      foldByHeight(wrap, clamp, more);
+      said = wrap;
     }
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
