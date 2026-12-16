@@ -1107,7 +1107,8 @@
     let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     // A report nobody asked for (a task's update) that runs long: its first lines, the whole one click away (and on the task's page).
     const wholeKey = 'whole:' + item.id;
-    if (!item.requestId && item.taskId && !groups.has(wholeKey) && plain(item.text).length > 120) {
+    // (Tall either way: many words, or many short lines, as a hand-back listing what passed; as on the phone.)
+    if (!item.requestId && item.taskId && !groups.has(wholeKey) && (plain(item.text).length > 120 || item.text.split('\n').filter(line => line.trim()).length > 5)) {
       const more = h('button.lead-link.lead-more-text', { type: 'button', on: { click: () => { groups.add(wholeKey); render(true); } } }, '展开全文');
       said = h('div.lead-clamp', { on: { click: event => { if (!event.target.closest('a,button')) { groups.add(wholeKey); render(true); } } } }, said);
       said = h('div.lead-clamped', said, more);

@@ -84,6 +84,8 @@
   };
   // Where a task stands, in the backend's words (`label`: 等你决定, 待验收, 正在做, 领航在核对, 停着, 稍后, …).
   const statusText = t => t.stopped ? t.activity || '已停止' : t.label || labels[t.status];
+  /** A round of it failed (its label then says 执行失败): marked red, apart from one the user paused (as on the phone, lead_board.dart `taskColour`). */
+  const kicker = t => '.' + t.status + ((t.workers ?? []).some(w => !w.previous && w.failure) ? '.failed' : '');
   const workerText = w => w.previous ? '已交接' : w.failure ? '失败' : w.running ? '执行中'
     : w.state === 'review' || ['closed','merged'].includes(w.delivery?.stage) ? '已交回' : w.state === 'missing' ? '对话不可用' : '待处理';
   async function openWorker(w) {
@@ -104,7 +106,7 @@
     const t = board()?.tasks.find(t=>t.id===id);
     if (!t) return null;
     return h('button.lb-ticket', { title: '查看任务 · ' + t.title, on: { click: () => open(id) } },
-      CF.icon('tasks', 15), h('b',t.title), h('span.lb-kicker.' + t.status, statusText(t)), CF.icon('chevron',14));
+      CF.icon('tasks', 15), h('b',t.title), h('span.lb-kicker' + kicker(t), statusText(t)), CF.icon('chevron',14));
   }
   function dialog(title, fields, submit, save, subtitle) {
     const sheet = CF.sheet({ title, subtitle }, () => fields);
@@ -638,7 +640,7 @@
     return h('section.lb-detail.pn-detail',
       row(h('button.lb-back',{'aria-label':'返回任务列表',on:{click:()=>CF.app.go({name:'lead',section:'任务',channel})}},'‹ 返回任务列表'),h('span.lb-location',c?'# '+c.name:'未分类'),h('div.spacer'),
         iconButton('pin',t.pinned?'取消置顶':'置顶',e=>CF.busy(e.currentTarget,()=>act('pin'))),iconButton('more','手工操作',options)),
-      row(h('span.lb-kicker.lb-status.'+t.status,statusText(t)),
+      row(h('span.lb-kicker.lb-status'+kicker(t),statusText(t)),
         summary && summary!==statusText(t) ? h('small',summary) : null,
         active && t.paused && !t.stopped && t.activity!=='已暂停' ? h('small.pn-paused','自动推进已暂停') : null,
         h('small',t.updated ? CF.shortTime(t.updated)+' 更新' : '')),

@@ -168,7 +168,7 @@ Color taskColour(BuildContext context, LeadTask t) {
   final p = context.palette;
   if (t.needsDecision || t.status == 'wait') return p.amber;
   if (t.status == 'done') return p.green;
-  // A round that failed: the backend's label says only 停着 (lead-board.ts), the failure is on its worker.
+  // A round that failed (the backend's label then says 执行失败, lead-board.ts): from the failure on its worker, as the desktop's kicker.
   if (t.workers.any((w) => !w.previous && w.failure.isNotEmpty)) return p.red;
   if (t.status == 'run') return p.accent;
   return p.text3;
@@ -184,16 +184,19 @@ class TaskChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette, colour = taskColour(context, task);
     final running = task.status == 'run' && !task.needsDecision;
+    final mark = task.status == 'done' ? Icon(Icons.check_circle, size: 14, color: colour)
+        : running ? SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: colour))
+        : Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle));
     return Semantics(container: true, button: true, label: '查看任务 ${task.title} ${task.label}', onTap: onTap, excludeSemantics: true, child: Material(
       color: context.soft.block, shape: const StadiumBorder(),
       child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32),
         child: Padding(padding: const EdgeInsets.fromLTRB(10, 5, 8, 5), child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (task.status == 'done') Icon(Icons.check_circle, size: 14, color: colour)
-          else if (running) SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: colour))
-          else Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle)),
+          mark,
           const SizedBox(width: 7),
-          Flexible(child: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w600))),
-          if (task.label.isNotEmpty) Text('  ${task.label}', maxLines: 1, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500)),
+          // Both give way only when they cannot share the line (a long label such as 执行中 · 有待决定事项, a narrow screen, large
+          // text), the name keeping the larger part, so it is never squeezed out; the whole of both is in what a screen reader says.
+          Flexible(flex: 3, child: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w600))),
+          if (task.label.isNotEmpty) Flexible(flex: 2, child: Text('  ${task.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
           Icon(Icons.chevron_right, size: 16, color: p.text3),
         ])))),
     ));

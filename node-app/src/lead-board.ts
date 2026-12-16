@@ -364,10 +364,10 @@ export class LeadBoard {
    * A task 领航 does by itself, reading and writing in its 工作间, with no conversation: active from the start, under `key`
    * (the line of the user's it began on). Answers with its id; one already there under that key is left as it is.
    */
-  own(key: string, goal: string, channel: string, agreement?: Agreement) {
+  own(key: string, goal: string, channel: string, agreement?: Agreement, title = '') {
     const data = structuredClone(this.data);
     if (data.tasks.some(t => t.id === key)) return key;
-    const t = create(required(goal), channel, this.target(channel, ''), key);
+    const t = create(required(goal), channel, this.target(channel, ''), key, title);
     t.state = 'active';
     if (agreement?.outcome || agreement?.resultOnly || agreement?.confirm) Object.assign(t, agreement);
     log(t, '领航自己来做，没有派对话', undefined, 'lead');
@@ -1216,7 +1216,9 @@ export class LeadBoard {
         return {...item,source};
       });
       return { ...fields,learning:this.insights().forTask(t.project,t.goal),dependencies:links,recoverVersion,waitForCI, issues:issueHistory(branchReviews), risk: current.flatMap(w=>{ const changes=this.host.job(w.id)?.job.candidate?.landing; return changes?[riskLevel(changes)]:[]; }), criteria, primary, activity, deliveryStatus, needsDecision, conversations:current.map(w=>w.id), workers, arranging, status, phase,
-        label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+        // Held, said apart: paused by the user, or a round of it failed (its reason in guide); otherwise just 停着.
+        label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase === 'held' && t.paused ? '已暂停'
+          : phase === 'held' && current.some(w => w.failure) ? '执行失败' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
         guide, summary, next, line, steps, deliverables, assessment, version, ready, running,
         // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)
         canVerify, canFinish,

@@ -1112,6 +1112,16 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
+test('a task report nobody asked for is folded when it runs tall, in words or in short lines; an answer to the user is never folded', () => {
+  const { CF } = loadThread();
+  const folded = item => { const [node] = CF.lead.thread([item]).filter(Boolean); return node.all('lead-clamped').length === 1; };
+  const lines = '验收通过。\n\n首页通过\n\n登录通过\n\n注册通过\n\n搜索通过\n\n权限通过\n\n已交回。';
+  assert.equal(folded({ id: 'l1', type: 'lead', taskId: 't1', text: lines, at: '2026-11-30T01:00:05Z' }), true, 'short lines');
+  assert.equal(folded({ id: 'l2', type: 'lead', taskId: 't1', text: '查过了。'.repeat(40), at: '2026-11-30T01:00:05Z' }), true, 'many words');
+  assert.equal(folded({ id: 'l3', type: 'lead', taskId: 't1', text: '读完现有步骤了，一共 6 步。', at: '2026-11-30T01:00:05Z' }), false, 'short');
+  assert.equal(folded({ id: 'l4', type: 'lead', taskId: 't1', requestId: 'u1', text: lines, at: '2026-11-30T01:00:05Z' }), false, 'asked');
+});
+
 test('a reply of 领航 has no avatar, and puts time + copy button + what its run did (folded) in its bottom-left footer (as under a conversation answer)', () => {
   const { CF } = loadThread();
   const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', steps: RUN_STEPS, at: '2026-11-30T01:00:05Z' }]).filter(Boolean);

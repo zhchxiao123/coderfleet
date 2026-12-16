@@ -1,13 +1,13 @@
 // The 领航 thread as one conversation (the redesign): each thing said once, a task as a chip, waiting cards answered where they are,
 // long unasked reports folded, background work in one strip above the box, and the earlier updates of a task one tap away.
 import 'dart:async';
-import 'dart:ui' show SemanticsAction;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/ui/lead_board.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
@@ -277,13 +277,13 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task chip reads the task as the backend gives it: its label, red when a round of it failed (the label says only 停着)', (tester) async {
+  testWidgets('a task chip reads the task as the backend gives it: its label, 执行失败 in red, 已暂停 in grey, as the backend words them', (tester) async {
     Map<String, dynamic> task(Map<String, dynamic> more) => {'id': 't', 'title': '部署文档补全', 'state': 'active', ...more};
     final shown = <String, Color?>{};
     late Palette palette;
     for (final (name, data) in [
-      ('failed', task({'status': 'held', 'phase': 'held', 'label': '停着', 'workers': [{'id': 'c', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]})),
-      ('paused', task({'status': 'held', 'phase': 'held', 'label': '停着', 'paused': true, 'activity': '已暂停'})),
+      ('failed', task({'status': 'held', 'phase': 'held', 'label': '执行失败', 'workers': [{'id': 'c', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]})),
+      ('paused', task({'status': 'held', 'phase': 'held', 'label': '已暂停', 'paused': true, 'activity': '已暂停'})),
       ('decide', task({'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'needsDecision': true})),
       ('done', task({'status': 'done', 'label': '已完成', 'state': 'done'})),
     ]) {
@@ -296,5 +296,80 @@ void main() {
       shown[name] = tester.widget<Text>(find.text('  ${data['label']}')).style?.color;
     }
     expect([shown['failed'], shown['paused'], shown['decide'], shown['done']], [palette.red, palette.text3, palette.amber, palette.green]);
+  });
+
+  testWidgets('reading in pages brought in by 看更早的记录, updates arriving below never move what is read', (tester) async {
+    final b = await _open(tester, background: false, edit: (b) {
+      b.leadItems.clear();
+      for (var i = 0; i < 28; i++) {
+        final older = i < 8;
+        (older ? b.leadOlder : b.leadItems).add({'id': 'h$i', 'type': 'user', 'text': older ? '正在阅读的归档记录 $i\n${'旧的阅读段落。' * 80}' : '近期记录 $i',
+          'at': DateTime(2026, 12, 15, 20, i).toIso8601String()});
+      }
+    });
+    for (var i = 0; i < 2; i++) {
+      final more = find.byKey(const ValueKey('earlier'));
+      await tester.scrollUntilVisible(more, 370, scrollable: _thread);
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await settle(tester, 3);
+    }
+    final anchor = find.byKey(const ValueKey('h5'));
+    await Scrollable.ensureVisible(tester.element(anchor), alignment: .5);
+    await settle(tester, 3);
+    final before = tester.getRect(anchor).top;
+    for (final id in ['tCard', 'tDocs', 'tBudget']) {
+      b.leadItems.add({'id': 'g$id', 'type': 'lead', 'threadRole': 'update', 'taskId': id, 'text': '后台进展信息' * 60, 'at': DateTime(2026, 12, 16).toIso8601String()});
+    }
+    b.changed();
+    await settle(tester, 30);
+    expect(anchor, findsOneWidget);
+    expect(tester.getRect(anchor).top, moreOrLessEquals(before, epsilon: 1));
+    await teardown(tester);
+  });
+
+  testWidgets('a task chip keeps its name readable beside a long label on a narrow phone with large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 667);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final task = LeadTask.fromJson({'id': 't', 'title': '登录页改版推送', 'state': 'active', 'status': 'run', 'phase': 'ask', 'needsDecision': true, 'label': '执行中 · 有待决定事项'});
+    await tester.pumpWidget(MaterialApp(theme: softTheme(buildTheme(Brightness.light)), home: Scaffold(body: Padding(padding: const EdgeInsets.all(16),
+        child: Align(alignment: Alignment.topLeft, child: TaskChip(task: task, onTap: () {}))))));
+    expect(tester.takeException(), isNull);
+    // The name whole, or (cut short) the larger part of the line; the label gives way first.
+    final name = find.text('登录页改版推送');
+    expect(!tester.renderObject<RenderParagraph>(name).didExceedMaxLines || tester.getSize(name).width > tester.getSize(find.textContaining('有待决定事项')).width, isTrue);
+    expect(tester.getSize(name).width, greaterThan(40));
+    expect(find.textContaining('有待决定事项'), findsOneWidget);
+    // Words that take their full width in any font here (the test's CJK glyphs are narrow): the name still keeps most of the line.
+    await tester.pumpWidget(MaterialApp(theme: softTheme(buildTheme(Brightness.light)), home: Scaffold(body: Padding(padding: const EdgeInsets.all(16),
+        child: Align(alignment: Alignment.topLeft, child: TaskChip(onTap: () {}, task: LeadTask.fromJson({'id': 't', 'title': 'Login page redesign push', 'state': 'active',
+          'status': 'run', 'phase': 'ask', 'needsDecision': true, 'label': 'Running with a decision waiting for you'})))))));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text('Login page redesign push')).width, greaterThan(120));
+    await tester.pumpWidget(MaterialApp(theme: softTheme(buildTheme(Brightness.light)), home: Scaffold(body: Padding(padding: const EdgeInsets.all(16),
+        child: Align(alignment: Alignment.topLeft, child: TaskChip(task: task, onTap: () {}))))));
+    // At a phone's width and normal text: one line, as before.
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    expect(tester.getCenter(find.text('登录页改版推送')).dy, moreOrLessEquals(tester.getCenter(find.textContaining('有待决定事项')).dy, epsilon: 2));
+  });
+
+  testWidgets('a hand-back of many short lines is folded too, not only one of many words', (tester) async {
+    const report = '验收通过。\n\n首页通过\n\n登录通过\n\n注册通过\n\n搜索通过\n\n权限通过\n\n上传通过\n\n导出通过\n\n离线通过\n\n深色通过\n\n竖屏通过\n\n横屏通过\n\n已交回。';
+    await _open(tester, size: const Size(375, 667), background: false, edit: (b) {
+      b.leadItems.removeWhere((item) => item['id'] != 'l2');
+      b.leadItems.first['text'] = report;
+    });
+    final reply = find.byKey(const ValueKey('l2'));
+    expect(find.byKey(const ValueKey('more:l2')), findsOneWidget);
+    expect(tester.getSize(reply).height, lessThan(667 / 2));
+    await tester.tap(find.byKey(const ValueKey('more:l2')));
+    await settle(tester, 2);
+    expect(find.textContaining('横屏通过', findRichText: true), findsWidgets);
+    await teardown(tester);
   });
 }

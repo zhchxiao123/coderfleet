@@ -441,6 +441,24 @@ test('a task is named by the short title 领航 wrote, not the user\'s words; wi
   assert.match(task.goal, /发到对应的项目里面去/);
 });
 
+test('a held task says why it is held: 已暂停 when the user paused it, 执行失败 when its round failed, else 停着', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const paused = r.w.conv('暂停的'), failed = r.w.conv('失败的'), linked = r.w.conv('只关联的');
+  r.w.turn(paused, { answer: '一半' });
+  const pausedId = lead.boardAction({ action: 'convert', conversation: paused.id });
+  lead.boardAction({ action: 'pause', id: pausedId, paused: true });
+  const turn = r.w.turn(failed, { status: 'running' });
+  const failedId = lead.boardAction({ action: 'convert', conversation: failed.id });
+  Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: new Date().toISOString() }); failed.status = 'failed';
+  r.w.turn(linked, { answer: '好了' });
+  const linkedId = lead.boardAction({ action: 'convert', conversation: linked.id });
+  const shown = id => { const task = lead.view().board.tasks.find(item => item.id === id); return [task.status, task.label]; };
+  assert.deepEqual(shown(pausedId), ['held', '已暂停']);
+  assert.deepEqual(shown(failedId), ['held', '执行失败']);
+  assert.deepEqual(shown(linkedId), ['held', '停着']);
+});
+
 test('the tools that open a task ask 领航 for a short title', async () => {
   const { SUGGEST, workSpec } = await import('../dist/lead-tools.js');
   const spec = workSpec({ order: [], models: {} });

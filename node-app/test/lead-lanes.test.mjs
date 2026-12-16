@@ -80,6 +80,20 @@ test('the user\'s words are answered while events are still looked at; two tasks
   } finally { events.go(); await r.close(); }
 });
 
+test('a follow-up 领航 suggests from inside a task keeps the short title it gave', { timeout: 60_000 }, async () => {
+  const r = await rig({ delegated: true });
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('支付回调');
+    r.w.script = ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['suggest_task', { goal: '回调修好以后，把签名校验的回归用例也补上吧', title: '签名校验回归用例' }]] : '没事';
+    ended(r.w, c, { prompt: '查回调为什么丢', answer: '查到了，是签名校验的问题' });
+    await r.settle(lead);
+    const suggested = lead.view().board.tasks.filter(item => item.state === 'suggested');
+    assert.deepEqual(suggested.map(item => [item.title, item.goal]), [['签名校验回归用例', '回调修好以后，把签名校验的回归用例也补上吧']]);
+  } finally { await r.close(); }
+});
+
 test('what stops in a task\'s conversation is read in the conversation kept for the task, a question asked there too', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {

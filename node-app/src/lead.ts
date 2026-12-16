@@ -2923,7 +2923,7 @@ export class Lead {
     try {
       outcome = await this.loop(prompt, tools, [], async call => {
         if (call.name === 'nothing' && event.type !== 'brief') return true;
-        if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope?.channel, goal: call.input.goal, source: EVENT_LABELS[event.type] }); return true; }
+        if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope?.channel, goal: call.input.goal, title: call.input.title, source: EVENT_LABELS[event.type] }); return true; }
         return false;
         // (The brief goes on after a suggestion, to its words; an alarm's run ends with what it did.)
       }, event.type !== 'brief', false, [], true, { session: kept.session, now });
@@ -3872,7 +3872,7 @@ export class Lead {
         }
         return 'end';
       }
-      if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope.channel, goal: input.goal, source: '任务「' + task.title + '」' }); return true; }
+      if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope.channel, goal: input.goal, title: input.title, source: '任务「' + task.title + '」' }); return true; }
       if (call.name === 'reply') {
         const conversation = mine(text(input.conversation));
         if (this.handedOver().some(card => card.conversationId === conversation.id && card.repairReview))
@@ -4477,7 +4477,7 @@ export class Lead {
     if (call.name === OPEN_TASK.name) {
       if (event?.type !== 'user' || event.scope?.taskId || event.call) return unsuccessful('只能在用户刚交代一件新事的时候开任务');
       const agreement = agreementOf(call.input, event.text);
-      const id = this.board.own(event.from ?? event.key.slice(2), text(call.input.goal), event.scope?.channel ?? '', agreement);
+      const id = this.board.own(event.from ?? event.key.slice(2), text(call.input.goal), event.scope?.channel ?? '', agreement, text(call.input.title));
       this.changedChat();
       return '开了，任务 ID ' + id + '。成果文件写到 ' + WORKSPACE_HOME + '/deliverables/' + id + '/ 里（有工作间时）；用 update_task 写步骤和摘要；做完用 deliver_task 交给用户验收。';
     }

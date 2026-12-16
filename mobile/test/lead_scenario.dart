@@ -42,7 +42,7 @@ LeadScenario seedLeadScenario(FakeBackend b, {bool background = true}) {
       'channels': [{'id': 'project:coderfleet', 'name': 'coderfleet', 'automatic': true, 'projects': ['coderfleet']},
         {'id': 'project:reminis-app', 'name': 'reminis-app', 'automatic': true, 'projects': ['reminis-app']}],
       'accounts': {'coderfleet': ['claude-1']},
-      // Statuses and labels as lead-board.ts gives them: status run / wait / held / done, label PHASE_LABELS or 已完成, activity apart.
+      // Statuses and labels as lead-board.ts gives them: status run / wait / held / done, label PHASE_LABELS, 已暂停 / 执行失败 for a held one, or 已完成; activity apart.
       'tasks': [
         {'id': 'tBuild', 'title': 'iOS 测试版上传 TestFlight', 'goal': '发到对应的项目里面去里面可以做', 'channel': 'project:coderfleet', 'status': 'done', 'phase': 'done', 'label': '已完成',
           'state': 'done', 'line': '938 已上传，等 Apple 处理', 'summary': scenarioReport, 'updated': at(48), 'conversations': [build['id']],
@@ -58,10 +58,10 @@ LeadScenario seedLeadScenario(FakeBackend b, {bool background = true}) {
           'workers': [{'id': login['id'], 'name': login['name'], 'project': 'reminis-app', 'state': 'run'}]},
         {'id': 'tCard', 'title': '卡片展开跳动', 'channel': 'project:coderfleet', 'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'state': 'active', 'needsDecision': true,
           'line': '修法有两种，等你选', 'updated': at(6)},
-        {'id': 'tDocs', 'title': '部署文档补全', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '停着', 'activity': '已阻塞', 'state': 'active',
+        {'id': 'tDocs', 'title': '部署文档补全', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '执行失败', 'activity': '已阻塞', 'state': 'active',
           'line': '构建脚本找不到 docs/ 目录', 'updated': at(20), 'conversations': [docs['id']],
           'workers': [{'id': docs['id'], 'name': docs['name'], 'project': 'coderfleet', 'state': 'failed', 'failure': '构建脚本找不到 docs/ 目录'}]},
-        {'id': 'tBudget', 'title': '依赖升级到 undici 7', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '停着', 'activity': '已暂停', 'state': 'active', 'paused': true,
+        {'id': 'tBudget', 'title': '依赖升级到 undici 7', 'channel': 'project:coderfleet', 'status': 'held', 'phase': 'held', 'label': '已暂停', 'activity': '已暂停', 'state': 'active', 'paused': true,
           'line': '自动推进用完了 12 轮', 'updated': at(15)},
       ],
     },
@@ -86,6 +86,9 @@ LeadScenario seedLeadScenario(FakeBackend b, {bool background = true}) {
     // Background updates on a running task: the latest shows, the earlier fold.
     {'id': 'l5', 'type': 'lead', 'taskId': 'tReadme', 'threadRole': 'update', 'text': '读完现有步骤了，一共 6 步。', 'at': at(8)},
     {'id': 'l6', 'type': 'lead', 'taskId': 'tReadme', 'threadRole': 'update', 'text': '在改第 2 步的安装命令说明。', 'at': at(4)},
+    // A task held two ways: a round of it failed, and one the user paused (the chips say 执行失败 / 已暂停).
+    {'id': 'l7', 'type': 'lead', 'taskId': 'tDocs', 'threadRole': 'update', 'text': '部署文档这一轮没做成：构建脚本找不到 docs/ 目录。', 'at': at(19)},
+    {'id': 'l8', 'type': 'lead', 'taskId': 'tBudget', 'threadRole': 'update', 'text': '依赖升级先停在这里，等你说接着推进。', 'at': at(14)},
     // What 领航 settled itself.
     {'id': 's1', 'type': 'seen', ...about(build, 7)},
     {'id': 'a0', 'type': 'did', 'action': 'approve', ...about(readme, 6), 'asked': 'npm test', 'said': '', 'reason': '只是跑测试', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[]},

@@ -459,44 +459,51 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   final _threadKey = GlobalKey();
 
   /// Background updates never move what the user is reading. The thread is drawn from its end (reverse), so a line arriving below
-  /// would push everything above it up: while they read further up, the line at the top of the view is noted before the change is
-  /// drawn and put back where it was after (at the end of the thread, new lines come in as in any chat).
+  /// would push everything above it up: while they read further up, where each line drawn stands is noted before the change is
+  /// drawn, and after it the view is moved back by what one of them (the one at the top of the view if it is still drawn) moved.
+  /// What arrives may be taller than the lines kept drawn around the view, so any of them will do. At the end of the thread, new
+  /// lines come in as in any chat.
   void _keepPlace() {
     if (!mounted || !scroller.hasClients) return;
     final position = scroller.position;
     if (position.pixels <= 24 || position.isScrollingNotifier.value) return;
-    final before = _topLine();
-    if (before == null) return;
+    final before = _linePlaces();
+    if (before.isEmpty) return;
+    String? top;
+    for (final MapEntry(key: id, value: (place, shown)) in before.entries) {
+      if (shown && (top == null || place < before[top]!.$1)) top = id;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroller.hasClients) return;
-      final after = _topLine(id: before.$1);
-      if (after == null) return;
-      final shift = before.$2 - after.$2, now = scroller.position;
+      final after = _linePlaces();
+      final id = after.containsKey(top) ? top : before.keys.where(after.containsKey).firstOrNull;
+      if (id == null) return;
+      final shift = before[id]!.$1 - after[id]!.$1, now = scroller.position;
       if (shift.abs() >= .5) scroller.jumpTo((now.pixels + shift).clamp(now.minScrollExtent, now.maxScrollExtent));
     });
   }
 
-  /// The line of the thread at the top of the view (or [id]'s): its id and where its top is, from the top of the list.
-  (String, double)? _topLine({String? id}) {
+  /// Each line of the thread that is drawn (shown, or kept just out of view): where its top is from the top of the list, and whether it shows.
+  Map<String, (double, bool)> _linePlaces() {
     final context = _threadKey.currentContext, list = context?.findRenderObject();
-    if (context == null || list is! RenderBox || !list.hasSize) return null;
-    final ids = {...?lead.view?.items.map((item) => item.id)};
-    (String, double)? found;
+    if (context == null || list is! RenderBox || !list.hasSize) return const {};
+    // The whole thread as drawn, the pages of 看更早的记录 too (not only the latest lines the view holds).
+    final ids = {for (final item in lead.thread) item.id};
+    final places = <String, (double, bool)>{};
     void visit(Element element) {
       final key = element.widget.key;
       if (key is ValueKey<String> && ids.contains(key.value)) {
         final box = element.renderObject;
         if (box is RenderBox && box.attached && box.hasSize) {
           final top = box.localToGlobal(Offset.zero, ancestor: list).dy;
-          final shown = top + box.size.height > 0 && top < list.size.height;
-          if (id != null ? key.value == id : shown && (found == null || top < found!.$2)) found = (key.value, top);
+          places[key.value] = (top, top + box.size.height > 0 && top < list.size.height);
         }
         return;
       }
       element.visitChildren(visit);
     }
     context.visitChildElements(visit);
-    return found;
+    return places;
   }
   /// 领航's uploads: it belongs to no project, so its files live with it on the backend.
   late final images = UploadCache(widget.client, null);
@@ -1589,7 +1596,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final stepsKey = 'steps:${item.id}', earlierKey = 'updates:${item.taskId}', wholeKey = 'whole:${item.id}';
     final stepsOpen = _groups.contains(stepsKey), earlierOpen = _groups.contains(earlierKey);
     // Long and unasked: folded to its first lines (the whole stays one tap away, and on the task's page).
-    final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty && _plain(item.text).length > 120;
+    // (Tall either way: many words, or many short lines, as a hand-back listing what passed; as on the desktop, lead.js.)
+    final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty && (_plain(item.text).length > 120 || item.text.split('\n').where((line) => line.trim().isNotEmpty).length > 5);
     final whole = !foldable || _groups.contains(wholeKey);
     Widget words = WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation));
     if (!whole) {
@@ -2740,8 +2748,9 @@ class _StartBlockState extends State<_StartBlock> {
       // a line (a narrow screen, large text) do 查了什么 and 撤回 go to the next one, never over the edge.
       LayoutBuilder(builder: (context, box) {
         final scaler = MediaQuery.textScalerOf(context);
-        double width(String text, {FontWeight? weight}) => (TextPainter(text: TextSpan(text: text, style: TextStyle(fontSize: 12.5, fontWeight: weight)),
-            textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout()).width;
+        final base = DefaultTextStyle.of(context).style;
+        double width(String text, {FontWeight? weight}) => (TextPainter(text: TextSpan(text: text, style: base.merge(TextStyle(fontSize: 12.5, fontWeight: weight))),
+            textDirection: TextDirection.ltr, textScaler: scaler, locale: Localizations.maybeLocaleOf(context), maxLines: 1)..layout()).width;
         final links = <Widget>[
           if (widget.brief) _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
           if (widget.brief && item.canUndo) undo,
