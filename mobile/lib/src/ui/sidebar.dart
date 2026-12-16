@@ -1,7 +1,11 @@
+import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show GestureBinding, computeHitSlop, kPrimaryButton;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../backend.dart';
@@ -100,6 +104,8 @@ class WorkspaceLayout extends StatefulWidget {
     required this.child,
     this.onSearch,
     this.onCompose,
+    this.section,
+    this.keepsListPlace = false,
   });
 
   final Widget rail;
@@ -108,8 +114,33 @@ class WorkspaceLayout extends StatefulWidget {
   final VoidCallback? onSearch;
   final VoidCallback? onCompose;
 
-  static void closeOverlayOf(BuildContext context) {
+  /// The rail page being shown. Choosing another one ends a dock or slide still in flight: the new
+  /// page's list is where it is going from its first frame, and only the page's own fade plays.
+  final Object? section;
+
+  /// This page's context list is still on its way (领航 and 任务 until their first request for the board
+  /// has an answer): the column keeps its place, empty, instead of closing and opening again.
+  final bool keepsListPlace;
+
+  /// Whether the controls at [context] can be acted on now: false while their region is covered or folded or
+  /// their page is being left, read at the moment of the action, not from the last frame. A screen reader
+  /// acts on the semantics tree, which follows a handover at once only while layout is up to date; after a
+  /// scroll it waits for the next frame, so the control itself checks before it acts (send, a list row).
+  /// True outside a [WorkspaceLayout] (the phone's own navigation).
+  static bool actsNow(BuildContext context) => context.getInheritedWidgetOfExactType<_RegionScope>()?.actionable() ?? true;
+
+  /// A row (or a header button) of the context list at [context] was chosen: false, and nothing else happens,
+  /// when the list no longer takes input ([actsNow]); otherwise the portrait overlay closes for it and true.
+  static bool chosenIn(BuildContext context) {
+    if (!actsNow(context)) return false;
     context.getInheritedWidgetOfExactType<_SidebarScope>()?.closeOverlay();
+    return true;
+  }
+
+  /// A rail page has just been chosen ([WorkspaceRail] calls this before its `select`): the page on show stops
+  /// taking input now, not with the frame that shows the new one. See [_WorkspaceLayoutState._pageChosen].
+  static void pageChosenFrom(BuildContext context) {
+    context.findAncestorStateOfType<_WorkspaceLayoutState>()?._pageChosen();
   }
 
   static bool hasContextListOf(BuildContext context) =>
@@ -123,71 +154,571 @@ class WorkspaceLayout extends StatefulWidget {
   State<WorkspaceLayout> createState() => _WorkspaceLayoutState();
 }
 
-class _WorkspaceLayoutState extends State<WorkspaceLayout> {
+/// How long the context list takes to dock, undock, slide in or out: short enough to keep up with
+/// repeated taps, long enough to see where the list went. No bounce.
+const sidebarMotion = Duration(milliseconds: 200);
+
+/// A short motion, or none when the system asks for reduced motion.
+Duration motionOf(BuildContext context, Duration duration) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
+
+class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderStateMixin {
   bool expanded = true;
   bool overlayOpen = false;
+  // 1 = shown. Driven toward the wanted state from wherever they are, so a second tap mid-way turns them around.
+  late final _dock = AnimationController(vsync: this, value: 1)
+    // Still: no second tap left to catch where the first one was.
+    ..addStatusListener((status) {
+      if (status.isAnimating || _catchAt == null || !mounted) return;
+      setState(() => _catchAt = null);
+    });
+
+  /// Where the toggle was (in this layout's box) when it was pressed, read by [_toggle] right after.
+  Rect? _pressedAt;
+
+  /// While the docked list moves, the main pane and its toolbar button move with it: a second tap at the
+  /// point of the first lands here and turns the motion back, instead of on whatever has come under it.
+  Rect? _catchAt;
+
+  void _notePress(BuildContext toggle) {
+    final box = toggle.findRenderObject(), root = context.findRenderObject();
+    if (box is! RenderBox || root is! RenderBox || !box.attached || !box.hasSize) return;
+    _pressedAt = box.localToGlobal(Offset.zero, ancestor: root) & box.size;
+  }
+  late final _slide = AnimationController(vsync: this)
+    // Fully closed: the toolbar's own button takes over from the one floating above the overlay.
+    ..addStatusListener((status) {
+      if (status != AnimationStatus.dismissed || !mounted) return;
+      final keyboard = _toggleHasFocus;
+      setState(() {});
+      if (keyboard) _focusToggle();
+    });
+
+  Widget? get _list =>
+      widget.contextList ?? (widget.keepsListPlace ? ColoredBox(color: listPaneColor(context)) : null);
+
+  /// The list a layout can show: the docked column keeps its place for a list on its way ([_list]); the
+  /// portrait overlay only ever opens on a real one.
+  Widget? _listFor(LayoutClass layout) => layout == LayoutClass.expanded ? _list : widget.contextList;
+
+  // Every toolbar and floating toggle under this layout, so the keyboard focus can follow the button
+  // from one copy to the other when the overlay comes or goes.
+  final _toggles = <_SidebarToggleState>{};
+
+  bool get _toggleHasFocus => _toggles.any((t) => t._focus.hasFocus);
+
+  /// The main pane, around [WorkspaceLayout.child]: tells whether one of its controls has the focus.
+  late final _mainPane = FocusNode(debugLabel: 'WorkspaceLayout main pane', canRequestFocus: false, skipTraversal: true);
+
+  /// The docked list and the overlay list: a row of the one being put away lets go of the focus at once.
+  late final _dockList = FocusNode(debugLabel: 'WorkspaceLayout docked list', canRequestFocus: false, skipTraversal: true);
+  late final _overlayList = FocusNode(debugLabel: 'WorkspaceLayout overlay list', canRequestFocus: false, skipTraversal: true);
+
+  /// Around the whole layout: the focus is somewhere inside it.
+  late final _whole = FocusNode(debugLabel: 'WorkspaceLayout', canRequestFocus: false, skipTraversal: true);
+
+  // ── Input handover ────────────────────────────────────────────────────────────────────────────────────
+  // Opening, closing or folding the list, a page switch and a change of width all move input from one
+  // region (the main pane, the docked list, the overlay list) to another. The frames that show the change
+  // come later; input does not wait for them. Every such change goes through [_handOver], and the rules for
+  // pointers ([_InputGate]) and keys ([_earlyKey]) read [_takesInput] at the moment a pointer lands or a key
+  // comes, never the last frame's state.
+
+  /// The layout class the input rules read: the last build's, updated in [build] as soon as the width changes.
+  LayoutClass? _layoutNow;
+
+  /// Whether [region] takes input now.
+  bool _takesInput(_Region region) => switch (region) {
+        _Region.main => !(_layoutNow == LayoutClass.medium && overlayOpen),
+        _Region.dock => _layoutNow == LayoutClass.expanded && expanded,
+        _Region.overlay => _layoutNow == LayoutClass.medium && overlayOpen,
+      };
+
+  /// A rail page was chosen and the frame that shows it has not ended yet: the page still on show (all its
+  /// regions) is on its way out. Its presses were cancelled when it was chosen; until that frame, a new press
+  /// in it lands nowhere, a key for its focused control (Space or Enter on its send button, ⌘Enter in its
+  /// input) does nothing, and a screen reader no longer finds its controls. Focus rules ([_takesInput]) do not
+  /// read it: the new page is built focusable in that frame.
+  bool _leavingPage = false;
+
+  /// The page on show is left: whatever is pressed or dragged in it now is cancelled at once (the release of a
+  /// send button sends nothing, a scroll stops), and new input waits for the frame that shows the chosen page.
+  void _pageChosen() {
+    for (final region in _Region.values) {
+      _cancelHeld(region);
+    }
+    // A toggle press made on the page left behind is not the new page's to finish.
+    _cancelTogglePresses();
+    if (_leavingPage) return;
+    _leavingPage = true;
+    _syncSemantics();
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _leavingPage = false;
+        _syncSemantics();
+      })
+      ..scheduleFrame();
+  }
+
+  /// The region gates as they are now ([_RenderInputGate]).
+  final _gates = <_RenderInputGate>{};
+
+  /// Whether [region]'s controls can be acted on now, by a pointer or a screen reader.
+  bool _actionable(_Region region) => !_leavingPage && _takesInput(region);
+
+  /// The screen reader follows a handover at once: a region that no longer takes input leaves the semantics
+  /// tree now, not with the next frame, so a tap from the reader (send, a list row) cannot reach a control that
+  /// is covered or on the page left. Between frames (a pointer, a key, a reader action) the tree is updated on
+  /// the spot; during a frame it is updated by that frame.
+  ///
+  /// The tree is read from layout, so it can only be updated on the spot while layout is clean. Between frames
+  /// what moves layout is a scroll (a drag, a trackpad, the chat following a streamed answer, [_scrolledSince]);
+  /// after one, the tree is updated by the frame that scroll has already asked for, so in that frame's time a
+  /// reader's tap can still reach the old controls.
+  void _syncSemantics() {
+    final owners = <PipelineOwner>{};
+    for (final gate in _gates) {
+      if (!gate.attached) continue;
+      gate.markNeedsSemanticsUpdate();
+      if (gate.owner != null) owners.add(gate.owner!);
+    }
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle || _scrolledSince) return;
+    for (final owner in owners) {
+      if (_debugLayoutPending(owner)) continue;
+      owner.flushSemantics();
+    }
+  }
+
+  /// A scroll moved since the last frame, so layout waits for the next one.
+  bool _scrolledSince = false;
+
+  bool _noteScroll(ScrollUpdateNotification _) {
+    if (!_scrolledSince) {
+      _scrolledSince = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrolledSince = false);
+    }
+    return false;
+  }
+
+  /// Debug builds only: whether any render object still waits for layout (anything [_scrolledSince] does not see).
+  static bool _debugLayoutPending(PipelineOwner owner) {
+    var pending = false;
+    assert(() {
+      void visit(RenderObject object) {
+        if (pending) return;
+        if (object.debugNeedsLayout) {
+          pending = true;
+          return;
+        }
+        object.visitChildren(visit);
+      }
+      final root = owner.rootNode;
+      if (root != null) visit(root);
+      return true;
+    }());
+    return pending;
+  }
+
+  /// Pointers pressed in each region and not lifted yet.
+  final _held = {for (final region in _Region.values) region: <int>{}};
+
+  FocusNode _focusOf(_Region region) => switch (region) {
+        _Region.main => _mainPane,
+        _Region.dock => _dockList,
+        _Region.overlay => _overlayList,
+      };
+
+  /// The one place input changes hands: runs [change], then every region that took input before and does not
+  /// now lets go of it at once, before any frame.
+  void _handOver(VoidCallback change) {
+    final before = {for (final region in _Region.values) region: _takesInput(region)};
+    change();
+    var changed = false;
+    for (final region in _Region.values) {
+      if (before[region]! != _takesInput(region)) changed = true;
+      if (before[region]! && !_takesInput(region)) _letGo(region);
+    }
+    _applyFocusRules();
+    if (changed) _syncSemantics();
+  }
+
+  /// Tab order follows the change at once (not the next frame): a region that no longer takes input leaves the
+  /// order, one that takes it now joins it and can be focused. (A region giving up input is made unfocusable by
+  /// the next build, once [_letGo] has moved the focus out: turning it off here, with the focus still inside,
+  /// would hand the focus to a control of the scope chosen by its history.)
+  void _applyFocusRules() {
+    for (final region in _Region.values) {
+      final node = _focusOf(region), takes = _takesInput(region);
+      node.descendantsAreTraversable = takes;
+      if (takes) node.descendantsAreFocusable = true;
+    }
+  }
+
+  /// [region] no longer takes input: a press or drag under way in it is cancelled (its release lands nowhere,
+  /// a scroll stops where it is), and a control of it holding the focus lets go, the visible toggle taking the
+  /// focus after the frame, so a key already on its way (Space, Enter) acts on nothing. The chat input is the
+  /// exception: it keeps its focus and its connection (its own key commands wait, see [_earlyKey]).
+  /// [global] is on the toolbar's toggle as last drawn. Until the frame that floats its copy above the overlay,
+  /// that button is still the one at its place, and a second press there must still turn the motion back.
+  bool _onToolbarToggle(Offset global) {
+    for (final t in _toggles) {
+      if (t.widget.floating || !t.mounted) continue;
+      final box = t.context.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize && (Offset.zero & box.size).contains(box.globalToLocal(global))) return true;
+    }
+    return false;
+  }
+
+  void _cancelHeld(_Region region) {
+    for (final pointer in _held[region]!) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+    _held[region]!.clear();
+    _stopScrolling(region);
+  }
+
+  /// Scrollables of each region that have scrolled (the list, the chat, a wide code block or table in it, in either
+  /// direction), as found by their scroll notifications.
+  final _scrollables = {for (final region in _Region.values) region: <ScrollableState>{}};
+
+  /// [region]'s text or list stays where it is when the region gives up input. A cancelled drag ends with the
+  /// speed of its last moves, and the fling would carry it on behind the overlay or in the folded list: right
+  /// after the cancel is handled (a microtask, before any frame) every scroll the user set going there is
+  /// settled at its offset (sprung back in range, if it was pulled past an end). A scroll the app runs itself
+  /// (following a streamed answer) is not the user's and goes on.
+  void _stopScrolling(_Region region) {
+    final scrollables = _scrollables[region]!;
+    scrollables.removeWhere((state) => !state.mounted);
+    if (scrollables.isEmpty) return;
+    final now = scrollables.toList();
+    scheduleMicrotask(() {
+      for (final state in now) {
+        if (!state.mounted) continue;
+        final position = state.position;
+        if (!position.isScrollingNotifier.value || position.userScrollDirection == ScrollDirection.idle) continue;
+        if (position is ScrollPositionWithSingleContext) {
+          position.goBallistic(0);
+        } else {
+          position.jumpTo(position.pixels);
+        }
+      }
+    });
+  }
+
+  void _letGo(_Region region) {
+    _cancelHeld(region);
+    final focused = FocusManager.instance.primaryFocus;
+    final node = _focusOf(region);
+    if (focused == null || focused == node || !node.hasFocus) return;
+    if (region == _Region.main && focused.context?.findAncestorWidgetOfExactType<EditableText>() != null) return;
+    // The toolbar's toggle is the button the overlay floats a copy of, at the same place: it keeps the focus, so
+    // the next Space turns the motion back at once; the copy takes the focus after the frame ([_toggle]).
+    if (region == _Region.main && focused.context?.findAncestorWidgetOfExactType<SidebarToggle>() != null) return;
+    focused.unfocus();
+    _focusToggle();
+  }
+
+  /// [child] as [region]: hit only while the region takes input (read when the pointer lands), and its presses
+  /// are known so [_letGo] can cancel them.
+  Widget _region(_Region region, Widget child) => _InputGate(
+        gates: _gates,
+        open: (global) => _actionable(region) || (region == _Region.main && !_leavingPage && _onToolbarToggle(global)),
+        reachable: () => _actionable(region),
+        child: _RegionScope(
+          actionable: () => _actionable(region),
+          child: Listener(
+            onPointerDown: (event) => _held[region]!.add(event.pointer),
+            onPointerUp: (event) => _held[region]!.remove(event.pointer),
+            // A two-finger trackpad scroll is a pointer of its own, held from its start to its end.
+            onPointerPanZoomStart: (event) => _held[region]!.add(event.pointer),
+            onPointerPanZoomEnd: (event) => _held[region]!.remove(event.pointer),
+            onPointerCancel: (event) => _held[region]!.remove(event.pointer),
+            child: NotificationListener<ScrollStartNotification>(
+              onNotification: (notification) {
+                final scrollable = Scrollable.maybeOf(notification.context ?? context);
+                if (scrollable != null) _scrollables[region]!.add(scrollable);
+                return false;
+              },
+              child: child,
+            ),
+          ),
+        ),
+      );
+
+  /// After the next frame, puts the focus on the toggle that is showing then (the floating one while the
+  /// overlay is out, else the toolbar's). Only called when a toggle had the focus: a tap or a shortcut
+  /// from the chat input leaves the focus where it was.
+  ///
+  /// Never behind a dialog or sheet opened meanwhile, and never over a focus the user has moved since.
+  void _focusToggle() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      // Only a focus nobody has moved since: still on a toggle, or let go (resting on a scope). One the user has
+      // Tabbed elsewhere in the meantime stays where they put it.
+      final now = FocusManager.instance.primaryFocus;
+      if (now is! FocusScopeNode? && !_toggleHasFocus) return;
+      final floating = _overlayShown && layoutClassOf(context) == LayoutClass.medium;
+      for (final t in _toggles) {
+        if (t.mounted && t._visible && t.widget.floating == floating && t._focus.canRequestFocus) {
+          t._focus.requestFocus();
+          return;
+        }
+      }
+    });
+  }
+
+  /// The portrait overlay is out, coming or going: its toggle floats above it, where the toolbar's was.
+  bool get _overlayShown => overlayOpen || _slide.value > 0;
+
+  void _drive(AnimationController controller, bool shown) {
+    final duration = motionOf(context, sidebarMotion);
+    final target = shown ? 1.0 : 0.0;
+    if (duration == Duration.zero) {
+      controller.value = target;
+    } else if (shown) {
+      controller.animateTo(target, duration: duration, curve: Curves.easeOutCubic);
+    } else {
+      // Backwards, so reaching 0 reports `dismissed` (animateTo would report `completed` there).
+      controller.animateBack(target, duration: duration, curve: Curves.easeOutCubic);
+    }
+  }
 
   void _toggle(LayoutClass layout) {
-    if (widget.contextList == null) return;
+    // A rail page was just chosen: the list on show belongs to the page being left, and nothing folds or opens it
+    // any more (its button, the catch at the first tap's point, ⌘\ / Ctrl+\, a reader's tap).
+    if (_leavingPage) return;
+    final at = _pressedAt;
+    _pressedAt = null;
+    if (_listFor(layout) == null) return;
     if (layout == LayoutClass.expanded) {
-      setState(() => expanded = !expanded);
+      _handOver(() => setState(() {
+            expanded = !expanded;
+            if (at != null && motionOf(context, sidebarMotion) != Duration.zero) _catchAt = at;
+          }));
+      _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
-      setState(() => overlayOpen = !overlayOpen);
+      final keyboard = _toggleHasFocus;
+      _handOver(() => setState(() => overlayOpen = !overlayOpen));
+      _drive(_slide, overlayOpen);
+      if (keyboard) _focusToggle();
     }
   }
 
   void _closeOverlay() {
-    if (overlayOpen) setState(() => overlayOpen = false);
+    if (!overlayOpen) return;
+    _handOver(() => setState(() => overlayOpen = false));
+    _drive(_slide, false);
   }
 
   @override
   void didUpdateWidget(WorkspaceLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.contextList == null && overlayOpen) overlayOpen = false;
+    _handOver(() {
+      if (widget.contextList == null && overlayOpen) {
+        overlayOpen = false;
+        _slide.value = 0;
+      }
+      if (widget.section != oldWidget.section) {
+        _catchAt = null;
+        // Another rail page: no list still narrowing or sliding beside it.
+        _dock
+          ..stop()
+          ..value = expanded ? 1 : 0;
+        // The portrait overlay was for the page left behind: it goes at once with it.
+        overlayOpen = false;
+        _slide
+          ..stop()
+          ..value = 0;
+        // Another page in every region: a press still held on the old page (its send button, a list row, a
+        // drag) ends here, so its release or further moves act on nothing.
+        for (final region in _Region.values) {
+          _cancelHeld(region);
+        }
+      }
+    });
+  }
+
+  /// The keys that fold the list or close the overlay, for this layout as it is now. A held key acts once:
+  /// the repeats sent while it is still down are not taken (a second press after the release turns it back).
+  Map<ShortcutActivator, VoidCallback> _foldKeys(LayoutClass layout) => {
+        if (layout != LayoutClass.compact && _listFor(layout) != null) ...{
+          const SingleActivator(LogicalKeyboardKey.backslash, meta: true, includeRepeats: false): () => _toggle(layout),
+          const SingleActivator(LogicalKeyboardKey.backslash, control: true, includeRepeats: false): () => _toggle(layout),
+        },
+        if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _closeOverlay,
+      };
+
+  ModalRoute<Object?>? _route;
+
+  /// The layout's keys, read when the key comes (before the focused control sees it), by the state at that moment:
+  /// ⌘\ then Escape with no frame between closes what the first opened.
+  /// - Focus inside the layout: the fold keys, ⌘K and ⌘N.
+  /// - Nothing in it focused (right after a chat is opened by touch the focus sits on the route, above this
+  ///   layout): the fold keys.
+  /// - Focus left in the covered page while the overlay is out (the chat input): its key commands (⌘Enter
+  ///   sends, …) are held back until the overlay closes; typing goes on.
+  /// A sheet or dialog on top (another route) keeps its own keys.
+  KeyEventResult _earlyKey(KeyEvent event) {
+    if (event is KeyUpEvent || !mounted || !(_route?.isCurrent ?? true)) return KeyEventResult.ignored;
+    final focused = FocusManager.instance.primaryFocus;
+    final inside = _whole.hasFocus;
+    var above = focused?.context == null;
+    if (!inside && !above) context.visitAncestorElements((element) => !(above = element == focused!.context));
+    if (!inside && !above) return KeyEventResult.ignored;
+    final keys = {
+      ..._foldKeys(_layoutNow ?? LayoutClass.compact),
+      if (inside && widget.onSearch != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
+      },
+      if (inside && widget.onCompose != null) ...{
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
+      },
+    };
+    for (final MapEntry(key: activator, value: action) in keys.entries) {
+      if (activator.accepts(event, HardwareKeyboard.instance)) {
+        action();
+        return KeyEventResult.handled;
+      }
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final covered = _mainPane.hasFocus && !_takesInput(_Region.main);
+    final leaving = _leavingPage && _Region.values.any((region) => _focusOf(region).hasFocus);
+    if (inside && leaving) return KeyEventResult.handled;
+    if (inside && covered && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_earlyKey);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_earlyKey);
+    _whole.dispose();
+    _mainPane.dispose();
+    _dockList.dispose();
+    _overlayList.dispose();
+    _dock.dispose();
+    _slide.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
-    final hasList = widget.contextList != null;
-    if (layout != LayoutClass.medium && overlayOpen) {
+    // A change of width (rotation, split view) hands input over like the toggle does.
+    if (layout != _layoutNow) {
+      _handOver(() => _layoutNow = layout);
+      // Across a breakpoint the toggle pressed is another layout's (its list docks, floats or goes): the press ends.
+      _cancelTogglePresses();
+    }
+    final hasList = _listFor(layout) != null;
+    if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
+      // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
+      // (outside that width they are not built at all; the controller is reset for the way back).
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && overlayOpen) setState(() => overlayOpen = false);
+        if (!mounted || layoutClassOf(context) == LayoutClass.medium) return;
+        _slide.value = 0;
+        if (overlayOpen) setState(() => overlayOpen = false);
       });
+      // The floating toggle goes with the overlay: a keyboard focus on it moves to the toolbar's.
+      if (_toggleHasFocus) _focusToggle();
     }
     final scope = _SidebarScope(
       layout: layout,
       expanded: expanded,
       overlayOpen: overlayOpen,
+      overlayShown: layout == LayoutClass.medium && hasList && _overlayShown,
       hasContextList: hasList,
       toggle: () => _toggle(layout),
       closeOverlay: _closeOverlay,
+      state: this,
       child: _buildBody(context, layout, hasList),
     );
-    final bindings = <ShortcutActivator, VoidCallback>{
-      if (layout != LayoutClass.compact && hasList) ...{
-        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () => _toggle(layout),
-        const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _toggle(layout),
-      },
-      if (widget.onSearch != null) ...{
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
-      },
-      if (widget.onCompose != null) ...{
-        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
-      },
-      if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeOverlay,
-    };
-    return bindings.isEmpty ? scope : CallbackShortcuts(bindings: bindings, child: scope);
+    _route = ModalRoute.of(context);
+    // Its keys are read before the focused control sees them ([_earlyKey]); this node only tells whether the
+    // focus is inside.
+    return Listener(
+      onPointerMove: _togglePressMove,
+      onPointerUp: _togglePressUp,
+      onPointerCancel: (event) => _togglePresses.remove(event.pointer),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _noteScroll,
+        child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
+      ),
+    );
+  }
+
+  /// Ends every press still held on a toggle: its button's own tap is cancelled and the release finishes nothing.
+  void _cancelTogglePresses() {
+    for (final pointer in _togglePresses.keys) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+    _togglePresses.clear();
+  }
+
+  /// Primary presses that landed on a toggle: the toggle, its showing (see [_SidebarToggleState._shown]), where
+  /// it was, where the press landed, and the page and layout it was made on.
+  final _togglePresses = <int, ({_SidebarToggleState toggle, int shown, Rect at, Offset down, Object? section, LayoutClass? layout})>{};
+
+  /// A press that moves away further than a tap may is a drag, as for the button itself: coming back does not
+  /// make it a tap again.
+  void _togglePressMove(PointerMoveEvent event) {
+    final press = _togglePresses[event.pointer];
+    if (press == null) return;
+    if ((event.position - press.down).distance > computeHitSlop(event.kind, MediaQuery.maybeGestureSettingsOf(context))) {
+      _togglePresses.remove(event.pointer);
+    }
+  }
+
+  /// A tap on the toggle can span the frame that swaps its two copies (pressed on the toolbar's as the overlay
+  /// opens, released over the floating one, or the other way round as it closes): the button pressed is gone by
+  /// the release and its tap with it. The release still counts, as on the button: where the button was, it
+  /// turns the list as that tap would have. A button still showing since the press completes its own tap.
+  /// Only a tap that would have counted on the button does: the primary button, not moved off, not cancelled,
+  /// on the same page and in the same layout (another page, or a rotation to the docked list, ends it).
+  void _togglePressUp(PointerUpEvent event) {
+    final press = _togglePresses.remove(event.pointer);
+    if (press == null || !mounted) return;
+    final toggle = press.toggle;
+    if (toggle.mounted && toggle._visible && toggle._shown == press.shown) return;
+    final layout = _layoutNow;
+    if (layout == null || layout != press.layout || widget.section != press.section || !press.at.contains(event.position)) return;
+    _toggle(layout);
   }
 
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
-    final showRail = layout != LayoutClass.compact;
-    final showDocked = layout == LayoutClass.expanded && hasList;
-    final showOverlay = layout == LayoutClass.medium && overlayOpen && hasList;
+    final catchAt = layout == LayoutClass.expanded ? _catchAt : null;
     // Keep widget.child at one stable tree depth across compact <-> medium <-> expanded
     // so open conversations never lose drafts, scroll position or focus on resize.
+    return Stack(fit: StackFit.expand, children: [
+      _buildPanes(context, layout, hasList),
+      if (catchAt != null)
+        Positioned.fromRect(
+          key: const ValueKey('toggle-catcher'),
+          rect: catchAt,
+          // Not a second button: no focus, no semantics; the toolbar's toggle stays the one way in by keyboard.
+          child: ExcludeSemantics(
+            child: TextFieldTapRegion(
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _toggle(LayoutClass.expanded)),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _buildPanes(BuildContext context, LayoutClass layout, bool hasList) {
+    final showRail = layout != LayoutClass.compact;
+    final showDocked = layout == LayoutClass.expanded && hasList;
+    final dockShown = showDocked && expanded;
+    final hasOverlay = layout == LayoutClass.medium && hasList;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -198,37 +729,164 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
             child: SizedBox(width: 54, child: showRail ? widget.rail : null),
           ),
         ),
-        Offstage(
-          offstage: !showDocked || !expanded,
-          child: ExcludeFocus(
-            excluding: !showDocked || !expanded,
-            child: SizedBox(width: 264, child: showDocked ? widget.contextList : null),
+        // The docked list narrows into the rail's edge while the main pane widens with it; the list keeps
+        // its own width (and scroll position) throughout and only takes taps and focus while it is wanted.
+        AnimatedBuilder(
+          animation: _dock,
+          builder: (context, list) {
+            final shown = showDocked ? _dock.value : 0.0;
+            return Offstage(
+              offstage: shown == 0,
+              child: IgnorePointer(
+                ignoring: !dockShown,
+                child: ClipRect(
+                  key: const ValueKey('context-dock'),
+                  child: SizedBox(
+                    width: 264 * shown,
+                    child: OverflowBox(
+                      alignment: Alignment.centerRight,
+                      minWidth: 264,
+                      maxWidth: 264,
+                      child: list,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: SizedBox(
+            width: 264,
+            child: Focus(
+              focusNode: _dockList,
+              canRequestFocus: false,
+              skipTraversal: true,
+              // Focus and Tab order follow [_takesInput] (applied at the change itself by [_applyFocusRules]).
+              descendantsAreFocusable: _takesInput(_Region.dock),
+              descendantsAreTraversable: _takesInput(_Region.dock),
+              child: _region(_Region.dock, showDocked ? _list ?? const SizedBox.shrink() : const SizedBox.shrink()),
+            ),
           ),
         ),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
             children: [
-              widget.child,
-              if (showOverlay) ...[
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _closeOverlay,
-                  child: ColoredBox(color: Colors.black.withValues(alpha: 0.22)),
+              // While the overlay is out the page under the scrim stays as it is (a focused input keeps its focus
+              // and its connection) but its controls leave the Tab order: Tab and Shift+Tab stay on what can be seen.
+              // Nor can assistive technology reach them: the covered page leaves the semantics tree until it closes.
+              ExcludeSemantics(
+                excluding: hasOverlay && overlayOpen,
+                child: Focus(
+                  focusNode: _mainPane,
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  descendantsAreTraversable: _takesInput(_Region.main),
+                  child: _region(_Region.main, widget.child),
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
+              ),
+              if (hasOverlay)
+                AnimatedBuilder(
+                  animation: _slide,
+                  builder: (context, list) {
+                    final shown = _slide.value;
+                    // Closed, the list stays built (offstage) so it opens again where it was scrolled to; it takes
+                    // no taps, focus or keys then and its tickers stop.
+                    // Opening: the scrim takes taps from the command on, its first frame included (the colour still
+                    // comes up from nothing), so nothing behind it is reached.
+                    final closed = shown == 0 && !overlayOpen;
+                    // Closing: taps and focus already belong to the page underneath.
+                    final closing = !overlayOpen;
+                    return Offstage(
+                      offstage: closed,
+                      child: TickerMode(
+                        enabled: !closed,
+                        child: IgnorePointer(
+                      ignoring: closing || closed,
+                      // The scrim and the list together: a press held on either ends when the overlay gives up input.
+                      child: _region(
+                        _Region.overlay,
+                        Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // Part of the chat input's tap region: a mouse click on the scrim closes the list
+                            // and leaves the draft focused, as a touch does.
+                            TextFieldTapRegion(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeOverlay,
+                                child: ColoredBox(color: Colors.black.withValues(alpha: 0.22 * shown)),
+                              ),
+                            ),
+                            // Clipped to the main pane: the list comes out from under the rail's edge, never over it.
+                            ClipRect(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionalTranslation(
+                                  key: const ValueKey('context-overlay'),
+                                  translation: Offset(shown - 1, 0),
+                                  child: list,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                        ),
+                      ),
+                    );
+                  },
                   child: SizedBox(
                     width: 286,
                     child: Material(
                       elevation: 14,
                       shadowColor: Colors.black38,
                       color: listPaneColor(context),
-                      child: widget.contextList,
+                      // The top row stays free for the toggle floating above it, on the toolbar's line.
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            height: MediaQuery.paddingOf(context).top + kToolbarHeight,
+                            decoration: BoxDecoration(
+                              border: Border(bottom: BorderSide(color: context.palette.line, width: .5)),
+                            ),
+                          ),
+                          Expanded(
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              // One kept scroll position per page: another rail page's list starts at its own top.
+                              child: Focus(
+                                focusNode: _overlayList,
+                                canRequestFocus: false,
+                                skipTraversal: true,
+                                // Focus and Tab order follow [_takesInput] (applied at the change itself by
+                                // [_applyFocusRules]): rows can be reached from the open command on.
+                                descendantsAreFocusable: _takesInput(_Region.overlay),
+                                descendantsAreTraversable: _takesInput(_Region.overlay),
+                                child: KeyedSubtree(
+                                  key: ValueKey(widget.section),
+                                  child: widget.contextList ?? const SizedBox.shrink(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ],
+              // The same button at the same place as the toolbar's (leading slot, kToolbarHeight square), above the
+              // scrim and the list: it closes what it opened, and turns a slide around mid-way.
+              if (hasOverlay && _overlayShown)
+                Positioned(
+                  left: 0,
+                  top: MediaQuery.paddingOf(context).top,
+                  width: kToolbarHeight,
+                  height: kToolbarHeight,
+                  // The whole square, as the toolbar's leading slot gives its button (no Center shrinking it to 48).
+                  child: const SidebarToggle(floating: true),
+                ),
             ],
           ),
         ),
@@ -237,20 +895,131 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
   }
 }
 
+/// The parts of [WorkspaceLayout] that take input in turn.
+enum _Region { main, dock, overlay }
+
+/// Tells the controls of a region whether it takes input now ([WorkspaceLayout.actsNow]).
+class _RegionScope extends InheritedWidget {
+  const _RegionScope({required this.actionable, required super.child});
+
+  final bool Function() actionable;
+
+  @override
+  bool updateShouldNotify(_RegionScope oldWidget) => false;
+}
+
+/// Hit-tested only while [open] says so, asked (with the global position) when the pointer lands: between a
+/// change and the frame that shows it, a pointer already follows the change.
+class _InputGate extends SingleChildRenderObjectWidget {
+  const _InputGate({required this.gates, required this.open, required this.reachable, super.child});
+
+  /// Where the layout keeps its gates, to update the semantics tree at a handover ([_WorkspaceLayoutState._syncSemantics]).
+  final Set<_RenderInputGate> gates;
+  final bool Function(Offset global) open;
+
+  /// Whether a screen reader finds the controls under it.
+  final bool Function() reachable;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderInputGate(gates, open, reachable);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderInputGate renderObject) => renderObject
+    ..open = open
+    ..reachable = reachable;
+}
+
+class _RenderInputGate extends RenderProxyBox {
+  _RenderInputGate(this.gates, this.open, this.reachable);
+
+  final Set<_RenderInputGate> gates;
+  bool Function(Offset global) open;
+  bool Function() reachable;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    gates.add(this);
+  }
+
+  @override
+  void detach() {
+    gates.remove(this);
+    super.detach();
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      open(localToGlobal(position)) && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (reachable()) super.visitChildrenForSemantics(visitor);
+  }
+}
+
+/// The main pane's answer to choosing another page on the rail: the new page settles in with a short
+/// fade, in place (nothing slides). Only a change of [section] plays it, never a rebuild of the same
+/// page (a refresh, a streamed reply), and only beside the rail: phones keep their own navigation.
+class SectionFade extends StatefulWidget {
+  const SectionFade({super.key, required this.section, required this.child});
+
+  final Object section;
+  final Widget child;
+
+  @override
+  State<SectionFade> createState() => _SectionFadeState();
+}
+
+class _SectionFadeState extends State<SectionFade> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(vsync: this, value: 1);
+  late final _opacity = Tween<double>(begin: 0.5, end: 1).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+
+  @override
+  void didUpdateWidget(SectionFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.section == oldWidget.section) return;
+    final duration = motionOf(context, const Duration(milliseconds: 160));
+    if (!hasRail(context) || duration == Duration.zero) {
+      _controller.value = 1;
+    } else {
+      _controller.duration = duration;
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: chatCanvasColor(context),
+        child: FadeTransition(opacity: _opacity, child: widget.child),
+      );
+}
+
 class _SidebarScope extends InheritedWidget {
   const _SidebarScope({
     required this.layout,
     required this.expanded,
     required this.overlayOpen,
+    required this.overlayShown,
     required this.hasContextList,
     required this.toggle,
     required this.closeOverlay,
+    required this.state,
     required super.child,
   });
+
+  final _WorkspaceLayoutState state;
 
   final LayoutClass layout;
   final bool expanded;
   final bool overlayOpen;
+  final bool overlayShown;
   final bool hasContextList;
   final VoidCallback toggle;
   final VoidCallback closeOverlay;
@@ -262,12 +1031,16 @@ class _SidebarScope extends InheritedWidget {
       layout != oldWidget.layout ||
       expanded != oldWidget.expanded ||
       overlayOpen != oldWidget.overlayOpen ||
+      overlayShown != oldWidget.overlayShown ||
       hasContextList != oldWidget.hasContextList;
 }
 
 /// Toggles the contextual list pane (docked on >=900pt, slide-over on 600..899pt).
-class SidebarToggle extends StatelessWidget {
-  const SidebarToggle({super.key});
+class SidebarToggle extends StatefulWidget {
+  const SidebarToggle({super.key, this.floating = false});
+
+  /// The copy [WorkspaceLayout] floats above the portrait overlay; the toolbar's own steps aside meanwhile.
+  final bool floating;
 
   /// Returns a [SidebarToggle] only when the current section has a context list.
   static Widget? maybe(BuildContext context) {
@@ -277,17 +1050,71 @@ class SidebarToggle extends StatelessWidget {
   }
 
   @override
+  State<SidebarToggle> createState() => _SidebarToggleState();
+}
+
+class _SidebarToggleState extends State<SidebarToggle> {
+  final _focus = FocusNode(debugLabel: 'SidebarToggle');
+  _WorkspaceLayoutState? _layout;
+  bool _visible = false;
+
+  /// Counts the times the button went away (the overlay floated its copy above, or the list went): a press
+  /// made before that is no longer this button's to finish ([_WorkspaceLayoutState._togglePressUp]).
+  int _shown = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final layout = context.getInheritedWidgetOfExactType<_SidebarScope>()?.state;
+    if (layout == _layout) return;
+    _layout?._toggles.remove(this);
+    _layout = layout?.._toggles.add(this);
+  }
+
+  @override
+  void dispose() {
+    _layout?._toggles.remove(this);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
-    if (scope == null || !scope.hasContextList) return const SizedBox.shrink();
-    return IconButton(
-      tooltip: scope.listVisible ? '收起侧栏' : '打开侧栏',
-      icon: Icon(
-        CupertinoIcons.sidebar_left,
-        size: 21,
-        color: scope.layout == LayoutClass.medium && scope.overlayOpen ? context.palette.accent : context.palette.text,
+    final visible = scope != null && scope.hasContextList && (widget.floating || !scope.overlayShown);
+    if (_visible && !visible) _shown++;
+    _visible = visible;
+    if (!visible) return const SizedBox.shrink();
+    final open = scope.listVisible;
+    // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
+    // button stays where it is and can be pressed again mid-way to turn the list back.
+    final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
+    // A click on it counts as inside the chat input (as on the desktop): a mouse does not take the input's
+    // focus away, so the draft can be typed on at once. Keyboard focus on the button itself is unchanged.
+    return TextFieldTapRegion(child: Listener(onPointerDown: _pressed, child: Semantics(
+      toggled: open,
+      child: IconButton(
+        focusNode: _focus,
+        tooltip: open ? '收起侧栏' : '打开侧栏',
+        icon: TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),
+          duration: motionOf(context, const Duration(milliseconds: 150)),
+          builder: (context, color, _) => Icon(CupertinoIcons.sidebar_left, size: 21, color: color),
+        ),
+        onPressed: () {
+          _layout?._notePress(context);
+          scope.toggle();
+        },
       ),
-      onPressed: scope.toggle,
+    )));
+  }
+
+  void _pressed(PointerDownEvent event) {
+    final box = context.findRenderObject(), layout = _layout;
+    if (event.buttons != kPrimaryButton || layout == null || box is! RenderBox || !box.attached || !box.hasSize) return;
+    layout._togglePresses[event.pointer] = (
+      toggle: this, shown: _shown, at: box.localToGlobal(Offset.zero) & box.size, down: event.position,
+      section: layout.widget.section, layout: layout._layoutNow,
     );
   }
 }
@@ -394,6 +1221,12 @@ class WorkspaceRail extends StatefulWidget {
 }
 
 class _WorkspaceRailState extends State<WorkspaceRail> {
+  /// The page on show lets go of its input before the choice is acted on, not with the next frame.
+  void _choose(Destination to) {
+    WorkspaceLayout.pageChosenFrom(context);
+    widget.select(to);
+  }
+
   LeadBoard? board;
 
   @override
@@ -442,76 +1275,85 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
               Widget railItem(IconData icon, String label, Destination to, {Key? key, int badge = 0}) {
                 final selected =
                     widget.active == to || (to == Destination.history && widget.active == Destination.compose);
-                return SizedBox(
-                  width: 54,
-                  height: 44,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (selected)
-                        Positioned(
-                          left: 0,
-                          top: 11,
-                          bottom: 11,
-                          child: Container(
-                            width: 3,
-                            decoration: BoxDecoration(
-                              color: p.accent,
-                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(2)),
+                // The choice moves on the spot: the bar and the fill fade over to the new item, the rail itself stays put.
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: selected ? 1 : 0),
+                  duration: motionOf(context, const Duration(milliseconds: 160)),
+                  curve: Curves.easeOut,
+                  builder: (context, on, _) => SizedBox(
+                    width: 54,
+                    height: 44,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (on > 0)
+                          Positioned(
+                            left: 0,
+                            top: 11,
+                            bottom: 11,
+                            child: Opacity(
+                              opacity: on,
+                              child: Container(
+                                width: 3,
+                                decoration: BoxDecoration(
+                                  color: p.accent,
+                                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(2)),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      Tooltip(
-                        message: label,
-                        child: Semantics(
-                          button: true,
-                          selected: selected,
-                          label: label,
-                          child: Material(
-                            color: selected ? p.accent.withValues(alpha: .12) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(11),
-                            child: InkWell(
-                              key: key,
+                        Tooltip(
+                          message: label,
+                          child: Semantics(
+                            button: true,
+                            selected: selected,
+                            label: label,
+                            child: Material(
+                              color: p.accent.withValues(alpha: .12 * on),
                               borderRadius: BorderRadius.circular(11),
-                              onTap: () => widget.select(to),
-                              child: SizedBox(
-                                width: 40,
-                                height: 40,
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    Icon(icon, size: 20, color: selected ? p.accent : p.text2),
-                                    if (badge > 0)
-                                      Positioned(
-                                        top: 3,
-                                        right: 3,
-                                        child: Container(
-                                          constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                                          padding: const EdgeInsets.symmetric(horizontal: 3.5),
-                                          decoration: BoxDecoration(
-                                            color: p.amber,
-                                            borderRadius: BorderRadius.circular(99),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            badge > 9 ? '9+' : '$badge',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.1,
+                              child: InkWell(
+                                key: key,
+                                borderRadius: BorderRadius.circular(11),
+                                onTap: () => _choose(to),
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Icon(icon, size: 20, color: Color.lerp(p.text2, p.accent, on)),
+                                      if (badge > 0)
+                                        Positioned(
+                                          top: 3,
+                                          right: 3,
+                                          child: Container(
+                                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                            padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                                            decoration: BoxDecoration(
+                                              color: p.amber,
+                                              borderRadius: BorderRadius.circular(99),
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: Text(
+                                              badge > 9 ? '9+' : '$badge',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                height: 1.1,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               }
@@ -565,7 +1407,7 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                       label: '切换服务器',
                       child: InkWell(
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => widget.select(Destination.servers),
+                        onTap: () => _choose(Destination.servers),
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [

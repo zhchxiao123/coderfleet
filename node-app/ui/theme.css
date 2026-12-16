@@ -2179,8 +2179,8 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-nav.active[title="全部频道"] { color:var(--text); background:var(--hover); }
 
 /* Workspace navigation remains in place. Only work conversations have a second sidebar. */
-.app:not(.no-sidebar) { --nav-w:226px; --list-w:0px; grid-template-columns:var(--nav-w) var(--list-w) minmax(0,1fr); }
-.app.work-chat:not(.sidebar-hidden) { --list-w:var(--sidebar-w,264px); }
+.app:not(.no-sidebar) { --nav-w:226px; --list-w:0px; --list-open-w:var(--sidebar-w,264px); grid-template-columns:var(--nav-w) var(--list-w) minmax(0,1fr); }
+.app.work-chat:not(.sidebar-hidden) { --list-w:var(--list-open-w); }
 .app.sidebar-hidden:not(.no-sidebar) { --nav-w:52px; }
 .app:not(.no-sidebar) .win-nav { width:calc(var(--nav-w) + var(--list-w)); min-width:123px; }
 .platform-darwin .app .win-nav { min-width:216px; }
@@ -2308,7 +2308,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-tasklink:hover { text-decoration:underline; }
 @media (max-width:1100px) {
   .app:not(.no-sidebar,.sidebar-hidden) { --nav-w:190px; }
-  .app.work-chat:not(.sidebar-hidden) { --list-w:min(240px,var(--sidebar-w,264px)); }
+  .app:not(.no-sidebar) { --list-open-w:min(240px,var(--sidebar-w,264px)); }
 }
 
 /* Projects page: 需要处理. */
@@ -2377,6 +2377,28 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lead-delivery .files { display:flex; flex-direction:column; gap:1px; padding-left:2px; }
 .lead-delivery .loose { display:flex; flex-wrap:wrap; gap:2px 4px; align-items:baseline; }
 .lead-delivery .bound { color:var(--text-3); }
+
+/* ── Motion: folding the sidebar (⌘\) and changing pages on the rail ──
+   The columns move only while .folding is set (app.js, for the fold itself); a page change swaps the list in place
+   and the new page settles in with a short fade where it stands. */
+.app:not(.folding) { transition: none; }
+.app.folding { transition: grid-template-columns 0.2s ease; }
+/* The list keeps its width while its column narrows or widens (no reflow), fading out as it goes and in as it comes. */
+/* --list-open-w: the open list's width at this window size (narrower under 1100px). */
+.app.folding .sidebar > * { min-width: calc(var(--list-open-w, 264px) - 1px); }
+/* Folding away it takes no clicks; its visibility (focus) goes at the end of the fade. */
+.app.sidebar-hidden .sidebar { opacity: 0; pointer-events: none; }
+.app.folding.sidebar-hidden .sidebar { transition: opacity 0.14s ease, visibility 0s linear 0.2s; }
+.app.folding:not(.sidebar-hidden) .sidebar { transition: opacity 0.18s ease 0.04s, visibility 0s; }
+/* The rail's contents change shape between the wide and the icon-only rail: they come in softly instead of jumping. */
+.app.folding .rail > * { animation: rail-settle 0.2s ease-out; }
+@keyframes rail-settle { from { opacity: 0.35; } }
+.view.view-enter { animation: view-in 0.16s ease-out; }
+@keyframes view-in { from { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .app.folding, .app.folding.sidebar-hidden .sidebar, .app.folding:not(.sidebar-hidden) .sidebar { transition: none; }
+  .app.folding .rail > *, .view.view-enter { animation: none; }
+}
 
 .lb-checklist,.lb-followup { margin:12px 0; padding:12px 14px; border:1px solid var(--line); border-radius:var(--soft-r-block); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
 .lb-checklist summary,.lb-followup summary { cursor:pointer; font-weight:600; }

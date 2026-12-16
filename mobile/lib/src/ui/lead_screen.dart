@@ -150,7 +150,9 @@ class LeadScreen extends StatelessWidget {
   final Destination initialPage;
   final String initialChannel;
   final ValueChanged<Destination>? select;
-  final void Function(Destination active, LeadBoard? board, Widget? contextList)? onWorkspace;
+  /// What the workspace shows beside 领航: the rail page, the board and the context list. `settled` is false
+  /// until the first request for the board has an answer (a board, a failure, or no 领航 on this backend).
+  final void Function(Destination active, LeadBoard? board, Widget? contextList, bool settled)? onWorkspace;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -240,7 +242,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
                   onTap: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     onTap?.call();
                   },
                   child: Padding(
@@ -269,7 +271,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text('领航频道', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '管理频道', icon: Icon(CupertinoIcons.slider_horizontal_3, size: 18, color: p.text2), onPressed: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     _navigate('频道');
                   }),
                 ]),
@@ -294,7 +296,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(10),
                           onTap: () {
-                            WorkspaceLayout.closeOverlayOf(ctx);
+                            if (!WorkspaceLayout.chosenIn(ctx)) return;
                             _showTask(t.id);
                           },
                           child: Padding(
@@ -348,7 +350,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text('任务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '定时任务', icon: Icon(CupertinoIcons.clock, size: 19, color: p.text2), onPressed: () {
-                    WorkspaceLayout.closeOverlayOf(ctx);
+                    if (!WorkspaceLayout.chosenIn(ctx)) return;
                     _select(Destination.schedules);
                   }),
                 ]),
@@ -375,7 +377,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(10),
                                     onTap: () {
-                                      WorkspaceLayout.closeOverlayOf(ctx);
+                                      if (!WorkspaceLayout.chosenIn(ctx)) return;
                                       setState(() => _selectedTask = t.id);
                                       _panel.currentState?.selectTask(t.id);
                                       _updateSidebar();
@@ -410,7 +412,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     );
   }
 
-  void _updateSidebar() => widget.screen.onWorkspace?.call(_activeDestination, lead.view?.board, _contextList());
+  void _updateSidebar() => widget.screen.onWorkspace
+      ?.call(_activeDestination, lead.view?.board, _contextList(), lead.loaded || lead.error != null);
 
   void _select(Destination page) {
     switch (page) {
@@ -751,6 +754,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// Ordinary messages have independent receipts. Files and answers still
   /// guard the shared upload or pending decision until acknowledged.
   Future<void> say() async {
+    // A covered 领航, or one whose page is being left, sends nothing (a screen reader's tap on its old node).
+    if (!WorkspaceLayout.actsNow(context)) return;
     final words = input.text.trim(), files = attachments.paths;
     if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
     // What the user says goes at the end, with what waited there.

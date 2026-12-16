@@ -351,6 +351,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     entry?.remove();
     _railState.dispose();
     _contextPane.dispose();
+    _leadListComing.dispose();
     draft.dispose();
     _searchText.dispose();
     _typing?.cancel();
@@ -631,6 +632,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   LocalHistoryEntry? _entry;
   final _railState = ValueNotifier<({Destination active, LeadBoard? board})>((active: Destination.history, board: null));
   final _contextPane = ValueNotifier<Widget?>(null);
+  // 领航's first request for its board has no answer yet: until it has, its column keeps its place, empty.
+  final _leadListComing = ValueNotifier(false);
   String _projectScope = '';
 
   void _returnToChat() {
@@ -671,13 +674,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     screen = LeadScreen(
       key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
       initialPage: page, initialChannel: channel, select: _select,
-      onWorkspace: (active, board, contextList) {
+      onWorkspace: (active, board, contextList, settled) {
         if (mounted && _section == screen) {
           _railState.value = (active: active, board: board ?? _railState.value.board);
           _contextPane.value = contextList;
+          _leadListComing.value = !settled;
         }
       },
     );
+    _leadListComing.value = true;
     _showSection(
       screen,
       task.isEmpty ? page : Destination.tasks,
@@ -1013,7 +1018,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             onPressed: () {
                               // Slid over, the list closes for the picker (the page asks); docked, it stays, and is what asked.
                               final docked = WorkspaceLayout.listShownOf(ctx) && dockSidebar(ctx);
-                              WorkspaceLayout.closeOverlayOf(ctx);
+                              if (!WorkspaceLayout.chosenIn(ctx)) return;
                               unawaited(_newChat(from: docked ? ctx : null));
                             },
                           ),
@@ -1085,7 +1090,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                       child: InkWell(
                                         borderRadius: BorderRadius.circular(10),
                                         onTap: () {
-                                          WorkspaceLayout.closeOverlayOf(ctx);
+                                          if (!WorkspaceLayout.chosenIn(ctx)) return;
                                           _open(conversation: item);
                                         },
                                         child: Padding(
@@ -1229,18 +1234,32 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       )),
       ?section,
     ]);
-    return ValueListenableBuilder<Widget?>(
-      valueListenable: _contextPane,
-      builder: (_, pane, _) => WorkspaceLayout(
+    // Choosing another page on the rail fades the new one in where it is; 对话 and 新对话 are one page.
+    final content = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
+      valueListenable: _railState,
+      child: mainStack,
+      builder: (_, st, child) =>
+          SectionFade(section: _pageOf(st.active), child: child!),
+    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([_contextPane, _railState, _leadListComing]),
+      builder: (_, _) => WorkspaceLayout(
         rail: rail,
         // The list slid over (iPad portrait) is put in front when opened, as the phone's drawer is.
-        contextList: section == null ? _Covering(slidOver: true, child: _conversationsContextList(current)) : pane,
+        contextList: section == null ? _Covering(slidOver: true, child: _conversationsContextList(current)) : _contextPane.value,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
-        child: mainStack,
+        section: _pageOf(_railState.value.active),
+        keepsListPlace: section is LeadScreen &&
+            _leadListComing.value &&
+            const {Destination.lead, Destination.tasks}.contains(_railState.value.active),
+        child: content,
       ),
     );
   }
+
+  /// The page a rail destination shows: 对话 and 新对话 are one page.
+  static Destination _pageOf(Destination active) => active == Destination.compose ? Destination.history : active;
 
   Widget _content(BuildContext context, ConversationFeed current) {
     final active = _active;
@@ -1656,12 +1675,23 @@ class _Covering extends StatefulWidget {
 class _CoveringState extends State<_Covering> {
   bool _counted = false;
 
+  /// The slid-over list is in front now. The iPad keeps it built while it is closed (its place in the list kept
+  /// for the next opening, the docked list turning into it as the iPad turns upright): it counts each time it
+  /// opens, not when it is built.
+  bool _inFront = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (widget.slidOver) {
+      final inFront = layoutClassOf(context) == LayoutClass.medium && WorkspaceLayout.listShownOf(context);
+      if (inFront && !_inFront) RouteCount.instance.shown++;
+      _inFront = inFront;
+      return;
+    }
     if (_counted) return;
     _counted = true;
-    if (!widget.slidOver || layoutClassOf(context) == LayoutClass.medium) RouteCount.instance.shown++;
+    RouteCount.instance.shown++;
   }
 
   @override

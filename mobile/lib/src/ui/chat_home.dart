@@ -53,6 +53,13 @@ class _ChatComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    // Covered, or on the page being left: the send button and its keys do nothing (a screen reader's tap on the
+    // button's old node lands here before the frame that takes it away).
+    final onSend = this.onSend == null
+        ? null
+        : () {
+            if (WorkspaceLayout.actsNow(context)) this.onSend!();
+          };
     final view = View.of(context);
     final dpr = view.devicePixelRatio;
     final insets = view.viewInsets.bottom / dpr;
@@ -114,8 +121,8 @@ class _ChatComposer extends StatelessWidget {
       bindings: onSend == null
           ? const {}
           : {
-              const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSend!,
-              const SingleActivator(LogicalKeyboardKey.enter, control: true): onSend!,
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSend,
+              const SingleActivator(LogicalKeyboardKey.enter, control: true): onSend,
             },
       child: box,
     );

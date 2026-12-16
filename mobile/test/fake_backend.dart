@@ -147,6 +147,9 @@ class FakeBackend {
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
   http.Response? leadDown, leadSendFailure;
   Future<void>? leadSendGate;
+  /// While set, GET lead/changes waits for it before answering (a slow first load of 领航).
+  Future<void>? leadChangesGate;
+
   /// While set, a message to 领航 is kept and its answer is lost on the way back (the connection closes before it): sent, not confirmed.
   bool leadSendLosesAnswer = false;
   bool leadQueued = false;
@@ -339,6 +342,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     if (hold case final slow?) await slow(request.url);
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
+    if (path == 'lead/changes' && leadChangesGate != null) await leadChangesGate;
     if (path == 'lead/changes' && leadDown != null) return leadDown!;
     if (request.method == 'POST' && parts.length == 3 && parts[0] == 'lead' && parts[1] == 'asks') {
       while (holdLeadAnswers) { await Future<void>.delayed(const Duration(milliseconds: 20)); }

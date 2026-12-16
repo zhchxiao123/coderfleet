@@ -7,6 +7,9 @@
   const rail = document.getElementById('rail');
   const sidebar = document.getElementById('sidebar');
   const main = document.getElementById('main');
+  // A sidebar-width drag in progress (the grip's, below); whatever hides the list (folding it, a page without it,
+  // the welcome screen) ends it at once: the width it reached is kept, later moves change nothing.
+  let endResize = null;
   if (CF.transport?.platform) document.body.classList.add('platform-' + CF.transport.platform);
 
   // A search hit's turn is where that one visit starts, not where the conversation opens next time.
@@ -35,6 +38,9 @@
     CF.app.go(trail[index], true);
   };
 
+  /** A page of the rail: 领航, 任务 and 频道 are each one; every conversation is the one page 对话. */
+  const pageOf = view => view.name === 'lead' ? 'lead:' + (view.section || '领航') : view.name;
+
   CF.app = {
     /** Leaves a page of the rail (定时, 项目, 账号, 通用) for the conversation that was open before. */
     closeSettings() {
@@ -58,6 +64,8 @@
         trailAt = trail.length - 1;
       }
       if (view.name === 'lead') CF.leadBoard.navigate(view);
+      // Another page while a fold is still moving: the columns land where they are going, at once.
+      if (pageOf(view) !== pageOf(CF.state.view)) settleFold();
       if (view.name === 'chat' && view.conversationId !== CF.state.view.conversationId) {
         const target = CF.state.conversations.find(c => c.id === view.conversationId);
         if (target && !matchesOrigin(target)) origin = '全部';
@@ -184,6 +192,7 @@
   }
 
   function showWelcome() {
+    endResize?.();
     sidebar.hidden = true;
     rail.hidden = true;
     winbar.hidden = true;
@@ -270,13 +279,37 @@
   CF.activity.subscribe(renderActivity);
   // The sidebar can be hidden (⌘\ / Ctrl+\), remembered across launches.
   const appNode = document.getElementById('app');
-  const setSidebar = open => {
+  // Only folding and unfolding moves the columns (.folding, for the length of the motion): going to another page,
+  // which also brings the conversation list or takes it away, swaps them in place.
+  // Opened on the way to a page (the rail's 对话), it is in place at once: { animate: false }.
+  let folding = 0;
+  const setSidebar = (open, { animate = true } = {}) => {
+    if (open === !appNode.classList.contains('sidebar-hidden')) return;
+    if (animate) {
+      appNode.classList.add('folding');
+      clearTimeout(folding);
+      folding = setTimeout(() => appNode.classList.remove('folding'), 260);
+    } else settleFold();
+    if (!open) endResize?.();
     appNode.classList.toggle('sidebar-hidden', !open);
+    // Folding away, the list takes no keys or clicks from the start, while it still fades.
+    sidebar.inert = !open;
     try { localStorage.setItem('cf.sidebarHidden', open ? '' : '1'); } catch { /* storage unavailable */ }
   };
   const sidebarOpen = () => !appNode.classList.contains('sidebar-hidden');
-  try { if (localStorage.getItem('cf.sidebarHidden') === '1') appNode.classList.add('sidebar-hidden'); } catch { /* storage unavailable */ }
-  CF.app.toggleSidebar = () => { setSidebar(!sidebarOpen()); renderWinbar(); };
+  try { if (localStorage.getItem('cf.sidebarHidden') === '1') { appNode.classList.add('sidebar-hidden'); sidebar.inert = true; } } catch { /* storage unavailable */ }
+  // Folding away from a focused row: the row lets go at once (inert alone leaves it focused, and a Space already
+  // on its way would still open it); the bar's toggle takes the focus with the next frame, as on the iPad. A focus
+  // elsewhere (the draft) stays.
+  CF.app.toggleSidebar = () => {
+    const fromList = sidebarOpen() && sidebar.contains(document.activeElement);
+    if (fromList) document.activeElement.blur();
+    setSidebar(!sidebarOpen());
+    renderWinbar();
+    if (fromList) requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector('.winbar .sidebar-toggle')?.focus();
+    });
+  };
   // The sidebar's right edge drags to widen it (double-click: back to the default), remembered across launches.
   const applyWidth = px => appNode.style.setProperty('--sidebar-w', px + 'px');
   const grip = h('div.sidebar-grip', { role: 'separator', 'aria-orientation': 'vertical', title: '拖动调整侧边栏宽度（双击恢复）' });
@@ -290,11 +323,14 @@
     const drag = move => applyWidth(dragged = CF.sidebar.width.clamp(move.clientX - left, window.innerWidth));
     // Losing the capture ends the drag however it ended (released, cancelled, taken away); the width is remembered once, then.
     const done = () => {
+      endResize = null;
       appNode.classList.remove('resizing');
       grip.removeEventListener('pointermove', drag);
       grip.removeEventListener('lostpointercapture', done);
+      if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
       if (dragged !== null) CF.sidebar.width.set(dragged, window.innerWidth);
     };
+    endResize = done;
     grip.addEventListener('pointermove', drag);
     grip.addEventListener('lostpointercapture', done);
   });
@@ -306,10 +342,11 @@
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (!sidebarOpen()) setSidebar(true);
+      if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
       leadSearch.focus(); leadSearch.select();
     }
-    if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); CF.app.toggleSidebar(); }
+    // Held down, the key repeats: only the first press folds or opens the list.
+    if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); if (!event.repeat) CF.app.toggleSidebar(); }
     if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); CF.app.go({ name: 'settings' }); }
     if (event.key === 'Escape' && !['chat', 'lead'].includes(CF.state.view.name) && !document.querySelector('dialog[open], .menu')
       && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) CF.app.closeSettings();
@@ -329,13 +366,19 @@
   CF.app.setBar = setBar;
   function renderWinbar() {
     const mod = CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+';
-    const button = (cls, icon, title, run, disabled) => h('button.icon-btn' + cls, { title, 'aria-label': title, disabled: disabled || null, on: { click: run } }, CF.icon(icon, 16));
+    // A mouse press leaves the focus where it was (the draft keeps taking keys); Tab and Enter/Space still reach them.
+    const button = (cls, icon, title, run, disabled) => h('button.icon-btn' + cls, { title, 'aria-label': title, disabled: disabled || null,
+      on: { click: run, mousedown: event => event.preventDefault() } }, CF.icon(icon, 16));
+    // Drawn anew on every change: a button that had the keyboard focus hands it to its successor.
+    const kinds = ['win-back', 'win-forward', 'sidebar-toggle', 'win-new'];
+    const held = winNav.contains(document.activeElement) ? kinds.find(kind => document.activeElement.classList.contains(kind)) : null;
     winNav.replaceChildren(
       button('.win-back', 'chevron', '后退', () => travel(-1), trailTarget(-1) < 0),
       button('.win-forward', 'chevron', '前进', () => travel(1), trailTarget(1) < 0),
       button('.sidebar-toggle', 'sidebar', (sidebarOpen() ? '隐藏' : '显示') + '侧边栏（' + mod + '\\）', () => CF.app.toggleSidebar()),
       sidebarOpen() ? null : button('.win-new', 'compose', '新对话', () => newChat.click()),
     );
+    if (held) (winNav.querySelector('.' + held + ':not(:disabled)') || winNav.querySelector('.sidebar-toggle')).focus();
   }
 
   /**
@@ -371,7 +414,7 @@
     navigation.replaceChildren(...[
       leadPage('lead','领航'),
       item('chats','对话',view.name==='chat',()=>{
-        if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
+        if (!sidebarOpen()) { setSidebar(true, { animate: false }); renderWinbar(); }
         if (view.name==='chat') return;
         const last = CF.state.lastChat;
         const recent = CF.state.conversations[0];
@@ -401,6 +444,7 @@
     renderRail();
     const chat = CF.state.view.name === 'chat';
     appNode.classList.toggle('work-chat',chat);
+    if (!chat) endResize?.();
     sidebar.hidden = !chat;
     if (!chat) return;
     renderConversations();
@@ -420,11 +464,19 @@
   }
 
   let shownView = '';
+  /** The rail's page shown last (领航, 任务 and 频道 are each one): only going to another fades the new one in. */
+  let shownPage = '';
+  function settleFold() {
+    clearTimeout(folding);
+    appNode.classList.remove('folding');
+  }
   function renderMain() {
     const { view, connected } = CF.state;
     if (!connected && view.name !== 'settings') return;
     if (view.name === 'chat') { const { turnId: _turn, ...chat } = view; CF.state.lastChat = chat; }
-    const container = h('div.view');
+    const page = pageOf(view);
+    const container = h('div.view' + (shownPage && page !== shownPage ? '.view-enter' : ''));
+    shownPage = page;
     // 项目 and 账号 are redrawn in place after every change (start, save, poll): keep where the user scrolled to.
     const scrollTop = view.name === shownView ? main.querySelector('.page')?.scrollTop ?? 0 : 0;
     shownView = view.name;
