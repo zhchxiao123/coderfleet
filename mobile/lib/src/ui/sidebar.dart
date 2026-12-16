@@ -2,7 +2,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart' show GestureBinding;
+import 'package:flutter/gestures.dart' show GestureBinding, computeHitSlop, kPrimaryButton;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -219,7 +220,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   /// A rail page was chosen and the frame that shows it has not ended yet: the page still on show (all its
   /// regions) is on its way out. Its presses were cancelled when it was chosen; until that frame, a new press
-  /// in it lands nowhere and its key commands (⌘Enter: send) do nothing. Focus rules ([_takesInput]) do not
+  /// in it lands nowhere, a key for its focused control (Space or Enter on its send button, ⌘Enter in its
+  /// input) does nothing, and a screen reader no longer finds its controls. Focus rules ([_takesInput]) do not
   /// read it: the new page is built focusable in that frame.
   bool _leavingPage = false;
 
@@ -229,11 +231,40 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     for (final region in _Region.values) {
       _cancelHeld(region);
     }
+    // A toggle press made on the page left behind is not the new page's to finish.
+    _togglePresses.clear();
     if (_leavingPage) return;
     _leavingPage = true;
+    _syncSemantics();
     WidgetsBinding.instance
-      ..addPostFrameCallback((_) => _leavingPage = false)
+      ..addPostFrameCallback((_) {
+        _leavingPage = false;
+        _syncSemantics();
+      })
       ..scheduleFrame();
+  }
+
+  /// The region gates as they are now ([_RenderInputGate]).
+  final _gates = <_RenderInputGate>{};
+
+  /// Whether [region]'s controls can be acted on now, by a pointer or a screen reader.
+  bool _actionable(_Region region) => !_leavingPage && _takesInput(region);
+
+  /// The screen reader follows a handover at once: a region that no longer takes input leaves the semantics
+  /// tree now, not with the next frame, so a tap from the reader (send, a list row) cannot reach a control that
+  /// is covered or on the page left. Between frames (a pointer, a key, a reader action) the tree is updated on
+  /// the spot; during a frame it is updated by that frame.
+  void _syncSemantics() {
+    final owners = <PipelineOwner>{};
+    for (final gate in _gates) {
+      if (!gate.attached) continue;
+      gate.markNeedsSemanticsUpdate();
+      if (gate.owner != null) owners.add(gate.owner!);
+    }
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) return;
+    for (final owner in owners) {
+      owner.flushSemantics();
+    }
   }
 
   /// Pointers pressed in each region and not lifted yet.
@@ -250,10 +281,13 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   void _handOver(VoidCallback change) {
     final before = {for (final region in _Region.values) region: _takesInput(region)};
     change();
+    var changed = false;
     for (final region in _Region.values) {
+      if (before[region]! != _takesInput(region)) changed = true;
       if (before[region]! && !_takesInput(region)) _letGo(region);
     }
     _applyFocusRules();
+    if (changed) _syncSemantics();
   }
 
   /// Tab order follows the change at once (not the next frame): a region that no longer takes input leaves the
@@ -306,7 +340,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   /// [child] as [region]: hit only while the region takes input (read when the pointer lands), and its presses
   /// are known so [_letGo] can cancel them.
   Widget _region(_Region region, Widget child) => _InputGate(
-        open: (global) => (!_leavingPage && _takesInput(region)) || (region == _Region.main && _onToolbarToggle(global)),
+        gates: _gates,
+        open: (global) => _actionable(region) || (region == _Region.main && !_leavingPage && _onToolbarToggle(global)),
+        reachable: () => _actionable(region),
         child: Listener(
           onPointerDown: (event) => _held[region]!.add(event.pointer),
           onPointerUp: (event) => _held[region]!.remove(event.pointer),
@@ -452,7 +488,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     final keyboard = HardwareKeyboard.instance;
     final covered = _mainPane.hasFocus && !_takesInput(_Region.main);
     final leaving = _leavingPage && _Region.values.any((region) => _focusOf(region).hasFocus);
-    if (inside && (covered || leaving) && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
+    if (inside && leaving) return KeyEventResult.handled;
+    if (inside && covered && (keyboard.isMetaPressed || keyboard.isControlPressed)) {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -508,26 +545,40 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     // Its keys are read before the focused control sees them ([_earlyKey]); this node only tells whether the
     // focus is inside.
     return Listener(
+      onPointerMove: _togglePressMove,
       onPointerUp: _togglePressUp,
       onPointerCancel: (event) => _togglePresses.remove(event.pointer),
       child: Focus(focusNode: _whole, canRequestFocus: false, skipTraversal: true, child: scope),
     );
   }
 
-  /// Presses that landed on a toggle: the toggle, its showing (see [_SidebarToggleState._shown]) and where it was.
-  final _togglePresses = <int, ({_SidebarToggleState toggle, int shown, Rect at})>{};
+  /// Primary presses that landed on a toggle: the toggle, its showing (see [_SidebarToggleState._shown]), where
+  /// it was, where the press landed, and the page and layout it was made on.
+  final _togglePresses = <int, ({_SidebarToggleState toggle, int shown, Rect at, Offset down, Object? section, LayoutClass? layout})>{};
+
+  /// A press that moves away further than a tap may is a drag, as for the button itself: coming back does not
+  /// make it a tap again.
+  void _togglePressMove(PointerMoveEvent event) {
+    final press = _togglePresses[event.pointer];
+    if (press == null) return;
+    if ((event.position - press.down).distance > computeHitSlop(event.kind, MediaQuery.maybeGestureSettingsOf(context))) {
+      _togglePresses.remove(event.pointer);
+    }
+  }
 
   /// A tap on the toggle can span the frame that swaps its two copies (pressed on the toolbar's as the overlay
   /// opens, released over the floating one, or the other way round as it closes): the button pressed is gone by
   /// the release and its tap with it. The release still counts, as on the button: where the button was, it
   /// turns the list as that tap would have. A button still showing since the press completes its own tap.
+  /// Only a tap that would have counted on the button does: the primary button, not moved off, not cancelled,
+  /// on the same page and in the same layout (another page, or a rotation to the docked list, ends it).
   void _togglePressUp(PointerUpEvent event) {
     final press = _togglePresses.remove(event.pointer);
     if (press == null || !mounted) return;
     final toggle = press.toggle;
     if (toggle.mounted && toggle._visible && toggle._shown == press.shown) return;
     final layout = _layoutNow;
-    if (layout == null || !press.at.contains(event.position)) return;
+    if (layout == null || layout != press.layout || widget.section != press.section || !press.at.contains(event.position)) return;
     _toggle(layout);
   }
 
@@ -738,25 +789,51 @@ enum _Region { main, dock, overlay }
 /// Hit-tested only while [open] says so, asked (with the global position) when the pointer lands: between a
 /// change and the frame that shows it, a pointer already follows the change.
 class _InputGate extends SingleChildRenderObjectWidget {
-  const _InputGate({required this.open, super.child});
+  const _InputGate({required this.gates, required this.open, required this.reachable, super.child});
 
+  /// Where the layout keeps its gates, to update the semantics tree at a handover ([_WorkspaceLayoutState._syncSemantics]).
+  final Set<_RenderInputGate> gates;
   final bool Function(Offset global) open;
 
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderInputGate(open);
+  /// Whether a screen reader finds the controls under it.
+  final bool Function() reachable;
 
   @override
-  void updateRenderObject(BuildContext context, _RenderInputGate renderObject) => renderObject.open = open;
+  RenderObject createRenderObject(BuildContext context) => _RenderInputGate(gates, open, reachable);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderInputGate renderObject) => renderObject
+    ..open = open
+    ..reachable = reachable;
 }
 
 class _RenderInputGate extends RenderProxyBox {
-  _RenderInputGate(this.open);
+  _RenderInputGate(this.gates, this.open, this.reachable);
 
+  final Set<_RenderInputGate> gates;
   bool Function(Offset global) open;
+  bool Function() reachable;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    gates.add(this);
+  }
+
+  @override
+  void detach() {
+    gates.remove(this);
+    super.detach();
+  }
 
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) =>
       open(localToGlobal(position)) && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (reachable()) super.visitChildrenForSemantics(visitor);
+  }
 }
 
 /// The main pane's answer to choosing another page on the rail: the new page settles in with a short
@@ -911,9 +988,12 @@ class _SidebarToggleState extends State<SidebarToggle> {
   }
 
   void _pressed(PointerDownEvent event) {
-    final box = context.findRenderObject();
-    if (_layout == null || box is! RenderBox || !box.attached || !box.hasSize) return;
-    _layout!._togglePresses[event.pointer] = (toggle: this, shown: _shown, at: box.localToGlobal(Offset.zero) & box.size);
+    final box = context.findRenderObject(), layout = _layout;
+    if (event.buttons != kPrimaryButton || layout == null || box is! RenderBox || !box.attached || !box.hasSize) return;
+    layout._togglePresses[event.pointer] = (
+      toggle: this, shown: _shown, at: box.localToGlobal(Offset.zero) & box.size, down: event.position,
+      section: layout.widget.section, layout: layout._layoutNow,
+    );
   }
 }
 

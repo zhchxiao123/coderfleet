@@ -6,7 +6,7 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
@@ -189,7 +189,7 @@ Snapshot snapshotOf(WidgetTester tester, FakeBackend fake) {
 
 class HandoverCase {
   const HandoverCase(this.slug, this.path, this.size,
-      {this.setup, required this.act, required this.overlay, required this.focus, this.sameList = true, this.backToChat = false});
+      {this.setup, required this.act, required this.overlay, required this.focus, this.sameList = true, this.backToChat = false, this.check});
 
   final String slug, path;
   final Size size;
@@ -207,7 +207,32 @@ class HandoverCase {
 
   /// The act leaves for another rail page: go back to 对话 before comparing.
   final bool backToChat;
+
+  /// Anything else to check at the end (on 对话 again when [backToChat]).
+  final void Function(WidgetTester tester)? check;
 }
+
+bool focusOnSend() =>
+    FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<Tooltip>()?.message == '发送';
+
+/// The send button as a screen reader finds it (none while it is covered or its page is being left).
+final sendForReader = find.semantics.byPredicate((node) {
+  final data = node.getSemanticsData();
+  return (data.label.contains('发送') || data.tooltip.contains('发送')) && data.hasAction(SemanticsAction.tap);
+}, describeMatch: (_) => 'the send action');
+
+/// [change], then the screen reader taps 发送 at once (before any frame) if it still finds it.
+Future<void> readerTapsSend(WidgetTester tester, Future<void> Function() change) async {
+  final reader = tester.ensureSemantics();
+  await tester.pump();
+  expect(sendForReader, findsOne, reason: 'the reader finds 发送 before the change');
+  await change();
+  if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
+  reader.dispose();
+}
+
+/// The docked list is open (its toggle says 收起侧栏 and can be pressed).
+void dockOpen(WidgetTester tester) => expect(find.byTooltip('收起侧栏').hitTestable(), findsOneWidget, reason: 'the docked list stays open');
 
 Future<void> cmdKey(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -519,6 +544,74 @@ final handoverCases = <HandoverCase>[
         await held.up();
       },
       overlay: true, focus: 'chat input'),
+  // Review of 521a8fdc.
+  HandoverCase('menu-focused-send-space', '横屏：Tab 到发送键 → 点左轨「定时」→ 新页画出前按空格', landscape,
+      setup: (t) async {
+        await tabTo(t, focusOnSend, 'the send button');
+        return null;
+      },
+      act: (t, _) async {
+        await rail(t, '定时');
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-focused-send-enter', '横屏：Tab 到发送键 → 点左轨「定时」→ 新页画出前按回车', landscape,
+      setup: (t) async {
+        await tabTo(t, focusOnSend, 'the send button');
+        return null;
+      },
+      act: (t, _) async {
+        await rail(t, '定时');
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('menu-reader-send', '竖屏：读屏点左轨「定时」→ 新页画出前读屏点发送', portrait,
+      act: (t, _) => readerTapsSend(t, () => rail(t, '定时')),
+      overlay: false, focus: null, sameList: false, backToChat: true),
+  HandoverCase('portrait-open-reader-send', '竖屏：点收展按钮打开浮层 → 首帧前读屏点被遮住的发送', portrait,
+      act: (t, _) => readerTapsSend(t, () => t.tap(find.byTooltip('打开侧栏'))),
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-toggle-secondary-across-open', '竖屏：点收展按钮打开 → 同位鼠标右键按下 → 跨过换按钮那一帧 → 松开', portrait,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.tapAt(at);
+        final held = await t.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 32));
+        await held.up();
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('portrait-toggle-drag-return-across-open', '竖屏：点收展按钮打开 → 同位按下 → 跨过换按钮那一帧 → 拖开再拖回 → 松手', portrait,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.tapAt(at);
+        final held = await t.startGesture(at);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 32));
+        await held.moveTo(at + const Offset(90, 100));
+        await held.moveTo(at);
+        await held.up();
+      },
+      overlay: true, focus: 'chat input'),
+  HandoverCase('rotate-floating-toggle-held', '竖屏：浮层开着，按住浮层上的收展按钮 → 旋转到横屏 → 松手', portrait,
+      setup: (t) async {
+        await openOverlay(t);
+        return t.startGesture(t.getCenter(find.byTooltip('收起侧栏')));
+      },
+      act: (t, held) async {
+        t.view.physicalSize = landscape;
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 300));
+        await held!.up();
+      },
+      overlay: false, focus: 'chat input', sameList: false, check: dockOpen),
+  HandoverCase('menu-old-toggle-tap', '横屏：点左轨「定时」→ 新页画出前点原收展按钮的位置', landscape,
+      act: (t, _) async {
+        final at = t.getCenter(find.byTooltip('收起侧栏'));
+        await rail(t, '定时');
+        await t.tapAt(at);
+      },
+      overlay: false, focus: null, sameList: false, backToChat: true, check: dockOpen),
 ];
 
 
@@ -2169,9 +2262,56 @@ void main() {
       expect(after.sent, before.sent, reason: 'no turn sent');
       expect(after.overlay, c.overlay, reason: 'the overlay');
       if (c.focus != null) expect(after.focus, c.focus, reason: 'the focus');
+      c.check?.call(tester);
       await teardown(tester);
     });
   }
+
+  // Review of 521a8fdc: 领航's own send button, and a toggle press held across a page that has its own list.
+  for (final size in [portrait, landscape]) {
+    testWidgets('handover lead-send-space-${size.width.toInt()}: 领航：Tab 到发送键 → 点左轨「定时」→ 新页画出前按空格', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(resetDebugVars);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final fake = FakeBackend()..seedDemo()..seedLead();
+      await pumpApp(tester, fake, openHistory: false);
+      await workspacePage(tester, '领航');
+      await tester.enterText(find.byType(TextField).last, '领航草稿');
+      await tester.pump();
+      await tabTo(tester, focusOnSend, 'the send button');
+      final before = fake.requests.length;
+      await rail(tester, '定时');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await settle(tester);
+      expect(fake.requests.skip(before).where((r) => r['method'] == 'POST'), isEmpty, reason: '领航 sent nothing');
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('handover floating-held-menu-lead: 竖屏：浮层开着，按住浮层上的收展按钮 → 点左轨「领航」（它也有列表）→ 松手', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = portrait;
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..seedDemo()..seedLead();
+    fake.lead!['board'] = {'tasks': [], 'channels': [{'id': 'app', 'name': '示例频道', 'pinned': true, 'projects': ['coderfleet']}]};
+    await pumpApp(tester, fake, openHistory: false);
+    await rail(tester, '对话');
+    await settle(tester);
+    await tester.tap(find.byTooltip('打开侧栏').hitTestable());
+    await settle(tester);
+    final held = await tester.startGesture(tester.getCenter(find.byTooltip('收起侧栏').hitTestable()));
+    await rail(tester, '领航');
+    await settle(tester);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget, reason: '领航 has its own list and toggle');
+    await held.up();
+    await settle(tester);
+    expect(find.byTooltip('收起侧栏').hitTestable(), findsNothing, reason: 'the release on the old page opened nothing on 领航');
+    await teardown(tester);
+  });
 
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

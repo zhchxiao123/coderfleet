@@ -66,6 +66,9 @@ function bridge() {
     'conversations/c2/changes': { etag: 'c2', full: true, order: [], followUps: [], turns: [] },
     lead: { etag: '1', enabled: false, configured: false, items: [], watching: [] },
     'lead/changes': { etag: '1', enabled: false, configured: false, items: [], watching: [] },
+    // 设置 (opened by Ctrl+,): no models chosen; 手机和其他电脑 not open to the network, nothing paired.
+    models: { models: [], uses: { lead: { chosen: '', missing: false }, translate: { chosen: '', missing: false }, titles: { chosen: '', missing: false } } },
+    mobile: { listening: { host: '127.0.0.1', port: 57381, beyondLoopback: false }, addresses: [], interfaces: [], extra: [], tailscale: null, devices: [], failures: [] },
   };
   const answer = path => new Promise(resolve => {
     const route = path.replace(/^\/v1\//, '').split('?')[0];
@@ -382,6 +385,29 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await fold();
       await settled();
       assert.equal(await evaluate(WIDTH), reached, 'unfolded at the width reached');
+      // A page without the list (设置 by Ctrl+, ; 项目 by the keyboard on the rail) hides it while its edge is still
+      // dragged: the drag ends there too, at the width reached when it was hidden.
+      for (const [name, go, view] of [
+        ['Ctrl+,', () => key(',', 'Comma', 188, 2), 'settings'],
+        ['项目 on the rail', async () => { await evaluate(`document.querySelector('.rail-btn[aria-label="项目"]').focus()`); await key('Enter', 'Enter', 13); }, 'projects'],
+      ]) {
+        const edge = await evaluate(`(() => { const box = document.querySelector('.sidebar-grip').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 50 }; })()`);
+        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', ...edge });
+        await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...edge, button: 'left', buttons: 1, clickCount: 1 });
+        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.x + 15, y: edge.y, button: 'left', buttons: 1 });
+        await pause(60);
+        const atHide = await evaluate(WIDTH);
+        await go();
+        await until(`CF.state.view.name === '${view}'`, `${name} did not open ${view}`);
+        assert.equal(await evaluate(`document.getElementById('app').classList.contains('resizing')`), false, `${name} ended the drag`);
+        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.x + 120, y: edge.y, button: 'left', buttons: 1 });
+        await pause(60);
+        await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edge.x + 120, y: edge.y, button: 'left', buttons: 0, clickCount: 1 });
+        assert.equal(await evaluate(WIDTH), atHide, `${name}: a move after the list was hidden did not change the width`);
+        assert.equal(await evaluate(`localStorage.getItem('cf.sidebarWidth') + 'px'`), atHide, `${name}: the setting is the width at the moment it was hidden`);
+        await evaluate(`document.querySelector('.rail-btn[aria-label="对话"]').click()`);
+        await until(`!!document.querySelector('.app.work-chat') && !!document.querySelector('.sidebar .conv-row')`, 'back to the conversations');
+      }
       await clean('at the end');
     } finally { close(); }
   } finally {

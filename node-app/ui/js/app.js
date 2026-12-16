@@ -7,6 +7,9 @@
   const rail = document.getElementById('rail');
   const sidebar = document.getElementById('sidebar');
   const main = document.getElementById('main');
+  // A sidebar-width drag in progress (the grip's, below); whatever hides the list (folding it, a page without it,
+  // the welcome screen) ends it at once: the width it reached is kept, later moves change nothing.
+  let endResize = null;
   if (CF.transport?.platform) document.body.classList.add('platform-' + CF.transport.platform);
 
   // A search hit's turn is where that one visit starts, not where the conversation opens next time.
@@ -189,6 +192,7 @@
   }
 
   function showWelcome() {
+    endResize?.();
     sidebar.hidden = true;
     rail.hidden = true;
     winbar.hidden = true;
@@ -279,8 +283,6 @@
   // which also brings the conversation list or takes it away, swaps them in place.
   // Opened on the way to a page (the rail's 对话), it is in place at once: { animate: false }.
   let folding = 0;
-  // Folding the list ends a sidebar-width drag in progress at once: the width it reached is kept, later moves change nothing.
-  let endResize = null;
   const setSidebar = (open, { animate = true } = {}) => {
     if (open === !appNode.classList.contains('sidebar-hidden')) return;
     if (animate) {
@@ -442,6 +444,7 @@
     renderRail();
     const chat = CF.state.view.name === 'chat';
     appNode.classList.toggle('work-chat',chat);
+    if (!chat) endResize?.();
     sidebar.hidden = !chat;
     if (!chat) return;
     renderConversations();
