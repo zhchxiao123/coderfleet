@@ -2736,9 +2736,19 @@ class _StartBlockState extends State<_StartBlock> {
     // (Flat, as a line of the conversation: what it is, then the conversation's name, which opens it. Under a reply that already says
     // what was handed over, the words it went with are under 查了什么, not repeated here.)
     return Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // One line where it fits; on a narrow screen or with large text 查了什么 and 撤回 go to the next line, never over the edge.
-      LayoutBuilder(builder: (context, box) => Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
-        ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth), child: Row(mainAxisSize: MainAxisSize.min, children: [
+      // One line where it fits (the name gives way, cut short); only when its label, its links and some of the name cannot share
+      // a line (a narrow screen, large text) do 查了什么 and 撤回 go to the next one, never over the edge.
+      LayoutBuilder(builder: (context, box) {
+        final scaler = MediaQuery.textScalerOf(context);
+        double width(String text, {FontWeight? weight}) => (TextPainter(text: TextSpan(text: text, style: TextStyle(fontSize: 12.5, fontWeight: weight)),
+            textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)..layout()).width;
+        final links = <Widget>[
+          if (widget.brief) _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
+          if (widget.brief && item.canUndo) undo,
+        ];
+        final linksWidth = !widget.brief ? 0.0 : width(open ? '收起' : '查了什么') + 16 + (item.canUndo ? width('撤回') + 16 : 0);
+        final fits = 19 + width('已开新对话', weight: FontWeight.w600) + 8 + 20 + width('一二三四五六') + (item.undone ? width('已撤回') + 6 : 0) + 4 + linksWidth <= box.maxWidth;
+        final head = <Widget>[
           Icon(Icons.subdirectory_arrow_right_rounded, size: 15, color: palette.accent), const SizedBox(width: 4),
           Text('已开新对话', maxLines: 1, softWrap: false, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12.5)),
           const SizedBox(width: 8),
@@ -2750,13 +2760,14 @@ class _StartBlockState extends State<_StartBlock> {
             ])),
           )),
           if (item.undone) Padding(padding: const EdgeInsets.only(left: 6), child: Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12))),
-        ])),
+        ];
         // Under a reply (whose footer has the time): 查了什么 and 撤回 end this same line.
-        if (widget.brief) ...[
-          _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
-          if (item.canUndo) undo,
-        ],
-      ])),
+        if (fits) return Row(children: [...head, if (links.isNotEmpty) const SizedBox(width: 4), ...links]);
+        return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth), child: Row(mainAxisSize: MainAxisSize.min, children: head)),
+          ...links,
+        ]);
+      }),
       if (!widget.brief && (item.said.isNotEmpty || item.attachments.isNotEmpty)) Padding(padding: const EdgeInsets.only(left: 19), child: Text(
           '${_clip(item.said, 140)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}', maxLines: 2, overflow: TextOverflow.ellipsis,
           style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),

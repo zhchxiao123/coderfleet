@@ -71,6 +71,8 @@ void main() {
     await tester.scrollUntilVisible(reply, 300, scrollable: _thread);
     await settle(tester, 2);
     expect(_in('l1', find.text('已开新对话')), findsOneWidget);
+    // One line at a phone's width, the long name cut short: 查了什么 sits beside it, not under it.
+    expect(tester.getCenter(_in('l1', find.text('查了什么'))).dy, moreOrLessEquals(tester.getCenter(_in('l1', find.text('已开新对话'))).dy, epsilon: 2));
     // What it was told is not repeated under the reply; it is under 查了什么.
     expect(find.textContaining('构建号用下一个没用过的'), findsNothing);
     await tester.tap(_in('l1', find.text('查了什么')));
