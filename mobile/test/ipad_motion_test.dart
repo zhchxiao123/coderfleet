@@ -6,7 +6,7 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent, kSecondaryMouseButton;
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
@@ -2504,6 +2504,182 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await settle(tester);
       expect(fake.requests.skip(before).where((r) => r['method'] == 'POST'), isEmpty, reason: '领航 sent nothing');
+      await teardown(tester);
+    });
+  }
+
+  // Review of bad29789: a scroll between frames leaves layout out of date. A handover right after it still takes
+  // the covered, folded or left controls out of the screen reader's reach at once (send, a list row), and a
+  // wide code block in the chat stops where it is, like the chat itself.
+  Future<FakeBackend> scrolledChat(WidgetTester tester, Size size, {bool wideCode = false}) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    for (var i = 0; i < 36; i++) {
+      fake.conversation('coderfleet', '列表里的对话 $i');
+    }
+    final chat = fake.conversation('coderfleet', '正在看的对话');
+    const fence = '```';
+    for (var i = 0; i < (wideCode ? 1 : 15); i++) {
+      fake.addTurn(chat['id'], {
+        'prompt': '第 $i 轮',
+        'answer': wideCode ? '$fence\n${'wide_code_' * 90}\n$fence' : '第 $i 轮的回答，${'把这一行撑长。' * 120}',
+      });
+    }
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('正在看的对话').first);
+    await settle(tester);
+    await tester.enterText(find.descendant(of: find.byType(ChatScreen), matching: find.byType(TextField)).first, '留着的草稿');
+    await tester.pump();
+    return fake;
+  }
+
+  /// A mouse wheel turn at [at] (no frame after it): the scroll has moved, layout waits for the next frame.
+  Future<void> wheelAt(WidgetTester tester, Offset at, ScrollPosition position, double by) async {
+    final before = position.pixels;
+    await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: Offset(0, by), kind: PointerDeviceKind.mouse));
+    expect(position.pixels, isNot(before), reason: 'the wheel scrolled');
+  }
+
+  final changes = <String, Future<void> Function(WidgetTester)>{
+    'toggle': (t) => t.tap(find.byTooltip('打开侧栏')),
+    'cmd': (t) => cmdKey(t, LogicalKeyboardKey.backslash),
+    'menu': (t) => rail(t, '定时'),
+  };
+  for (final entry in changes.entries) {
+    for (final size in entry.key == 'menu' ? [portrait, landscape] : [portrait]) {
+      for (final framed in [false, true]) {
+        final name = '${size == portrait ? 'portrait' : 'landscape'}-wheel-${entry.key}-reader-send${framed ? '-framed' : ''}';
+        testWidgets('handover $name: 滚轮滚动对话${framed ? '（之后一帧）' : ''} → ${entry.key == 'menu' ? '点左轨「定时」' : entry.key == 'cmd' ? '⌘\\ 打开浮层' : '点收展按钮打开浮层'} → 读屏当场点发送', (tester) async {
+          final reader = tester.ensureSemantics();
+          final fake = await scrolledChat(tester, size);
+          final position = transcriptOf(tester)!.position;
+          position.jumpTo(position.maxScrollExtent / 2);
+          await tester.pump();
+          expect(sendForReader, findsOne, reason: 'the reader finds 发送 before');
+          await wheelAt(tester, const Offset(640, 410), position, 32);
+          if (framed) await tester.pump();
+          await entry.value(tester);
+          expect(sendForReader, findsNothing, reason: 'the reader no longer finds 发送, before any frame');
+          if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
+          await settle(tester);
+          expect(fake.requests.where((r) => r['method'] == 'POST' && '${r['path']}'.endsWith('/turns')), isEmpty, reason: 'nothing sent');
+          reader.dispose();
+          await teardown(tester);
+        });
+      }
+    }
+  }
+
+  final rowChanges = <String, (Size, Future<void> Function(WidgetTester))>{
+    'landscape-dock-toggle': (landscape, (t) => t.tap(find.byTooltip('收起侧栏').hitTestable())),
+    'landscape-dock-cmd': (landscape, (t) => cmdKey(t, LogicalKeyboardKey.backslash)),
+    'portrait-overlay-toggle': (portrait, (t) => t.tap(find.byTooltip('收起侧栏').hitTestable())),
+    'portrait-overlay-scrim': (portrait, (t) => t.tapAt(const Offset(650, 420))),
+    'portrait-overlay-escape': (portrait, (t) => t.sendKeyEvent(LogicalKeyboardKey.escape)),
+    'portrait-overlay-cmd': (portrait, (t) => cmdKey(t, LogicalKeyboardKey.backslash)),
+  };
+  for (final entry in rowChanges.entries) {
+    testWidgets('handover ${entry.key}-wheel-reader-row: 滚轮滚动列表 → 收起 → 读屏当场点另一行', (tester) async {
+      final reader = tester.ensureSemantics();
+      final fake = await scrolledChat(tester, entry.value.$1);
+      if (entry.value.$1 == portrait) await openOverlay(tester);
+      final row = find.semantics.byPredicate((node) {
+        final data = node.getSemanticsData();
+        return data.label.contains('列表里的对话') && data.hasAction(SemanticsAction.tap);
+      }, describeMatch: (_) => 'another chat of the list');
+      expect(row, findsAtLeast(1), reason: 'the reader finds the rows before');
+      final chat = snapshotOf(tester, fake).chat;
+      await wheelAt(tester, dockListPoint, listOf(tester)!.position, 18);
+      await entry.value.$2(tester);
+      expect(row, findsNothing, reason: 'the reader no longer finds a row, before any frame');
+      if (row.evaluate().isNotEmpty) tester.semantics.tap(row.first);
+      await settle(tester);
+      expect(snapshotOf(tester, fake).chat, chat, reason: 'the same chat stays open');
+      reader.dispose();
+      await teardown(tester);
+    });
+  }
+
+  for (final how in ['toggle', 'cmd', 'menu']) {
+    testWidgets('handover lead-wheel-$how-reader-send: 领航：滚轮滚动 → ${how == 'menu' ? '点左轨「定时」' : '打开浮层'} → 读屏当场点发送', (tester) async {
+      final reader = tester.ensureSemantics();
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(resetDebugVars);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = portrait;
+      addTearDown(tester.view.reset);
+      final fake = FakeBackend()..seedLead();
+      seedBoard(fake);
+      for (var i = 0; i < 22; i++) {
+        fake.leadItems.add({'id': 'user$i', 'at': '2026-11-30T12:00:00Z', 'type': 'user', 'text': '$i ${'撑长领航的对话。' * 50}'});
+      }
+      await pumpApp(tester, fake, openHistory: false);
+      await workspacePage(tester, '领航');
+      await tester.enterText(find.byType(TextField).last, '领航草稿');
+      await tester.pump();
+      final position = tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .map((s) => s.position)
+          .where((p) => p.hasContentDimensions && p.maxScrollExtent > 0)
+          .reduce((a, b) => a.maxScrollExtent > b.maxScrollExtent ? a : b);
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pump();
+      expect(sendForReader, findsOne, reason: 'the reader finds 发送 before');
+      await wheelAt(tester, const Offset(630, 450), position, 38);
+      await changes[how]!(tester);
+      expect(sendForReader, findsNothing, reason: 'the reader no longer finds 发送, before any frame');
+      if (sendForReader.evaluate().isNotEmpty) tester.semantics.tap(sendForReader);
+      await settle(tester);
+      expect(fake.requests.where((r) => r['method'] == 'POST' && r['path'] == 'lead/messages'), isEmpty, reason: '领航 sent nothing');
+      reader.dispose();
+      await teardown(tester);
+    });
+  }
+
+  for (final trackpad in [false, true]) {
+    testWidgets('handover portrait-fling-code-${trackpad ? 'trackpad' : 'finger'}: 竖屏：${trackpad ? '触控板' : '手指'}快速横向滑动对话里的代码块未抬起 → 打开浮层 → 不再移动', (tester) async {
+      await scrolledChat(tester, portrait, wideCode: true);
+      final code = tester
+          .stateList<ScrollableState>(find.descendant(of: find.byType(ChatScreen), matching: find.byType(Scrollable)))
+          .where((s) => s.position.axis == Axis.horizontal && s.position.maxScrollExtent > 300)
+          .single;
+      final position = code.position, at = tester.getCenter(find.byWidget(code.widget));
+      final pad = TestPointer(51, PointerDeviceKind.trackpad);
+      final finger = trackpad ? null : await tester.createGesture();
+      if (trackpad) {
+        await tester.sendEventToBinding(pad.panZoomStart(at, timeStamp: Duration.zero));
+      } else {
+        await finger!.down(at, timeStamp: Duration.zero);
+      }
+      for (var i = 1; i <= 6; i++) {
+        final stamp = Duration(milliseconds: 12 * i);
+        if (trackpad) {
+          await tester.sendEventToBinding(pad.panZoomUpdate(at, pan: Offset(-20.0 * i, 0), timeStamp: stamp));
+        } else {
+          await finger!.moveBy(const Offset(-20, 0), timeStamp: stamp);
+        }
+        await tester.pump(const Duration(milliseconds: 12));
+      }
+      final at0 = position.pixels;
+      expect(at0, greaterThan(0), reason: 'the code block scrolled');
+      await tester.tap(find.byTooltip('打开侧栏'));
+      // No further move: frames go by, the block stays where it was.
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(position.pixels, closeTo(at0, 0.5), reason: 'frame $i after the switch');
+      }
+      expect(overlayPanel, findsOneWidget);
+      if (trackpad) {
+        await tester.sendEventToBinding(pad.panZoomEnd());
+      } else {
+        await finger!.up();
+      }
+      await settle(tester);
+      expect(position.pixels, closeTo(at0, 0.5), reason: 'after the lift');
       await teardown(tester);
     });
   }
