@@ -2145,9 +2145,11 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-history { border-top:1px solid var(--line); margin:23px 0; }
 .lb-history>summary { padding:16px 0; font-weight:600; }
 .lb-history>summary small { flex:1; font-weight:400; }
-/* The box under a task floats over the page's end; a rim in the page's colour keeps what scrolls under it from showing around it. */
-.lb-detail .lb-reply { position:sticky; bottom:12px; z-index:2; margin-top:26px; background:var(--surface); box-shadow:var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
-.lb-detail .lb-reply:focus-within { box-shadow:0 0 0 1.5px var(--accent),var(--shadow-float),0 -14px 16px 10px var(--canvas),0 16px 0 12px var(--canvas); }
+/* The box under a task sits in an opaque band after the page's end, kept at the pane's foot: at the end of the page the last line
+   is above the band, never under it. No shadow reaches up over the page. */
+.lb-detail .lb-dock { position:sticky; bottom:0; z-index:2; margin-top:26px; padding:10px 0 max(14px,env(safe-area-inset-bottom)); background:var(--canvas); }
+.lb-detail .lb-reply { margin:0; background:var(--surface); box-shadow:0 0 0 1px var(--line); }
+.lb-detail .lb-reply:focus-within { box-shadow:0 0 0 1.5px var(--accent); }
 .lb-results { overflow:auto; flex:1; padding:26px max(24px,calc(50% - 375px)); overflow-wrap:anywhere; }
 .lb-results article { margin:24px 0; padding:18px 20px; border-radius:var(--soft-r-block); background:var(--soft-block); }
 .lb-results .lead-files { margin:10px 0; }
@@ -2159,7 +2161,8 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-list .lb-quick .lb-row select { flex:0 1 auto; }
 .lb-list .lb-quick .lb-row textarea { min-height:26px; }
 .lb-detail .lb-reply textarea { resize:none; }
-.lb-detail { scroll-padding-bottom:132px; }
+.lb-detail { scroll-padding-bottom:calc(var(--lb-dock,0px) + 12px); }
+.pn-detail:has(> .lb-dock) { padding-bottom:0; }
 .lb-nav.active[title="全部频道"] { color:var(--text); background:var(--hover); }
 
 /* Workspace navigation remains in place. Only work conversations have a second sidebar. */
@@ -2306,7 +2309,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 /* The box under the task is one line until it is typed in, so it does not cover the steps. */
 .pn-detail .lb-reply textarea { height:26px; min-height:0; resize:none; }
 .pn-detail .lb-reply:not(:focus-within) .lb-row { display:none; }
-.pn-detail .lb-reply:focus-within textarea { height:64px; }
+.pn-detail .lb-reply:focus-within textarea { height:auto; min-height:64px; max-height:150px; field-sizing:content; }
 /* The task under 领航's words: its steps as a bar (done and being done in the accent, the user's and what did not pass in ember). */
 .pn-ticket .lb-row:last-child { margin-top:10px; }
 .pn-bar { display:flex; gap:4px; margin:10px 0 8px; }

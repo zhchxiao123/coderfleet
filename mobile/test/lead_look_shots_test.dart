@@ -1,5 +1,6 @@
 // Renders 领航's pages at iPhone size, light and dark, into $LEAD_LOOK_SHOTS (for looking at the 柔卡 look, not compared).
-// Skipped unless that variable names a directory, so the suite does not depend on the machine's fonts.
+// Skipped unless that variable names a directory, so the suite does not depend on the machine's fonts; the check that a task's
+// reply does not cover its page runs always.
 import 'dart:convert';
 import 'dart:io';
 
@@ -160,6 +161,62 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('leadWait')));
       await settle(tester, 4);
       await screenshot(tester, '$out/$name-11-overview.png');
+      await teardown(tester);
+    });
+  }
+
+  // The reply under a task is laid out after its page, not over it: read to the end, the page's last line and the 成果 and
+  // 过程 blocks sit above the reply, on a tall phone with a home indicator, in a short window, and with several lines typed.
+  // (Checked always; pictures only when LEAD_LOOK_SHOTS is set.)
+  for (final (name, size, bottom) in [('iphone', const Size(1170, 2532), 102.0), ('short', const Size(1170, 1260), 0.0)]) {
+    testWidgets('a long task page ends above its reply ($name)', (tester) async {
+      final b = _backend();
+      final said = currentTime().add(const Duration(minutes: 1)).toUtc().toIso8601String();
+      final task = (b.lead!['board']['tasks'] as List).first as Map<String, dynamic>;
+      (task['history'] as List).insert(0, {'text': '${'核对完成，结论和依据都写进了交付说明。' * 14}最后一行：PR 上也没有审查记录和远端检查。', 'at': currentTime().add(const Duration(minutes: 2)).toUtc().toIso8601String(), 'kind': 'lead'});
+      b.leadItems.add({'id': 'say1', 'type': 'user', 'taskId': 't1', 'text': '继续快速完成', 'at': said});
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = FakeViewPadding(bottom: bottom);
+      tester.view.viewPadding = FakeViewPadding(bottom: bottom);
+      addTearDown(tester.view.reset);
+      await _open(tester, b, ThemeMode.light);
+      tester.view.physicalSize = size;
+      await workspacePage(tester, '任务');
+      await tester.tap(find.text('待验收 1'));
+      await settle(tester);
+      await tester.tap(find.text('任务详情加成果预览（两端）').first);
+      await settle(tester);
+      final list = find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('taskProcess')), 200, scrollable: list);
+      await settle(tester, 2);
+      await tester.tap(find.byKey(const ValueKey('taskProcess')));
+      await settle(tester);
+      Future<void> toEnd() async {
+        // (A lazy list learns its full length as it is built: jump until its end stops moving.)
+        for (var extent = -1.0; extent != tester.state<ScrollableState>(list).position.maxScrollExtent;) {
+          final position = tester.state<ScrollableState>(list).position;
+          extent = position.maxScrollExtent;
+          position.jumpTo(extent);
+          await settle(tester, 2);
+        }
+      }
+      void endsAbove(String when) {
+        final reply = tester.getRect(find.byKey(const ValueKey('taskReply')));
+        final last = tester.getRect(find.descendant(of: find.byKey(const ValueKey('taskTalk')), matching: find.textContaining('最后一行：', findRichText: true)).last);
+        final page = tester.getRect(list);
+        expect(last.bottom, lessThanOrEqualTo(page.bottom), reason: '$when: the last line is inside the page');
+        expect(page.bottom, lessThanOrEqualTo(reply.top), reason: '$when: the reply is under the page, not over it');
+        expect(reply.bottom, lessThanOrEqualTo(size.height / 3 - bottom / 3), reason: '$when: the reply clears the home indicator');
+      }
+      await toEnd();
+      endsAbove('read to the end');
+      if (out.isNotEmpty) await screenshot(tester, '$out/light-12-task-end-$name.png');
+      await tester.enterText(find.byKey(const ValueKey('taskReply')), List.generate(5, (i) => '第${i + 1}行补充要求').join('\n'));
+      await settle(tester, 2);
+      await toEnd();
+      endsAbove('five lines typed');
+      if (out.isNotEmpty) await screenshot(tester, '$out/light-13-task-multiline-$name.png');
       await teardown(tester);
     });
   }

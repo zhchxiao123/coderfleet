@@ -473,8 +473,9 @@
         : h('p.lb-muted',done ? '这件任务没有留下文件。' : '还没有成果文件。做完会放在这里。'),
       suggestion ? null : process,
       active ? talk(t) : null,
-      active ? h('div.lb-quick.lb-reply',reply,row(h('small.lb-muted','回答你的是一直跟着这件任务的那条会话，不用重讲背景'),h('div.spacer'),
-        button('发送',()=>act('reply',{text:reply.value}),'primary'))) : null);
+      // The reply sits in a band after the page, kept at the pane's foot; at the end of the page nothing is under it.
+      active ? h('div.lb-dock',h('div.lb-quick.lb-reply',reply,row(h('small.lb-muted','回答你的是一直跟着这件任务的那条会话，不用重讲背景'),h('div.spacer'),
+        button('发送',()=>act('reply',{text:reply.value}),'primary')))) : null);
   }
 
   const signal = status => h('i.lb-signal.'+status,status==='review'||status==='done'?CF.icon('check',12):null);
@@ -522,6 +523,25 @@
       })),search,bucket==='历史'||bucket==='待验收'?null:quick(),entries);
     draw();
     return list;
+  }
+  /**
+   * The reply band's height, as the pane's --lb-dock (what is scrolled into view stops above the band). When the band grows
+   * (the box opens or takes more lines) while the page is read to its end, the end stays in view instead of going under it.
+   */
+  let docked = null;
+  function dock(pane) {
+    docked?.disconnect();
+    docked = null;
+    const band = pane?.querySelector(':scope > .lb-dock');
+    if (!band || typeof ResizeObserver !== 'function') return;
+    let height = 0;
+    docked = new ResizeObserver(() => {
+      const next = band.offsetHeight, grown = next - height;
+      pane.style.setProperty('--lb-dock', next+'px');
+      if (height && grown > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - grown - 2) pane.scrollTop = pane.scrollHeight;
+      height = next;
+    });
+    docked.observe(band);
   }
   function render(state, parts, refresh) {
     sync();
@@ -571,6 +591,7 @@
         next.scrollTop = match ? match.getBoundingClientRect().top - y : top;
       }
     }
+    dock(next);
     if (focused?.dataset.draft) {
       const box = [...host.querySelectorAll('[data-draft]')].find(n=>n.dataset.draft === focused.dataset.draft);
       if (box) box.hidden = false;

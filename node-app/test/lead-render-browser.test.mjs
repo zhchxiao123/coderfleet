@@ -506,3 +506,39 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
   assert.deepEqual(result.talk, ['只要对比，不要改代码', '好，我只写对比']);
   assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
 });
+
+test('a task read to its end shows its last line above the reply: the reply is laid out after the page, no shadow reaches over it', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const long = '核对完成，结论和依据都写进了交付说明。'.repeat(14) + '最后一行：PR 上也没有审查记录和远端检查。';
+    const task = { id: 't', title: '长正文任务', summary: '摘要', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
+      budget: 12, rounds: 3, conversations: [], workers: [], deliverables: [],
+      steps: Array.from({ length: 11 }, (_, i) => ({ text: '步骤' + i, by: 'lead', who: '领航', state: i < 8 ? 'done' : 'todo', label: '', note: '' })),
+      history: [{ text: long, kind: 'lead', at: '2026-12-16T09:05:00.000Z' }] };
+    CF.state.backendId = 'local';
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [{ id: 'u1', type: 'user', taskId: 't', text: '继续', at: '2026-12-16T09:00:00.000Z' }], run: '', draft: '', step: '' };
+    CF.app = { rerender() {} };
+    const boardNode = CF.h('div.lb-host.expanded', { style: 'height:520px' });
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap: {}, transcript: {} }, draw);
+    CF.leadBoard.navigate({ section: '任务', taskId: 't' });
+    draw();
+    const pane = boardNode.querySelector('.lb-detail');
+    pane.querySelector('.pn-process summary').click();
+    pane.scrollTop = pane.scrollHeight;
+    const band = pane.querySelector(':scope > .lb-dock');
+    const answer = pane.querySelector('.pn-line.lead');
+    const box = band.querySelector('.lb-reply');
+    document.querySelector('#result').textContent = JSON.stringify({
+      atEnd: Math.abs(pane.scrollTop + pane.clientHeight - pane.scrollHeight) < 2,
+      lastAbove: answer.getBoundingClientRect().bottom <= band.getBoundingClientRect().top,
+      bandAtFoot: Math.abs(band.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom) < 1,
+      bandOpaque: getComputedStyle(band).backgroundColor === getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()
+        || !/rgba\(.*,\s*0(\.\d+)?\)$/.test(getComputedStyle(band).backgroundColor),
+      shadow: getComputedStyle(box).boxShadow,
+    });
+  });
+  assert.deepEqual([result.atEnd, result.lastAbove, result.bandAtFoot, result.bandOpaque], [true, true, true, true], JSON.stringify(result));
+  // Only a hairline round the box: nothing offset upward over the page.
+  assert.doesNotMatch(result.shadow, /-\d+px/, result.shadow);
+});
