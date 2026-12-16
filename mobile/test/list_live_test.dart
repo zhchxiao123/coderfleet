@@ -2135,6 +2135,54 @@ void main() {
     await back(tester);
     await teardown(tester);
   });
+
+  // ── The review of 55ee83d6: an older backend leaving from a page with no list waits for the first new answer; only the
+  // list slid over ends an asking, not the docked one built as the iPad turns. ──
+
+  testWidgets('an older backend (no times), iPhone chat open: a turn that ended there in front is not told on leaving; one after, told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..placed = false;
+    final mine = fake.conversation('coderfleet', '对话里结束的', status: 'running');
+    final other = fake.conversation('coderfleet', '后台结束的', status: 'running');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier);
+    await settle(tester, 3);
+    await tester.tap(find.text('对话里结束的'));
+    await settle(tester, 4);
+    say(fake, mine, '', status: 'done', says: 'done here'); // seen in the chat; the list, not on screen, rests
+    await settle(tester, 4);
+    await away(tester);
+    await settle(tester, 6);
+    expect(notifier.shown, isEmpty, reason: 'the first answer is the start');
+    say(fake, other, '', status: 'done');
+    await settle(tester, 6);
+    expect(told(notifier), [('后台结束的', ConversationEventKind.done)]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  for (final turn in [(from: const Size(744, 1133), to: const Size(1133, 744), name: 'upright to landscape (the docked list built)'),
+                      (from: const Size(1133, 744), to: const Size(744, 1133), name: 'landscape to upright (the list not slid over)')]) {
+    testWidgets('iPad turned ${turn.name} while 设置工作区 asks slowly: the answer still leads on (picker)', (tester) async {
+      final app = await slowProjects(tester, usable: true);
+      tester.view.physicalSize = turn.from;
+      await settle(tester, 5);
+      app.arm();
+      await tester.tap(find.text('设置工作区'));
+      await settle(tester, 2);
+      tester.view.physicalSize = turn.to;
+      await settle(tester, 4);
+      app.slow.complete();
+      await settle(tester, 5);
+      expect(find.text('在哪个项目里对话？'), findsOneWidget);
+      await tester.tap(find.text('coderfleet').last);
+      await settle(tester, 4);
+      expect(find.text('先写好的需求'), findsOneWidget, reason: 'the draft goes along');
+      await teardown(tester);
+    });
+  }
 }
 
 class _Notifier implements Notifier {

@@ -1234,7 +1234,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       builder: (_, pane, _) => WorkspaceLayout(
         rail: rail,
         // The list slid over (iPad portrait) is put in front when opened, as the phone's drawer is.
-        contextList: section == null ? _Covering(child: _conversationsContextList(current)) : pane,
+        contextList: section == null ? _Covering(slidOver: true, child: _conversationsContextList(current)) : pane,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
         child: mainStack,
@@ -1644,17 +1644,24 @@ class _UpdateBar extends StatelessWidget {
 /// The phone's drawer and the iPad's list slid over, built only while open: each opening is an overlay put in front
 /// ([RouteCount]), as a pushed page is.
 class _Covering extends StatefulWidget {
-  const _Covering({required this.child});
+  const _Covering({required this.child, this.slidOver = false});
   final Widget child;
+  /// The list that slides over on an iPad held upright: put in front only then, not where it is docked (it is part of
+  /// the page there, built as the iPad turns to landscape).
+  final bool slidOver;
   @override
   State<_Covering> createState() => _CoveringState();
 }
 
 class _CoveringState extends State<_Covering> {
+  bool _counted = false;
+
   @override
-  void initState() {
-    super.initState();
-    RouteCount.instance.shown++;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_counted) return;
+    _counted = true;
+    if (!widget.slidOver || layoutClassOf(context) == LayoutClass.medium) RouteCount.instance.shown++;
   }
 
   @override

@@ -287,13 +287,16 @@ class BackgroundWatch {
     if (_told.length > 2000) _told.clear();
     // What came after the moment it left (in the app switcher) is compared with the list as it was then.
     _baseline = current && feed.loaded ? before ?? feed.conversations : null;
-    _seen = null;
     _failures = feed.scheduleFailures;
     _tasks = feed.taskNotices;
     _said = feed.leadNotices;
     if (_since != null) _told.addAll(held);
-    // What the feed took in after that moment is looked at right away.
-    if (feed.loaded) _changed();
+    // What the feed took in after that moment is looked at right away: placed by the backend's times, or compared with
+    // the list at that moment. With neither (an older backend, the list not on screen), the list the feed holds is from
+    // before (what ended in the chat was seen there): the first new answer is the start instead.
+    final now = _since != null || _baseline != null;
+    _seen = now ? null : feed.conversations;
+    if (feed.loaded && now) _changed();
   }
 
   bool get watching => _feed != null;
