@@ -258,7 +258,10 @@ async function imageCommand(verb: string | undefined, args: string[]): Promise<v
 }
 
 try {
-  if (mode === 'serve') {
+  if (mode === 'supervise' && argv[2]) {
+    const { supervise } = await import('./local-keeper.js');
+    await supervise(process.argv[1]!,configPath,argv[2]);
+  } else if (mode === 'serve') {
     // Turns run in containers, so stopping the service never stops their work.
     const stop = (): void => {
       server.close(() => process.exit(0));
@@ -266,7 +269,8 @@ try {
     };
     const server = await serve(configPath, { onShutdown: stop });
     console.log(new Date().toISOString() + ' CoderFleet backend ' + VERSION + ' (pid ' + process.pid + ') listening on ' + JSON.stringify(server.address()));
-    const close = () => server.close();
+    if (process.env.CODERFLEET_MANAGED==='1' && process.send) process.send('ready');
+    const close = () => stop();
     process.once('SIGTERM', close);
     process.once('SIGINT', close);
   } else if (mode === 'init') {

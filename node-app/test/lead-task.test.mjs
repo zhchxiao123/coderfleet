@@ -73,7 +73,7 @@ test('a task 领航 does itself: opened without a conversation, written with upd
   const replies = [];
   r.w.script = ({ said, results }) => {
     if (!said.includes('对比')) return '没事';
-    if (!results) return [['open_task', { goal: '对比两个分支的登录实现' }]];
+    if (!results) return [['open_task', { goal: '对比一下两个分支的登录实现，顺便讲清楚断线重连有什么差别', title: '登录实现对比' }]];
     replies.push(results);
     const step = replies.length;
     if (step === 1) {
@@ -90,6 +90,8 @@ test('a task 领航 does itself: opened without a conversation, written with upd
   const task = lead.view().board.tasks.find(item => item.id === id);
   assert.ok(task, 'opened: ' + JSON.stringify(replies));
   assert.deepEqual(task.conversations, []);
+  // Named by the short title 领航 gave it, not the user's words.
+  assert.equal(task.title, '登录实现对比');
   assert.equal(r.w.counts.start, 0);
   assert.deepEqual([task.phase, task.label, task.status], ['accept', '待验收', 'wait']);
   assert.equal(task.summary, '对比写好了：B 更省事');

@@ -106,7 +106,11 @@ export interface CodexSpec extends BaseSpec { vendor_directory: string }
 
 function codexPath(): string {
   try { return execFileSync('bash', ['-lc', 'command -v codex'], { encoding: 'utf8', timeout: 10_000 }).trim(); }
-  catch { throw new Error('Codex CLI is not installed in this container'); }
+  catch (error) {
+    // A failed fork or a timeout cannot tell us whether the CLI is installed.
+    if ((error as {status?:number}).status !== 1 || /Resource temporarily unavailable|EAGAIN/i.test(String(error))) throw error;
+    throw new Error('Codex CLI is not installed in this container');
+  }
 }
 
 const RPC_TIMEOUT = 60_000;

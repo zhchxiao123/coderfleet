@@ -33,6 +33,8 @@ export interface Assignment {
     start?: string; base?: string; checkout?: string; target?: string; from?: string };
   project?: string;
   answerOnly?: boolean;
+  autoSwitch?: boolean;
+  model?:string;
   goal: string;
   check: string;
   steps: string[];
@@ -82,11 +84,12 @@ export function review(turn: Pick<Turn,'id'>, input: Record<string, unknown>, ve
   const summary = text(input.summary).trim().slice(0,400);
   const evidence = text(input.evidence).trim().slice(0,600);
   const next = text(input.next).trim().slice(0,500);
-  const unconfirmed = text(input.unconfirmed).trim().slice(0,400);
+  const scope = text(input.scopeNote).trim().slice(0,400);
+  const unconfirmed = text(input.unconfirmed).trim().slice(0,400) || (input.ui === 'unconfirmed' ? '界面尚未验证' : '');
   const verdict = input.verdict === 'ready' && evidence && summary ? 'ready'
     : input.verdict === 'gap' && next ? 'gap' : 'blocked';
   return { turn:turn.id, verdict, summary:summary || '没有明确的核对结论，需你查看',
-    evidence: [evidence, ...verified, ...(seen.length ? ['看过的截图 · ' + seen.join('、')] : [])].filter(Boolean).join('\n').slice(0,1600), next,
+    evidence: [evidence, scope && '验证范围：' + scope, ...verified, ...(seen.length ? ['看过的截图 · ' + seen.join('、')] : [])].filter(Boolean).join('\n').slice(0,1600), next,
     ...(unconfirmed ? { unconfirmed } : {}), ...(seen.length ? { screenshots: seen } : {}) };
 }
 
@@ -101,7 +104,18 @@ export function transient(turn: Turn): boolean {
     && /ECONNREFUSED|EAI_AGAIN|ENETUNREACH|connect ETIMEDOUT|连接超时|连接失败|服务暂不可用|\b503\b/i.test(cause);
 }
 
+export function startupFailure(turn: Turn): boolean {
+  return turn.status === 'failed' && turn.origin === 'node' && !turn.role && !turn.interrupted && !turn.cancelRequested &&
+    !turn.permission && !turn.tools.length && !turn.answer.trim() && !turn.heldMessages?.length &&
+    !turn.blocks?.some(b => b.kind === 'user') &&
+    /worker did not start|EAGAIN|Resource temporarily unavailable|SIGABRT|No conversation found with session ID|CLI is not installed|app-server did not answer/i.test(turn.error ?? '');
+}
+
 export function failureHint(error: string): string {
+  if (/EAGAIN|Resource temporarily unavailable|pthread_create/i.test(error)) return '容器无法创建进程或线程，等执行结束后在项目菜单重启该容器';
+  if (/worker did not start|SIGABRT|app-server did not answer/i.test(error)) return '执行进程异常退出或启动超时，请先检查项目容器';
+  if (/No conversation found with session ID/i.test(error)) return '原会话已不可用，请交接到新对话并保留工作目录';
+  if (/CLI is not installed/i.test(error)) return '容器中找不到执行工具，请检查项目镜像和账号类型';
   if (/quota|429|rate limit|额度|限流|余额/i.test(error)) return '账号额度或频率受限，检查账号后再继续';
   if (/context|too many tokens|上下文/i.test(error)) return '上下文过长，可将进展交接到新对话';
   if (/401|403|auth|登录|权限/i.test(error)) return '请先检查账号登录和权限';

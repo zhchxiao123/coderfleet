@@ -120,3 +120,24 @@ test('the version a review is bound to is the commit and the tracked files: untr
     assert.notEqual((await jobs.candidate(project, jobs.get('c1'))).tree, before.tree);
   } finally { await env.close(); }
 });
+
+test('empty retry detection permits only our own attachment symlink in an untouched checkout', async t => {
+  const {env,jobs,project,commit}=await setup();
+  t.after(env.close);
+  const job=await jobs.start(project,'c1','a1b2c3d4','startup');
+  const work=join(env.project,'.coderfleet-work',job.id);
+  const uploads=join(work,'.coderfleet-uploads');
+  const {unlinkSync, symlinkSync}=await import('node:fs');
+  assert.equal(await jobs.untouched(project,job),true);
+  unlinkSync(uploads);
+  symlinkSync('/tmp',uploads);
+  assert.equal(await jobs.untouched(project,job),false);
+  unlinkSync(uploads);
+  writeFileSync(uploads,'user data');
+  assert.equal(await jobs.untouched(project,job),false);
+  unlinkSync(uploads);
+  writeFileSync(join(work,'notes'),'user data');
+  assert.equal(await jobs.untouched(project,job),false);
+  commit(work,'notes','saved');
+  assert.equal(await jobs.untouched(project,job),false);
+});

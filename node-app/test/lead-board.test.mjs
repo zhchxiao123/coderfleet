@@ -72,11 +72,81 @@ test('a scoped user message never opens work in a guessed project, even with an 
   lead.say('排查 apple 登录',[],{channel});
   await r.settle(lead);
   assert.equal(r.w.counts.start,0);
-  assert.match(lead.view().items.at(-1).text,/在哪个项目执行/);
+  const card = lead.view().items.at(-1);
+  assert.deepEqual([card.kind, card.asked, card.options, card.free], ['projectChoice', '在哪个项目执行？', ['app', 'web'], false]);
+  await lead.answerAsk(card.id, { answer: '取消' });
   lead.say('在 app 排查登录',[],{channel});
   await r.settle(lead);
   assert.equal(r.w.counts.start,1);
   assert.equal(lead.view().board.tasks[0].channel,channel);
+});
+
+test('a project card survives restart, lists every eligible project, and dispatches the selected one once', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  const ids = Array.from({ length: 64 }, (_, i) => 'client-' + i);
+  r.host.projects = () => [app, ...ids.map(id => ({ ...app, id }))];
+  const started = [];
+  const start = r.host.start;
+  r.host.start = async (...args) => { started.push(args.slice(0, 3)); return start(...args); };
+  const lead = r.lead();
+  const channel = lead.boardAction({ action: 'channel', name: '客户端', projects: ids });
+  lead.boardAction({ action: 'pinProject', channel: 'project:client-63', pinned: true });
+  r.w.script = ({ results }) => results ? '已派发' : [['start_work', { text: '核对登录页', deliverable: 'answer' }]];
+  const ask = async () => {
+    lead.say('开始核对登录页', [], { channel });
+    await r.settle(lead);
+    return lead.view().items.findLast(item => item.kind === 'projectChoice' && !item.resolved);
+  };
+  const first = await ask();
+  assert.deepEqual(first.options, [ids.at(-1), ...ids.slice(0, -1)]);
+  assert.equal(first.asked, '在哪个项目执行？');
+  await lead.answerAsk(first.id, { answer: '取消' });
+  assert.deepEqual(started, []);
+  const second = await ask();
+  const resumed = r.lead();
+  await assert.rejects(resumed.answerAsk(second.id, { answers: { project: 'app' } }), /可用项目/);
+  await assert.rejects(resumed.answerAsk(second.id, { answer: ids[0] }, 'lead'), /本人/);
+  const choice = { answers: { project: ids[52] } };
+  const both = await Promise.allSettled([resumed.answerAsk(second.id, choice), resumed.answerAsk(second.id, choice)]);
+  assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
+  assert.deepEqual(started, [[ids[52], 'a', '核对登录页']]);
+  assert.equal(resumed.view().items.find(item => item.id === second.id).resolved.answer, ids[52]);
+});
+
+test('a saved task offers only its channel projects and starts that same task after the choice', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, { ...app, id: 'web' }, { ...app, id: 'docs' }];
+  const lead = r.lead();
+  const channel = lead.boardAction({ action: 'channel', name: '客户端', projects: ['app', 'web'] });
+  const id = lead.boardAction({ action: 'create', goal: '检查登录跳转', channel });
+  r.w.script = ({ said, results }) => results ? '好' : said.startsWith('开始稍后')
+    ? [['start_saved_task', { task: id }]]
+    : [['start_work', { text: '检查登录跳转', deliverable: 'answer' }]];
+  lead.say('开始稍后的登录任务');
+  await r.settle(lead);
+  const card = lead.view().items.find(item => item.kind === 'projectChoice');
+  assert.deepEqual(card.options, ['app', 'web']);
+  assert.equal(r.w.counts.start, 0);
+  await lead.answerAsk(card.id, { answers: { project: 'web' } });
+  await r.settle(lead);
+  assert.equal(r.w.counts.start, 1);
+  assert.deepEqual(lead.view().board.tasks.map(t => [t.id, t.project]), [[id, 'web']]);
+});
+
+test('an omitted project uses the sole project or the channel target without a card', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  r.w.script = ({ results }) => results ? '好' : [['start_work', { text: '核对结果' }]];
+  lead.say('开始核对结果');
+  await r.settle(lead);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, { ...app, id: 'web' }];
+  lead.say('开始核对网页', [], { channel: 'project:web' });
+  await r.settle(lead);
+  assert.deepEqual(r.lines().filter(i => i.type === 'intent' && i.action === 'start').map(i => i.projectId), ['app', 'web']);
+  assert.equal(r.lines().some(i => i.kind === 'projectChoice'), false);
 });
 
 test('saving and suggesting are separate from scheduling and survive a restart',async t=>{
@@ -251,7 +321,7 @@ test('a chat dispatch ties the lead reply to its implicit task and preserves the
   assert.equal(lead.taskLinks().get(task.conversations[0]).dispatched,true);
 });
 
-test('a delivery branch stands in one of six stages (or 已收尾) read from the task alone, with the rest in its note; a task of one code branch is never checked as a whole and is 待验收 once merged', async t => {
+test('a delivery branch distinguishes queued, running and stopped work and only shows a merge decision with a card; a task of one code branch is never checked as a whole and is 待验收 once merged', async t => {
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const { join } = await import('node:path');
   const r = await rig(); t.after(r.close);
@@ -273,43 +343,45 @@ test('a delivery branch stands in one of six stages (or 已收尾) read from the
   const turn = r.w.turn(c, { status: 'running' });
   assert.deepEqual(stand().slice(0, 2), ['working', '在做']);
   Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: at });
-  assert.deepEqual(stand(), ['working', '在做', '停下了：额度用完了']);
-  // Handed back with uncommitted changes: still 在做, why in the note.
+  assert.deepEqual(stand(), ['stopped', '执行失败', '额度用完了']);
+  // Handed back with uncommitted changes: review first, then pending the commit.
   turn.status = c.status = 'done';
   r.w.pending = { [c.id]: ['src/a.ts'] };
   job.candidate = r.w.candidate(c.id);
-  assert.equal(stand()[0], 'reviewing', 'the review the user asked for comes first');
+  assert.deepEqual(stand().slice(0, 2), ['pending', '待复审']);
+  assert.equal(task().running, 0, 'a review that has not started is not running');
   const reviewed = state => ({ id: 'rv' + state, conversation: 'rc', turn: 'rt', account: 'b', head: job.candidate.head, tree: job.candidate.tree, after: turn.id, by: 'rule', state, at });
-  board({ branchReviews: { [c.id]: [reviewed('running')] } });
+  board({ next: '等你在卡片上决定是否继续', branchReviews: { [c.id]: [reviewed('running')] } });
   lead = r.lead();
   assert.deepEqual(stand().slice(0, 2), ['reviewing', '复审中']);
+  assert.deepEqual([task().phase, task().line, task().next], ['work', '复审中', '']);
   board({ branchReviews: { [c.id]: [reviewed('changes')] } });
   lead = r.lead();
   assert.deepEqual(stand().slice(0, 2), ['review-failed', '复审要改']);
   assert.deepEqual(task().steps, []);
   board({ branchReviews: { [c.id]: [reviewed('pass')] } });
   lead = r.lead();
-  assert.deepEqual(stand(), ['working', '在做', '成果没齐：有改了没提交的文件 src/a.ts']);
+  assert.deepEqual(stand(), ['pending', '待提交', '成果没齐：有改了没提交的文件 src/a.ts']);
   // Passed, complete, the task's one code branch: its review is its check. The merge is decided next, with no overall check.
   r.w.pending = {};
   job.candidate = r.w.candidate(c.id);
   board({ branchReviews: { [c.id]: [{ ...reviewed('pass'), head: job.candidate.head }] } });
   lead = r.lead();
-  assert.deepEqual(stand().slice(0, 2), ['decide', '等你定合并到 main']);
+  assert.deepEqual(stand().slice(0, 2), ['pending', '待处理合并']);
   assert.deepEqual([task().phase, task().assessment], ['held', undefined]);
-  assert.match(task().guide, /分支交回了，合并等你定/);
+  assert.match(task().guide, /分支已交回，尚未合并/);
   // Decided: 合并中; decided and not in the target: the user's again, why in the note.
   job.approved = { target: 'main', head: job.candidate.head, key: job.candidate.key };
   assert.deepEqual(stand().slice(0, 2), ['merging', '合并中：合到 main']);
   job.mergeError = '合进了 research，不算交付';
-  assert.deepEqual(stand(), ['decide', '等你定合并', '确认了合并，但还没合进 main：合进了 research，不算交付']);
+  assert.deepEqual(stand(), ['stopped', '合并未完成', '确认了合并，但还没合进 main：合进了 research，不算交付']);
   // A second conversation in the task: checked as a whole first, so the branch waits for that check.
   delete job.approved; delete job.mergeError;
   const other = r.w.conv('文档');
   r.w.turn(other, { status: 'done', answer: '写好了' });
   board({ conversations: [c.id, other.id], delegated: [other.id], branchReviews: { [c.id]: [{ ...reviewed('pass'), head: job.candidate.head }] } });
   lead = r.lead();
-  assert.deepEqual(stand(), ['reviewing', '复审中', '等这件任务的整体核对，通过后才出合并决定']);
+  assert.deepEqual(stand(), ['pending', '待整体核对', '等这件任务的整体核对，通过后才出合并决定']);
   // Merged (closed by the facts, kept on the task): 已合并, and the task of one code branch is 待验收 without an overall check.
   delete r.w.jobs[c.id]; c.job = '';
   const delivered = { key: job.candidate.key, target: 'main', head: job.candidate.head, commit: 'c'.repeat(40), landing: job.candidate.landing, loose: [], only: false, at, branch: job.branch };
@@ -327,4 +399,137 @@ test('a delivery branch stands in one of six stages (or 已收尾) read from the
   board();
   lead = r.lead();
   assert.deepEqual(stand().slice(0, 2), ['closed', '已收尾：分支关了，没有合并']);
+});
+
+test('repeated proactive suggestions stay in the original channel, never duplicating or dispatching an active task',async t=>{
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead();
+  const proposal={action:'suggest',goal:'核查 PR #511 的远端提交',channel:'project:app'};
+  const id=lead.boardAction(proposal);
+  assert.equal(lead.boardAction({...proposal,goal:'核查  PR #511 的远端提交 '}),id);
+  assert.equal(r.lead().boardAction(proposal),id);
+  assert.equal(lead.view().board.tasks.length,1);
+  assert.equal(lead.view().board.tasks[0].state,'suggested');
+  assert.equal(r.w.counts.start,0);
+  assert.notEqual(lead.boardAction({...proposal,channel:''}),id);
+});
+
+test('one scan shares a conversation list across event detection, reviews and checks, and the next scan refreshes it', async t => {
+  const r = await rig(); t.after(r.close);
+  r.seed([], { enabled: true, patrol: false });
+  const lead = r.lead();
+  const conversation = r.w.conv('a');
+  r.w.turn(conversation, { status: 'running' });
+  lead.boardAction({ action: 'convert', conversation: conversation.id });
+  const reads = t.mock.method(r.host, 'conversations');
+  lead.scan();
+  assert.equal(reads.mock.callCount(), 1);
+  lead.scan();
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test('a task is named by the short title 领航 wrote, not the user\'s words; without one (or one too long) the goal\'s start stays', async t => {
+  const { taskTitle } = await import('../dist/lead-board.js');
+  assert.equal(taskTitle('发到对应的项目里面去里面可以做', ' iOS 测试版上传  TestFlight '), 'iOS 测试版上传 TestFlight');
+  assert.equal(taskTitle('跑回归'), '跑回归');
+  assert.equal(taskTitle('跑回归', '很'.repeat(41)), `${'很'.repeat(39)}…`);
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const id = lead.boardAction({ action:'create', goal:'帮我把 iOS 测试版打包传到 TestFlight，发到对应的项目里面去里面可以做', title:'iOS 测试版上传 TestFlight', channel:'project:app' });
+  const task = r.lead().view().board.tasks.find(item => item.id === id);
+  assert.equal(task.title, 'iOS 测试版上传 TestFlight');
+  assert.match(task.goal, /发到对应的项目里面去/);
+});
+
+test('a held task says why it is held: 已暂停 when the user paused it, 执行失败 when its round failed, else 停着', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const paused = r.w.conv('暂停的'), failed = r.w.conv('失败的'), linked = r.w.conv('只关联的');
+  r.w.turn(paused, { answer: '一半' });
+  const pausedId = lead.boardAction({ action: 'convert', conversation: paused.id });
+  lead.boardAction({ action: 'pause', id: pausedId, paused: true });
+  const turn = r.w.turn(failed, { status: 'running' });
+  const failedId = lead.boardAction({ action: 'convert', conversation: failed.id });
+  Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: new Date().toISOString() }); failed.status = 'failed';
+  r.w.turn(linked, { answer: '好了' });
+  const linkedId = lead.boardAction({ action: 'convert', conversation: linked.id });
+  const shown = id => { const task = lead.view().board.tasks.find(item => item.id === id); return [task.status, task.label]; };
+  assert.deepEqual(shown(pausedId), ['held', '已暂停']);
+  assert.deepEqual(shown(failedId), ['held', '执行失败']);
+  assert.deepEqual(shown(linkedId), ['held', '停着']);
+});
+
+test('a task opened without a title is named by a summary of the goal, never the whole sentence (open_task, save_task, suggest_task, start_work)', async t => {
+  const { taskTitle } = await import('../dist/lead-board.js');
+  assert.equal(taskTitle('请把 README 的安装步骤改成中文吧'), '把 README 的安装步骤改成中文');
+  assert.equal(taskTitle('麻烦你帮我看下为什么 CI 挂了'), '看下为什么 CI 挂了');
+  assert.equal(taskTitle('Fix the flaky login test, then open a PR'), 'Fix the flaky login test');
+  assert.ok([...taskTitle('很'.repeat(80))].length <= 24);
+  // What the task is about stays: past a greeting or 有个问题, a short topic said before the request, words that only look like asking.
+  for (const [goal, title] of [
+    ['你好，帮我修复登录页断线后丢失草稿的问题', '修复登录页断线后丢失草稿的问题'],
+    ['有个问题，帮我修复登录页断线后丢失草稿的问题', '修复登录页断线后丢失草稿的问题'],
+    ['我这边有个小问题，能不能帮我把请假审批的导出改成 Excel', '把请假审批的导出改成 Excel'],
+    ['嗯，那个，部署文档补一下', '部署文档补一下'],
+    ['登录页，帮我看看为什么白屏', '登录页 看看为什么白屏'],
+    ['请问能不能把日志轮转加上', '把日志轮转加上'],
+    ['请检查一下部署脚本', '检查部署脚本'],
+    ['请假审批流程优化', '请假审批流程优化'],
+    ['帮助文档补全', '帮助文档补全'],
+    ['请教一下 Flutter 的路由怎么配置', '请教一下 Flutter 的路由怎么配置'],
+  ]) assert.equal(taskTitle(goal), title, goal);
+  const goal = '帮我对比一下 app 两个分支的登录实现，顺便看看断线重连有什么区别，再用中文写个小结给我就行了';
+  for (const tool of ['open_task', 'save_task', 'suggest_task', 'start_work']) for (const title of ['', '登录与重连差异']) {
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead(); lead.setEnabled(true);
+    const args = tool === 'start_work' ? { project: 'app', text: goal, deliverable: 'answer' } : { goal };
+    if (title) args.title = title;
+    r.w.script = ({ results }) => results ? '记下了' : [[tool, args]];
+    lead.say(goal); await r.settle(lead);
+    const tasks = lead.view().board.tasks;
+    assert.equal(tasks.length, 1, tool);
+    assert.equal(tasks[0].title, title || '对比 app 两个分支的登录实现', `${tool} ${title || '(omitted)'}`);
+    assert.equal(tasks[0].goal, goal);
+  }
+  const preamble = '有个问题，帮我修复登录页断线后丢失草稿的问题';
+  for (const tool of ['open_task', 'save_task', 'suggest_task', 'start_work']) {
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead(); lead.setEnabled(true);
+    r.w.script = ({ results }) => results ? '记下了' : [[tool, tool === 'start_work' ? { project: 'app', text: preamble, deliverable: 'answer' } : { goal: preamble }]];
+    lead.say(preamble); await r.settle(lead);
+    assert.equal(lead.view().board.tasks[0]?.title, '修复登录页断线后丢失草稿的问题', tool);
+  }
+  // A conversation made a task, or a task the user named themselves: the name as it is.
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const conv = r.w.conv('请假审批流程优化');
+  const converted = lead.boardAction({ action: 'convert', conversation: conv.id });
+  const created = lead.boardAction({ action: 'create', goal: '请假审批流程优化' });
+  const titled = id => lead.view().board.tasks.find(task => task.id === id).title;
+  assert.deepEqual([titled(converted), titled(created)], ['请假审批流程优化', '请假审批流程优化']);
+});
+
+test('a task\'s colour state follows what its label says as it goes 执行失败 → 已暂停 → 已完成, though the failed round stays on record', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const conv = r.w.conv('失败后暂停再完成的');
+  const turn = r.w.turn(conv, { status: 'running' });
+  const id = lead.boardAction({ action: 'convert', conversation: conv.id });
+  Object.assign(turn, { status: 'failed', error: '额度用完了', finishedAt: new Date().toISOString() }); conv.status = 'failed';
+  const shown = () => { const task = lead.view().board.tasks.find(item => item.id === id);
+    return [task.status, task.label, task.failed, task.workers.some(w => !w.previous && w.failure)]; };
+  assert.deepEqual(shown(), ['held', '执行失败', true, true]);
+  lead.boardAction({ action: 'pause', id, paused: true });
+  assert.deepEqual(shown(), ['held', '已暂停', false, true]);
+  lead.boardAction({ action: 'pause', id, paused: false });
+  assert.deepEqual(shown(), ['held', '执行失败', true, true]);
+  lead.boardAction({ action: 'done', id });
+  assert.deepEqual(shown().slice(0, 3), ['done', '已完成', false]);
+});
+
+test('the tools that open a task ask 领航 for a short title', async () => {
+  const { SUGGEST, workSpec } = await import('../dist/lead-tools.js');
+  const spec = workSpec({ order: [], models: {} });
+  assert.match(spec.title.description, /不要照搬用户原话/);
+  assert.ok(JSON.stringify(SUGGEST).includes('title'));
 });

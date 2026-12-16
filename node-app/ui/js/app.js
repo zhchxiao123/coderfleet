@@ -244,8 +244,8 @@
     CF.app.go({ name: 'chat', projectId: target.id });
   } } }, CF.icon('compose', 15));
   // The conversation list's own row: where they come from, and a new one. Searching is the left column's.
-  const originTabs = h('div.lb-slices.origin-tabs');
-  const searchTop = h('div.sidebar-top.list-top', originTabs, newChat);
+  const originTabs = CF.sidebar.originTabs(name => { origin = name; renderSidebar(); });
+  const searchTop = h('div.sidebar-top.list-top', originTabs.node, newChat);
   const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter, matchesOrigin));
   // Background operations (image builds, container starts): a progress row above the backend row.
   const activityHost = h('div.activity-host');
@@ -362,7 +362,7 @@
     const active = view.name === 'lead' ? view.section || '领航' : '';
     const leadPage = (icon,label) => item(icon,label,active === label,()=>CF.app.go({name:'lead',section:label}));
     const tasks = leadPage('tasks','任务');
-    const pending = board?.tasks.filter(t=>t.status==='wait').length;
+    const pending = board?.tasks.filter(CF.leadBoard.attention).length;
     if (pending) tasks.append(h('span.rail-count',String(pending)));
     const settings = item('tune','设置',view.name==='settings',()=>CF.app.go({name:'settings'}));
     if (CF.updateForApp(CF.state.updates)?.available) settings.append(h('span.rail-dot'));
@@ -410,10 +410,9 @@
     // method is composing and leaves the 拼音 typed so far in the field.
     if (sidebar.firstChild !== searchTop) sidebar.replaceChildren(searchTop);
     while (searchTop.nextSibling) searchTop.nextSibling.remove();
-    originTabs.replaceChildren(...['全部','领航派发','我发起的'].map(name=>
-      h('button'+(origin===name?'.active':''),{on:{click:()=>{origin=name;renderSidebar();}}},name)));
+    originTabs.select(origin);
     sidebar.append(...[
-      CF.state.connected ? CF.sidebar.scope() : null,
+      CF.state.connected ? CF.sidebar.scope(matchesOrigin) : null,
       h('div.sidebar-scroll',conversationsHost),
     ].filter(Boolean));
     const scroller = sidebar.querySelector('.sidebar-scroll');

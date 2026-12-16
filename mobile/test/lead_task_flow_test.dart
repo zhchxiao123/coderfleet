@@ -141,20 +141,27 @@ void main() {
     Future<void> capture(String name) async {
       if (shots.isNotEmpty) await screenshot(tester,'$shots/$name.png');
     }
-    expect(find.text('查看任务'),findsOneWidget);
+    // The task is one chip under the latest reply about it (its title and where it stands), not a card repeating the reply.
+    expect(find.byKey(const ValueKey('ticket:t1')),findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('ticket:t1')), matching: find.text(title)),findsOneWidget);
+    expect(find.text(proof),findsNothing);
     await capture('phone-lead');
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     await capture('phone-drawer');
     await tester.tap(find.byTooltip('收起侧栏'));
     await settle(tester);
-    await tester.tap(find.text('查看任务'));
+    await tester.tap(find.byTooltip('待办 1'));
+    await settle(tester);
+    await tester.tap(find.text('验收 · $title'));
     await settle(tester);
     expect(find.text('待验收'), findsWidgets);
     await capture('new-mobile-review');
-    // The default page is what it comes to; its conversations are in 过程.
+    await tester.enterText(find.byKey(const ValueKey('taskReply')), '等待确认的草稿');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
     expect(find.text('修登录页'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('taskProcess')));
+    await tester.tap(find.text('执行对话'));
     await settle(tester);
     await tester.scrollUntilVisible(find.text('修登录页'), 200, scrollable:find.descendant(of:find.byKey(const ValueKey('t1')),matching:find.byType(Scrollable)).first);
     await tester.tap(find.text('修登录页'));
@@ -164,6 +171,7 @@ void main() {
     await capture('phone-worker');
     await tester.tap(find.text('查看任务 ›'));
     await settle(tester);
+    expect(find.text('等待确认的草稿'),findsOneWidget);
     expect(find.text(proof),findsOneWidget);
     expect(find.textContaining('看过没问题就确认完成'), findsOneWidget);
     await capture('phone-results');
@@ -363,7 +371,7 @@ void main() {
     await pumpApp(tester,b);
     await workspacePage(tester,'任务');
     expect(find.text('我的任务'),findsOneWidget);
-    expect(find.text('当前 5'),findsOneWidget);
+    expect(find.text('进行中 4'),findsOneWidget);
     await tester.tap(find.text('等你  2'));
     await settle(tester);
     expect(find.text('双端发布回归'),findsNothing);
@@ -375,6 +383,9 @@ void main() {
     expect(find.text('双端发布回归'),findsOneWidget);
     expect(find.text('排查冷启动耗时'),findsNothing);
     await tester.tap(find.byTooltip('搜索任务'));
+    await settle(tester);
+    expect(find.text('写下一件事…'), findsNothing);
+    await tester.tap(find.byTooltip('新任务'));
     await settle(tester);
     await tester.enterText(find.byType(EditableText).last,'全局草稿');
     tester.view.viewInsets = const FakeViewPadding(bottom:310);
@@ -476,6 +487,7 @@ void main() {
       await workspacePage(tester,'任务');
       await tap(find.text('全部'));
       await tap(find.text('项目 · app'));
+      await tap(find.byTooltip('新任务'));
       expect(find.text('写下一件事…'), findsOneWidget);
       await tester.enterText(find.byType(EditableText).last, title);
       await tap(find.text(narrow ? '交给领航' : '先记下'));
@@ -492,11 +504,12 @@ void main() {
       if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-run.png');
       // 过程, folded into one line: what it cost so far, then its conversations and budget when opened.
       expect(find.textContaining(r'推进了 5 轮 · 花费 $0.42'), findsOneWidget);
-      await tap(find.byKey(const ValueKey('taskProcess')));
+      await tap(find.text('执行对话'));
       await tap(find.text('分工与操作'));
       expect(find.text('验收要求 · 用例通过'), findsOneWidget);
       expect(find.text('独立分支 · cf/login'), findsOneWidget);
       expect(find.text('交接到新对话'), findsNothing);
+      await tap(find.text('管理'));
       // The budget is changed in place: what is typed survives a refresh until it is saved.
       await tester.scrollUntilVisible(find.text('预算 5 / 12 轮'), 200,
           scrollable: find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first);
@@ -539,6 +552,7 @@ void main() {
       expect(find.text('整体核对完成'), findsOneWidget);
       expect(find.text('确认完成'), findsOneWidget);
       if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-accept.png');
+      await tap(find.text('执行对话'));
       await tap(find.text('分工与操作'));
       for (final confirm in [false, true]) {
         await tap(find.text('交接到新对话'));
@@ -595,7 +609,7 @@ void main() {
       expect(requests.single['action'],'convert');
       expect(requests.single['conversation'],chat['id']);
       expect(requests.single['delegate'],delegate);
-      await tester.tap(find.byKey(const ValueKey('taskProcess')));
+      await tester.tap(find.text('执行对话'));
       await settle(tester);
       if(!delegate) {
         await tester.ensureVisible(find.text('分工与操作'));
@@ -632,7 +646,7 @@ void main() {
     await settle(tester);
     expect(find.text(proof), findsOneWidget);
     await workspacePage(tester,'领航');
-    await tester.tap(find.text('查看任务'));
+    await tester.tap(find.byKey(const ValueKey('ticket:t1')));
     await settle(tester);
     expect(find.text(proof), findsOneWidget);
     expect(b.requests.where((e) => e['path'] == 'lead/board'), isEmpty);

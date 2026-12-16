@@ -23,7 +23,7 @@ export const QUOTA_OUT = 100;
 /** How many findings are remembered as told (lead/state.json `patrolled`), oldest first. */
 export const PATROLLED_KEPT = 300;
 
-export type FindingKind = 'quiet' | 'failed' | 'queued' | 'quota' | 'idle';
+export type FindingKind = 'ci' | 'progress' | 'quiet' | 'failed' | 'queued' | 'quota' | 'idle';
 /** One thing a patrol found. `key` names it as it stands now: the same key is told once; when what it is about changes, so does the key. */
 export interface Finding { readonly key: string; readonly kind: FindingKind; readonly taskId: string; readonly conversationId: string; readonly text: string }
 
@@ -34,6 +34,7 @@ export interface PatrolWorker {
   readonly delegated: boolean;
   /** It has branch work open: what stops there is the job's to settle. */
   readonly job: boolean;
+  readonly investigation?: { id: string; since: string; issues: string[] };
   /** The user has it: a card about it is open, taken with 我去看, or waved off. */
   readonly card: boolean;
   readonly account: string;
@@ -76,10 +77,16 @@ const usedText = (used: number | null): string => used === null ? '额度未知'
 export function findings(tasks: readonly PatrolTask[], now: number, since = ''): Finding[] {
   const found: Finding[] = [];
   for (const task of tasks) {
-    if (task.busy) continue;
     const add = (kind: FindingKind, key: string, conversationId: string, words: string): void => { found.push({ key: kind + ':' + key, kind, taskId: task.id, conversationId, text: words }); };
     for (const worker of task.workers) {
       if (!worker.delegated) continue;
+      const check = worker.investigation;
+      if (check && worker.live && !worker.live.waiting && !worker.attention && !worker.card
+          && ago(check.since, now) >= QUIET_MS) {
+        add('progress', task.id + ':' + worker.id + ':' + check.id, worker.id,
+          '「' + worker.name + '」仍在排查 ' + check.issues.join('、').slice(0,120) + '，' + minutes(ago(check.since, now)) + ' 分钟未交回新验证结果。先查复现和证据，不重复派活。');
+      }
+      if (task.busy) continue;
       const named = '对话「' + worker.name + '」（ID ' + worker.id + '）';
       const full = worker.used !== null && worker.used >= QUOTA_OUT;
       const room = worker.others.filter(item => item.used === null || item.used < QUOTA_OUT).map(item => item.name + '（' + usedText(item.used) + '）');
@@ -105,6 +112,7 @@ export function findings(tasks: readonly PatrolTask[], now: number, since = ''):
         named + '有 ' + worker.queued.length + ' 条排队的消息 ' + minutes(ago(waiting.createdAt, now)) + ' 分钟了还没发出去（它现在没有在跑）');
     }
     // Every conversation of it stopped cleanly (a failed one is its own finding), nothing waits anywhere, nobody checked the outcome.
+    if (task.busy) continue;
     const stopped = task.workers.length > 0 && task.workers.some(worker => worker.delegated)
       && task.workers.every(worker => !worker.live && !worker.attention && !worker.job && !worker.card && !worker.queued.length && worker.last?.status === 'done');
     const latest = Math.max(...task.workers.map(worker => Date.parse(worker.last?.finishedAt ?? '')));

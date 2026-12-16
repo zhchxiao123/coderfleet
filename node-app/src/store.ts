@@ -169,6 +169,7 @@ export class WorkspaceStore {
     };
     writeJson(path, next);
     this.conversationIndex.set(value.id, { mtime: statSync(path).mtimeMs, raw: next });
+    this.onChange?.(value.id,'list');
   }
 
   /**
@@ -181,6 +182,7 @@ export class WorkspaceStore {
     if (!raw || !change(raw)) return;
     writeJson(path, raw);
     this.conversationIndex.set(id, { mtime: statSync(path).mtimeMs, raw });
+    this.onChange?.(id,'list');
   }
 
   /** The conversation's title state (Python ConversationTitle), read fresh from disk. */
@@ -281,6 +283,8 @@ export class WorkspaceStore {
   public liveTurns(): Turn[] { return [...this.live.values()]; }
 
   /** Called with a turn's ID when this service saves it finished (the search index picks it up). */
+  public onChange?: (id:string, kind:'turn'|'list'|'text') => void;
+  private readonly turnState = new Map<string,string>();
   public onTurnFinished?: (id: string) => void;
 
   /**
@@ -339,6 +343,10 @@ export class WorkspaceStore {
     this.taskIndex.set(turn.id, { mtime: statSync(path).mtimeMs, raw: next });
     if (finished) this.live.delete(turn.id); else this.live.set(turn.id, turn);
     this.parsed.delete(turn.id);
+    const key = turn.status + ':' + (turn.permission?.id ?? '');
+    const boundary = finished || this.turnState.get(turn.id) !== key;
+    if (finished) this.turnState.delete(turn.id); else this.turnState.set(turn.id,key);
+    this.onChange?.(turn.conversationId,boundary ? 'turn' : 'text');
     if (finished) this.onTurnFinished?.(turn.id);
   }
 

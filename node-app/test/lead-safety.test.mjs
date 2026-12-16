@@ -62,6 +62,10 @@ for (const command of ['git push origin feature-x', 'git checkout main && git me
       assert.equal(r.w.counts.answer, 0, 'nothing was approved');
       const [card] = open(lead);
       assert.deepEqual([card?.kind, card?.conversationId], ['approval', c.id]);
+      const task = lead.view().board.tasks.find(t => t.conversations.includes(c.id));
+      assert.equal(task.phase, 'ask');
+      assert.equal(task.running, 0, 'the only conversation is blocked on this approval');
+      assert.doesNotMatch(task.guide, /别的步骤在继续/);
       assert.equal(r.llm.requests.length, 0);
     } finally { await r.close(); }
   });
@@ -370,4 +374,24 @@ test('a playbook the user has (the seeded 界面改动 too) is never replaced by
     assert.throws(() => lead.settleRemember(row.id, { action: 'save' }), /刚被改过/);
     assert.match(r.home('playbooks/界面改动.md'), /我自己加的一步/);
   } finally { await r.close(); }
+});
+
+test('a pending approval keeps parallel work visible and blocks only its own operation', async t => {
+  const r=await rig(); t.after(r.close);
+  r.seed(null,on);
+  const lead=r.lead(), a=r.w.conv('推送'), b=r.w.conv('测试');
+  const id=handed(lead,a);
+  lead.boardAction({action:'link',id,conversation:b.id,delegate:true});
+  r.w.turn(a,{status:'running',permission:bash('git push origin feature-x')});
+  r.w.turn(b,{status:'running'});
+  await r.settle(lead);
+  const task=lead.view().board.tasks.find(t=>t.id===id);
+  assert.deepEqual([task.activity,task.needsDecision,task.deliveryStatus,task.running],['执行中',true,'进行中',1]);
+  assert.equal(task.status,'run');
+  assert.match(task.label,/执行中.*待决定/);
+  r.w.script = ({ results }) => results ? '有一件等你' : [['list_tasks', { status: 'wait' }]];
+  lead.say('有什么事等我决定？', [], { channel: task.channel });
+  await r.settle(lead);
+  assert.match(r.llm.requests.at(-1).results[0], /"needsDecision":true/);
+  assert.equal(r.w.counts.answer,0);
 });

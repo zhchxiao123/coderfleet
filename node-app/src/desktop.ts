@@ -317,7 +317,7 @@ async function setupLocal(): Promise<string> {
   if (!existsSync(configPath)) {
     atomicJSON(configPath, {
       // A free port of its own: a fixed port collides with other backends (another build of the App, a manual one).
-      port: await freePort(), token: randomBytes(32).toString('base64url'), workspace: join(homedir(), '.coderfleet'),
+      port: await freePort(), token: randomBytes(32).toString('base64url'), workspace: debugProfile ? join(debugProfile,'workspace') : join(homedir(), '.coderfleet'),
       stateDirectory: join(app.getPath('userData'), 'node-state'), dockerPath: dockerExecutable(),
     });
   }
@@ -627,6 +627,10 @@ async function startDesktop(): Promise<void> {
   app.on('will-quit', () => trayOwner.destroy());
 }
 
+// Keep debug acceptance independent of a running developer workspace,
+// including the single-instance lock and the default project directory.
+const debugProfile = !app.isPackaged && process.env.CODERFLEET_DEBUG_PROFILE;
+if (debugProfile) app.setPath('userData',debugProfile);
 if (!app.requestSingleInstanceLock()) app.quit();
 else void startDesktop().catch(error => {
   dialog.showErrorBox('CoderFleet could not start', message(error));

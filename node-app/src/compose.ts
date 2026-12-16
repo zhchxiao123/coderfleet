@@ -230,8 +230,9 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
         CODERFLEET_MCP_BRIDGE_PORT: bridgePort,
       });
     }
+    // The entrypoint ends in sleep. Let Docker reap orphaned worker and browser descendants at PID 1.
     const service: Json = {
-      image: project.IMAGE || image, platform, pull_policy: 'never', container_name: type + '-' + name, restart: 'unless-stopped',
+      image: project.IMAGE || image, platform, pull_policy: 'never', container_name: type + '-' + name, init: true, restart: 'unless-stopped',
       networks: proxy !== 'off' ? { intnet: {} } : { extnet: {} }, environment,
       volumes: [accountVolume(workspace, accountName, type), path + ':/workspace'], working_dir: '/workspace',
     };
@@ -327,7 +328,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
   // when 领航 needs them (`--profile lead-tools`).
   const leadRelayUrl = 'http://' + LEAD_TOOLS_RELAY + ':' + relayPort;
   services[LEAD_TOOLS_SERVICE] = {
-    image, platform, pull_policy: 'never', container_name: LEAD_TOOLS_CONTAINER, restart: 'unless-stopped', profiles: [LEAD_TOOLS_PROFILE],
+    image, platform, pull_policy: 'never', container_name: LEAD_TOOLS_CONTAINER, init: true, restart: 'unless-stopped', profiles: [LEAD_TOOLS_PROFILE],
     networks: { leadnet: {} }, entrypoint: ['sleep'], command: ['infinity'], working_dir: '/home/byclaw',
     cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
     environment: { TZ: timezone, HTTP_PROXY: leadRelayUrl, HTTPS_PROXY: leadRelayUrl, http_proxy: leadRelayUrl, https_proxy: leadRelayUrl,

@@ -83,3 +83,28 @@ test('the App-managed backend moves off a busy port, replaces older builds and r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the managed service survives a crash without a window but an intentional shutdown stays down', {timeout:40000},async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'cf-keeper-'));
+  const configPath=join(dir,'local-backend.json'), token='managed-token-000000000000000000000', p=await port();
+  const url='http://127.0.0.1:'+p;
+  const stop=()=>fetch(url+'/v1/shutdown',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  writeFileSync(configPath,JSON.stringify({port:p,token,workspace:join(dir,'workspace'),stateDirectory:join(dir,'state')}));
+  try {
+    const health=await ensureLocal({configPath,managed:true,logPath:join(dir,'log'),pidPath:join(dir,'pid'),
+      command:[process.execPath,cli],env:{...process.env},version:BUILD_ID});
+    assert.equal(health.supervised,true);
+    process.kill(health.pid,'SIGKILL');
+    let recovered;
+    for(let i=0;i<60;i++){
+      await wait(200);
+      const fresh=await probeLocal(url,token,BUILD_ID);
+      if(fresh.kind==='ours' && fresh.health.pid!==health.pid){recovered=fresh.health;break;}
+    }
+    assert.ok(recovered);
+    assert.equal(recovered.supervised,true);
+    await stop(); await wait(2500);
+    assert.equal((await probeLocal(url,token,BUILD_ID)).kind,'down');
+  } finally {await stop();rmSync(dir,{recursive:true,force:true});}
+});

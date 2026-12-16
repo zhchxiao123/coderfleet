@@ -84,15 +84,21 @@ export async function ensureLocal(options: LocalBackend): Promise<unknown> {
   }
   const log = openSync(options.logPath, 'a');
   const [program, ...args] = options.command;
-  const child = spawn(program as string, [...args, 'serve', path], { env: options.env, detached: true, windowsHide: true, stdio: ['ignore', log, log] });
+  const lease=options.pidPath+'.keeper';
+  const mode=options.managed ? ['supervise',path,lease] : ['serve',path];
+  const child = spawn(program as string, [...args, ...mode], { env: options.env, detached: true, windowsHide: true, stdio: ['ignore', log, log] });
   closeSync(log);
   let spawnError: Error | undefined;
   child.once('error', error => { spawnError = error; });
-  if (child.pid) writeFileSync(options.pidPath, String(child.pid));
+  if (child.pid) writeFileSync(options.managed ? lease : options.pidPath, String(child.pid));
   child.unref();
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const current = await probeLocal(url, config.token, options.version);
-    if (current.kind === 'ours') return current.health;
+    if (current.kind === 'ours') {
+      const pid=record(current.health).pid;
+      if (typeof pid==='number') writeFileSync(options.pidPath,String(pid));
+      return current.health;
+    }
     if (spawnError) throw spawnError;
     if (child.exitCode !== null) break;
     await sleep(250);

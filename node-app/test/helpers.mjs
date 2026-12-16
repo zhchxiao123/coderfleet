@@ -1,5 +1,6 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -159,15 +160,37 @@ const mounted = (() => {
   } catch { return undefined; }
 })() ?? project;
 const argv = args.slice(index + 1).map(value => value.replaceAll('/workspace', mounted));
+// The fake container uses the host's PTY tools. Translate the Linux options on Darwin.
+if (process.platform === 'darwin') {
+  if (argv[2] === 'script' && argv[3] === '-qfec')
+    argv.splice(2,4,'/usr/bin/python3','-c','import pty,sys,os; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))','/bin/sh','-c',argv[4]);
+  if (argv[0] === 'sh' && argv[1] === '-c' && argv[4]?.startsWith('/tmp/.coderfleet-terminal-'))
+    argv[2] = argv[2].replace('stty -F ', 'stty -f ');
+}
+// workerAlive reads Linux /proc. On macOS the fixture runs native workers, so verify
+// the PID and the matching task marker on the worker command line instead.
+if (process.platform === 'darwin' && argv[0] === 'bash' && argv[1] === '-c') {
+  const probe = /[<] [/]proc[/]([0-9]+)[/]environ .*grep -qx 'CODERFLEET_TASK_ID=([a-zA-Z0-9_-]+)'$/.exec(argv[2]);
+  if (probe) {
+    const ps = spawnSync('/bin/ps', ['-ww', '-p', probe[1], '-o', 'command='], { encoding: 'utf8' });
+    process.exit(ps.status === 0 && ps.stdout.trim().endsWith(' --task-marker coderfleet-task-' + probe[2]) ? 0 : 1);
+  }
+}
 if (detached) {
   // The task specification holds container paths; map them like the argv.
   const spec = /--spec '([^']+)'/.exec(argv.join(' '))?.[1];
   if (spec) writeFileSync(spec, readFileSync(spec, 'utf8').replaceAll('/workspace', project));
-  spawn(argv[0], argv.slice(1), { env, cwd: project, detached: true, stdio: 'ignore' }).unref();
-  process.exit(0);
+  // Like dockerd, the fixture (not this short-lived CLI) owns and waits for the detached process.
+  const { connect } = await import('node:net');
+  const socket = connect(state + '/init.sock');
+  socket.end(JSON.stringify({argv, env}));
+  let result = '';
+  for await (const chunk of socket) result += chunk;
+  if (result !== 'started') throw new Error(result || 'test container closed');
+} else {
+  const child = spawn(argv[0], argv.slice(1), { env, cwd: mounted, stdio: 'inherit' });
+  child.once('exit', code => process.exit(code ?? 1));
 }
-const child = spawn(argv[0], argv.slice(1), { env, cwd: mounted, stdio: 'inherit' });
-child.once('exit', code => process.exit(code ?? 1));
 }
 `;
 
@@ -198,16 +221,64 @@ export async function until(operation, matches, label, attempts = 200) {
   throw new Error('Timed out waiting for ' + label + ': ' + JSON.stringify(last)?.slice(0, 600));
 }
 
+// Private to the mkdtemp directory. Keep children across simulated backend restarts.
+// Closing the fixture, unlike restarting the backend, also ends its simulated container.
+async function testContainer(root, project) {
+  const children = new Set();
+  const server = createServer({allowHalfOpen:true}, socket => {
+    let message = '';
+    socket.setEncoding('utf8');
+    socket.on('error', () => socket.destroy());
+    socket.on('data', chunk => { message += chunk; });
+    socket.on('end', () => {
+      try {
+        const {argv, env} = JSON.parse(message);
+        const child = spawn(argv[0], argv.slice(1), {env, cwd: project, detached:true, stdio:'ignore'});
+        children.add(child);
+        child.once('spawn', () => socket.end('started'));
+        child.once('error', error => socket.end(error.message));
+        child.once('close', () => children.delete(child));
+      } catch (error) { socket.end(error.message); }
+    });
+  });
+  await new Promise((resolve,reject) => server.once('error',reject).listen(join(root,'init.sock'),resolve));
+  server.unref();
+  return async () => {
+    await new Promise(resolve => server.close(resolve));
+    for (let i = 0; children.size && i < 20; i++) await sleep(25);
+    if (!children.size) return;
+    // setsid puts the worker in a different process group. End only session leaders
+    // parented by our live shells, then let those shells wait and write their exit files.
+    const shells = new Set([...children].map(child => child.pid));
+    const rows = execFileSync('ps',['-ax','-o','pid=,ppid=,pgid='],{encoding:'utf8'});
+    for (const row of rows.trim().split('\n')) {
+      const [pid, parent, group] = row.trim().split(/\s+/).map(Number);
+      if (pid > 1 && shells.has(parent) && pid === group) {
+        try { process.kill(-group,'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+    }
+    for (let i = 0; children.size && i < 20; i++) await sleep(25);
+    for (const child of children) child.kill('SIGKILL');
+  };
+}
+
 /**
  * A temporary workspace, project directory, fake binaries and a running
  * service. `bins` maps executable names to script sources.
  */
 export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off', branchCheckMs = undefined } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'coderfleet-node-test-'));
+  // Node resolves the worker module through symlinks. Its argv must use the same path on macOS (/var -> /private/var).
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'coderfleet-node-test-'));
   const workspace = join(root, 'workspace');
   const project = join(root, 'project');
   const bin = join(root, 'bin');
   await mkdir(workspace); await mkdir(project); await mkdir(bin);
+  // Debian's /etc/profile resets PATH in bash -lc. Resolve only the fixture
+  // CLIs in the disposable home before looking for any host installations.
+  if (process.platform==='linux') {
+    await mkdir(join(root,'home'),{recursive:true});
+    await writeFile(join(root,'home','.bash_profile'),'export PATH="$FAKE_BIN:$PATH"\n');
+  }
   await writeFile(join(workspace, 'accounts.conf'), accounts);
   await writeFile(join(workspace, 'projects.conf'), projects(project));
   await writeFile(join(root, 'containers.json'), JSON.stringify(containers));
@@ -226,6 +297,7 @@ export async function environment({ accounts = '', projects = (project) => '', b
   const servicePort = await port();
   await writeFile(config, JSON.stringify({ token, port: servicePort, dockerPath: join(bin, 'docker'), workspace: 'workspace', stateDirectory: 'state' }));
   // (领航 puts a task's events to its session at once: the few seconds it gathers them for are lead-session.test.mjs's to test.)
+  const shutdown = await testContainer(root, project);
   let server = await serve(config, { leadGatherMs: 0, branchCheckMs });
   const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + servicePort + '/v1/';
@@ -270,7 +342,7 @@ export async function environment({ accounts = '', projects = (project) => '', b
     async restart() { await stop(); server = await serve(config, { leadGatherMs: 0, branchCheckMs }); },
     async close() {
       await stop();
-      // Detached workers may still be finishing in the project directory.
+      await shutdown();
       if (process.env.KEEP_TEST_DIR) console.log('KEPT ' + root);
       else await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     },

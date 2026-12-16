@@ -364,7 +364,8 @@ test('a send that ends after the page was built again clears the box shown now, 
   shown.textarea.fire('keydown', { key: 'Enter' });
   shown.container.connected = false;
   shown = visit();
-  assert.equal(shown.textarea.value, '第一句');
+  assert.equal(shown.textarea.value, '');
+  assert.match(shown.container.textContent,/发送中.*第一句/);
   // Still going out: the page built again does not send it a second time.
   assert.equal(shown.send.disabled, true);
   shown.textarea.fire('keydown', { key: 'Enter' });
@@ -1111,6 +1112,19 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
+test('a task report nobody asked for can fold (by its height as laid out, lead-render-browser.test.mjs); an answer to the user never does', () => {
+  const { CF } = loadThread();
+  const foldable = item => { const [node] = CF.lead.thread([item]).filter(Boolean); return node.all('lead-foldable').length === 1; };
+  const lines = '验收通过。\n\n首页通过\n\n登录通过\n\n已交回。';
+  assert.equal(foldable({ id: 'l1', type: 'lead', taskId: 't1', text: lines, at: '2026-11-30T01:00:05Z' }), true, 'unasked');
+  assert.equal(foldable({ id: 'l3', type: 'lead', taskId: 't1', text: '读完现有步骤了，一共 6 步。', at: '2026-11-30T01:00:05Z' }), true, 'short: measured, then left whole');
+  assert.equal(foldable({ id: 'l4', type: 'lead', taskId: 't1', requestId: 'u1', text: lines, at: '2026-11-30T01:00:05Z' }), false, 'asked');
+  assert.equal(foldable({ id: 'l5', type: 'lead', text: lines, at: '2026-11-30T01:00:05Z' }), false, 'not about a task');
+  // Before it is measured nothing is folded and 展开全文 is not offered.
+  const [node] = CF.lead.thread([{ id: 'l1', type: 'lead', taskId: 't1', text: lines, at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
+  assert.equal(node.all('lead-clamped').length, 0);
+});
+
 test('a reply of 领航 has no avatar, and puts time + copy button + what its run did (folded) in its bottom-left footer (as under a conversation answer)', () => {
   const { CF } = loadThread();
   const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', steps: RUN_STEPS, at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
@@ -1400,7 +1414,9 @@ test('v2: single-run grouping attaches relayed answers and newly opened conversa
   assert.equal(page.all('lead-receipt').length, 0);
   const [r1, r2] = page.all('lead-msg');
   assert.match(r1.one('lead-attach').textContent, /已转达给.*先不开工，保持仓库不变/);
-  assert.match(r2.one('lead-attach').textContent, /已开新对话.*方案复审.*只读复审方案/);
+  // Under the reply that says what was handed over: one flat line; what it was told is under 查了什么, not repeated.
+  assert.match(r2.one('lead-attach').textContent, /已开新对话.*方案复审.*查了什么.*撤回/);
+  assert.doesNotMatch(r2.one('lead-attach').textContent, /只读复审方案/);
 });
 
 test('v2: single-conversation filter (只看它) narrows the thread within the same project and restores on 恢复看全部', () => {
@@ -2260,6 +2276,17 @@ const rulesPage = (items = []) => {
   return { ...made, sheets, failures };
 };
 
+test('in the thread only what grants nothing is answered on its own buttons; approvals, projects, schedules, budget and merges open the card whole', () => {
+  const { CF } = rulesPage([]);
+  const card = (kind, more = {}) => ({ ...base, id: 'k-' + kind, type: 'ask', kind, conversationId: 'c1', conversation: '修登录页', projectId: 'app', turnId: 't1',
+    asked: '要新建：\n- 执行账号：production-account\n- 允许推送：是', why: '', lean: '', options: ['确认', '取消'], free: false, evidence: [], resolved: null, ...more });
+  const opens = node => node.classList.contains('waits');
+  for (const kind of ['approval', 'schedule', 'project', 'budget', 'grant']) assert.equal(opens(CF.lead.inlineAsk(card(kind))), true, kind);
+  assert.equal(opens(CF.lead.inlineAsk(card('job', { options: ['收下并合并', '我去看'], delivery: { branch: 'cf/x' } }))), true, 'merge');
+  for (const kind of ['finished', 'failed']) assert.equal(opens(CF.lead.inlineAsk(card(kind, { options: ['让它重试', '我去看'] }))), false, kind);
+  assert.equal(opens(CF.lead.inlineAsk(card('question'))), false, 'question');
+});
+
 test('a task\'s budget card: 领航\'s own question, its words open, answered with its two buttons; 等你 / 在跑 gives them at once', async () => {
   const budget = { ...base, id: 'bq1', type: 'ask', kind: 'budget', conversationId: '', conversation: '登录页改版', projectId: 'app', taskId: 'task1', channel: 'project:app', key: 'b:task1:1', turnId: '',
     title: '「登录页改版」的自动推进用完了，要不要接着推进？', asked: '这件任务我已经自己推进了 12 轮，还没做完。选「再给 12 轮」我接着办；选「先停下」这件任务就暂停自动推进，正在跑的对话不受影响。',
@@ -2783,4 +2810,48 @@ test('what 领航 said unasked is marked beside its name; its menu is one list, 
   delete state.briefAt;
   CF.lead.refresh && await CF.lead.refresh();
   assert.ok(!open().some(item => item.label === '巡查' || item.label.startsWith('简报时间')));
+});
+
+test('parallel replies keep their own line, stop and revision, including a late supplement',async ()=>{
+  const {CF,visit,sent}=page();
+  const box=visit();await settle();
+  CF.markdown=text=>CF.h('div',text);
+  const base={...CF.state.lead,working:'你的话',run:'u:b',liveRun:'rb',items:[
+    {type:'user',id:'a',text:'查页面'},{type:'user',id:'b',text:'进度如何'},{type:'user',id:'c',into:'a',text:'也查网络'},
+  ]};
+  const apply=async (chatRevision,first)=>{
+    CF.getWithStatus=async()=>({...base,chatRevision,chatEpoch:'one',chatTurns:[
+      {id:'a',run:'u:a',phase:'reply',draft:first,liveRun:'ra',owner:{type:'user',id:'a',text:'查页面'}},
+      {id:'b',run:'u:b',phase:'reply',draft:'进度答复',liveRun:'rb'}]});
+    await CF.lead.refresh();
+  };
+  await apply(4,'页面答复');
+  await apply(3,'过期内容');
+  assert.match(box.container.textContent,/查页面.*也查网络.*页面答复.*进度如何.*进度答复/s);
+  assert.equal(box.container.textContent.match(/查页面/g).length,1);
+  base.items = base.items.slice(1);
+  base.earlier = 1;
+  await apply(5,'新答复');
+  assert.match(box.container.textContent,/查页面.*也查网络.*新答复/s);
+  const stops=box.container.all('lead-stop-request');
+  assert.equal(stops.length,2);
+  stops[0].click();await settle();
+  assert.equal(sent.find(call=>call[1]==='lead/stop')[2].run,'u:a');
+});
+
+test('plain text leaves the composer immediately, a late failure never erases the next message',async()=>{
+  const {CF,visit}=page(),box=visit();
+  const sent=[];
+  CF.api=(_,path,body)=>new Promise((resolve,reject)=>sent.push({body,resolve,reject}));
+  CF.fail=()=>{};
+  for(const text of ['一','二','三']) {
+    box.type(text);box.send.click();
+    assert.equal(box.textarea.value,'');
+  }
+  assert.deepEqual(sent.map(x=>x.body.text),['一','二','三']);
+  box.type('四');
+  sent[1].resolve({});sent[2].resolve({});sent[0].reject(new Error('timeout'));
+  await settle();
+  assert.equal(box.textarea.value,'四');
+  assert.match(box.container.textContent,/未确认.*一/);
 });
