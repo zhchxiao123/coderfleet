@@ -418,7 +418,7 @@ export class Turn {
     this.flushText();
     if (permission.fields) {
       this.system('coderfleet_question_pending', {
-        tool_call_id: permission.key, tool_use_id: permission.toolId, deadline: new Date(this.deadline).toISOString(),
+        tool_call_id: permission.key, tool_use_id: permission.toolId, at: new Date().toISOString(), deadline: new Date(this.deadline).toISOString(),
         questions: permission.fields.map(field => ({
           question: field.question, header: '', multiSelect: field.multiple,
           options: field.choices.map(choice => ({ label: choice.label, description: choice.description })),
@@ -427,7 +427,7 @@ export class Turn {
       return;
     }
     this.system('coderfleet_permission_pending', {
-      tool_call_id: permission.key, tool_use_id: permission.toolId, tool_name: permission.title, tool_input: permission.details,
+      tool_call_id: permission.key, tool_use_id: permission.toolId, tool_name: permission.title, tool_input: permission.details, at: new Date().toISOString(), 
       deadline: new Date(this.deadline).toISOString(), decision_only: true,
       can_allow: Boolean(permission.choices.allow_once),
     });

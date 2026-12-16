@@ -128,6 +128,8 @@ test('a 定时 run that does not start is a card while 领航 is on; 我去看 c
     const feed = await until(async () => (await env.get('conversations/changes')).body, value => value.scheduleFailures?.length === 1, 'feed');
     assert.deepEqual([feed.scheduleFailures[0].id, feed.scheduleFailures[0].label], [off.id, '每天 12:00']);
     assert.match(feed.scheduleFailures[0].note, /账号 ghost/);
+    // When it failed (not when it was due): the phone tells it by this.
+    assert.ok(Date.parse(feed.scheduleFailures[0].failedAt) >= Date.parse(feed.scheduleFailures[0].at), 'failedAt');
   } finally { await env.close(); await llm.close(); }
 });
 

@@ -154,7 +154,7 @@ export class Holds {
       if (left <= 0) return { allow: false, message: '等确认超时了' };
       const key = randomUUID().replaceAll('-', '');
       this.emit('coderfleet_permission_pending', {
-        tool_call_id: key, tool_use_id: call.id, tool_name: call.name || 'Tool', tool_input: { ...call.input, 固定规矩: why },
+        tool_call_id: key, tool_use_id: call.id, tool_name: call.name || 'Tool', tool_input: { ...call.input, 固定规矩: why }, at: new Date().toISOString(),
         deadline: new Date(deadline).toISOString(), decision_only: true, can_allow: true,
       });
       let status = 'cancelled';

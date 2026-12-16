@@ -261,7 +261,11 @@ class FakeBackend {
   }
 
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
-  void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
+  /// A 定时's run failed just now (`failedAt`, as the backend stamps it, unless given; [placed] off: none).
+  void failSchedule(Map<String, dynamic> failure) {
+    scheduleFailures.add({if (placed) 'failedAt': currentTime().toUtc().toIso8601String(), ...failure});
+    _touch();
+  }
 
   static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {

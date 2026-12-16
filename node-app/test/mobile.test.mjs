@@ -208,7 +208,7 @@ test('the change feed tells the Apps, on its own clock, which turn is newest, wh
     const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
     const fresh = (await env.get('conversations/changes?limit=30')).body;
     assert.ok(Number.isFinite(Date.parse(fresh.now)), 'the answer says the time it was made');
-    assert.deepEqual(['turnId', 'endedAt', 'waitingSince'].map(key => fresh.conversations[0][key]), ['', '', ''], 'no turn yet');
+    assert.deepEqual(['turnId', 'endedAt', 'waitingSince', 'waitingId'].map(key => fresh.conversations[0][key]), ['', '', '', ''], 'no turn yet');
     await env.post('conversations/' + conversation + '/turns', { prompt: 'first' });
     const turn = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.at(-1), item => item?.status === 'done', 'first turn');
     const ended = await until(async () => (await env.get('conversations/changes?limit=30')).body, value => value.conversations[0].endedAt !== '', 'ended');

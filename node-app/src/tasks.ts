@@ -190,6 +190,18 @@ function say(turn: Turn, paragraph: string): boolean {
 }
 
 /** Applies one worker event to the turn record. Returns true when the record changed. */
+/**
+ * When a wait began: the worker's time in the event (the log keeps it), else the time kept with the turn for this same
+ * request (a log from before that), else now (first seen). Recorded on the turn, so it is saved with it.
+ */
+export function askedAt(turn: Turn, event: RecordValue, now = new Date().toISOString()): string {
+  const id = text(event.tool_call_id);
+  const written = text(event.at);
+  const at = written && Number.isFinite(Date.parse(written)) ? written : turn.asked?.id === id ? turn.asked.at : now;
+  turn.asked = { id, at };
+  return at;
+}
+
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
   const type = event.type;
   if (type === 'system') {
@@ -211,7 +223,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_question_pending': {
         // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: new Date().toISOString() };
+        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: askedAt(turn, event) };
         if (text(event.tool_use_id)) setTool(turn, toolId, 'waiting');
         return true;
       }
@@ -233,7 +245,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
         const details = JSON.stringify(event.tool_input ?? {}, null, 2).slice(0, 16_000);
         // Claude reports the tool-use ID as the approval ID; Antigravity sends it separately.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: new Date().toISOString() };
+        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: askedAt(turn, event) };
         setTool(turn, toolId, 'waiting');
         return true;
       }

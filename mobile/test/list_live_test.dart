@@ -1491,6 +1491,70 @@ void main() {
     }
     await teardown(tester);
   });
+
+  // ── The tenth review (of 834ca8f1). ──
+
+  Map<String, dynamic> missed(String id) =>
+      {'id': id, 'at': currentTime().subtract(const Duration(minutes: 1)).toUtc().toIso8601String(), 'projectId': 'coderfleet', 'label': '每天 12:00', 'prompt': '审查 PR', 'note': '容器没有启动起来'};
+  List<String> schedulesTold(_Notifier notifier) => [for (final event in notifier.shown) if (event.kind == ConversationEventKind.schedule) event.schedule!.id];
+
+  testWidgets('iPhone 新对话: a 定时 that failed while the App was in front is not told on leaving', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    fake.failSchedule(missed('s1')); // in front, the list resting
+    await settle(tester, 4);
+    await away(tester);
+    await settle(tester, 6);
+    expect(schedulesTold(notifier), isEmpty);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone chat open, then away: a 定时 that fails before the first background answer is told once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester, 4);
+    await away(tester);
+    fake.failSchedule(missed('s2'));
+    await settle(tester, 6);
+    expect(schedulesTold(notifier), ['s2']);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(schedulesTold(notifier), ['s2'], reason: 'not told again');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('设置工作区 asked slowly, 添加后端 opened meanwhile: the late answer puts no project picker over the connect page', (tester) async {
+    final app = await slowProjects(tester, usable: true);
+    app.arm();
+    await tester.tap(find.byTooltip('设置工作区'));
+    await settle(tester, 2);
+    await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text('新对话'))); // the title: the backends
+    await settle(tester, 3);
+    await tester.tap(find.text('添加后端'));
+    await settle(tester, 3);
+    expect(find.widgetWithText(AppBar, '添加后端'), findsOneWidget);
+    app.slow.complete();
+    await settle(tester, 4);
+    expect(find.text('在哪个项目里对话？'), findsNothing);
+    expect(find.widgetWithText(AppBar, '添加后端'), findsOneWidget, reason: 'still on the connect page');
+    await shot(tester, 'iphone-slow-setup-add-backend');
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {

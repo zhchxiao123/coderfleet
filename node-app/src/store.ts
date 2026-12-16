@@ -35,6 +35,8 @@ const TO_PYTHON: Readonly<Record<Status, string>> = {
 /** Node-only Task fields, kept under the Task's "node" key. */
 interface NodeFields {
   launchedAt?: string; controlReady?: boolean; logOffset?: number; cancelRequested?: boolean; error?: string; requestedModel?: string; requestedEffort?: string; checkRound?: number; role?: 'review' | 'review-feedback' | 'accept'; sentAt?: string;
+  /** Turn.asked: the latest wait and when it began. */
+  asked?: { id: string; at: string };
 }
 
 interface Entry { readonly mtime: number; readonly raw: Raw }
@@ -209,6 +211,7 @@ export class WorkspaceStore {
       logOffset: node.logOffset ?? Number(raw.sdk_source_offset ?? 0), launchedAt: node.launchedAt, cancelRequested: node.cancelRequested,
       ...(node.requestedEffort ? { requestedEffort: node.requestedEffort } : {}),
       ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
+      ...(node.asked?.id && node.asked.at ? { asked: { id: text(node.asked.id), at: text(node.asked.at) } } : {}),
     };
     let content = '';
     try { content = readFileSync(this.logPath(id), 'utf8'); } catch { /* no log yet */ }
@@ -238,21 +241,21 @@ export class WorkspaceStore {
   }
 
   /** Turn summaries of a conversation (or of all), without reading logs except for live turns. */
-  public turnIds(conversationId?: string): { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; projectId: string }[] {
+  public turnIds(conversationId?: string): { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; askedId: string; projectId: string }[] {
     this.refresh();
-    const result: { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; projectId: string }[] = [];
+    const result: { id: string; createdAt: string; finishedAt: string; status: Status; attention: boolean; askedAt: string; askedId: string; projectId: string }[] = [];
     for (const { raw } of this.taskIndex.values()) {
       const id = text(raw.id);
       if (conversationId !== undefined && text(raw.conversation_id) !== conversationId) continue;
       const live = this.live.get(id);
       result.push({
-        id, createdAt: text(raw.created), finishedAt: live?.finishedAt ?? text(raw.finished), status: live?.status ?? FROM_PYTHON[text(raw.status)] ?? 'failed', attention: Boolean(live?.permission), askedAt: live?.permission?.askedAt ?? '',
+        id, createdAt: text(raw.created), finishedAt: live?.finishedAt ?? text(raw.finished), status: live?.status ?? FROM_PYTHON[text(raw.status)] ?? 'failed', attention: Boolean(live?.permission), askedAt: live?.permission?.askedAt ?? '', askedId: live?.permission?.id ?? '',
         projectId: text(raw.project_name) || this.projectForPath(text(raw.project)) || '',
       });
     }
     for (const live of this.live.values()) {
       if ((conversationId === undefined || live.conversationId === conversationId) && !result.some(item => item.id === live.id)) {
-        result.push({ id: live.id, createdAt: live.createdAt, finishedAt: live.finishedAt ?? '', status: live.status, attention: Boolean(live.permission), askedAt: live.permission?.askedAt ?? '', projectId: live.projectId });
+        result.push({ id: live.id, createdAt: live.createdAt, finishedAt: live.finishedAt ?? '', status: live.status, attention: Boolean(live.permission), askedAt: live.permission?.askedAt ?? '', askedId: live.permission?.id ?? '', projectId: live.projectId });
       }
     }
     return result.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -306,6 +309,7 @@ export class WorkspaceStore {
     const node: NodeFields = {
       launchedAt: turn.launchedAt, controlReady: turn.controlReady, logOffset: turn.logOffset, cancelRequested: turn.cancelRequested,
       error: turn.error, requestedModel: turn.requestedModel, requestedEffort: turn.requestedEffort, checkRound: turn.checkRound, role: turn.role, sentAt: turn.sentAt,
+      asked: turn.asked,
     };
     const finished = turn.status === 'done' || turn.status === 'failed' || turn.status === 'cancelled';
     const next: Raw = {

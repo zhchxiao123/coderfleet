@@ -61,6 +61,24 @@ void main() {
     final undated = placed('undated', status: 'running', waits: true);
     expect(placedEvents([placed('undated', status: 'running')], [undated], left, {}).map((event) => event.kind), [ConversationEventKind.attention]);
     expect(placedEvents(null, [undated], left, {}), isEmpty);
+    // The same request given a later time (the backend restarted with an older log): told once, by its id.
+    final once = <String>{};
+    Conversation asking(DateTime since) => Conversation(id: 'c', projectId: 'web', name: 'c', status: 'running', attention: true, updatedAt: left, turns: 1,
+        waitingSince: since, waitingId: 'ask-1');
+    expect(placedEvents(null, [asking(left.add(const Duration(seconds: 1)))], left, once), hasLength(1));
+    expect(placedEvents(null, [asking(left.add(const Duration(minutes: 3)))], left, once), isEmpty);
+  });
+
+  test('定时 failures placed by when each failed: before the App left not told, after it once; an undated one by the change', () {
+    final left = DateTime.utc(2026, 12, 16, 12);
+    ScheduleFailure failure(String id, {DateTime? failedAt}) =>
+        ScheduleFailure(id: id, at: '2026-12-16T11:00:00.000Z', projectId: 'web', label: '每天 11:00', prompt: '', note: '', failedAt: failedAt);
+    final told = <String>{};
+    final events = placedScheduleEvents(null, [failure('in front', failedAt: left.subtract(const Duration(seconds: 5))), failure('after', failedAt: left.add(const Duration(seconds: 2)))], left, told);
+    expect(events.map((event) => event.schedule!.id), ['after']);
+    expect(placedScheduleEvents(null, [failure('after', failedAt: left.add(const Duration(seconds: 2)))], left, told), isEmpty);
+    expect(placedScheduleEvents([], [failure('old backend')], left, {}).map((event) => event.schedule!.id), ['old backend']);
+    expect(placedScheduleEvents(null, [failure('old backend')], left, {}), isEmpty);
   });
 
   test('a turn that ends or a question that comes up is an event; nothing else is', () {

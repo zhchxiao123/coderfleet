@@ -177,7 +177,7 @@ export async function runOpencode(spec: OpencodeSpec): Promise<number> {
             tool_call_id: id, tool_use_id: str(tool.callID) || str(properties.callID),
             tool_name: str(properties.permission) || str(properties.type) || str(properties.title) || 'Tool',
             tool_input: { patterns: properties.patterns ?? properties.pattern, metadata: properties.metadata, title: properties.title },
-            can_allow: true, deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
+            can_allow: true, at: new Date().toISOString(), deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
           });
         } else if (type === 'permission.replied') {
           const id = str(properties.requestID) || str(properties.permissionID);

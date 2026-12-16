@@ -66,18 +66,20 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false, this.turnId = '', this.endedAt, this.waitingSince});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false, this.turnId = '', this.endedAt, this.waitingSince, this.waitingId = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
         turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true,
-        turnId: _text(json['turnId']), endedAt: DateTime.tryParse(_text(json['endedAt'])), waitingSince: DateTime.tryParse(_text(json['waitingSince'])));
+        turnId: _text(json['turnId']), endedAt: DateTime.tryParse(_text(json['endedAt'])), waitingSince: DateTime.tryParse(_text(json['waitingSince'])), waitingId: _text(json['waitingId']));
   /// For notifications, on the backend's clock (see [ConversationFeed.backendNow]): the newest turn, when it ended
   /// (null while it runs, or from a backend that does not say), since when the conversation waits for the user (null
   /// when it does not, or unknown).
   final String turnId;
   final DateTime? endedAt, waitingSince;
+  /// What it waits on: the request's id (or 领航's card), the same while the same wait lasts ('' when not said).
+  final String waitingId;
   final String taskTitle, taskId;
   final bool dispatched;
   /// 在独立分支上做: the state of this conversation's branch ('' when it has none; `open`, or `merged` / `dropped` once closed).
@@ -1091,9 +1093,11 @@ class SchedulePreview {
 
 /// A 定时 whose latest run by the clock did not start, as the conversation feed lists it: notified once.
 class ScheduleFailure {
-  ScheduleFailure({required this.id, required this.at, required this.projectId, required this.label, required this.prompt, required this.note, this.name = ''});
+  ScheduleFailure({required this.id, required this.at, required this.projectId, required this.label, required this.prompt, required this.note, this.name = '', this.failedAt});
   factory ScheduleFailure.fromJson(Map<String, dynamic> json) => ScheduleFailure(id: _text(json['id']), at: _text(json['at']), projectId: _text(json['projectId']),
-      label: _text(json['label']), name: _text(json['name']), prompt: _text(json['prompt']), note: _text(json['note']));
+      label: _text(json['label']), name: _text(json['name']), prompt: _text(json['prompt']), note: _text(json['note']), failedAt: DateTime.tryParse(_text(json['failedAt'])));
+  /// When it failed, on the backend's clock ([at] is when it was due); null from a backend (or a run) from before it.
+  final DateTime? failedAt;
   /// `name`: how the 定时 is shown (its title, or a short stand-in); '' from a backend older than titles.
   final String id, at, projectId, label, prompt, note, name;
   String get key => '$id@$at';

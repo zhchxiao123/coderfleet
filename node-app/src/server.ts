@@ -335,7 +335,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const shown = turn.permission?.id.startsWith(HELPER_CARD) ? turn.permission.id : '';
         if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; store.saveTurn(turn); }
         // One card at a time: the worker's own approval, when there is one, is answered first.
-        if (!turn.permission && mine[0]) { turn.permission = { ...helperCard(mine[0]), askedAt: new Date().toISOString() }; store.saveTurn(turn); }
+        if (!turn.permission && mine[0]) {
+          const card = helperCard(mine[0]);
+          // The same request shown again (after a restart) keeps the time it was first shown.
+          const at = turn.asked?.id === card.id ? turn.asked.at : new Date().toISOString();
+          turn.asked = { id: card.id, at };
+          turn.permission = { ...card, askedAt: at };
+          store.saveTurn(turn);
+        }
       }
     } finally { helperSyncing = false; }
   };
@@ -421,11 +428,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Like the Python service (Conversation.touch at a task's start and end): a conversation's time is
     // its latest activity — the newest turn's finish, or its start while it runs. Status is the newest turn's.
     const time = (value: string): number => Date.parse(value) || 0;
-    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean; turnId: string; finishedAt: string; askedAt: string }>();
+    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean; turnId: string; finishedAt: string; askedAt: string; askedId: string }>();
     for (const item of store.turnIds()) {
       const conversationId = store.turnConversation(item.id);
       if (!conversationId) continue;
-      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false, turnId: '', finishedAt: '', askedAt: '' };
+      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false, turnId: '', finishedAt: '', askedAt: '', askedId: '' };
       const activity = time(item.finishedAt) > time(item.createdAt) ? item.finishedAt : item.createdAt;
       const newest = time(item.createdAt) >= time(current.latest);
       if (newest) latest?.set(conversationId, { id: item.id, finishedAt: item.finishedAt });
@@ -439,12 +446,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         finishedAt: newest ? item.finishedAt : current.finishedAt,
         // The newest wait of any turn (one waits at a time, as `attention` reads it).
         askedAt: item.attention && item.askedAt > current.askedAt ? item.askedAt : current.askedAt,
+        askedId: item.attention && item.askedAt > current.askedAt ? item.askedId : current.askedId,
       });
     }
     const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
     const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
     const handed = lead.handed();
-    const handedSince = own ? new Map<string, string>() : lead.handedSince();
+    const handedSince = own ? new Map<string, { at: string; id: string }>() : lead.handedSince();
     const waved = lead.waved();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
@@ -475,11 +483,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // (`own`: 领航's own reading, which sees every stop).
         attention: !own && followed(item.id) ? handed.has(item.id) : summary?.attention ?? false,
         // For the Apps' notifications, on this service's clock (the answer's `now`): the newest turn (`turnId`), when it
-        // ended ('' while it runs), and since when the conversation waits for the user ('' when it does not, or unknown).
-        // Older Apps read none of them.
+        // ended ('' while it runs), and since when the conversation waits for the user ('' when it does not, or unknown)
+        // and on what (`waitingId`: the request's id, or 领航's card: the same wait keeps it). Older Apps read none of them.
         turnId: summary?.turnId ?? '',
         endedAt: summary && ['done', 'failed', 'cancelled'].includes(summary.status) ? summary.finishedAt : '',
-        waitingSince: !own && followed(item.id) ? handedSince.get(item.id) ?? '' : summary?.attention ? summary.askedAt : '',
+        waitingSince: !own && followed(item.id) ? handedSince.get(item.id)?.at ?? '' : summary?.attention ? summary.askedAt : '',
+        waitingId: !own && followed(item.id) ? handedSince.get(item.id)?.id ?? '' : summary?.attention ? summary.askedId : '',
         // 我知道了: what it waits with only tells the user something (a failed turn, a job done); POST lead/dismiss with it waves it off.
         ...(followed(item.id) && reminders.has(item.id) ? { reminder: reminders.get(item.id) } : {}),
         // 做完为止: the state of the job this conversation works on ('' when it has none).
@@ -1838,7 +1847,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
-          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
+          // `failedAt`: when it failed, on this service's clock (the phone places its notification by it; '' for older runs).
+          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '', failedAt: last.failedAt ?? '' }] : [];
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);

@@ -119,10 +119,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
   }
 
-  /// Whether the page that started an asking (picking a project, setting up) is still the one shown: every move to
-  /// another (a chat opened, a notification tapped, another section) counts a selection. An answer coming back to a page
+  /// Whether the page that started an asking (picking a project, setting up) is still the one shown, with nothing over
+  /// it: every move to another (a chat opened, a notification tapped, another section) counts a selection. An answer coming back to a page
   /// left meanwhile does nothing (no picker, no settings over the chat the user went to).
-  bool _still(ConversationFeed? current, int selection) => mounted && current != null && feed == current && selection == _selection;
+  bool _still(ConversationFeed? current, int selection) => mounted && current != null && feed == current && selection == _selection
+      // Nor while a page or sheet is over it (添加后端, the backends, a pushed page): the user is there now.
+      && (ModalRoute.of(context)?.isCurrent ?? true);
 
   Future<void> _startChat(Project project, {_DraftAction? action}) async {
     final current = feed, selection = _selection;

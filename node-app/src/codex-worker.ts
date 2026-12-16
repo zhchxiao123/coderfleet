@@ -242,7 +242,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     const key = randomUUID().replaceAll('-', '');
     asked = { ...ask, key, timer: setTimeout(() => closeAsk('timed_out'), spec.permission_timeout * 1000) };
     system(spec, 'coderfleet_question_pending', {
-      tool_call_id: key, deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
+      tool_call_id: key, at: new Date().toISOString(), deadline: new Date(Date.now() + spec.permission_timeout * 1000).toISOString(),
       questions: ask.questions.map(question => ({ question: question.title, header: '', multiSelect: false, options: question.options.map(label => ({ label, description: '' })) })),
     });
   };

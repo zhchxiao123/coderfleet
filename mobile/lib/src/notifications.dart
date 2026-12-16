@@ -110,13 +110,27 @@ List<ConversationEvent> conversationEvents(List<Conversation> previous, List<Con
 /// done that comes onto the page, or one restored from the archive, ended before [since] and is not told; one started and
 /// finished elsewhere after it is. A wait whose start the backend does not know is told on the change from [previous]
 /// (the conversation did not wait there), as without these times.
+/// 定时 runs that failed since [since] (by when each failed, on the backend's clock), each once (by the 定时 and its due
+/// time). One the backend does not date is told on the change from [previous], as without these times.
+List<ConversationEvent> placedScheduleEvents(List<ScheduleFailure>? previous, List<ScheduleFailure> current, DateTime since, Set<String> told) {
+  final dated = [for (final item in current) if (item.failedAt != null && !item.failedAt!.isBefore(since) && told.add('schedule:${item.key}')) item];
+  final undated = [for (final item in current) if (item.failedAt == null) item];
+  final known = {for (final item in dated) item.key};
+  return [
+    ...scheduleEvents(const [], dated),
+    if (previous != null) ...scheduleEvents(previous, undated).where((event) => !known.contains(event.schedule!.key)),
+  ];
+}
+
 List<ConversationEvent> placedEvents(List<Conversation>? previous, List<Conversation> current, DateTime since, Set<String> told) {
   final before = {for (final item in previous ?? const <Conversation>[]) item.id: item};
   final events = <ConversationEvent>[];
   for (final item in current) {
     if (item.attention) {
       final began = item.waitingSince;
-      final news = began != null ? !began.isBefore(since) && told.add('wait:${item.id}:${began.toIso8601String()}')
+      // The same wait (by its request's id when the backend names it) is told once, whatever time it is given again.
+      final key = 'wait:${item.id}:${item.waitingId.isNotEmpty ? item.waitingId : began?.toIso8601String()}';
+      final news = began != null ? !began.isBefore(since) && told.add(key)
           : previous != null && before[item.id]?.attention == false;
       if (news) events.add(ConversationEvent(ConversationEventKind.attention, item));
       if (news || began != null) continue;
@@ -252,7 +266,9 @@ class BackgroundWatch {
     final conversations = since != null ? placedEvents(previous, current, since, _told) : conversationEvents(previous!, current);
     final tasks = previous == null ? const <ConversationEvent>[] : taskEvents(before, _tasks, _feed!.client.profile.id);
     final covered = tasks.expand((e) => e.task!.conversations).toSet();
-    final others = previous == null ? const <ConversationEvent>[] : [...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)];
+    final schedules = since != null ? placedScheduleEvents(previous == null ? null : failures, _failures, since, _told)
+        : previous == null ? const <ConversationEvent>[] : scheduleEvents(failures, _failures);
+    final others = [...schedules, if (previous != null) ...leadEvents(said, _said, _feed!.client.profile.id)];
     for (final event in [...conversations, ...tasks, ...others]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));

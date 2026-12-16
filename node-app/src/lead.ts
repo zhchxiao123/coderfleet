@@ -1015,11 +1015,11 @@ export class Lead {
     return new Map(this.handedOver().filter(this.waitsForUser(this.read(), new Set())).map(ask => [ask.conversationId, this.waitsFor(ask)] as const));
   }
 
-  /** Since when each conversation in [handed] waits for the user: the time of the newest card that hands it over. */
-  public handedSince(): Map<string, string> {
-    const since = new Map<string, string>();
+  /** Since when each conversation in [handed] waits for the user, and on which card: the newest that hands it over. */
+  public handedSince(): Map<string, { at: string; id: string }> {
+    const since = new Map<string, { at: string; id: string }>();
     for (const ask of this.handedOver().filter(this.waitsForUser(this.read(), new Set()))) {
-      if ((since.get(ask.conversationId) ?? '') < ask.at) since.set(ask.conversationId, ask.at);
+      if ((since.get(ask.conversationId)?.at ?? '') < ask.at) since.set(ask.conversationId, { at: ask.at, id: ask.id });
     }
     return since;
   }
