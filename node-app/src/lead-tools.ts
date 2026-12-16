@@ -95,6 +95,11 @@ export const workRequired = (rules: DispatchRules): string[] => ruledModels(rule
  * What a tool that opens new work says of the work itself, besides where it goes: its words, and how it is to be done. Whether it
  * gets its own branch and an independent review are two things said outright, filled from what the user said (`workMode`).
  */
+/** start_work inside a task: the task is named already, so no title is asked for. */
+export function workSpecInTask(rules: DispatchRules): Record<string, unknown> {
+  const { title: _title, ...spec } = workSpec(rules);
+  return spec;
+}
 export function workSpec(rules: DispatchRules): Record<string, unknown> {
   return {
     ...workFields(rules),

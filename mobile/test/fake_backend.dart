@@ -280,6 +280,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
 
   http.Response _json(Object? value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
 
+  /// While set, an answer to a card (`POST lead/asks/<id>`) waits until it is cleared: the moment it is on its way.
+  bool holdLeadAnswers = false;
+
   late final http.Client client = MockClient((request) async {
     final base = request.url.origin;
     if (!reachable.contains(base)) throw http.ClientException('connection refused', request.url);
@@ -294,6 +297,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
     if (path == 'lead/changes' && leadDown != null) return leadDown!;
+    if (request.method == 'POST' && parts.length == 3 && parts[0] == 'lead' && parts[1] == 'asks') {
+      while (holdLeadAnswers) { await Future<void>.delayed(const Duration(milliseconds: 20)); }
+    }
     switch ((request.method, parts)) {
       case ('GET', ['health']):
         return _json({'service': 'coderfleet-node', 'version': 1});

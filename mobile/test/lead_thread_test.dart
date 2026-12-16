@@ -10,12 +10,13 @@ import 'test_app.dart';
 
 List<Map<String, dynamic>> _posts(FakeBackend b, String path) => b.requests.where((r) => r['method'] == 'POST' && r['path'] == path).toList();
 
-Future<FakeBackend> _open(WidgetTester tester, {Size size = const Size(390, 844)}) async {
+Future<FakeBackend> _open(WidgetTester tester, {Size size = const Size(390, 844), void Function(Map<String, dynamic> a1)? a1}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final b = FakeBackend();
   seedLeadScenario(b);
+  if (a1 != null) a1(b.leadItems.firstWhere((item) => item['id'] == 'a1'));
   await pumpApp(tester, b, openHistory: false);
   await workspacePage(tester, '领航');
   await settle(tester, 4);
@@ -96,6 +97,35 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('the answer 领航 leans to is the filled one; a tap sends once', (tester) async {
+    final b = await _open(tester, a1: (a1) => a1['lean'] = '拒绝：先跑完测试再推');
+    final card = find.byKey(const ValueKey('a1'));
+    await tester.scrollUntilVisible(card, 300, scrollable: _thread);
+    expect(find.ancestor(of: find.text('拒绝'), matching: find.byType(FilledButton)), findsOneWidget);
+    expect(find.ancestor(of: find.text('批准'), matching: find.byType(OutlinedButton)), findsOneWidget);
+    b.holdLeadAnswers = true;
+    await tester.tap(find.byKey(const ValueKey('answer:a1:拒绝')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('answer:a1:批准')), warnIfMissed: false);
+    await tester.pump();
+    b.holdLeadAnswers = false;
+    await settle(tester, 2);
+    expect(_posts(b, 'lead/asks/a1'), hasLength(1));
+    await teardown(tester);
+  });
+
+  testWidgets('a merge card (统一交付) is never one tap from the thread: 处理 opens it whole with what would land', (tester) async {
+    await _open(tester, a1: (a1) => a1
+      ..['kind'] = 'job'
+      ..['options'] = ['收下并合并', '只交成果', '我去看']
+      ..['delivery'] = {'binding': {'target': 'main', 'head': 'abc1234'}, 'branch': 'cf/login', 'landing': <String, dynamic>{}});
+    final card = find.byKey(const ValueKey('a1'));
+    await tester.scrollUntilVisible(card, 300, scrollable: _thread);
+    expect(find.byKey(const ValueKey('answer:a1:收下并合并')), findsNothing);
+    expect(_in('a1', find.text('处理')), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('background work is one strip above the box, not lines of the thread; it opens in a sheet where each run stops alone', (tester) async {
     final b = await _open(tester);
     expect(find.byKey(const ValueKey('going:e1')), findsNothing);
@@ -108,6 +138,12 @@ void main() {
     await settle(tester, 3);
     expect(find.byKey(const ValueKey('going:e1')), findsOneWidget);
     expect(find.byKey(const ValueKey('going:e2')), findsOneWidget);
+    // Its steps open right in the sheet (a route of its own, rebuilt with the page).
+    final shown = find.textContaining('读取对话', findRichText: true).evaluate().length;
+    await tester.tap(find.byKey(const ValueKey('steps:going:e1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('读取对话', findRichText: true).evaluate().length, greaterThan(shown));
     await tester.tap(find.byKey(const ValueKey('stop:e2')));
     await settle(tester, 2);
     expect(_posts(b, 'lead/stop').single['body'], {'run': 'e2'});

@@ -640,11 +640,9 @@
   let waitLines = false;
   let fullHistory = false;
   const compactView = () => view()?.board && !fullHistory && !onlyConv;
-  // Only ordinary questions offer an inline answer. Keep the complete evidence and
-  // version-bound controls together for approvals, branch operations and tools.
   /**
-   * Whether a waiting card is answered right where it came up (as on the phone, lead_screen.dart `_AskLine.inline`): a question, or a
-   * plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) with nothing to tick and no typed words needed. Anything else is one line that opens it.
+   * Whether a waiting card is answered right where it came up (as on the phone, lead_screen.dart `_AskLine.inline`): a question (its box
+   * is on the card here, so it stays inline as before), or a plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) with nothing to tick and no typed words needed. Anything else is one line that opens it.
    */
   const answersInline = item => !item.archived && !item.dismissed && !item.delivery && !item.tool && (item.kind === 'question'
     || (item.kind !== 'tool' && item.kind !== 'projectChoice' && !item.questions?.length && !item.tick
@@ -1106,7 +1104,7 @@
     let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     // A report nobody asked for (a task's update) that runs long: its first lines, the whole one click away (and on the task's page).
     const wholeKey = 'whole:' + item.id;
-    if (!item.requestId && item.taskId && !groups.has(wholeKey) && plain(item.text).length > 160) {
+    if (!item.requestId && item.taskId && !groups.has(wholeKey) && plain(item.text).length > 120) {
       const more = h('button.lead-link.lead-more-text', { type: 'button', on: { click: () => { groups.add(wholeKey); render(true); } } }, '展开全文');
       said = h('div.lead-clamp', { on: { click: event => { if (!event.target.closest('a,button')) { groups.add(wholeKey); render(true); } } } }, said);
       said = h('div.lead-clamped', said, more);

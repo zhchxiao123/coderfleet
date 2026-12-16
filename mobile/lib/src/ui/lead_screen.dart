@@ -491,6 +491,10 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   final _picks = <String, Map<String, Set<String>>>{};
   /// Runs of settled lines unfolded, by their first line.
   final _groups = <String>{};
+  /// Ticks with every rebuild of the page, so the background sheet (its own route) follows folds and 正在停止… too.
+  final _pageTick = ValueNotifier(0);
+  @override
+  void setState(VoidCallback fn) { super.setState(fn); _pageTick.value++; }
   /// Cards whose tick is on ([leadTick]): it stays across redraws and the sheet closing, and goes only with the answer it belongs to.
   final _ruleTicks = <String>{};
   /// 记住？ rows being settled (sent, not answered yet), by id: neither the thread's copy nor 等你's sends one twice.
@@ -540,6 +544,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     input.dispose();
     _remembering.dispose();
     _knowledgeTick.dispose();
+    _pageTick.dispose();
     for (final edit in _edits.values) {
       edit.controller.dispose();
     }
@@ -1338,7 +1343,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   /// The background runs in a sheet: each with what it is on, its own steps folded, and 停止 for it alone.
   void _openBackground() => showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true, builder: (sheet) =>
-      ListenableBuilder(listenable: lead, builder: (context, _) {
+      ListenableBuilder(listenable: Listenable.merge([lead, _pageTick]), builder: (context, _) {
         final list = [...?lead.view?.going.where((e) => _channel.isEmpty || e.channel == _channel)];
         if (list.isEmpty) WidgetsBinding.instance.addPostFrameCallback((_) { if (sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop(); });
         return SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
@@ -1548,8 +1553,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       words = Semantics(button: true, label: '展开全文', child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
         child: ShaderMask(blendMode: BlendMode.dstIn, shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
             colors: [Colors.black, Colors.black, Colors.transparent], stops: [0, .62, 1]).createShader(rect),
-          child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 112), child: ClipRect(child: OverflowBox(alignment: Alignment.topCenter, maxHeight: double.infinity,
-              child: IgnorePointer(child: words)))))));
+          child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 112), child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(),
+              child: IgnorePointer(child: words))))));
     }
     Widget foot(String label, VoidCallback onTap, {Key? key, bool? open}) => Semantics(button: true, expanded: open, child: InkWell(key: key, borderRadius: BorderRadius.circular(6), onTap: onTap,
         child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -3225,7 +3230,7 @@ class _LeadMark extends StatelessWidget {
 /// (or 领航 itself), then the question in a line or three, why in a fainter line, and the answers on their own row under the words,
 /// so a button never squeezes them. A plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) is answered right here ([onAnswer]); anything
 /// that needs more (several questions, a rule to tick, typed words) opens 等你's sheet with 处理. Once settled it is a [_ResolvedRow].
-class _AskLine extends StatelessWidget {
+class _AskLine extends StatefulWidget {
   const _AskLine({super.key, required this.item, required this.colour, required this.onOpen, this.onAnswer, this.flash = false, this.files, this.fromLead = false});
   final LeadItem item;
   /// The files of the turn it is about.
@@ -3241,25 +3246,45 @@ class _AskLine extends StatelessWidget {
 
   static const _marks = {'projectChoice': Icons.folder_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
-  /// Whether its options can be answered on the card itself: a few short ones, nothing to tick, no questions, no words needed.
-  static bool inline(LeadItem item) => !item.archived && item.kind != 'tool' && item.kind != 'projectChoice' && item.questions.isEmpty && item.tick == null &&
+  /// Whether its options can be answered on the card itself: a few short ones, nothing to tick, no questions, no words needed, and no
+  /// branch to merge (what would land is shown only in the sheet, so a merge is never one tap from the thread; as on the desktop).
+  static bool inline(LeadItem item) => !item.archived && item.delivery == null && item.kind != 'tool' && item.kind != 'projectChoice' && item.questions.isEmpty && item.tick == null &&
       item.options.isNotEmpty && item.options.length <= 3 && item.options.every((option) => option.length <= 8) &&
       // Only 我去看 offered: the answer is words (处理 opens the box for them), not a button here.
       item.options.any((option) => option != leadMine);
 
   @override
+  State<_AskLine> createState() => _AskLineState();
+}
+
+class _AskLineState extends State<_AskLine> {
+  /// The answer on its way: its buttons wait, so a second tap sends nothing.
+  bool _sending = false;
+
+  Future<void> _answer(String option) async {
+    if (_sending) return;
+    setState(() => _sending = true);
+    try { await widget.onAnswer!(option); } finally { if (mounted) setState(() => _sending = false); }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item, fromLead = widget.fromLead, colour = widget.colour, onOpen = widget.onOpen, files = widget.files, flash = widget.flash;
     final palette = context.palette, look = context.soft;
     final why = _old(item) ? '' : item.why;
     final resting = item.archived || item.dismissed;
     final mark = resting ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final kind = item.archived ? '对话已归档' : item.dismissed ? '已收起' : _kindOf(item) ?? '等你';
     final from = fromLead ? _lead : item.conversation;
-    final answers = onAnswer != null && inline(item) && !resting;
+    final answers = widget.onAnswer != null && _AskLine.inline(item) && !resting;
+    // The one filled: what 领航 suggests, else the first.
+    final lean = _plain(item.lean);
+    final leanAt = item.options.indexWhere((option) => lean.isNotEmpty && lean.startsWith(option));
+    final primary = leanAt < 0 ? 0 : leanAt;
     // The words: 领航's own line (title) or what was asked, once; the conversation's name is in the head, not again here.
     final said = _clip(_saidOf(item), 160);
     final head = Row(children: [
-      Icon(_marks[item.kind] ?? Icons.flag_outlined, size: 15, color: mark),
+      Icon(_AskLine._marks[item.kind] ?? Icons.flag_outlined, size: 15, color: mark),
       const SizedBox(width: 6),
       Text(kind, style: TextStyle(color: mark, fontSize: 12.5, fontWeight: FontWeight.w700)),
       if (from.isNotEmpty) ...[
@@ -3273,9 +3298,9 @@ class _AskLine extends StatelessWidget {
     final buttons = <Widget>[
       if (answers)
         for (final (index, option) in item.options.indexed)
-          index == 0
-              ? FilledButton(key: ValueKey('answer:${item.id}:$option'), onPressed: () => onAnswer!(option), style: compact, child: Text(option))
-              : OutlinedButton(key: ValueKey('answer:${item.id}:$option'), onPressed: () => onAnswer!(option), style: compact, child: Text(option)),
+          index == primary
+              ? FilledButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option))
+              : OutlinedButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option)),
       answers
           ? TextButton(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact.copyWith(foregroundColor: WidgetStatePropertyAll(palette.text2)), child: const Text('详情'))
           : FilledButton.tonal(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact, child: Text(item.archived ? '打开对话' : '处理')),
@@ -3287,7 +3312,7 @@ class _AskLine extends StatelessWidget {
         child: Padding(padding: const EdgeInsets.fromLTRB(13, 10, 12, 10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           head,
           const SizedBox(height: 6),
-          // 领航's plain words stand alone; only what was asked as it came gets the kind's lead-in (as on the desktop).
+          // Said once: the kind is in the head, so the words go without a lead-in.
           Text(said, maxLines: 4, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: resting ? palette.text2 : palette.text, fontSize: 15, height: 1.5)),
           if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), maxLines: 2, overflow: TextOverflow.ellipsis,

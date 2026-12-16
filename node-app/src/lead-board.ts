@@ -157,7 +157,9 @@ const clipped = (value: unknown, size: number): string => text(value).trim().sli
 /** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else the goal's start. */
 export function taskTitle(goal: string, title = ''): string {
   const own = title.replace(/\s+/g, ' ').trim();
-  return own && own.length <= 40 ? own : goal.replace(/\s+/g, ' ').trim().slice(0, 65);
+  // The model's own name, clipped when it ran long; the goal's start only when it gave none.
+  if (own) return own.length <= 40 ? own : `${own.slice(0, 39)}…`;
+  return goal.replace(/\s+/g, ' ').trim().slice(0, 65);
 }
 function create(goal: string, channel: string, project: string, key = id(), title = ''): Task {
   return { id: key, createdAt: new Date().toISOString(), title: taskTitle(goal, title), goal, channel, project,
