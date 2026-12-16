@@ -1,7 +1,7 @@
 // A wait (an approval or a question) keeps the time it began across a restart of this service: the Apps tell it once,
 // by that time and its request id, not again at the restart's time.
 import assert from 'node:assert/strict';
-import { mkdtempSync, appendFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -49,16 +49,16 @@ test('a new request in the same turn is a new wait, with its own time', async ()
   assert.ok(turn.permission.askedAt > first);
 });
 
-test('two waits in one turn, read again from an older log after a restart: each keeps its first time', async () => {
+test('two waits in one turn, read again from an older log after a restart: the open one keeps its first time, not the earlier wait time', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'wait-time-'));
   try {
     const store = new WorkspaceStore(workspace, () => undefined);
     const turn = running();
     store.createTurn(turn, '/p');
     const events = [pending({}), { type: 'system', subtype: 'coderfleet_permission_closed', task_id: 't1', tool_call_id: 'ask-1', status: 'approved' }];
-    for (const event of events) { appendFileSync(store.logPath(turn.id), JSON.stringify(event) + '\n'); applyEvent(turn, event); }
+    let first = '';
+    for (const event of events) { appendFileSync(store.logPath(turn.id), JSON.stringify(event) + '\n'); applyEvent(turn, event); first ||= turn.permission?.askedAt ?? ''; }
     store.saveTurn(turn);
-    const first = turn.asked['ask-1'];
     await sleep(20);
     const second = pending({ tool_call_id: 'ask-2' });
     appendFileSync(store.logPath(turn.id), JSON.stringify(second) + '\n');
@@ -71,6 +71,53 @@ test('two waits in one turn, read again from an older log after a restart: each 
     const again = new WorkspaceStore(workspace, () => undefined).turn('t1');
     assert.equal(again.permission.id, 'ask-2');
     assert.equal(again.permission.askedAt, waiting);
-    assert.equal(again.asked['ask-1'], first);
+    assert.deepEqual(again.asked, { 'ask-2': waiting }, 'only the wait still open is kept');
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
+
+/** Writes [count] approvals into the log (all but the last answered), as the runner reads them. */
+function approvals(store, turn, count) {
+  for (let k = 1; k <= count; k += 1) {
+    const events = [pending({ tool_call_id: 'ask-' + k })];
+    if (k < count) events.push({ type: 'system', subtype: 'coderfleet_permission_closed', task_id: 't1', tool_call_id: 'ask-' + k, status: 'approved' });
+    for (const event of events) { appendFileSync(store.logPath(turn.id), JSON.stringify(event) + '\n'); applyEvent(turn, event); }
+  }
+  store.saveTurn(turn);
+}
+
+test('a long log (51 approvals in one turn), read again after a restart: the one still waiting keeps its first time', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'wait-time-'));
+  try {
+    const store = new WorkspaceStore(workspace, () => undefined);
+    const turn = running();
+    store.createTurn(turn, '/p');
+    approvals(store, turn, 51);
+    const waiting = turn.permission.askedAt;
+    await sleep(30);
+    const again = new WorkspaceStore(workspace, () => undefined).turn('t1');
+    assert.equal(again.permission.id, 'ask-51');
+    assert.equal(again.permission.askedAt, waiting);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+for (const count of [1, 2]) {
+  test(`a turn recorded by the version before (its latest wait as one { id, at }), ${count} approval(s), read after the update: the wait keeps its time`, async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'wait-time-'));
+    try {
+      const store = new WorkspaceStore(workspace, () => undefined);
+      const turn = running();
+      store.createTurn(turn, '/p');
+      approvals(store, turn, count);
+      const waiting = turn.permission.askedAt;
+      // As the version before wrote it.
+      const file = join(workspace, 'tasks', 't1.json');
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      raw.node.asked = { id: 'ask-' + count, at: waiting };
+      writeFileSync(file, JSON.stringify(raw));
+      await sleep(30);
+      const again = new WorkspaceStore(workspace, () => undefined).turn('t1');
+      assert.equal(again.permission.id, 'ask-' + count);
+      assert.equal(again.permission.askedAt, waiting);
+    } finally { rmSync(workspace, { recursive: true, force: true }); }
+  });
+}

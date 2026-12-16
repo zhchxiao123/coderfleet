@@ -296,7 +296,15 @@ class ConversationFeed extends Feed {
     }
     _etag = changes.etag;
     final now = changes.now;
-    _clock = now?.difference(currentTime());
+    if (now != null) {
+      // Each answer says the backend's time at its writing: ahead of this clock by at least that, read on arrival (it
+      // is late by the way back). The closest of them is the best; one much lower means a clock was set back.
+      final sample = now.difference(currentTime());
+      final best = _clock;
+      _clock = best == null || sample > best || best - sample > const Duration(minutes: 1) ? sample : best;
+    } else {
+      _clock = null;
+    }
     conversations = changes.conversations;
     scheduleFailures = changes.scheduleFailures;
     taskNotices = changes.taskNotices;
@@ -307,11 +315,11 @@ class ConversationFeed extends Feed {
     notifyListeners();
   }
 
-  /// How far the backend's clock is ahead of this one, as its latest answer said (null when it does not say).
+  /// How far the backend's clock is ahead of this one, by the answer that came back quickest (null when it does not say).
   Duration? _clock;
 
-  /// The backend's clock now, by its latest answer (a little early: by the time that answer took to arrive); null from
-  /// a backend that does not say. What the list's `endedAt` and `waitingSince` are placed against.
+  /// The backend's clock now (a little early: by the time the quickest answer took to come back, and better with each
+  /// answer); null from a backend that does not say. What the list's `endedAt` and `waitingSince` are placed against.
   DateTime? backendNow() => backendAt(currentTime());
 
   /// What the backend's clock read at [moment] (this phone's), to the millisecond below: the backend stamps in whole

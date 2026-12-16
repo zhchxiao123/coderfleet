@@ -98,6 +98,19 @@ void main() {
     expect(placedLeadEvents([lead('x', null)], [lead('x', null), lead('y', null)], left, {}, 'p').map((event) => event.lead!.id), ['y']);
   });
 
+  test('the same wait (its request id) given a later time by a replay is not news when the list before had it', () {
+    final left = DateTime.utc(2026, 12, 16, 12);
+    Conversation waiting(DateTime since) => Conversation(id: 'c1', projectId: 'p', name: '审批', status: 'running', attention: true, turns: 1,
+        updatedAt: since, turnId: 't1', waitingId: 'approval-51', waitingSince: since);
+    final before = waiting(left.subtract(const Duration(milliseconds: 5)));
+    final again = waiting(left.add(const Duration(milliseconds: 20)));
+    expect(placedEvents([before], [again], left, {}), isEmpty);
+    // Another request in the same conversation after leaving is news.
+    final next = Conversation(id: 'c1', projectId: 'p', name: '审批', status: 'running', attention: true, turns: 1,
+        updatedAt: again.updatedAt, turnId: 't1', waitingId: 'approval-52', waitingSince: again.waitingSince);
+    expect(placedEvents([before], [next], left, {}).map((event) => event.kind), [ConversationEventKind.attention]);
+  });
+
   test('a turn that ends or a question that comes up is an event; nothing else is', () {
     final kinds = conversationEvents(
       [item('a', status: 'running'), item('b', status: 'running'), item('c'), item('d', status: 'running'), item('e'), item('f', status: 'running')],

@@ -1775,6 +1775,124 @@ void main() {
       await teardown(tester);
     });
   }
+
+  // ── The review of 942897e9: the control that asked gone, the phone's drawer over it; an answer in the app switcher;
+  // an answer that took its time to come. ──
+
+  testWidgets('设置工作区 asked slowly, the phone\'s drawer opened meanwhile: the late answer opens no picker; the drawer stays usable', (tester) async {
+    final app = await slowProjects(tester, usable: true);
+    app.arm();
+    await tester.tap(find.byTooltip('设置工作区'));
+    await settle(tester, 2);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 3);
+    expect(find.byType(WorkspaceDrawer), findsOneWidget);
+    app.slow.complete();
+    await settle(tester, 4);
+    expect(find.text('在哪个项目里对话？'), findsNothing);
+    expect(find.byType(WorkspaceDrawer), findsOneWidget, reason: 'the drawer stays, nothing over it');
+    await shot(tester, 'iphone-drawer-slow-setup');
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone search turned to an iPad width while 全部项目 asks slowly: the chip is gone, no picker on the new layout', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    tester.view.physicalSize = const Size(1133, 744);
+    await settle(tester, 4);
+    expect(find.byKey(const ValueKey('searchProject')), findsNothing);
+    slow.complete();
+    await settle(tester, 4);
+    fake.hold = null;
+    expect(find.text('reminis-app'), findsNothing);
+    await shot(tester, 'ipad-resize-slow-projects');
+    await teardown(tester);
+  });
+
+  testWidgets('iPad, the list on screen: a brief and a turn end the list takes in while in the app switcher are told once on going to the background', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final row = fake.conversation('coderfleet', '切换界面时结束的', status: 'running');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    final feed = tester.widget<WorkspaceRail>(find.byType(WorkspaceRail)).feed;
+    clockAt(const Duration(seconds: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await settle(tester, 2);
+    clockAt(const Duration(seconds: 2));
+    fake.leadSaid({'id': 'n1', 'kind': 'brief', 'text': '切换界面时的简报'});
+    say(fake, row, '', status: 'done');
+    await settle(tester, 4);
+    expect(feed.leadNotices.map((item) => item.id), contains('n1'), reason: 'taken in before the background');
+    expect(notifier.shown, isEmpty, reason: 'not in the background yet');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await settle(tester, 6);
+    expect([...noticesTold(notifier), ...told(notifier).where((item) => item.$2 != ConversationEventKind.lead).map((item) => item.$1)],
+        ['lead:n1', '切换界面时结束的']);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(notifier.shown, hasLength(2), reason: 'not told again');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('a 定时 that failed in front, while the list\'s first answer had taken 300 ms to come: not told on leaving; one after, told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    var first = true;
+    final api = MockClient((request) async {
+      final copy = http.Request(request.method, request.url)..headers.addAll(request.headers)..bodyBytes = request.bodyBytes;
+      final answer = await http.Response.fromStream(await fake.client.send(copy));
+      if (first && request.url.path.endsWith('/conversations/changes')) {
+        first = false;
+        clockAt(const Duration(milliseconds: 300)); // the first answer on its way: both clocks go on
+      }
+      return answer;
+    });
+    clockAt(Duration.zero);
+    final notifier = _Notifier();
+    final state = AppState(store: MemoryProfileStore([Profile(id: profile.id, name: '本机', token: fake.token, addresses: [profile.address])]),
+        clientFactory: (item) => BackendClient(item, client: api));
+    await state.load();
+    await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state, notifier: notifier)));
+    await settle(tester, 4);
+    clockAt(const Duration(milliseconds: 400));
+    fake.failSchedule(missed('in front'));
+    await settle(tester, 2);
+    clockAt(const Duration(milliseconds: 500));
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester, 4);
+    expect(schedulesTold(notifier), isEmpty, reason: 'failed at +400 ms, the App left at +500 ms');
+    fake.failSchedule(missed('after'));
+    await settle(tester, 4);
+    expect(schedulesTold(notifier), ['after']);
+    await back(tester);
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {

@@ -42,7 +42,7 @@ import { findPythonService, stopPythonTask, type PythonService } from './python-
 import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
-import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
+import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -333,7 +333,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       for (const turn of machineTurns()) {
         const mine = pending.filter(item => item.task === turn.id);
         const shown = turn.permission?.id.startsWith(HELPER_CARD) ? turn.permission.id : '';
-        if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; store.saveTurn(turn); }
+        if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; answered(turn, shown); store.saveTurn(turn); }
         // One card at a time: the worker's own approval, when there is one, is answered first.
         if (!turn.permission && mine[0]) {
           const card = helperCard(mine[0]);

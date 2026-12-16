@@ -204,7 +204,15 @@ export function askedAt(turn: Turn, event: RecordValue, now = new Date().toISOSt
   return at;
 }
 
-/** Waits of one turn whose times are kept (the latest). */
+/** A wait is over: its time is not kept any more. Only the waits still open are, so reading a long log again (each
+ * earlier wait opened and closed again on the way) never pushes out the one still waiting. */
+export function answered(turn: Turn, id: string): void {
+  if (!turn.asked || !(id in turn.asked)) return;
+  const { [id]: _over, ...open } = turn.asked;
+  if (Object.keys(open).length) turn.asked = open; else delete turn.asked;
+}
+
+/** Open waits of one turn whose times are kept (the latest; more are never open at once). */
 const ASKED_KEPT = 50;
 
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
@@ -256,6 +264,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       }
       case 'coderfleet_question_closed':
       case 'coderfleet_permission_closed': {
+        answered(turn, text(event.tool_call_id));
         const permission = turn.permission;
         if (!permission || permission.id !== event.tool_call_id) return false;
         const toolId = permission.toolId;

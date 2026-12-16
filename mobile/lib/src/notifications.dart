@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'clock.dart';
 import 'models.dart';
 import 'state.dart';
 
@@ -122,17 +123,38 @@ List<T> placedItems<T>(List<T>? previous, List<T> current, String Function(T) ke
   ];
 }
 
+// The stable identity each kind of event is told by, once.
+String _scheduleKey(ScheduleFailure item) => 'schedule:${item.key}';
+String _taskKey(TaskNotice task) => 'task:${task.id}:${task.version}:${task.verdict}';
+String _leadKey(LeadNotice item) => 'lead:${item.id}';
+/// The same wait (by its request's id when the backend names it) is one, whatever time it is given again.
+String _waitKey(Conversation item) => 'wait:${item.id}:${item.waitingId.isNotEmpty ? item.waitingId : item.waitingSince?.toIso8601String()}';
+String _endKey(Conversation item) => 'end:${item.id}:${item.turnId}';
+
+/// What the feed holds now that would be told (a turn ended, a wait, a 定时 that did not start, a task notice, what 领航
+/// said): taken as the App leaves, it is what the user had in front, never told from the background, however the
+/// phone's estimate of the backend's clock (late by the time an answer travels) places it.
+Set<String> heldEvents(ConversationFeed feed) => {
+      for (final item in feed.conversations) ...[
+        if (item.attention) _waitKey(item),
+        if (item.status == 'done' || item.status == 'failed') _endKey(item),
+      ],
+      for (final item in feed.scheduleFailures) _scheduleKey(item),
+      for (final task in feed.taskNotices) _taskKey(task),
+      for (final item in feed.leadNotices) _leadKey(item),
+    };
+
 /// 定时 runs that failed since [since] (by when each failed), each once (by the 定时 and its due time).
 List<ConversationEvent> placedScheduleEvents(List<ScheduleFailure>? previous, List<ScheduleFailure> current, DateTime since, Set<String> told) =>
-    scheduleEvents(const [], placedItems(previous, current, (item) => 'schedule:${item.key}', (item) => item.failedAt, since, told));
+    scheduleEvents(const [], placedItems(previous, current, _scheduleKey, (item) => item.failedAt, since, told));
 
 /// Task notices that came to be since [since], each version and verdict of a task once.
 List<ConversationEvent> placedTaskEvents(List<TaskNotice>? previous, List<TaskNotice> current, DateTime since, Set<String> told, String profile) =>
-    taskEvents(const [], placedItems(previous, current.where((task) => task.valid).toList(), (task) => 'task:${task.id}:${task.version}:${task.verdict}', (task) => task.at, since, told), profile);
+    taskEvents(const [], placedItems(previous, current.where((task) => task.valid).toList(), _taskKey, (task) => task.at, since, told), profile);
 
 /// What 领航 said unasked since [since], each (by its id) once.
 List<ConversationEvent> placedLeadEvents(List<LeadNotice>? previous, List<LeadNotice> current, DateTime since, Set<String> told, String profile) =>
-    leadEvents(const [], placedItems(previous, current, (item) => 'lead:${item.id}', (item) => item.at, since, told), profile);
+    leadEvents(const [], placedItems(previous, current, _leadKey, (item) => item.at, since, told), profile);
 
 List<ConversationEvent> placedEvents(List<Conversation>? previous, List<Conversation> current, DateTime since, Set<String> told) {
   final before = {for (final item in previous ?? const <Conversation>[]) item.id: item};
@@ -140,16 +162,18 @@ List<ConversationEvent> placedEvents(List<Conversation>? previous, List<Conversa
   for (final item in current) {
     if (item.attention) {
       final began = item.waitingSince;
-      // The same wait (by its request's id when the backend names it) is told once, whatever time it is given again.
-      final key = 'wait:${item.id}:${item.waitingId.isNotEmpty ? item.waitingId : began?.toIso8601String()}';
-      final news = began != null ? !began.isBefore(since) && told.add(key)
+      final key = _waitKey(item);
+      // The same wait in the list before (by its request's id) is not news, whatever time a replay gives it now.
+      final was = before[item.id];
+      final same = item.waitingId.isNotEmpty && was != null && was.attention && was.waitingId == item.waitingId;
+      final news = began != null ? !same && !began.isBefore(since) && told.add(key)
           : previous != null && before[item.id]?.attention == false;
       if (news) events.add(ConversationEvent(ConversationEventKind.attention, item));
       if (news || began != null) continue;
     }
     final ended = item.endedAt;
     if (ended == null || ended.isBefore(since) || (item.status != 'done' && item.status != 'failed')) continue;
-    if (!told.add('end:${item.id}:${item.turnId}')) continue;
+    if (!told.add(_endKey(item))) continue;
     events.add(ConversationEvent(item.status == 'done' ? ConversationEventKind.done : ConversationEventKind.failed, item));
   }
   return events;
@@ -235,8 +259,12 @@ class BackgroundWatch {
   List<TaskNotice> _tasks = const [];
   List<LeadNotice> _said = const [];
   ConversationFeed? _feed;
-  /// The moment the App left, on the backend's clock (null from a backend that does not tell its times).
-  DateTime? _since;
+  /// The moment the App left, on this phone's clock, and whether the backend tells its times ([_since]).
+  DateTime? _left;
+  bool _placed = false;
+  /// The moment the App left, on the backend's clock as the feed knows it best now: each answer can only bring it
+  /// closer (later), so what happened in front just before leaving, while an answer was on its way, is not taken as news.
+  DateTime? get _since => _placed ? _feed?.backendAt(_left!) : null;
   /// What was told in this run of the App, so a later background does not tell it again.
   final _told = <String>{};
 
@@ -246,17 +274,23 @@ class BackgroundWatch {
   /// open, what ended there was seen there: the feed's next answer becomes the baseline instead.
   ///
   /// [left]: when the App stopped being in front (this phone's clock; it may have been a while in the app switcher before
-  /// going to the background): what happened from then on is news.
-  void start(ConversationFeed feed, {required bool current, DateTime? left}) {
+  /// going to the background): what happened from then on is news. [held]: what the feed held at that moment
+  /// ([heldEvents]): it was in front, so it is not news. What the feed took in between (an answer while in the app
+  /// switcher) is looked at right away.
+  void start(ConversationFeed feed, {required bool current, DateTime? left, Set<String> held = const {}}) {
     stop();
     _feed = feed..addListener(_changed);
-    _since = left != null ? feed.backendAt(left) : feed.backendNow();
+    _left = left ?? currentTime();
+    _placed = feed.backendAt(_left!) != null;
     if (_told.length > 2000) _told.clear();
     _baseline = current && feed.loaded ? feed.conversations : null;
     _seen = feed.conversations;
     _failures = feed.scheduleFailures;
     _tasks = feed.taskNotices;
     _said = feed.leadNotices;
+    if (_since == null) return;
+    _told.addAll(held);
+    if (feed.loaded) _tell(_baseline, feed.conversations, _failures, _tasks, _said);
   }
 
   void stop() {
@@ -276,6 +310,11 @@ class BackgroundWatch {
     _tasks = _feed!.taskNotices;
     final said = _said;
     _said = _feed!.leadNotices;
+    _tell(previous, current, failures, before, said);
+  }
+
+  /// Tells what is news in what the feed holds ([current] and the feed's lists now), against what it held before.
+  void _tell(List<Conversation>? previous, List<Conversation> current, List<ScheduleFailure> failures, List<TaskNotice> before, List<LeadNotice> said) {
     final since = _since;
     if (previous == null && since == null) return;
     final conversations = since != null ? placedEvents(previous, current, since, _told) : conversationEvents(previous!, current);

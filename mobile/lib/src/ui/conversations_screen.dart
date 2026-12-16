@@ -29,8 +29,8 @@ import '../version.dart';
 
 enum _DraftAction { compose, attach }
 
-/// Counts every page and overlay put in front in the App (pushed, or replacing one): an asking that started before one
-/// came does not go on after it, even once it is gone again ([_Asking]).
+/// Counts every page and overlay put in front in the App (pushed, or replacing one, and the phone's drawer, which is no
+/// route): an asking that started before one came does not go on after it, even once it is gone again ([_Asking]).
 class RouteCount extends NavigatorObserver {
   static final instance = RouteCount();
   int shown = 0;
@@ -43,19 +43,22 @@ class RouteCount extends NavigatorObserver {
 /// Where an asking (a project choice, 设置工作区) started, the one rule for all of them: the page (the feed, the selection,
 /// for one from a search that search), the overlay in front of it then (the iPad search, or none) and how many had been
 /// put in front by then. It goes on only while all are as they were: another page, a chat opened (a notification tapped),
-/// another section, the search closed, or a new overlay (添加后端, the backends, even closed again) end it.
+/// another section, the search closed, the control it was started from gone, or a new overlay (添加后端, the backends, the
+/// phone's drawer, even closed again) end it.
 class _Asking {
-  _Asking(this.screen, BuildContext from, {bool search = false})
+  _Asking(this.screen, this.from, {bool search = false})
       : feed = screen.feed, selection = screen._selection, session = search ? screen._searchSession : null,
         route = ModalRoute.of(from), _shown = RouteCount.instance.shown;
   final _ConversationsScreenState screen;
+  /// The control (or page) it was started from: gone (another layout after a turn of the iPad, the search closed), it ends.
+  final BuildContext from;
   final ConversationFeed? feed;
   final int selection;
   final int? session;
   final ModalRoute<dynamic>? route;
   int _shown;
 
-  bool get still => screen.mounted && feed != null && screen.feed == feed && selection == screen._selection
+  bool get still => screen.mounted && from.mounted && feed != null && screen.feed == feed && selection == screen._selection
       && (session == null || session == screen._searchSession) && (route?.isCurrent ?? true) && _shown == RouteCount.instance.shown;
 
   /// Puts this asking's own sheet (or picker) in front: not one that ends it.
@@ -202,8 +205,16 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   bool searching = false;
   Timer? _typing;
 
-  /// When the App stopped being in front (inactive, then hidden and paused), until it is in front again.
+  /// When the App stopped being in front (inactive, then hidden and paused), until it is in front again, and what the
+  /// feed held then (it was in front: never told from the background).
   DateTime? _left;
+  Set<String> _held = const {};
+
+  void _leave() {
+    if (_left != null) return;
+    _left = currentTime();
+    _held = feed == null ? const {} : heldEvents(feed!);
+  }
   late final BackgroundWatch? _watch = widget.notifier == null ? null : BackgroundWatch(widget.notifier!);
   StreamSubscription<String>? _taps;
   String? _pendingOpen;
@@ -277,10 +288,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       unawaited(_checkNotifying());
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
       // The way out (app switcher, home) passes here first, a while before paused: from here on is news.
-      _left ??= currentTime();
+      _leave();
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
-      final left = _left ??= currentTime();
+      _leave();
+      final left = _left!;
       // A search still reading history asks again every few seconds: not from the background.
       search?.pause();
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
@@ -293,7 +305,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         // had); from a chat (what ended there was seen there) the next answer is the start instead. A search stays as it
         // was (words, pages, filter).
         final known = _listShown || !_inChat;
-        _watch.start(feed!, current: known, left: left);
+        _watch.start(feed!, current: known, left: left, held: _held);
         if (!known) feed!.resync();
         feed!.start();
       }
@@ -1112,7 +1124,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   );
 
   /// The phone's drawer (built only while open) shows the list's counts: open, it keeps the list asking.
-  Widget _drawer(ConversationFeed current) => _ListPresence(onShown: _listPresence, always: true, child: _menu(current));
+  Widget _drawer(ConversationFeed current) => _Covering(child: _ListPresence(onShown: _listPresence, always: true, child: _menu(current)));
 
   void _select(Destination destination) {
     final current = feed;
@@ -1595,6 +1607,25 @@ class _UpdateBar extends StatelessWidget {
 /// Tells the screen whether this list is on screen: in a layout that shows it (docked and expanded, or slid over) and
 /// not hidden by what is above it. A page pushed over its route, or a section in front of the chat, turns its tickers
 /// off (an opaque route takes the ones under it off stage); a dialog or sheet leaves them on, the list still shows.
+/// The phone's drawer, built only while open: each opening is an overlay put in front ([RouteCount]), as a pushed page is.
+class _Covering extends StatefulWidget {
+  const _Covering({required this.child});
+  final Widget child;
+  @override
+  State<_Covering> createState() => _CoveringState();
+}
+
+class _CoveringState extends State<_Covering> {
+  @override
+  void initState() {
+    super.initState();
+    RouteCount.instance.shown++;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _ListPresence extends StatefulWidget {
   const _ListPresence({required this.onShown, required this.child, this.always = false});
   final void Function(Object list, bool shown) onShown;

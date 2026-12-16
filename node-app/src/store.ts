@@ -41,6 +41,14 @@ interface NodeFields {
 
 interface Entry { readonly mtime: number; readonly raw: Raw }
 
+/** Turn.asked as kept: by request id; a record from before (one `{ id, at }`, the latest wait) read as that one wait. */
+function openWaits(value: object): Record<string, string> {
+  const old = value as { id?: unknown; at?: unknown };
+  const entries: [string, unknown][] = typeof old.id === 'string' && typeof old.at === 'string' && Object.keys(value).length === 2
+    ? [[old.id, old.at]] : Object.entries(value);
+  return Object.fromEntries(entries.filter((entry): entry is [string, string] => typeof entry[1] === 'string' && Number.isFinite(Date.parse(entry[1]))));
+}
+
 function forkOf(raw: Raw): ConversationFork {
   return {
     source_conversation_id: text(raw.source_conversation_id), source_task_id: text(raw.source_task_id), source_session_id: text(raw.source_session_id),
@@ -211,7 +219,7 @@ export class WorkspaceStore {
       logOffset: node.logOffset ?? Number(raw.sdk_source_offset ?? 0), launchedAt: node.launchedAt, cancelRequested: node.cancelRequested,
       ...(node.requestedEffort ? { requestedEffort: node.requestedEffort } : {}),
       ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
-      ...(node.asked && typeof node.asked === 'object' ? { asked: Object.fromEntries(Object.entries(node.asked).filter(([, at]) => typeof at === 'string' && Number.isFinite(Date.parse(at)))) } : {}),
+      ...(node.asked && typeof node.asked === 'object' ? { asked: openWaits(node.asked) } : {}),
     };
     let content = '';
     try { content = readFileSync(this.logPath(id), 'utf8'); } catch { /* no log yet */ }
