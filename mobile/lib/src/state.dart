@@ -608,9 +608,11 @@ class LeadFeed extends Feed {
   bool _apply(LeadView next) {
     final current = view;
     // A late refresh can carry an earlier state of the same tool on the same page.
-    if (current != null && next.progressVersion < current.progressVersion) return false;
+    final restarted = next.chatEpoch.isNotEmpty && current?.chatEpoch != next.chatEpoch;
+    if (!restarted && current != null && next.chatRevision < current.chatRevision) return false;
+    if (!restarted && current != null && next.progressVersion < current.progressVersion) return false;
     final turn = next.chatTurn, previous = current?.chatTurn;
-    if (turn != null && previous != null && turn.id == previous.id && turn.revision < previous.revision) return false;
+    if (!restarted && turn != null && previous != null && turn.id == previous.id && turn.revision < previous.revision) return false;
     // A late board operation can carry a page from before a send.
     if (current != null && next.earlier + next.items.length < current.earlier + current.items.length) return false;
     final now = {for (final item in next.items) item.id};
@@ -618,6 +620,10 @@ class LeadFeed extends Feed {
     if (older.isNotEmpty && current != null) {
       final have = {for (final item in older) item.id};
       older = [...older, ...current.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
+      if (next.olderAsks case final asks?) {
+        final open = {for (final i in asks) i.id:i};
+        older = [for (final i in older) ?(i.open && !i.archived ? open[i.id] : i)];
+      }
     }
     view = next;
     return true;

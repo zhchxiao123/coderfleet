@@ -21,13 +21,55 @@ export function requirements(t: Agreement): string {
 /** Keep the old version for untouched tasks, including decisions already displayed before upgrade. */
 export const revisionOf = (t?: Agreement) => (t?.revision ? '@' + t.revision : '') + (t?.recovered ? '~' + t.recovered : '');
 
-const progressQuestion = (words: string) =>
-  /^(?:(?:请|帮我|看看|查一下|看一下|说说|汇报一下|现在|目前|今天|这个频道|这个任务|这件事|这项任务|的|任务)\s*)*(?:进度|进展|进度如何|进展如何|进度怎么样|进展怎么样|怎么样|怎么样了|做到哪了|做到哪一步了|完成了吗|做完了吗|有哪些任务|有什么成果|有哪些成果|有什么事等我决定|有哪些事等我定|还有什么问题|还有哪些问题(?:没(?:有)?解决)?|(?:预计)?还需要做哪些工作|还要多久|预计什么时候完成|还剩哪些工作|卡在哪里)[了呢吗？?。!！\s]*$/u.test(words);
+const clauses = (words: string) => words.split(/[，,。！？?!；;\n]+/u).map(part => part.trim()).filter(Boolean);
+const status = /^(?:进度|进展|进度如何|进展如何|进度怎么样|进展怎么样|怎么样|做到哪了|做到哪一步了|完成了吗|做完了吗|有哪些任务|有什么成果|有哪些成果|有什么事等我决定|有哪些事等我定|还有什么问题|还有哪些问题(?:没(?:有)?解决)?|(?:预计)?还需要做哪些工作|还要多久|预计什么时候完成|还剩哪些工作|卡在哪里|(?:哪个|哪些)(?:测试|用例|检查)(?:没过|失败了?)|(?:测试|用例|检查)?(?:为什么|怎么)(?:还)?(?:没(?:有)?(?:通过|完成|交付|合并)|失败了?)|失败原因是什么|(?:刚才的|已有的|之前的|上次的)(?:截图|结果|报告|日志))[了呢吗]*$/u;
+function progressQuestion(words: string) {
+  // Strip the request for a report, never an action like "再截一张".
+  const question = words.replace(/^(?:(?:请|帮我|我能|可以|看看|查一下|看一下|说说|汇报一下|现在|目前|今天|这个频道|这个任务|这件事|这项任务|的|任务)\s*)+/u, '');
+  return /^(?:昨天|上次|刚才|之前|前天)(?:那个|的)?[^，。！？,!?]{1,50}(?:解决|修好|完成|合并|交付|处理完|上线)(?:了没|了吗|没有|了吗呢)$/u.test(question)
+    || status.test(question)
+    || /^(?:(?:已经|都|还|现在|后来|最后|到底|是否|有没[有]?)*(?:解决|修好|修复|处理完|通过|结束|完成|上线|做完|合并|恢复|搞定|交付)(?:了|没有|好了)?(?:了没|了吗|没|了没有|没有|吗|呢|怎么样)|怎么样了|到哪一步了|进展到哪了|有结果了吗|还剩多少|什么情况|还有哪些没完成)$/u.test(question)
+    || /^(?:还)?(?:有哪些|有几(?:件|项|个)|有多少)(?:任务|事情|事|待办|项)(?:(?:需要|等|要)我(?:来)?(?:确认|决定|处理|验收|批准))?[呢吗]?$/u.test(question)
+    || /^(?:还在(?:跑|运行|执行)|卡住了?|有进展了?)吗$/u.test(question);
+}
 
-// Only a sequence of status questions is read-only. Never drop an accompanying instruction.
 export function progressOnly(words: string): boolean {
-  const parts = words.split(/[，,。！？?!；;\n]+/u).map(part => part.trim()).filter(Boolean);
-  return parts.length > 0 && parts.every(progressQuestion);
+  return interpret(words).query;
+}
+
+/** Only explicit restrictions can be inferred. No sentence here can grant a merge. */
+export function interpret(words: string, attached = false, control = false) {
+  const parts = clauses(words);
+  const query = !attached && parts.length > 0 && parts.every(progressQuestion);
+  const change = !query && (attached || (!control && !/^(?:继续|在吗|谢谢|收到|好[的]?)[。！!]*$/u.test(words)));
+  const resultOnly = parts.some(p => /^(?:请)?(?:先|暂时)?(?:(?:不要|别|不|禁止)(?:自动)?合并(?:到\S+)?|只(?:交付?|保留)(?:在)?(?:本地)?(?:分支|成果))$/u.test(p));
+  const confirm = parts.some(p => /^(?:请)?(?:先)?(?:等我|由我|需要我|我要)(?:来)?(?:验收|确认)$/u.test(p));
+  const additions = parts.flatMap(p => {
+    const title = /^(?:请)?(?:新增|补充|添加)验收项[：:]\s*(.+)$/u.exec(p)?.[1]
+      ?? /^(?:请)?(?:再)?(?:加|补)(?:一个|一条)(.+(?:测试|用例))$/u.exec(p)?.[1];
+    return title && title.length <= 240 ? [title] : [];
+  });
+  return { words, query, change, resultOnly, confirm, additions };
+}
+export type TaskInput = ReturnType<typeof interpret>;
+
+export function constrain(t: Agreement, input: TaskInput) {
+  if (input.resultOnly) t.resultOnly = true;
+  if (input.confirm) t.confirm = true;
+  // A full checklist must never prevent recording a withdrawal of permission.
+  for (const title of input.additions) {
+    if ((t.criteria?.length ?? 0) >= 32) break;
+    t.criteria = checklist([title], t.criteria);
+  }
+}
+
+export function revise(t: Agreement, source: string, input: TaskInput, original: string) {
+  if (!input.change || t.decisions?.some(d => d.source === source)) return false;
+  t.revision = (t.revision ?? 0) + 1;
+  applyDecision(t, input.words);
+  constrain(t, input);
+  (t.decisions ??= []).push({source, text:original});
+  return true;
 }
 
 export function taskGoal(words: string, project: string, assignment: string): string {
@@ -85,7 +127,7 @@ export function applyDecision(t: Agreement, words: string) {
 
 // Older plans sometimes put the final user action in the evidence checklist.
 // Only a standalone acceptance step qualifies. Technical requirements stay mandatory.
-const humanStep = (item: Criterion) => item.status !== 'deferred' &&
+export const humanStep = (item: Criterion) => item.status !== 'deferred' &&
   /^(?:结果|成果|交付物)?(?:需|必须|等待|等|交|由|交给)?(?:用户|我)(?:手动|亲自|人工)?验收(?:通过)?(?:后才算完成|后才能完成|后完成)?[。！]?$/u.test(item.title);
 
 export function acknowledge(t: Agreement, version: string, review?: Review) {

@@ -1,5 +1,5 @@
 // Only a user-supplied public GitHub pull request. No credentials, redirects, remote text or arbitrary hosts.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { entries, record, text } from './state.js';
 
 export interface PullState {
@@ -18,12 +18,14 @@ export interface Watch {
   checked?: number;
   problem?: string;
   signals?: string[];
+  events?: WatchEvent[];
+  failures?: string[];
   notified?: string;
   attempted?: string[];
 }
 
 const pullUrl = /^https:\/\/github\.com\/([a-z\d][a-z\d-]{0,38})\/([a-z\d_.-]{1,100})\/pull\/([1-9]\d{0,9})\/?$/i;
-function endpoint(value: string) {
+export function endpoint(value: string) {
   const parts = pullUrl.exec(value);
   if (!parts || /^\.{1,2}$/.test(parts[2]!)) throw new Error('请填写公开的 GitHub PR 地址，例如 https://github.com/owner/repo/pull/42');
   return { base: 'https://api.github.com/repos/' + parts[1] + '/' + parts[2], number: parts[3] };
@@ -88,4 +90,43 @@ export function localSignals(t: LocalWork, all: LocalWork[], now: number) {
   if (t.next && !t.running && !t.ready && !t.needsDecision && now - Date.parse(t.updated ?? '') >= 3600000)
     signals.push('超过一小时未推进 · ' + t.next.slice(0, 150));
   return signals.slice(0, 10);
+}
+
+interface WatchEvent {
+  key: string;
+  source: 'local' | 'github';
+  project: string;
+  taskId: string;
+  action: 'record' | 'notify' | 'check-repair';
+  text: string;
+  preview: string;
+}
+
+/** Produce a task's report and possible follow-up together. A repair event is
+ * only a request to recheck the existing job, never a grant to change it. */
+export function watchReport(taskId:string, revision:number|undefined, watch:Watch, local:string[], hour:number) {
+  const {pull,mode,branch,project} = watch;
+  const events:WatchEvent[] = [];
+  const add = (source:WatchEvent['source'], text:string, identity:unknown, repair=false) => {
+    const key=createHash('sha256').update(JSON.stringify([project,taskId,source,identity])).digest('hex');
+    const action=mode==='observe' ? 'record' : repair ? 'check-repair' : 'notify';
+    const preview = action==='record' ? '仅记录 · 开启提醒后会在此任务报告'
+      : action==='notify' ? '变化时提醒' : '复核授权和版本后交回原分支';
+    events.push({key,source,project,taskId,action,text,preview});
+  };
+  for (const text of local) add('local',text,text);
+  const revoked = !!branch && branch.revision!==revision;
+  if (revoked) add('local','交付要求已变化，请重新授权修复',revision);
+  const failed = pull?.state==='open' && pull.ci==='failed' && !watch.problem;
+  const repair = failed && mode==='repair' && branch && !revoked && !watch.attempted?.includes(pull.head);
+  if (watch.problem) add('github',watch.problem,[watch.url,watch.problem]);
+  else if (pull) add('github',pullLine(pull),[watch.url,pull.head,pull.state,pull.ci],!!repair);
+  const key=createHash('sha256').update(JSON.stringify(events.map(e=>e.key))).digest('hex');
+  const failures=watch.failures ?? [];
+  const eligible = mode!=='observe' && hour>=8 && hour<22;
+  const notify = eligible && key!==watch.notified ? events.filter(e=>!(failed && e.source==='github' && failures.includes(e.key))) : [];
+  const record:Watch = {...watch,events,signals:events.map(e=>e.text),
+    failures:[...failures,...notify.filter(e=>failed && e.source==='github').map(e=>e.key)],
+    notified:eligible || !events.length ? key : watch.notified};
+  return {record,notify:notify.map(e=>e.text),repair:repair ? branch : undefined};
 }

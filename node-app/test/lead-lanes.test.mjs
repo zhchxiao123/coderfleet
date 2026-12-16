@@ -192,29 +192,24 @@ test('words given to a run that stops before its model saw them are not lost: th
   } finally { first.go(); await r.close(); }
 });
 
-test('the user is answered one line at a time, wherever it was said: the page shows that run', { timeout: 60_000 }, async () => {
-  const r = await rig();
-  const answers = gate();
+test('a slow main request blocks neither a task, another channel nor a read-only follow-up', async () => {
+  const r=await rig(), answers=gate();
   try {
-    const lead = r.lead();
-    const id = lead.boardAction({ action: 'create', goal: '查登录跳转' });
-    r.w.script = ({ prompt }) => answers.hold(/任务里问的/.test(prompt) ? '任务里答的' : '主线里答的');
-    const a = lead.say('主线里问的');
+    const lead=r.lead(),c=r.w.conv('登录');
+    const taskId=lead.boardAction({action:'convert',conversation:c.id});
+    r.w.script=({said})=>said.includes('主线') ? answers.hold('主线好了') : '答复 '+said;
+    const a=lead.say('主线里慢慢查');
     await answers.held(1);
-    // Said in a task meanwhile: another place, so not that run's; it waits for the answer being written.
-    const b = lead.say('任务里问的', [], { taskId: id });
-    assert.deepEqual([b.into, b.queued], [undefined, true]);
-    const view = lead.view();
-    assert.deepEqual([view.run, view.chatTurn.id], ['u:' + a.id, a.id]);
-    assert.equal(typeof view.liveRun, 'string');
-    assert.deepEqual(view.going, []);
-    answers.go();
-    await answers.held(1);
-    assert.equal(lead.view().run, 'u:' + b.id);
-    answers.go();
-    await idle(lead);
-    assert.deepEqual(replies(lead), ['主线里答的', '任务里答的']);
-  } finally { answers.go(); await r.close(); }
+    const others=[lead.say('任务里问的',[],{taskId}),lead.say('频道里的',[],{channel:'project:app'}),lead.say('目前进度如何？')];
+    for(const b of others) assert.deepEqual([b.into,b.queued],[undefined,undefined]);
+    const view=lead.view();
+    assert.deepEqual(view.chatTurns.map(t=>t.id),[a,...others].map(b=>b.id));
+    await until(()=>replies(lead),list=>list.length===3,'fast responses');
+    assert.equal(lead.view().run,'u:'+a.id);
+    for(const b of others) assert.ok(lead.view().items.some(i=>i.requestId===b.id && i.text.includes(b.text)));
+    answers.go();await idle(lead);
+    assert.equal(replies(lead).at(-1),'主线好了');
+  } finally { answers.go();await r.close(); }
 });
 
 test('the runs going on for events are listed with what each is doing, and each can be stopped by itself; what a run did stays with the line it wrote', { timeout: 60_000 }, async () => {
@@ -385,4 +380,92 @@ test('sending is answered at once: what the run does before its first wait (find
     assert.equal(started >= 1, true);
     assert.deepEqual(replies(lead), ['好']);
   } finally { await r.close(); }
+});
+
+test('a burst before the first token is taken together and an explicit separate request can finish first',async t=>{
+  const r=await rig(), pending=gate();
+  t.after(async()=>{pending.go();await r.close();});
+  const lead=r.lead();
+  let first=true;
+  r.w.script=({said})=>{
+    if(said.includes('另一件事')) return '独立完成';
+    if(first) {first=false;return pending.hold('收到');}
+    return '都收到了';
+  };
+  const a=lead.say('查一下页面变慢');
+  const b=lead.say('顺便看看网络'), c=lead.say('也看看缓存');
+  assert.deepEqual([b.into,c.into],[a.id,a.id]);
+  const d=lead.say('另一件事，分析付款流程');
+  assert.deepEqual([d.into,d.queued],[undefined,undefined]);
+  await until(()=>replies(lead),list=>list.includes('独立完成'),'separate answer');
+  await pending.held(1);
+  pending.go();await idle(lead);
+  assert.equal(replies(lead).length,2);
+  const context=r.llm.requests.map(heard).join('');
+  for(const word of ['顺便看看网络','也看看缓存']) assert.ok(context.includes(word));
+  assert.deepEqual(r.state().pending,[]);
+});
+
+test('four active questions have separate stops and a fifth gets a snapshot without queuing',async t=>{
+  const r=await rig(), gate1=gate();
+  t.after(async()=>{gate1.go();await r.close();});
+  const lead=r.lead();
+  r.w.script=()=>gate1.hold('有进展');
+  const list=Array.from({length:5},()=>lead.say('进度如何？'));
+  assert.deepEqual(list.map(user=>!!user.queued),[false,false,false,false,false]);
+  assert.match(lead.view().items.find(x=>x.requestId===list[4].id).text,/任务快照/);
+  await gate1.held(4);
+  assert.equal(lead.stop('u:'+list[1].id),true);
+  await until(()=>lead.view().chatTurns,turns=>turns.length===3,'cancelled');
+  assert.deepEqual(lead.view().chatTurns.map(t=>t.id),list.slice(0,4).filter((_,n)=>n!==1).map(t=>t.id));
+  gate1.go();await idle(lead);
+  assert.equal(replies(lead).length,4);
+});
+
+test('only the dependent worker waits, including after restart, and resumes once when its prerequisite is accepted',async t=>{
+  const r=await rig(); t.after(r.close);
+  r.seed(null,on);
+  let lead=r.lead();
+  const prep=r.w.conv('提供接口'), dependent=r.w.conv('接入接口'), independent=r.w.conv('配色');
+  const first=lead.boardAction({action:'convert',conversation:prep.id});
+  const id=lead.boardAction({action:'convert',conversation:dependent.id,delegate:true});
+  lead.boardAction({action:'link',id,conversation:independent.id,delegate:true});
+  lead.boardAction({action:'depends',id,conversation:dependent.id,dependency:first});
+  assert.throws(()=>lead.boardAction({action:'depends',id:first,conversation:prep.id,dependency:id}),/循环/);
+  lead=r.lead();
+  const view=()=>lead.view().board.tasks.find(t=>t.id===id);
+  assert.deepEqual(view().dependencies.map(d=>[d.worker,d.blocked]),[[dependent.id,true]]);
+  assert.equal(view().canFinish,false);
+  assert.throws(()=>lead.boardAction({action:'done',id}),/前置/);
+  ended(r.w,dependent); ended(r.w,independent);
+  const heard=[];
+  r.w.check=[['assess_task',{verdict:'ready',summary:'接口和配色通过',evidence:'两个执行对话均已交回'}]];
+  r.w.script=({event})=>{heard.push(about(event));return [['nothing',{}]];};
+  lead.scan();await idle(lead);
+  assert.deepEqual(heard,[independent.id]);
+  lead.boardAction({action:'done',id:first});
+  lead.tick();await idle(lead);
+  lead.scan();await idle(lead);
+  assert.deepEqual(heard,[independent.id,dependent.id]);
+  assert.equal(view().dependencies[0].blocked,false);
+  lead.boardAction({action:'reopen',id:first});
+  assert.equal(view().dependencies[0].blocked,true);
+});
+
+test('stop during dispatch cancels a late worker and never resubmits its supplement',async t=>{
+  const r=await rig(), started=gate();
+  t.after(async()=>{started.go();await r.close();});
+  const lead=r.lead(), open=r.host.start;
+  r.host.start=async(...args)=>{await started.hold();return open(...args);};
+  r.w.script=({results})=>results?'已安排':[['start_work',{project:'app',text:'修复登录页面'}]];
+  lead.say('帮我修一下登录页面。');
+  await started.held(1);
+  lead.say('顺便检查注册页面');
+  const item=lead.say('先停一下');
+  assert.equal(item.queued,undefined);
+  started.go();await idle(lead);
+  assert.equal(r.w.counts.start,1);
+  assert.equal(r.w.counts.stop,1);
+  assert.equal(r.lead().view().board.tasks[0].stopped,true);
+  assert.deepEqual(r.state().pending,[]);
 });

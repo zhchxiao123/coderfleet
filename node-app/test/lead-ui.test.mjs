@@ -364,7 +364,8 @@ test('a send that ends after the page was built again clears the box shown now, 
   shown.textarea.fire('keydown', { key: 'Enter' });
   shown.container.connected = false;
   shown = visit();
-  assert.equal(shown.textarea.value, '第一句');
+  assert.equal(shown.textarea.value, '');
+  assert.match(shown.container.textContent,/发送中.*第一句/);
   // Still going out: the page built again does not send it a second time.
   assert.equal(shown.send.disabled, true);
   shown.textarea.fire('keydown', { key: 'Enter' });
@@ -2783,4 +2784,48 @@ test('what 领航 said unasked is marked beside its name; its menu is one list, 
   delete state.briefAt;
   CF.lead.refresh && await CF.lead.refresh();
   assert.ok(!open().some(item => item.label === '巡查' || item.label.startsWith('简报时间')));
+});
+
+test('parallel replies keep their own line, stop and revision, including a late supplement',async ()=>{
+  const {CF,visit,sent}=page();
+  const box=visit();await settle();
+  CF.markdown=text=>CF.h('div',text);
+  const base={...CF.state.lead,working:'你的话',run:'u:b',liveRun:'rb',items:[
+    {type:'user',id:'a',text:'查页面'},{type:'user',id:'b',text:'进度如何'},{type:'user',id:'c',into:'a',text:'也查网络'},
+  ]};
+  const apply=async (chatRevision,first)=>{
+    CF.getWithStatus=async()=>({...base,chatRevision,chatEpoch:'one',chatTurns:[
+      {id:'a',run:'u:a',phase:'reply',draft:first,liveRun:'ra',owner:{type:'user',id:'a',text:'查页面'}},
+      {id:'b',run:'u:b',phase:'reply',draft:'进度答复',liveRun:'rb'}]});
+    await CF.lead.refresh();
+  };
+  await apply(4,'页面答复');
+  await apply(3,'过期内容');
+  assert.match(box.container.textContent,/查页面.*也查网络.*页面答复.*进度如何.*进度答复/s);
+  assert.equal(box.container.textContent.match(/查页面/g).length,1);
+  base.items = base.items.slice(1);
+  base.earlier = 1;
+  await apply(5,'新答复');
+  assert.match(box.container.textContent,/查页面.*也查网络.*新答复/s);
+  const stops=box.container.all('lead-stop-request');
+  assert.equal(stops.length,2);
+  stops[0].click();await settle();
+  assert.equal(sent.find(call=>call[1]==='lead/stop')[2].run,'u:a');
+});
+
+test('plain text leaves the composer immediately, a late failure never erases the next message',async()=>{
+  const {CF,visit}=page(),box=visit();
+  const sent=[];
+  CF.api=(_,path,body)=>new Promise((resolve,reject)=>sent.push({body,resolve,reject}));
+  CF.fail=()=>{};
+  for(const text of ['一','二','三']) {
+    box.type(text);box.send.click();
+    assert.equal(box.textarea.value,'');
+  }
+  assert.deepEqual(sent.map(x=>x.body.text),['一','二','三']);
+  box.type('四');
+  sent[1].resolve({});sent[2].resolve({});sent[0].reject(new Error('timeout'));
+  await settle();
+  assert.equal(box.textarea.value,'四');
+  assert.match(box.container.textContent,/未确认.*一/);
 });

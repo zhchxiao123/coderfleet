@@ -7,7 +7,7 @@
 // in the project's directory, and a later message can start the next job.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { type WorkspaceProject } from './conf.js';
@@ -222,18 +222,41 @@ export class Jobs {
 
   // ── Records ──────────────────────────────────────────
 
+  // The board looks up many branches synchronously. Parse each file generation once.
+  // Atomic replacements change inode even when the timestamp and length match.
+  private cached?: { key: string; jobs: Record<string, Job> };
+
   private read(): Record<string, Job> {
     try {
+      const stat = statSync(this.path, { bigint: true });
+      const key = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+      if (this.cached?.key === key) return this.cached.jobs;
       const raw = record(JSON.parse(readFileSync(this.path, 'utf8')));
-      return Object.fromEntries(Object.entries(raw).filter(([, value]) => text(record(value).id)).map(([key, value]) => [key, migrate(record(value))])) as unknown as Record<string, Job>;
-    } catch { return {}; }
+      const jobs = Object.fromEntries(Object.entries(raw).filter(([, value]) => text(record(value).id)).map(([key, value]) => [key, migrate(record(value))])) as unknown as Record<string, Job>;
+      this.cached = { key, jobs };
+      return jobs;
+    } catch {
+      this.cached = undefined;
+      return {};
+    }
+  }
+
+  /** Summary only, without copying branch diffs into each conversation list. */
+  public states(): Map<string, JobState> {
+    const states = new Map<string, JobState>();
+    for (const [id, job] of Object.entries(this.read())) if (id === job.conversationId) states.set(id, job.state);
+    return states;
   }
 
   /** One synchronous read-modify-write (no await between load and save). */
+  public onChange?: () => void;
   private update<T>(change: (all: Record<string, Job>) => T): T {
     const all = this.read();
+    // Transfer ownership before mutation, even if change or the save throws.
+    this.cached = undefined;
     const result = change(all);
     atomicJSON(this.path, all);
+    this.onChange?.();
     return result;
   }
 
@@ -242,16 +265,16 @@ export class Jobs {
 
   /** The current job of every conversation, newest first. */
   public list(): Job[] {
-    return Object.entries(this.read()).filter(([key, job]) => key === job.conversationId).map(([, job]) => job)
+    return Object.entries(this.read()).filter(([key, job]) => key === job.conversationId).map(([, job]) => structuredClone(job))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   /** The conversation's current job: the one being done, or the last one closed. */
-  public get(conversationId: string): Job | undefined { return this.read()[conversationId]; }
+  public get(conversationId: string): Job | undefined { const job = this.read()[conversationId]; return job && structuredClone(job); }
 
   /** The closed jobs the conversation had before its current one, oldest first. */
   public earlier(conversationId: string): Job[] {
-    return Object.entries(this.read()).filter(([key, job]) => key !== conversationId && job.conversationId === conversationId).map(([, job]) => job)
+    return Object.entries(this.read()).filter(([key, job]) => key !== conversationId && job.conversationId === conversationId).map(([, job]) => structuredClone(job))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 

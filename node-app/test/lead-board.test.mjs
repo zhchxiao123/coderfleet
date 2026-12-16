@@ -413,3 +413,17 @@ test('repeated proactive suggestions stay in the original channel, never duplica
   assert.equal(r.w.counts.start,0);
   assert.notEqual(lead.boardAction({...proposal,channel:''}),id);
 });
+
+test('one scan shares a conversation list across event detection, reviews and checks, and the next scan refreshes it', async t => {
+  const r = await rig(); t.after(r.close);
+  r.seed([], { enabled: true, patrol: false });
+  const lead = r.lead();
+  const conversation = r.w.conv('a');
+  r.w.turn(conversation, { status: 'running' });
+  lead.boardAction({ action: 'convert', conversation: conversation.id });
+  const reads = t.mock.method(r.host, 'conversations');
+  lead.scan();
+  assert.equal(reads.mock.callCount(), 1);
+  lead.scan();
+  assert.equal(reads.mock.callCount(), 2);
+});

@@ -20,6 +20,7 @@ export type ReviewState = 'running' | 'pass' | 'changes' | 'unclear' | 'failed' 
  * reviewer's ('' while it is being started); `reasons` and `tests` what it wrote; `why` what made it fail or void.
  */
 export interface BranchReview {
+  readonly risk?: string;
   readonly revision?: number;
   readonly cancelled?: boolean;
   readonly id: string;
@@ -113,6 +114,9 @@ export function repairProgress(reviews: readonly BranchReview[], own: BranchRevi
   const rounds = rejected.map(r => blockers(r.reasons));
   const remains = (before?: string[], after?: string[]) => !!before?.length && before.every(key => after?.includes(key));
   const repeated = remains(rounds.at(-2), rounds.at(-1));
+  const prior = rejected.at(-2);
+  if (repeated && own.tree && prior?.tree === own.tree && own.tests === prior.tests)
+    return { broaden:false, diagnose:false, stalled:true, stopRepair:'代码快照和验证证据相同，停止重复返工' };
   const stuck = repeated && remains(rounds.at(-3), rounds.at(-2));
   const broaden = !repeated && rounds.length === 3 && rounds.every(list => list.length)
     && rounds[2]!.some(id => !rounds[1]!.includes(id));
@@ -215,6 +219,7 @@ export function reviewTests(answer: string): string {
 }
 
 interface Issue {
+  revision: number;
   id: string;
   conversation: string;
   detail: string;
@@ -228,14 +233,19 @@ export function issueHistory(branches: Record<string, BranchReview[]> = {}) {
   for (const [conversation, reviews] of Object.entries(branches)) {
     const byId = new Map<string, Issue>();
     for (const review of reviews) {
-      if (review.cancelled || !['changes', 'pass', 'running'].includes(review.state)) continue;
+      if (review.cancelled) continue;
+      const revision = review.revision ?? 0;
       const update = (issue: Issue, state: Issue['status'], evidence = '') => {
         issue.status = state;
         issue.events.push({ state, version: review.head.slice(0, 12), evidence: clip(evidence, 280) });
       };
       const lines = (review.reasons ?? '').split('\n');
       for (const issue of byId.values()) {
-        if (issue.status === 'verified') continue;
+        if (issue.revision !== revision || issue.status === 'verified') continue;
+        if (['failed','void','unclear'].includes(review.state)) {
+          if (issue.status === 'checking') update(issue,'open',review.why || reviewLabel(review));
+          continue;
+        }
         const fixed = lines.find(s => /^已解决[：:]/.test(s.trim()) && s.split(/[\s:：\[\]，、]+/).includes(issue.id));
         if (review.state === 'pass' || fixed) update(issue, 'verified', fixed || review.tests || review.reasons);
         else if (review.state === 'running') update(issue, 'checking');
@@ -246,11 +256,12 @@ export function issueHistory(branches: Record<string, BranchReview[]> = {}) {
         const id = blockers(line)[0];
         if (!id || seen.has(id)) continue;
         seen.add(id);
-        let issue = byId.get(id);
+        const key = revision + ':' + id;
+        let issue = byId.get(key);
         if (!issue) {
-          issue = { id, conversation, detail: '', status: 'open', events: [] };
+          issue = { id, revision, conversation, detail: '', status: 'open', events: [] };
           issues.push(issue);
-          byId.set(id, issue);
+          byId.set(key, issue);
         }
         issue.detail = clip(line.trim(), 300);
         update(issue, issue.status === 'verified' ? 'reopened' : 'open', line);
@@ -258,4 +269,14 @@ export function issueHistory(branches: Record<string, BranchReview[]> = {}) {
     }
   }
   return issues;
+}
+
+// Show a link to the recorded run, never arguments, environment or output.
+// A completed shell process alone is not a passing acceptance criterion.
+export function proofRuns(tools: readonly import('./state.js').Tool[]) {
+  return tools.flatMap(tool => {
+    if (!/bash|shell|exec|terminal|command|命令/i.test(tool.title)) return [];
+    const test = /^\s*((?:npm|yarn|pnpm|flutter|dart|go|cargo) (?:run )?test|(?:python3? -m )?pytest|node --test|mvn test)(?=\s|$)/.exec(tool.detail ?? '')?.[1];
+    return test ? [{id:tool.id, test, status:tool.status}] : [];
+  }).slice(-8);
 }

@@ -321,7 +321,10 @@ test('unchanged blocking issues get a diagnostic attempt, then a visible hold wi
     await r.scans(lead, 12);
     for(let n=0; n<3; n++) {
       if(n) {
+        // Distinct fixes with the same blocker. A new commit on an identical
+        // tree is tested separately and must stop before this diagnostic pass.
         r.w.changes[c.id] = sized(6+n, 70);
+        (r.w.trees ??= {})[c.id]='fix-tree-'+n;
         const author=r.w.turns[c.id].at(-1);
         Object.assign(author,{status:'done',answer:'已调整',finishedAt:later()});
         c.last={id:author.id, finishedAt:author.finishedAt};

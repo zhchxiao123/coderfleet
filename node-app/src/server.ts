@@ -20,6 +20,7 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
+import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
@@ -437,8 +438,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         attention: current.attention || item.attention,
       });
     }
-    const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
-    const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
+    const jobStates = jobs.states();
     const handed = lead.handed();
     const waved = lead.waved();
     const origins = schedules.origins();
@@ -510,21 +510,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), ...(marks ? { lead: marks } : {}) }];
   });
   const conversationTurns = (id: string): Record<string, unknown>[] => publicTurns(turnSequence(id));
+  const inboxFeed = new ChangeFeed(), leadFeed = new ChangeFeed(), turnFeed = new ChangeFeed();
   /** Polls `check` until it returns a value, `wait` ms pass (at most 30 s), or the client goes away. */
-  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined, subscribe?: (wake: () => void) => () => void): Promise<T | undefined> => {
+  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined, feed:ChangeFeed): Promise<T | undefined> => {
     const wait = Math.min(Math.max(Number(url.searchParams.get('wait')) || 0, 0), LONG_POLL_MAX);
     const deadline = Date.now() + wait;
     let gone = false;
-    const onClose = (): void => { gone = true; };
+    let interrupt: (()=>void) | undefined;
+    const onClose = (): void => { gone = true; interrupt?.(); };
+    const key = url.pathname + '?' + [...url.searchParams].filter(([k])=>k!=='wait').map(pair=>JSON.stringify(pair)).join('&');
     request.socket.once('close', onClose);
     try {
       for (;;) {
-        const value = check();
+        // An explicit refresh reads current files. Pollers with the same cursor share work.
+        const value = wait ? feed.read(key,check) : check();
         if (value !== undefined || gone || Date.now() >= deadline) return value;
         await new Promise<void>(resolve => {
           const wake = (): void => { clearTimeout(timer); unsubscribe?.(); resolve(); };
-          const timer = setTimeout(wake, 250);
-          const unsubscribe = subscribe?.(wake);
+          const timer = setTimeout(wake, Math.min(1600,Math.max(0,deadline-Date.now())));
+          const unsubscribe = feed.listen(wake);
+          interrupt = wake;
         });
       }
     } finally { request.socket.removeListener('close', onClose); }
@@ -1021,7 +1026,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
       try { await assertContainer(config.dockerPath, target); }
       catch (error) { throw new LeadError(message(error)); }
-      if (!lead.deliveryCurrent(job, binding.revision)) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
+      if (!lead.deliveryCurrent(job, binding.revision, 'close')) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
       const closed = await jobCall(() => jobs.close(target, job));
       // The task keeps it as delivered (results only), as a merge is (`settleJob`).
       lead.delivered(closed);
@@ -1095,6 +1100,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   }, undefined, options.leadGatherMs);
+  const invalidate = () => { inboxFeed.change(); leadFeed.change(); };
+  const reconcile = () => { lead.changed(); invalidate(); };
+  lead.onProgress(activity => {
+    leadFeed.change();
+    if (activity) { inboxFeed.change(); turnFeed.change(); }
+  });
+  store.onChange = (id,kind) => {
+    turnFeed.change();
+    if (kind === 'text') return;
+    if (kind === 'turn') lead.changed(id);
+    invalidate();
+  };
+  jobs.onChange = reconcile;
+  schedules.onChange = invalidate;
   try { lead.noteOldScheduleMerges(oldScheduleMerges); schedules.forgetMerges(); }
   catch (error) { console.error('Older 定时 merges not told of:', message(error)); }
   // 定时
@@ -1463,7 +1482,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const leadAttachments = (value: unknown): string[] => attached(value, LEAD_UPLOAD_PATH, leadUploads(config.stateDirectory), '在领航里');
 
   const routes: [string, RegExp, Handler][] = [
-    ['GET', /^health$/, async () => ({ service: 'coderfleet-node', version: 1, build: VERSION, buildId: BUILD_ID, pid: process.pid })],
+    ['GET', /^health$/, async () => ({ service: 'coderfleet-node', version: 1, build: VERSION, buildId: BUILD_ID, pid: process.pid,
+      ...(process.env.CODERFLEET_MANAGED==='1' ? {supervised:process.connected} : {}) })],
     ['POST', /^shutdown$/, async () => {
       if (!options.onShutdown) throw new HttpError(404, 'Unknown API endpoint');
       setTimeout(options.onShutdown, 100).unref();
@@ -1851,7 +1871,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
         return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices };
-      });
+      }, inboxFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     // Search (search.ts): conversations whose name or project has every word of ?q=, or with a message that has
@@ -1974,7 +1994,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           etag, full: !known, order: turns.map(turn => turn.id), followUps: queued, ...(last ? { earlier } : {}),
           turns: known ? turns.filter(turn => known.get(String(turn.id)) !== hashes.get(String(turn.id))) : turns,
         };
-      });
+      }, turnFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     // Project environment variables (applied when the project's container is recreated).
@@ -2139,8 +2159,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // 领航: one thread between the user and every conversation it follows.
     ['POST', /^lead\/board$/, async request => leadCall(async () => {
       const input = await body(request);
+      const device=(request as AuthedRequest).device;
+      if (input.action==='source.bind' && device && device.access!=='full')
+        throw new HttpError(403,'请在电脑上关联外部来源');
+      if (['takeover','delegate'].includes(text(input.action)) && !text(input.control))
+        throw new HttpError(409,'请刷新后再更换任务接管人');
       // Stopping running turns and verifying untouched retry branches require async work.
-      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id))
+      const id = text(input.action).startsWith('source.') ? await lead.sourceAction(input)
+        : text(input.action) === 'stop' ? await lead.stopTask(text(input.id))
         : text(input.action) === 'recover' ? await lead.recoverAttempts(text(input.id), text(input.version)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
@@ -2153,7 +2179,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const view = lead.view();
         const etag = digest(view);
         return etag === since ? undefined : { etag, ...view };
-      }, wake => lead.onProgress(wake));
+      }, leadFeed);
       return result ?? { etag: since, unchanged: true };
     }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
@@ -2304,6 +2330,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
+        if (method !== 'GET') {
+          invalidate();
+          turnFeed.change();
+          if (/^lead\/(board|asks|follow|model|limits)(\/|$)/.test(path)) lead.changed();
+        }
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
@@ -2338,8 +2369,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (Date.now() - titlesTicked > 1_000) {
       titlesTicked = Date.now(); titles.tick();
-      try { lead.scan(); } catch (error) { console.error('Lead scan failed:', message(error)); }
     }
+    try { lead.tick(); } catch (error) { console.error('Lead scan failed:', message(error)); }
     if (Date.now() - helperSynced > 1_000) {
       helperSynced = Date.now();
       void syncHelperCards().catch(error => console.error('Helper confirmations not read:', message(error)));
@@ -2357,7 +2388,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
+  server.once('close', () => { inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {

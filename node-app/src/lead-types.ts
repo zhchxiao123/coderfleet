@@ -66,7 +66,9 @@ export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 
  */
 export interface Intent extends Base {
   readonly type: 'intent';
-  /** `<event key>#<action>#<n>` or `u:<the user's line>#<action>#<n>`: n counts the intents before it with that start. */
+  /** Only new, prepared user calls can be resumed before the outbound marker. */
+  readonly retry?: { input: Record<string,unknown>; guard: string };
+  /** Source, action and stable destination/content digest. Old sequence keys still replay. */
   readonly key: string;
   readonly action: IntentAction;
   /** The event or the user's line (`u:<id>`) it came from. */
@@ -138,12 +140,13 @@ export interface Ask extends Base {
 /** What 领航 comes to the user with by itself. */
 export type Proactive = 'brief' | 'patrol' | 'alarm';
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
     readonly proactive?: Proactive })
   | Did | Ask | Intent
+  | (Base & {readonly type: 'outbound'; readonly key: string})
   /**
    * A step of a run (lead-steps.ts), as it began or as it ended: never a line of the thread, only what is shown with one. `userId`:
    * the user's line the run was for; without it the steps are the run's own (`run`: an event's), shown with what it wrote.

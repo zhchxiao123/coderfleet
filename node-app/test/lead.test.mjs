@@ -275,7 +275,8 @@ test('领航 approves what no fixed rule names in a conversation it was given, a
     assert.equal(started.body.enabled, true);
     assert.equal((await env.get('conversations')).body[0].lead, true);
     // What waited before it was started is taken up too.
-    const first = await until(() => lastTurn(env, before), value => value.status === 'done', 'approved turn');
+    // The worker can finish before the control call returns its receipt.
+    const first = await until(() => lastTurn(env, before), value => value.status === 'done' && value.lead?.tools?.length, 'approved turn and recorded receipt');
     assert.equal(first.answer, 'ran');
     const [did] = await items('did');
     assert.equal(did.action, 'approve');

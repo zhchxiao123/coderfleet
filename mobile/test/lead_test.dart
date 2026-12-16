@@ -82,6 +82,43 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
     }, description: 'a settled card: $who ${answer ?? ''}');
 
 void main() {
+  testWidgets('并发回复归到各自提问，迟到的补充跟原提问，单独停止', (tester) async {
+    final (b, _) = await openLead(tester, width:390, prepare:(b,_) {
+      b.leadItems..clear()..addAll([
+        {'type':'user','id':'b','text':'进度如何'},
+        {'type':'user','id':'c','text':'还要查网络','into':'a'},
+      ]);
+      b.lead!.addAll({'working':'你的话','run':'u:b','chatTurns':[
+        {'id':'a','phase':'reply','draft':'页面答复','run':'u:a','liveRun':'ra',
+         'owner':{'type':'user','id':'a','text':'查页面'}},
+        {'id':'b','phase':'reply','draft':'进度答复','run':'u:b','liveRun':'rb'},
+      ]});
+    });
+    double top(String text) => tester.getTopLeft(find.textContaining(text,findRichText:true).first).dy;
+    expect(find.widgetWithText(TextField, '继续补充、问进度或交代新任务'), findsOneWidget);
+    expect(top('查页面')<top('还要查网络'),isTrue);
+    expect(top('还要查网络')<top('页面答复'),isTrue);
+    expect(top('页面答复')<top('进度如何'),isTrue);
+    expect(top('进度如何')<top('进度答复'),isTrue);
+    await tester.tap(find.byKey(const ValueKey('stop:u:a')));
+    await settle(tester);
+    expect(posts(b,'lead/stop').single['body'],{'run':'u:a'});
+    await teardown(tester);
+  });
+
+  test('待办包含旧卡片、验收、未被卡片覆盖的对话，尊重明确任务归属',(){
+    final view=LeadView.fromJson({
+      'board':{'tasks':[
+        for(final channel in ['a','b']) {'id':channel,'channel':channel,'phase':'accept','state':'active','status':'wait'}
+      ],'channels':[{'id':'a','projects':['app']}]},
+      'items':[{'id':'foreign','type':'ask','taskId':'b','conversationId':'outside','projectId':'app'}],
+      'olderAsks':[{'id':'old','type':'ask','channel':'a','conversationId':'inside','projectId':'app'}],
+      'waitingList':[for(final id in ['inside','outside','other']) {'id':id,'projectId':'app'}]
+    });
+    expect(view.countIn('a'),3);
+    expect(view.cardsIn('a').single.id,'old');
+  });
+
   testWidgets('words the run took in while it went on are marked 一起处理; its answer comes under both, above what is queued', (tester) async {
     await openLead(tester, width: 390, prepare: (b, _) {
       b.leadItems..clear()..addAll([
@@ -338,12 +375,18 @@ void main() {
     await tester.enterText(box, '第一句');
     await tester.pump();
     await tap(find.byTooltip('发送'));
+    expect(draft(),isEmpty);
+    await tester.enterText(box, '连发');
+    await tester.pump();
+    await tap(find.byTooltip('发送'));
+    expect(draft(),isEmpty);
     await tester.enterText(box, '第二句');
     gate.complete();
     await settle(tester, 2);
     expect(draft(), '第二句');
     expect(find.text('第一句'), findsOneWidget);
-    expect(find.textContaining('排队'), findsOneWidget);
+    expect(find.text('连发'), findsOneWidget);
+    expect(find.textContaining('排队'), findsNWidgets(2));
     await tap(find.byTooltip('发送'));
     expect(draft(), isEmpty);
     expect(find.text('第二句'), findsOneWidget);

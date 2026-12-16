@@ -176,7 +176,7 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-render-'));
   try {
     const file = page(dir);
-    const args = ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1400,1000', '--virtual-time-budget=30000'];
+    const args = ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1400,1000', '--virtual-time-budget=30000'];
     const dom = execFileSync(binary, [...args, '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
     const raw = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(dom)?.[1];
     assert.ok(raw, 'the page left no result');
@@ -221,7 +221,7 @@ function checkBoard(run, hash = '') {
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-board-'));
   try {
     const file = page(dir, run);
-    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+    const dom = execFileSync(binary, ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
       '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href + hash], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
   } finally {
@@ -331,8 +331,8 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     CF.app.go({name:'lead'});
     const chat=!composerWrap.hidden && !transcript.hidden && boardNode.childElementCount===0;
     const ticket=CF.leadBoard.ticket(task.id);
-    const said=[ticket.querySelector('.lb-kicker').textContent,ticket.querySelectorAll('.pn-bar i').length,ticket.querySelector('.pn-now').textContent];
-    ticket.querySelector('.btn').click();
+    const said=[ticket.querySelector('.lb-kicker').textContent,ticket.querySelector('b').textContent,ticket.querySelector('.pn-bar')];
+    ticket.click();
     const dispatched=CF.leadBoard.dispatched(worker);
     const detail=boardNode.querySelector('.lb-detail');
     const next=detail.querySelector('.lb-next');
@@ -340,7 +340,7 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
     document.querySelector('#result').textContent=JSON.stringify({chat,said,dispatched,
       summary:detail.querySelector('.pn-summary').textContent, waits:next.classList.contains('pn-wait'), button:next.querySelector('.primary').textContent, sent});
   });
-  assert.deepEqual(result,{chat:true,said:['待验收',2,'登录页改好了'],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
+  assert.deepEqual(result,{chat:true,said:['待验收','登录检查',null],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
     sent:[['lead/board',{action:'done',id:'task'}]]});
 });
 
@@ -719,7 +719,7 @@ test('desktop project question searches and scrolls through all 64 candidates, c
   const dir = mkdtempSync(join(tmpdir(), 'cf-project-choice-'));
   try {
     const url = pathToFileURL(page(dir, projectChoicePage)).href;
-    const args = ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1000,740', '--virtual-time-budget=1200'];
+    const args = ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1000,740', '--virtual-time-budget=1200'];
     for (const stage of ['selected', 'cancel']) {
       const dom = execFileSync(binary, [...args, '--dump-dom', url + '#' + stage], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
       const result = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
@@ -775,4 +775,119 @@ test('a task read to its end shows its last line above the reply: the reply is l
   assert.deepEqual([result.atEnd, result.lastAbove, result.bandAtFoot, result.bandOpaque], [true, true, true, true], JSON.stringify(result));
   // Only a hairline round the box: nothing offset upward over the page.
   assert.doesNotMatch(result.shadow, /-\d+px/, result.shadow);
+});
+
+test('main thread keeps replies, groups only background updates per task and opens the actual task', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const host=CF.h('div',{style:'width:420px;height:850px'});
+    document.body.append(host);
+    const task={id:'a',phase:'work',state:'active',status:'run',title:'旋转后保留草稿',workers:[],conversations:[]};
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:false,watching:[],items:[
+      {id:'u',type:'user',text:'现在怎么样？',taskId:'a'},
+      {id:'r',type:'lead',requestId:'u',text:'已确认复现',taskId:'a'},
+      {id:'x',type:'lead',text:'第一轮已完成',taskId:'a'},
+      {id:'b',type:'lead',text:'今日简报',proactive:'brief',taskId:'a'},
+      {id:'y',type:'lead',text:'横屏测试全部通过',taskId:'a'},
+    ]};
+    let opened;
+    CF.app={setBar(){},rerender(){},go:view=>{opened=view.taskId;}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.lead.mount(host);
+    const feed=host.querySelector('.transcript');
+    const before=host.innerText;
+    const group=feed.querySelector('.lead-update');
+    group?.querySelector('summary')?.click();
+    group?.querySelector('details')?.dispatchEvent(new Event('toggle'));
+    const after=feed.innerText;
+    group?.querySelector('button')?.click();
+    document.querySelector('#result').textContent=JSON.stringify({before,after,opened,count:feed.querySelectorAll('.lead-update').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.match(result.before,/现在怎么样[\s\S]*已确认复现[\s\S]*今日简报[\s\S]*旋转后保留草稿[\s\S]*横屏测试全部通过/);
+  assert.doesNotMatch(result.before,/第一轮已完成|领航还没开始/);
+  assert.match(result.after,/第一轮已完成/);
+  assert.deepEqual([result.opened,result.count,result.overflow],['a',1,false]);
+});
+
+test('channel inbox counts exactly its cards, acceptances and remaining conversations', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const bar=CF.h('div'),host=CF.h('div');
+    document.body.append(bar,host);
+    const tasks=['alpha','beta'].map(channel=>({id:channel,channel,phase:'accept',state:'active',status:'wait',title:channel+'验收',workers:[],conversations:[]}));
+    const card=(id,channel)=>({id,type:'ask',channel,kind:'question',conversation:id,conversationId:id,projectId:'app',asked:id+'选择布局',options:['双栏','浮层'],why:'窄屏',lean:'',evidence:[]});
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks,channels:tasks.map(t=>({id:t.id,name:t.title,projects:['app']}))},
+      configured:true,enabled:true,watching:[],items:[card('outside','beta'),{...card('otherTask',undefined),taskId:'beta'}],olderAsks:[card('inside','alpha')],
+      waitingList:[{id:'inside',name:'重复',projectId:'app'},{id:'outside',name:'越界',projectId:'app'},{id:'loose',name:'待回复',projectId:'app'}]};
+    CF.app={setBar:n=>bar.replaceChildren(n),rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.leadBoard.navigate({channel:'alpha'});
+    CF.lead.mount(host);
+    const button=bar.querySelector('[aria-label="待办"]');
+    button.click();
+    document.querySelector('#result').textContent=JSON.stringify({count:button.textContent,drawer:host.querySelector('.lead-drawer').innerText});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.equal(result.count,'待办 3');
+  for(const word of ['inside','alpha验收','待回复']) assert.ok(result.drawer.includes(word),result.drawer);
+  assert.doesNotMatch(result.drawer,/outside|otherTask|beta验收|重复|越界/);
+});
+
+test('200 rows in a narrow lead pane, concurrent requests own their controls and background runs stay folded', {skip:!binary},t=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const host=CF.h('div',{style:'width:390px;height:780px'});
+    document.getElementById('out').append(host);
+    CF.state.backendId='local';
+    const turns=['a','b'].map(id=>({id,run:'u:'+id,liveRun:'r'+id,phase:'thinking'}));
+    CF.state.lead={board:{tasks:[],channels:[]},configured:true,enabled:true,working:'你的话',chatTurns:turns,
+      going:Array.from({length:4},(_,i)=>({run:'e'+i,label:'在验证'+i,task:'任务'+i})),watching:[],items:[
+        ...Array.from({length:198},(_,i)=>({type:i%2?'lead':'user',id:String(i),text:'历史消息'+i,requestId:i%2?String(i-1):undefined})),
+        {id:'a',type:'user',text:'帮我分析慢请求'},{id:'b',type:'user',text:'另一件事，检查本周计划'},
+      ]};
+    CF.app={setBar(){},rerender(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    const start=performance.now();
+    CF.lead.mount(host);
+    const feed=host.querySelector('.transcript');
+    const bounds=feed.getBoundingClientRect(), last=feed.querySelectorAll('.user-msg')[100].getBoundingClientRect();
+    const ms=performance.now()-start;
+    const text=feed.innerText;
+    const bg=feed.querySelector('.lead-background');
+    bg.querySelector('summary').click();
+    document.getElementById('result').textContent=JSON.stringify({ms,text:text.slice(-145),visible:last.bottom>bounds.top && last.top<bounds.bottom,
+      expanded:bg.innerText,stops:feed.querySelectorAll('.lead-stop-request').length,overflow:feed.scrollWidth>feed.clientWidth+1});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  t.diagnostic('mount to visible message layout (ms): '+result.ms);
+  assert.match(result.text,/帮我分析慢请求[\s\S]*思考中[\s\S]*另一件事[\s\S]*思考中[\s\S]*后台处理中/);
+  assert.doesNotMatch(result.text,/在验证/);
+  assert.match(result.expanded,/在验证3/);
+  assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
+});
+
+test('external discussion stays in task management, offers a draft and never executes markup', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const sources=[{id:'s',label:'邮件',events:[{text:'<img onerror="document.body.remove()">',draft:'待确认',suggestion:'建议复查',status:'new',thread:'thread1'}]}];
+    const task={id:'t',title:'支付',project:'app',state:'active',status:'run',phase:'work',workers:[],conversations:[],steps:[],deliverables:[],history:[],budget:12,rounds:0,sources};
+    CF.state.lead={board:{tasks:[task],channels:[],lessons:[]},items:[],tools:[]};
+    CF.state.backendId='local';
+    const boardNode=CF.h('div.lb-host',{style:'width:375px;height:780px'});
+    document.body.append(boardNode);
+    CF.app={rerender(){},go(){}};
+    CF.leadBoard.navigate({section:'任务',taskId:'t'});
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},draw);
+    draw();
+    [...boardNode.querySelectorAll('nav button')].find(n=>n.textContent==='管理').click();
+    for(const d of boardNode.querySelectorAll('details')) d.open=true;
+    document.querySelector('#result').textContent=JSON.stringify({text:boardNode.innerText,markup:!!boardNode.querySelector('img[onerror]')});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.equal(result.markup,false);
+  assert.match(result.text,/建议复查[\s\S]*thread1[\s\S]*待确认/);
+  assert.doesNotMatch(result.text,/审阅并回复/);
 });

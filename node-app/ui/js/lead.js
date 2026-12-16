@@ -38,7 +38,7 @@
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
   const drafts = new Map();
-  const draftOf = () => { const key = JSON.stringify([CF.state.backendId, CF.leadBoard?.channel()]); let draft = drafts.get(key); if (!draft) drafts.set(key, draft = { text: '', files: {}, revision: 0, sending: false, reply: '' }); return draft; };
+  const draftOf = () => { const key = JSON.stringify([CF.state.backendId, CF.leadBoard?.channel()]); let draft = drafts.get(key); if (!draft) drafts.set(key, draft = { text: '', files: {}, revision: 0, sending: false, inFlight:new Set(), failed:new Set(), reply: '' }); return draft; };
   // The project 等你 / 在跑's drawer is narrowed to (`only`), and the single conversation the thread is narrowed to (`onlyConv`, 只看它).
   let only = '';
   let onlyConv = '';
@@ -54,9 +54,11 @@
   const size = state => (state.earlier ?? 0) + state.items.length;
   function accept(state) {
     // An in-flight refresh may have the same number of messages but older tool states.
-    if ((state.progressVersion ?? 0) < (view()?.progressVersion ?? 0)) return false;
+    const restarted = state.chatEpoch && state.chatEpoch !== view()?.chatEpoch;
+    if (!restarted && state.chatRevision < view()?.chatRevision) return false;
+    if (!restarted && (state.progressVersion ?? 0) < (view()?.progressVersion ?? 0)) return false;
     const previous = view()?.chatTurn;
-    if (previous && state.chatTurn?.id === previous.id && state.chatTurn.revision < previous.revision) return false;
+    if (!restarted && previous && state.chatTurn?.id === previous.id && state.chatTurn.revision < previous.revision) return false;
     // The thread is append-only. A slower GET must not undo a newer echo.
     if (view() && size(state) < size(view())) return false;
     const pending = receipts.get(CF.state.backendId);
@@ -79,16 +81,27 @@
     render();
   };
   const clearReadFailure = () => { missing = false; problem = ''; };
-  /** What waits for the user now, oldest first: what 等你 N counts and the pending drawer lists. (A card about an archived
-   * conversation stays open as it was, but does not wait: restored, it waits again if it still does.) */
-  const waitingAsks = state => (state?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && !item.archived);
+  // Count and render the same queue. A card owns its conversation even when
+  // it belongs to a different channel sharing the project.
+  function inbox(state) {
+    const all = [...(state?.olderAsks ?? []), ...(state?.items ?? [])]
+      .filter(i => i.type === 'ask' && !i.resolved && !i.archived);
+    const here = state?.board && CF.leadBoard ? CF.leadBoard.inChannel(state) : () => true;
+    const open = all.filter(here), waiting = open.filter(i => !i.dismissed);
+    const covered = new Set(all.filter(i => !i.dismissed).map(i => i.conversationId));
+    const conversationHere = c => here({...c,conversationId:c.id});
+    const rest = (state?.waitingList ?? []).filter(c => !covered.has(c.id) && conversationHere(c));
+    const ready = (state?.board?.tasks ?? []).filter(t => t.phase === 'accept' && t.state === 'active' && here(t));
+    return {open,waiting,ready,rest,conversationHere,count:waiting.length + ready.length + rest.length};
+  }
+  const waitingAsks = state => inbox(state).waiting;
   /** The card the box answers (`draft.reply`), while it still waits and takes words; once it does not, the box is 领航's again. */
   const replyTarget = () => {
     const draft = draftOf();
     if (!draft.reply) return null;
     const state = view();
     // A card waved off with 我知道了 no longer counts as waiting, but is still answered.
-    const item = (state?.items ?? []).find(entry => entry.id === draft.reply && entry.type === 'ask' && !entry.resolved && entry.free);
+    const item = inbox(state).open.find(entry => entry.id === draft.reply && entry.type === 'ask' && !entry.resolved && entry.free);
     if (!item && state) draft.reply = '';
     return item ?? null;
   };
@@ -581,6 +594,7 @@
    */
   function pendingAskNode(item) {
     const why = whyOf(item);
+    const simple = item.kind === 'question' && compactView();
     const questions = item.questions ?? [];
     const options = givenOptions(item);
     const lean = plain(item.lean ?? '');
@@ -600,14 +614,14 @@
     const foldBtn = item.title && !ownAsk(item) && item.kind !== 'tool' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
-        item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (kindOf(item) || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
+        simple ? h('span.lead-wait-tag', quick.length ? '等你选择' : '等你回答') : item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (kindOf(item) || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
         item.kind === 'project' ? h('span.end', '新项目') : item.kind === 'schedule' ? h('button.link.end', { on: { click: () => CF.app.go({ name: 'schedules' }) } }, '定时') : ref(item, item.conversation)),
       // A 定时 card is confirmed on what it says: all of it, not clipped.
-      item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', toolSaid(item) || item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
+      item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', toolSaid(item) || item.title || (simple ? '' : LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
       toolArgs(item, () => card.replaceWith(pendingAskNode(item))),
-      item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
+      item.lean && !(simple && !questions.length && options.includes(lean)) ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
       grantSaid(item),
-      why ? h('p.lead-reason', (item.lean ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
+      why ? h('p.lead-reason', (item.lean && !simple ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
       turnFiles(item),
       rule,
       h('div.lead-actions', quick, follow, details, typeBtn, mine, knownButton(item)),
@@ -628,8 +642,6 @@
     return item.kind === 'question' && !item.archived && !item.dismissed && !item.delivery && !item.tool
       ? pendingAskNode(item) : waitingRow(item);
   }
-  const acceptance = state => state?.board?.tasks.filter(t=>t.phase==='accept' && t.state==='active') || [];
-  const restOfInbox = state => (state?.waitingList || []).filter(c=>!waitingAsks(state).some(a=>a.conversationId===c.id));
   function askNode(item) {
     return item.resolved ? resolvedRow(item) : !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
   }
@@ -858,12 +870,7 @@
       return;
     }
     if (drawerMode === 'pending') {
-      const open = (view()?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.archived);
-      // What waits: the title's count and the queue. A card waved off with 我知道了 is shown only when opened at (from its 已收起 line),
-      // still answerable, but neither counted nor queued.
-      const waiting = open.filter(item => !item.dismissed);
-      const ready=acceptance(view());
-      const count=waiting.length + ready.length + restOfInbox(view()).length;
+      const {open,waiting,ready,rest,count} = inbox(view());
       const list = [...waiting, ...open.filter(item => item.dismissed && item.id === drawer)];
       if (!list.some(item => item.id === drawer)) drawer = list[Math.min(drawerIndex, list.length - 1)]?.id ?? '';
       drawerIndex = Math.max(0, list.findIndex(item => item.id === drawer));
@@ -890,9 +897,9 @@
           ready.map(t=>h('button.lb-tile',{on:{click:()=>{closeDrawer();CF.leadBoard.open(t.id);}}},
             CF.icon('tasks'),h('span.lb-tile-name',h('b',t.title),h('small','待验收')),CF.icon('chevron'))),
           // Waiting with no card to answer here (taken with 我去看, or not followed): each opens its conversation.
-          (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
+          rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
             rest.map(waitingThereRow))
-            : current || ready.length ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
+            : current || ready.length ? null : h('div.lead-panel-empty', '没有等你的事了')));
       const body = parts.drawer.querySelector?.('.db');
       if (body) body.scrollTop = bodyScroll;
       const queue = parts.drawer.querySelector?.('.lead-drawer-queue');
@@ -1033,6 +1040,46 @@
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
 
+  // Fold only unsolicited task updates. Direct answers keep their position, even
+  // when their user line is on an earlier page. Never rewrite the saved items.
+  function timeline(items) {
+    const lines = items.filter(item => !item.progressId);
+    if (!compactView()) return lines;
+    const updates = new Map(), reported = new Set();
+    const important = item => item.files?.length || item.undo || item.undone || item.error || item.ok === false || item.steps?.some(s=>s.status==='failed');
+    const update = item => item.threadRole ? item.threadRole==='update' : !item.requestId && !item.proactive && !important(item);
+    for (const item of lines) {
+      if (item.type !== 'lead' || !item.taskId) continue;
+      reported.add(item.taskId);
+      if (!update(item)) continue;
+      if (!updates.has(item.taskId)) updates.set(item.taskId, []);
+      updates.get(item.taskId).push(item);
+    }
+    return lines.flatMap(item => {
+      if (important(item)) return [item];
+      if (item.type === 'lead' && item.taskId && update(item)) {
+        const list = updates.get(item.taskId);
+        return item === list.at(-1) ? [{ ...item, previous: list.slice(0,-1) }] : [];
+      }
+      if (item.type === 'did' && item.action === 'start' && reported.has(item.taskId)) return [];
+      if (item.threadRole) return item.threadRole==='activity' ? [] : [item];
+      return quiet(item) || item.type === 'tool' ? [] : [item];
+    });
+  }
+  function earlierUpdates(item) {
+    if (!item.previous.length) return null;
+    const key = JSON.stringify([CF.state.backendId, 'updates', item.taskId]);
+    const body = h('div');
+    const fill = () => body.replaceChildren(...item.previous.map(old =>
+      leadMsg(words(old.text), leadFoot(old.at, CF.copyButton(old.text,'.turn-action.msg-copy'), process(old)))));
+    const details = h('details', { open: groups.has(key) || null, on: { toggle: () => {
+      if (!details.isConnected) return;
+      if (details.open) { groups.add(key); fill(); }
+      else { groups.delete(key); body.replaceChildren(); }
+    } } }, h('summary', '更早的 ' + item.previous.length + ' 条进展'), body);
+    if (details.open) fill();
+    return details;
+  }
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + what its run did (folded) at bottom-left. */
   /** What brought a line 领航 said unasked (`proactive`). */
   const OWN = { brief: '简报', patrol: '巡查', alarm: '闹钟' };
@@ -1040,14 +1087,17 @@
     const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     // Still being written: the words and the cards under them, its time once it is kept.
     // (Its words grow without the thread being drawn again: the right-click's 复制整条 reads them as they are then, as a conversation's does.)
-    if (item.live) return leadMsg(flow(LEAD, YOU, '→'), CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => view()?.draft || item.text), ...attachedNodes);
+    const head = waitLines && compactView() ? h('div.lb-voice',CF.icon('leadCompass',18),LEAD) : flow(LEAD, YOU, '→');
+    if (item.live) return leadMsg(head, CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => liveRequests(view()).find(t=>t.id===item.requestId)?.draft || item.text), ...attachedNodes);
     // Kept while its words were still being written out: they go on where they were.
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
-    const head = waitLines && compactView() ? h('div.lb-voice',CF.icon('leadCompass',18),LEAD) : flow(LEAD, YOU, '→');
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
+    if (item.previous) return h('section.lead-update',
+      CF.leadBoard?.ticket(item.taskId) ?? head, earlierUpdates(item),
+      said, ...attachedNodes, leadFoot(item.at, copy, process(item)));
     return leadMsg(
       head,
       said,
@@ -1059,15 +1109,15 @@
   /** Under the user's line: what the run on those words did; each step as it comes while it goes on, folded once it is answered. */
   function progressOf(item) {
     const key = 'progress:' + item.id;
-    const active = view()?.chatTurn?.id === item.id;
-    const toggleable = !active && item.progress.every(s=>s.status!=='running') &&
+    const active = liveRequests(view()).some(t=>t.id===item.id);
+    const toggleable = (compactView() || !active && item.progress.every(s=>s.status!=='running')) &&
       (view()?.chatTurn !== undefined || view()?.items.some(line=>line.requestId===item.id));
     const expanded = !toggleable || groups.has(key);
     return [
       toggleable ? h('button.lead-steps-toggle', { type: 'button', dataset: { keep: key }, 'aria-expanded': String(expanded), on: { click: () => {
         if (expanded) groups.delete(key); else groups.add(key);
         render(true);
-      }}}, CF.icon('layers', 16), h('span', '执行过程'),
+      }}}, CF.icon('layers', 16), h('span', active ? item.progress.findLast(s=>s.status==='running')?.title || '执行过程' : '执行过程'),
         h('span.lead-steps-count', stepsCount(item.progress)),
         CF.icon(expanded ? 'down' : 'chevron', 13)) : null,
       expanded ? stepRows(item.progress) : null,
@@ -1096,13 +1146,30 @@
       if (item.queued) time?.append(h('span', ' · 已排队'));
       // Said while 领航 was on the line before: that run took it in, and its answer is for both.
       else if (item.into) time?.append(h('span', ' · 一起处理'));
-      const message = h('div.user-msg', attachmentList(item.attachments), item.text ? CF.userWords(item.text, time) : null, time);
+      const turns = liveRequests(view());
+      const turn = turns.find(t=>t.id===item.id);
+      const task = compactView() && item.taskId && view().board.tasks.find(t=>t.id===item.taskId);
+      const origin = task?.title || (compactView() && item.channel && !CF.leadBoard?.channel() && view().board.channels.find(c=>c.id===item.channel)?.name);
+      const stop = turn && turns.length>1 ? h('button.lead-link.lead-stop-request', {
+        title:'只停止这条请求', disabled:turn.phase==='stopping'||null, on:{click:event=>CF.busy(event.currentTarget,async()=>{
+          await CF.api('POST','lead/stop',{run:turn.run});
+          await CF.lead.refresh();
+        })}}, '停止') : null;
+      if (time && stop) time.append(stop);
+      const message = h('div.user-msg', origin ? h('div.lead-origin',origin) : null, attachmentList(item.attachments), item.text ? CF.userWords(item.text, time) : null, time ?? stop);
       if (!item.progress?.length) return message;
       return h('div.lead-request', { dataset: { message: item.id } }, message, progressOf(item));
     }
     if (item.type === 'thinking') return h('div.running-status.lead-thinking', {role:'status'},
       h('span.lead-compass', CF.icon('leadCompass',18)), '思考中…');
     if (item.type === 'status') return h('div.running-status',item.text);
+    if (item.type === 'background') {
+      const key='background:'+CF.state.backendId+':'+CF.leadBoard?.channel();
+      return h('details.lead-background',{open:groups.has(key)||null,on:{toggle:event=>{
+        if (!event.target.isConnected) return;
+        if (event.target.open) groups.add(key); else groups.delete(key);
+      }}},h('summary','后台处理中 · '+item.entries.length+' 件'),...thread(item.entries));
+    }
     if (item.type === 'going') return goingRow(item);
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') {
@@ -1176,13 +1243,13 @@
    * user is under 等你, not here). The count is on the element (`dataset.count`), for the drawer's title.
    */
   function overview(state, part = 'wait') {
-    const cards = waitingAsks(state);
-    const shelved = (state?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && item.dismissed && !item.archived);
-    const watching = state?.watching ?? [];
+    const {waiting: cards, open, rest, conversationHere} = inbox(state);
+    const shelved = open.filter(item => item.dismissed);
+    const watching = (state?.watching ?? []).filter(conversationHere);
     const has = id => cards.some(item => item.conversationId === id);
     // Followed ones with no card that do not run: one waiting there (我去看), one that failed. Then the ones 领航 does not follow that wait.
     const there = watching.filter(item => item.status !== 'running' && !has(item.id));
-    const others = (state?.waitingList ?? []).filter(item => !has(item.id) && !there.some(row => row.id === item.id));
+    const others = rest.filter(item => !there.some(row => row.id === item.id));
     const runs = watching.filter(item => item.status === 'running');
     const remember = state?.remembering ?? [];
     const projects = [...new Set([...(part === 'run' ? runs : [...cards, ...shelved, ...there, ...others, ...remember.map(item => ({ projectId: item.project }))])]
@@ -1633,11 +1700,11 @@
       }) } }, h('span.knob'));
     // 等你 N: the conversations waiting for the user, the same count the sidebar shows (some may have no card left: taken with 我去看).
     // (Never fewer than the cards open here: a count that lags behind a card just handed over would hide it.)
-    const waits = Math.max(state.waiting ?? 0, waitingAsks(state).length);
+    const {count,waiting} = inbox(state);
+    const waits = Math.max(state.waiting ?? 0, waiting.length);
     // 在跑 M: followed conversations whose turn goes on; one waiting for the user is under 等你.
     const running = (state.watching ?? []).filter(item => item.status === 'running').length;
     if (state.board) {
-      const count = waitingAsks(state).length + restOfInbox(state).length + acceptance(state).length;
       const options = h('button.btn.ghost.icon.small', {title:'领航设置与记录','aria-label':'领航设置与记录',
         on:{click:()=>CF.menu(options,[
           {label:'完整来往',checked:fullHistory,run:()=>{fullHistory=!fullHistory; render(true);}},
@@ -1651,7 +1718,7 @@
         CF.state.view?.section!=='频道' ? CF.leadBoard?.switcher() : null,h('div.spacer'),
         h('button.btn.small.lb-inbox'+(count?'.waiting':'.ghost'),{'aria-label':'待办','aria-haspopup':'dialog',
           on:{click:()=>drawerMode==='pending'?closeDrawer():openPending()}},CF.icon('tasks',15),'待办'+(count?' '+count:'')),
-        h('span.lead-switch', state.enabled?'自动推进':'已暂停', toggle),modelButton(state),options));
+        h('span.lead-switch', state.enabled?'自动推进':'自动推进已暂停', toggle),modelButton(state),options));
       return;
     }
     CF.app.setBar(h('div.topbar.lead-bar',
@@ -1671,7 +1738,7 @@
   }
 
   function filterItems(items, state) {
-    const list = state.board && CF.leadBoard ? CF.leadBoard.filter(items, state) : items;
+    const list = state.board && CF.leadBoard ? items.filter(CF.leadBoard.inChannel(state)) : items;
     if (!onlyConv) return list;
     const convName = (state.watching ?? []).find(item => item.id === onlyConv)?.name || CF.findConversation?.(onlyConv)?.name || '';
     const runsOfConv = new Set(list.filter(item => item.conversationId === onlyConv && item.run).map(item => item.run));
@@ -1691,7 +1758,12 @@
       older.items.push(...older.last.filter(item => !now.has(item.id) && !have.has(item.id)));
     }
     older.last = state.items;
-    const page = older.items.length ? [...older.items, ...state.items] : state.items;
+    // An open card that was loaded from history can be resolved on another device.
+    const active = new Map(state.olderAsks?.map(item=>[item.id,item]));
+    const page = older.items.length ? [...older.items.flatMap(item => {
+      if (!state.olderAsks || item.type !== 'ask' || item.resolved || item.archived) return [item];
+      return active.has(item.id) ? [active.get(item.id)] : [];
+    }), ...state.items] : state.items;
     const pending = receipts.get(CF.state.backendId);
     if (!pending?.size) return page;
     const ids = new Set(page.map(item => item.id));
@@ -1717,6 +1789,23 @@
     });
   }
 
+  function liveRequests(state) {
+    if (!state) return [];
+    const channel = CF.leadBoard?.channel();
+    const turns = state.chatTurns ?? (state.working != null && (state.run || !state.going?.length) ? [{
+      ...state.chatTurn, id: state.chatTurn?.id || (state.run?.startsWith('u:') ? state.run.slice(2) : ''),
+      run:state.run, channel:state.activeChannel, draft:state.draft, draftInProgress:state.draftInProgress,
+      step:state.step, liveRun:state.liveRun,
+    }] : []);
+    return turns.filter(t=>!channel || t.channel === channel);
+  }
+
+  // With several active requests, stop is always attached to an explicit message.
+  function composerRun(state) {
+    const turns = liveRequests(state);
+    return turns.length === 1 ? turns[0].run : null;
+  }
+
   function render(force = false) {
     if (!host?.isConnected) { projectPicker?.picker.close(); return; }
     const state = view();
@@ -1735,11 +1824,14 @@
     const text = JSON.stringify(state);
     if (!force && text === shown) return;
     // Only the words being written grew: they go to their stream (as a conversation's do, chat.js feed), so what is on screen stays.
-    const rest = JSON.stringify({ ...state, draft: '', chatTurn: state.chatTurn && {...state.chatTurn,revision:0} });
-    const live = writing.get(state.liveRun || 'draft');
-    if (!force && rest === shownRest && state.draft && live?.node.isConnected) {
+    const turns = liveRequests(state);
+    const rest = JSON.stringify({ ...state, draft: '', chatRevision:0, etag:'',
+      chatTurn: state.chatTurn && {...state.chatTurn,revision:0},
+      chatTurns: state.chatTurns?.map(t=>({...t,revision:0,draft:!!t.draft})) });
+    const streams = turns.filter(t=>t.draft && !t.draftInProgress);
+    if (!force && rest === shownRest && streams.length && streams.every(t=>writing.get(t.liveRun || 'draft')?.node.isConnected)) {
       shown = text;
-      live.set(state.draft, false);
+      for (const t of streams) writing.get(t.liveRun || 'draft').set(t.draft,false);
       return;
     }
     if (!state.draft) idle = true;
@@ -1753,43 +1845,38 @@
     watch.replaceChildren();
     if (state.board) CF.leadBoard?.render(state,parts,remount => remount ? parts.remount() : render(true));
     const channel = CF.leadBoard?.channel();
-    const liveHere = !channel || state.activeChannel === channel;
     const atEnd = nearEnd(transcript);
-    for (const id of picks.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) picks.delete(id);
+    if (picks.size) {
+      const ids = new Set(inbox(state).open.map(i=>i.id));
+      for (const id of picks.keys()) if (!ids.has(id)) picks.delete(id);
+    }
     const activeConv = onlyConv ? ((state.watching ?? []).find(item => item.id === onlyConv) ?? CF.findConversation?.(onlyConv)) : null;
     if (onlyConv && !activeConv) onlyConv = '';
-    const filtered = filterItems(threadItems(state), state).filter(item => {
-      if (item.progressId) return false;
-      if (!compactView()) return true;
-      // Files, failures, actionable messages and undo controls stay discoverable.
-      if (item.files?.length || item.undo || item.undone || item.error) return true;
-      if (item.type==='did' && item.action==='start') {
-        return !item.taskId || !state.items.some(i=>i.type==='lead' && i.taskId===item.taskId);
-      }
-      return !quiet(item) && item.type!=='tool';
-    });
-    const draft = state.draftInProgress ? '' : state.draft;
-    const turn = state.chatTurn;
-    const requestId = turn?.id || (state.run?.startsWith('u:') ? state.run.slice(2) : '');
-    const owner = filtered.find(item=>item.type==='user' && item.id===requestId);
-    const stopping = (state.run && parts.sendButton.dataset.stopping === state.run) || turn?.phase==='stopping';
-    // The run on the user's words (`run`), as it writes. What goes on for events only is listed under the thread (`going`).
-    const going = state.going ?? [];
-    if (liveHere && state.working != null && (state.run || !going.length) && !owner?.queued && (!onlyConv || owner)) {
-      if (draft) filtered.push({ type:'lead', id:'draft', live:true, text:draft, requestId, run:state.liveRun || undefined, at:new Date().toISOString() });
-      if (reconnecting) filtered.push({ type:'status', requestId, text:'正在重连' });
-      else if (stopping) filtered.push({ type:'status', requestId, text:'正在停止…' });
-      else if (!draft && turn?.phase==='summarizing') filtered.push({ type:'status', requestId, text:'已转发 · 正在整理本轮总结' });
-      else if (!draft && (turn?.phase==='thinking' || (!turn && !state.step && (requestId || state.working==='你的话')))) {
+    const filtered = timeline(filterItems(threadItems(state), state));
+    if (!onlyConv) {
+      const ids = new Set(filtered.map(item => item.id));
+      filtered.unshift(...turns.flatMap(t => t.owner && !ids.has(t.id) ? [t.owner] : []));
+    }
+    for (const turn of turns) {
+      const requestId = turn.id;
+      const owner = filtered.find(item=>item.type==='user' && item.id===requestId);
+      if (owner?.queued || (onlyConv && !owner)) continue;
+      const draft = turn.draftInProgress ? '' : turn.draft;
+      const stopping = (turn.run && parts.sendButton.dataset.stopping === turn.run) || turn.phase==='stopping';
+      if (draft) filtered.push({ type:'lead', id:'draft:'+requestId, live:true, text:draft, requestId, run:turn.liveRun, at:new Date().toISOString() });
+      const status = text => filtered.push({type:'status',requestId,text});
+      if (reconnecting) status('正在重连');
+      else if (stopping) status('正在停止…');
+      else if (!draft && turn.phase==='summarizing') status('已转发 · 正在整理本轮总结');
+      else if (!draft && (turn.phase==='thinking' || (!turn.phase && !turn.step && (requestId || state.working==='你的话'))))
         filtered.push({ type:'thinking', requestId });
-      } else if (!draft && !turn && !(state.progressVersion && state.step)) {
-        filtered.push({type:'status', text:state.step ? '领航正在使用工具…' : '领航正在处理…'});
-      }
+      else if (!draft && !turn.phase && !(state.progressVersion && turn.step))
+        status(turn.step ? '领航正在使用工具…' : '领航正在处理…');
     }
-    for (const entry of going) {
-      if ((channel && entry.channel !== channel) || (onlyConv && entry.conversationId !== onlyConv)) continue;
-      filtered.push({ ...entry, type: 'going', id: 'going:' + entry.run });
-    }
+    const background = (state.going ?? []).filter(entry=>(!channel || entry.channel===channel) && (!onlyConv || entry.conversationId===onlyConv))
+      .map(entry=>({...entry,type:'going',id:'going:'+entry.run}));
+    if (compactView() && background.length) filtered.push({type:'background',entries:background});
+    else filtered.push(...background);
     const more = older.loaded ? older.earlier : (state.earlier ?? 0);
     inner.replaceChildren(
       state.board && fullHistory ? h('div.lead-filter-banner','完整来往',h('div.spacer'),
@@ -1817,13 +1904,7 @@
     notice.replaceChildren(!state.configured
       ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
         h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
-      : !state.enabled ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)),
-        h('div.text', h('strong', '领航还没开始'), h('span', '开启后只跟进已委托的任务。普通对话和仅关联的对话仍由你处理。')),
-        h('button.btn.primary.small', { on: { click: event => CF.busy(event.currentTarget, async () => {
-          accept(await CF.api('PUT', 'lead/settings', { enabled: true }));
-          await CF.app.refreshConversations();
-          render(true);
-        }) } }, '开始')) : null);
+      : null);
     textarea.disabled = !state.configured;
   }
 
@@ -1857,15 +1938,24 @@
     const order = [...items];
     const cardsOf = (reply, attached = []) => [...attached, ...(under.get(reply) ?? [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     items.splice(0, items.length, ...order.filter(entry => !moved.has(entry)));
-    // A reply belongs above any later queued user messages, including on replay.
-    for (const entry of order) {
-      if (!entry.requestId) continue;
-      const owner = items.findIndex(i=>i.type==='user' && i.id===entry.requestId);
-      if (owner < 0) continue;
-      // (Not above words the same run took in: it answers them too.)
-      const next = items.findIndex((i,n)=>n>owner && i.type==='user' && i.into!==entry.requestId);
-      const at = items.indexOf(entry);
-      if (next >= 0 && at > next) items.splice(next,0,...items.splice(at,1));
+    // On legacy single-request pages, keep action receipts before the working indicator.
+    if (!fullHistory && !onlyConv && (compactView() || view()?.chatTurns || items.filter(i => i.type === 'user').length > 1)) {
+      // A request has one anchor, regardless of when drafts, cards or replies arrive.
+      // If the owner is on an older page the orphan stays where it arrived.
+      const bundles = new Map(items.filter(i=>i.type==='user' && i.id && !i.into)
+        .map(i=>[i.id,{extras:[],replies:[]}]));
+      const roots = items.filter(item=>{
+        const group = bundles.get(item.into || item.requestId);
+        if (!group) return true;
+        (item.into ? group.extras : group.replies).push(item);
+        return false;
+      });
+      items.length=0;
+      for (const root of roots) {
+        items.push(root);
+        const group = bundles.get(root.id);
+        if (group) items.push(...group.extras,...group.replies);
+      }
     }
     const nodes = [];
     for (let index = 0; index < items.length; index += 1) {
@@ -1899,7 +1989,7 @@
   }
 
   CF.lead = {
-    openPending,
+    waitingAsks, openPending,
     /** What goes under a thread line: what its run did, folded (null for a line without steps). */
     process,
     /** 等你 / 在跑, as its drawer shows it. */
@@ -1935,6 +2025,7 @@
       const textarea = h('textarea', { rows: 1, placeholder: PLACEHOLDER, 'aria-label': '给领航的话' });
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
       const hint = h('span.hint', 'Enter 发送');
+      const outbox=h('div.lead-outbox',{hidden:true});
       const replyRow = h('div.lead-replying', { hidden: true });
       let replying = null;
       const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 240) + 'px'; };
@@ -1943,10 +2034,16 @@
         alive: () => host?.isConnected && parts?.textarea === textarea, onChange: () => updateSend(), kept: draft.files });
       const updateSend = () => {
         const state = view();
-        const run = state?.run ?? null;
+        const run = composerRun(state);
         if (sendButton.dataset.stopping && sendButton.dataset.stopping !== run) delete sendButton.dataset.stopping;
         const content = Boolean(textarea.value.trim()) || attach.count() > 0;
-        const stopping = Boolean(run) && !content && !draft.sending;
+        const stopping = Boolean(run) && !content && !draft.sending && !draft.inFlight.size;
+        outbox.hidden=!draft.failed.size;
+        if (!outbox.hidden) outbox.replaceChildren(...[...draft.failed].map(m=>h('button.link',{type:'button',title:'放回输入框，核实是否收到后再发送',on:{click:()=>{
+          draft.failed.delete(m);
+          draft.text=textarea.value=[textarea.value,m.text].filter(Boolean).join('\n');
+          draft.revision++;autosize();updateSend();textarea.focus();
+        }}},'未确认 · '+clip(m.text,50)+' · 放回输入框')));
         // The box answers a card, or talks to 领航.
         const target = replyTarget();
         if (replying !== (target ? 'r:' + target.id : '')) {
@@ -1964,12 +2061,12 @@
         sendButton.disabled = stopping ? Boolean(sendButton.dataset.stopping) : (target ? !textarea.value.trim() : !content) || attach.uploading() || draft.sending || !state?.configured;
         sendButton.title = draft.sending ? '发送中…' : stopping ? (sendButton.dataset.stopping ? '正在停止…' : '停止（Esc）') : target ? '回复「' + target.conversation + '」（Enter）' : '发送（Enter）';
         sendButton.setAttribute('aria-label', sendButton.title);
-        hint.textContent = draft.sending ? '发送中…' : sendButton.dataset.stopping ? '正在停止…'
+        hint.textContent = draft.sending ? '发送中…' : draft.inFlight.size ? '发送中 · '+clip([...draft.inFlight].at(-1).text,28) : sendButton.dataset.stopping ? '正在停止…'
           : stopping ? (state.working === '你的话' ? '领航正在回复' : '领航正在处理') + ' · Esc 停止，也可以继续输入'
-          : target ? 'Enter 回它' : run ? '发送会排在这一轮之后' : 'Enter 发送';
+          : target ? 'Enter 回它' : liveRequests(state).length ? '可以继续补充、问进度或交代新任务' : 'Enter 发送';
       };
       const stop = async () => {
-        const run = view()?.run;
+        const run = composerRun(view());
         if (!run || sendButton.dataset.stopping) return;
         sendButton.dataset.stopping = run;
         render(true);
@@ -1985,6 +2082,26 @@
         const attachments = attach.paths();
         const target = replyTarget();
         if ((!text && !attachments.length) || (target && !text) || draft.sending || attach.uploading()) return;
+        // Each ordinary message owns its acknowledgement. Attachments and
+        // decision cards keep the exclusive send guard on their shared state.
+        if (!target && !attachments.length) {
+          const pending={text:textarea.value};
+          draft.inFlight.add(pending);
+          draft.text=textarea.value='';
+          draft.revision++;autosize();updateSend();
+          try { await CF.lead.say(text); }
+          catch(error) {
+            if (!draft.text && !draft.reply && !draft.sending) {
+              draft.text=pending.text;
+              if (parts?.draft===draft) {parts.textarea.value=draft.text;parts.autosize();}
+            } else draft.failed.add(pending);
+            CF.fail(error);
+          } finally {
+            draft.inFlight.delete(pending);
+            if (parts?.draft===draft) parts.updateSend();
+          }
+          return;
+        }
         draft.sending = true;
         updateSend();
         const typed = textarea.value, revision = draft.revision;
@@ -2008,10 +2125,10 @@
       textarea.addEventListener('paste', attach.paste);
       textarea.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
-        else if (event.key === 'Escape' && view()?.run && !textarea.value) { event.preventDefault(); void stop(); }
+        else if (event.key === 'Escape' && composerRun(view()) && !textarea.value) { event.preventDefault(); void stop(); }
       });
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
-      const composer = h('div.composer', { on: attach.drop }, replyRow, attach.row, textarea, attach.input,
+      const composer = h('div.composer', { on: attach.drop }, outbox, replyRow, attach.row, textarea, attach.input,
         h('div.composer-bar', attachButton, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
       const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });

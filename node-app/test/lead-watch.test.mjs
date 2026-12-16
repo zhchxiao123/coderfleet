@@ -161,3 +161,39 @@ test('revoking a repair while its CI event waits in the task queue prevents a se
   assert.equal(r.w.counts.send, 0);
   assert.equal(r.w.counts.accept, 0);
 });
+
+test('observation previews the destination and intended action locally, without network, notification or repair',async t=>{
+  let now=Date.parse('2026-12-16T12:00:00Z');
+  const r=await rig({clock:()=>now});t.after(r.close);
+  let calls=0;
+  r.host.readPull=async()=>{calls++;throw Error('unexpected read');};
+  const lead=r.lead();lead.setEnabled(true);
+  const [one,two]=['布局','验证'].map(name=>lead.boardAction({action:'convert',conversation:r.w.conv(name).id}));
+  lead.boardAction({action:'watch',id:two,mode:'observe',dependency:one});
+  await r.scans(lead,2);
+  const event=lead.view().board.tasks.find(t=>t.id===two).watch.events[0];
+  assert.deepEqual([event.project,event.taskId,event.source,event.action],['app',two,'local','record']);
+  assert.match(event.preview,/提醒/);
+  assert.equal(calls,0);
+  assert.equal(r.lines().filter(l=>l.proactive).length,0);
+  assert.equal(r.w.counts.send,0);
+});
+
+test('CI incident identity uses the full head and survives fluctuating checks, reconfiguration and restart',async t=>{
+  let now=Date.parse('2026-12-16T10:00:00Z'),head='a'.repeat(40),ci='failed';
+  const r=await rig({clock:()=>now});t.after(r.close);
+  r.host.timeZone=()=>'UTC';
+  r.host.readPull=async()=>({state:'open',head,ci});
+  let lead=r.lead();lead.setEnabled(true);
+  const id=lead.boardAction({action:'convert',conversation:r.w.conv('验证').id});
+  const configure=mode=>lead.boardAction({action:'watch',mode,id,url});
+  configure('read');
+  const scan=async()=>{now+=360000;await r.scans(lead,2);};
+  const failures=()=>r.lines().filter(l=>l.proactive==='patrol' && l.text.includes('CI 失败'));
+  await scan();ci='pending';await scan();ci='failed';await scan();
+  configure('off');configure('read');lead=r.lead();await scan();
+  assert.equal(failures().length,1);
+  head='a'.repeat(39)+'b';await scan();
+  assert.equal(failures().length,2);
+  assert.equal(r.w.counts.send,0);
+});

@@ -131,3 +131,83 @@ test('the user can take a verified branch without merging or closing its checkou
   assert.equal(r.w.counts.accept,0);
   assert.equal(r.w.jobs[current.id].job.state,'open');
 });
+
+// Cut a real, successful journal at each durable boundary. A process which
+// reached the host but not its receipt must never assume the call was lost.
+async function sendCut(t, point) {
+  const r=await rig(); t.after(r.close);
+  const c=r.w.conv('列表');
+  const lead=r.lead();
+  const id=lead.boardAction({action:'convert',conversation:c.id});
+  r.w.script=({results})=>results?'已交代':[['send',{conversation:c.id,text:'保留分页'}]];
+  const user=lead.say('列表保留分页');
+  await r.settle(lead);
+  const lines=r.lines(), intent=lines.find(i=>i.type==='intent');
+  assert.ok(intent);
+  const at=lines.findIndex(i=>i.type===point);
+  assert.notEqual(at,-1,point);
+  if (point==='intent'||point==='outbound') {
+    r.w.turns[c.id]=[];c.status='done';delete c.last;r.w.counts.send=0;
+  }
+  r.seed(lines.slice(0,at),{...r.state(),pending:[{id:user.id,started:true}]});
+  return {r,c,id};
+}
+
+for (const point of ['intent','outbound','did']) test('restart at send boundary '+point, async t=>{
+  const {r}=await sendCut(t,point);
+  const calls=r.llm.requests.length;
+  await r.settle(r.lead());
+  await r.settle(r.lead());
+  assert.equal(r.llm.requests.length,calls,'do not re-plan the whole request');
+  assert.equal(r.w.counts.send,point==='intent'?0:1);
+  assert.equal(r.rechecks().length,point==='did'?1:0);
+  assert.equal(r.lines().filter(i=>i.type==='did').length,point==='outbound'?1:0);
+});
+
+test('a stop or changed requirement between prepare and delivery cancels the old action', async t=>{
+  for(const change of ['stop','revision','moved']) {
+    const {r,c,id}=await sendCut(t,'outbound');
+    const board = new LeadBoard(join(r.directory,'lead'),r.host,()=>[]);
+    if(change==='stop') board.change({action:'stop',id},new Set());
+    if(change==='revision') board.record(id,{criteria:['补证据']});
+    if(change==='moved') r.w.turn(c,{prompt:'已经改方案了'});
+    await r.settle(r.lead());await r.settle(r.lead());
+    assert.equal(r.w.counts.send,0,change);
+    assert.equal(r.rechecks().length,0);
+  }
+});
+
+test('same source deduplicates per recipient, later independent messages still go out', async t=>{
+  const r=await rig(); t.after(r.close);
+  const a=r.w.conv('甲'), b=r.w.conv('乙');
+  r.w.script=({results})=>results?'好了':[a,b,a].map(c=>['send',{conversation:c.id,text:'跑回归'}]);
+  for(let i=0;i<2;i++) {
+    const current=r.lead();
+    current.say('通知两边跑回归');await r.settle(current);
+  }
+  assert.equal(r.w.counts.send,4);
+  const intents=r.lines().filter(i=>i.type==='intent');
+  assert.equal(new Set(intents.map(i=>i.key)).size,4);
+  assert.ok(intents.every(i=>i.retry));
+});
+
+for (const action of ['start','card']) test(action+' can resume once before outbound without another model call',async t=>{
+  const r=await rig(); t.after(r.close);
+  const c=r.w.conv('实施');
+  const turn=r.w.turn(c,{answer:'选哪个？'});
+  const at=new Date().toISOString();
+  if(action==='card')r.seed([{id:'ask',at,type:'ask',kind:'finished',key:'t:'+turn.id,turnId:turn.id,conversationId:c.id,conversation:c.name,projectId:'app',asked:'选哪个？',options:['我去看'],free:true,why:'',lean:'',evidence:[]}]);
+  const lead=r.lead(),op=action==='card'?'send':'start';
+  r.w.script=({results})=>results?'已转达':[action==='card'?['answer_card',{card:'ask',answer:'用A'}]:['start_work',{project:'app',text:'跑测试'}]];
+  r.w.crash[op]='before';
+  const user=lead.say(action==='card'?'回它用A':'在 app 跑测试');
+  for(let i=0;i<100&&!r.w.frozen.length;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  const lines=r.lines(), atSend=lines.findIndex(i=>i.type==='outbound');
+  assert.ok(atSend>0);r.w.crash={};
+  const calls=r.llm.requests.length;
+  r.seed(lines.slice(0,atSend),{...r.state(),pending:[{id:user.id,started:true}]});
+  await r.settle(r.lead());await r.settle(r.lead());
+  assert.equal(r.w.counts[op],1);
+  assert.equal(r.llm.requests.length,calls);
+  assert.equal(r.rechecks().length,0);
+});

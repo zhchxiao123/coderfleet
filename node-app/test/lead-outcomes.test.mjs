@@ -14,11 +14,15 @@ test('every promised item needs evidence, deferral is a user decision, and chang
   assert.equal(task.state, 'active');
   assert.deepEqual(task.criteria.map(x => x.status), ['passed', 'pending']);
   assert.match(task.assessment.unconfirmed, /竖屏入口/);
+  assert.equal(task.criteria[0].source.label,'领航核对');
+  assert.equal(task.criteria[0].source.version,task.version);
+  assert.equal(task.criteria[1].source,undefined);
   lead.boardAction({ action: 'criterion', id: task.id, item: 'A2', defer: true });
   const saved = r.lead().view().board.tasks[0];
   assert.equal(saved.criteria[1].status, 'deferred');
   assert.equal(saved.assessment, undefined);
   assert.equal(saved.criteria[0].status, 'pending');
+  assert.equal(saved.criteria[0].source,undefined);
   assert.throws(() => lead.boardAction({ action: 'criterion', id: task.id, item: 'unknown', defer: true }));
 });
 
@@ -190,4 +194,63 @@ test('a saved task keeps its existing criteria when first dispatched',async t=>{
   const task=lead.view().board.tasks.find(t=>t.id===id);
   assert.deepEqual(task.criteria.map(c=>c.title),['记录失败项','记录通过项']);
   assert.equal(task.confirm,true);
+});
+
+test('a later requirement does not mark old findings resolved and a broken review environment cannot verify them',async()=>{
+  const {issueHistory}=await import('../dist/lead-review.js');
+  const result=issueHistory({author:[
+    {state:'changes',head:'1',reasons:'[rotate] 草稿丢失',revision:1},
+    {state:'running',head:'2',revision:1},
+    {state:'failed',head:'2',why:'模拟器不可用',revision:1},
+    {state:'changes',head:'3',reasons:'[rotate] 新要求保留焦点',revision:2},
+    {state:'pass',head:'4',revision:2,tests:'通过'},
+  ]});
+  assert.deepEqual(result.map(i=>[i.revision,i.status]),[[1,'open'],[2,'verified']]);
+  assert.match(result[0].events.at(-1).evidence,/模拟器不可用/);
+});
+
+test('comparable project outcomes yield a proposal, never an automatic account change, and new failures retire a preference',async()=>{
+  const {experience}=await import('../dist/lead-lessons.js');
+  const now=Date.now(), date=days=>new Date(now-days*86400000).toISOString();
+  const sample=(n,account,verdict,project='app')=>({id:String(n),project,goal:'布局调整',state:'done',
+    completedAt:date(n),firstCheck:verdict,snapshot:[{account,part:{model:account+'-layout'}}]});
+  const data=[sample(3,'b','ready'),sample(4,'b','ready'),sample(5,'b','ready'),sample(6,'a','gap'),
+    sample(7,'a','ready'),sample(8,'a','gap'),sample(9,'b','gap','other'),sample(100,'b','gap'),
+    {...sample(2,'a','gap'),state:'active'}];
+  const projects=[{id:'app',accounts:[{name:'a',used:1},{name:'b',used:3}]}];
+  const lesson={id:'l',account:'b',model:'b-layout',text:'布局需要横竖屏检查',match:'布局',project:'app',confirmedAt:date(2)};
+  const recommendation=experience(data,projects,[],now).forTask('app','调整布局');
+  assert.equal(recommendation.account,'b');
+  assert.equal(recommendation.model,'b-layout');
+  assert.deepEqual(recommendation.sources.sort(),['3','4','5','6','7','8']);
+  assert.match(recommendation.why,/3\/3.*1\/3/);
+  assert.equal(experience(data,projects,[],now).forTask('app','构建修复'),undefined);
+  assert.equal(experience(data,projects,[lesson],now).lessons[0].stale,undefined);
+  const recent=[sample(1,'b','gap'),sample(0,'b','gap'),...data];
+  assert.ok(experience(recent,projects,[lesson],now).lessons[0].stale);
+  projects[0].accounts[1].paid=true;
+  assert.equal(experience(data,projects,[],now).forTask('app','调整布局')?.account,undefined);
+});
+
+test('a stale device cannot take control after an intervening owner or restart',async t=>{
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead(), conversation=r.w.conv('接力').id;
+  const id=lead.boardAction({action:'convert',conversation,delegate:true});
+  const current=l=>l.view().board.tasks[0].workers[0].control;
+  const control=current(lead); assert.ok(control);
+  lead.boardAction({action:'takeover',conversation,id,control});
+  lead.boardAction({action:'delegate',conversation,id,control:current(lead)});
+  const next=r.lead();
+  assert.notEqual(current(next),control);
+  assert.throws(()=>next.boardAction({action:'takeover',conversation,id,control}),/刷新/);
+  assert.equal(next.view().board.tasks[0].workers[0].delegated,true);
+});
+
+test('an identical rejected tree with unchanged evidence cannot spend another repair',async()=>{
+  const {repairProgress,proofRuns}=await import('../dist/lead-review.js');
+  const same={state:'changes',tree:'a',tests:'smoke',reasons:'[id] blocked'};
+  const list=[same,{...same,head:'empty commit'}];
+  assert.match(repairProgress(list,list[1]).stopRepair,/相同/);
+  const tools=[{id:'x',title:'Bash',detail:'npm test -- token=secret',status:'completed'},{id:'y',title:'Read',detail:'pytest'}];
+  assert.deepEqual(proofRuns(tools),[{id:'x',test:'npm test',status:'completed'}]);
 });

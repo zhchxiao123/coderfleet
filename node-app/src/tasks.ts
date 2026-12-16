@@ -17,6 +17,7 @@ import type { WorkspaceStore } from './store.js';
 export const PERMISSION_TIMEOUT_SECONDS = 600;
 const START_GRACE = 60_000;
 const PROBE_INTERVAL = 10_000;
+const EXIT_GRACE = 1_000;
 /** How long a stop request may go unanswered before the next, harder step: interrupt → TERM → KILL. */
 const STOP_ESCALATION = 20_000;
 const MAX_READ = 4 * 1024 * 1024;
@@ -335,7 +336,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
 export class TaskRunner {
   /** Turns being stopped: the last step taken and when. */
   private readonly signalled = new Map<string, { step: 'interrupt' | 'TERM' | 'KILL'; at: number }>();
-  private readonly lastProbe = new Map<string, number>();
+  private readonly lastProbe = new Map<string, {at:number; missing?:number}>();
   private readonly busy = new Set<string>();
   /** Called once a turn has settled (done, failed or cancelled). */
   public onFinish?: (turn: Turn) => void;
@@ -521,9 +522,10 @@ export class TaskRunner {
   }
 
   private async probe(project: WorkspaceProject, turn: Turn, statePath: string, exitPath: string): Promise<void> {
-    const last = this.lastProbe.get(turn.id) ?? 0;
-    if (Date.now() - last < PROBE_INTERVAL) return;
-    this.lastProbe.set(turn.id, Date.now());
+    const last = this.lastProbe.get(turn.id);
+    const now=Date.now();
+    if (last && now-last.at < (last.missing ? EXIT_GRACE : PROBE_INTERVAL)) return;
+    this.lastProbe.set(turn.id,{at:now});
     const state = this.workerState(statePath);
     if (!state) {
       if (Date.now() - Date.parse(turn.launchedAt ?? turn.createdAt) > START_GRACE) {
@@ -534,6 +536,14 @@ export class TaskRunner {
     // A Docker failure throws here and leaves the turn active.
     if (await workerAlive(this.dockerPath, project.container, state.pid, turn.id)) return;
     if (existsSync(exitPath)) return;
+    // The PID belongs to the worker, the atomic .exit rename to its parent
+    // shell. A negative probe between the two says nothing about the result.
+    // Let ordinary ticks continue draining the log. Confirm the same missing
+    // PID after a grace period before declaring failure, without re-dispatch.
+    if (last?.missing !== state.pid) {
+      this.lastProbe.set(turn.id,{at:Date.now(),missing:state.pid});
+      return;
+    }
     this.finish(turn, 'failed', 'The worker stopped without a result. The prompt was not replayed.');
   }
 

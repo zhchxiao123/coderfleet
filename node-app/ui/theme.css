@@ -2206,15 +2206,6 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-context.task-context { flex-wrap:wrap; gap:8px; }
 .lb-context.task-context span { min-width:70px; }
 /* A task under 领航's words: a grey block; its state a pill with a dot, as on the task's own page. */
-.lb-ticket { margin-top:16px; width:min(630px,100%); border-radius:var(--soft-r-block); overflow:hidden; padding:16px 18px 0; background:var(--soft-block); }
-.lb-ticket>.lb-row:first-child { margin-bottom:6px; }
-.lb-ticket .lb-kicker { display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 8px; border-radius:999px; background:color-mix(in srgb,currentColor 10%,transparent); font-size:12px; }
-.lb-ticket .lb-kicker::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.lb-ticket>small { display:block; margin-bottom:12px; color:var(--text-3); }
-.lb-ticket>.lb-nav { border-top:1px solid var(--surface); border-radius:0; padding:12px 4px; }
-.lb-ticket>.lb-nav small { color:var(--text-2); }
-.lb-ticket>.lb-row:last-child { border-top:1px solid var(--surface); margin:0 -18px; padding:12px 18px; }
-.lb-ticket>.lb-row:last-child small { flex:1 1 120px; color:var(--text-2); }
 .lb-panes { grid-template-columns:clamp(272px,34%,390px) minmax(0,1fr); }
 .lb-list.lb-side { padding:22px 16px; }
 .view:has(.lead-bar), .view:has(.lb-host) { --chat-width:760px; }
@@ -2245,8 +2236,8 @@ body:has(.lead-chat) > dialog.sheet { border-radius: var(--soft-r-sheet); }
 body:has(.lead-chat) .menu { padding: 6px; border-radius: 16px; }
 body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 /* A plain button on a grey block is raised from it, or it would not be told from the block. */
-:is(.lb-next, .lb-ticket, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
-:is(.lb-next, .lb-ticket, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(.lb-next, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
+:is(.lb-next, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* The task page's parts (lead-board.js): the task under 领航's words as a bar of steps and what is on now, and the task's own page as
    its summary, 下一步 and 成果 with the rest folded under 过程 (the steps, 决定与更新, the conversations, what was said to it). */
@@ -2308,15 +2299,6 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-line.you { align-self:flex-end; background:var(--soft-block); border-radius:var(--soft-r-block); padding:8px 13px; }
 .pn-line.you small { display:none; }
 /* The task under 领航's words: its steps as a bar (done and being done in the accent, the user's and what did not pass in ember). */
-.pn-ticket .lb-row:last-child { margin-top:10px; }
-.pn-bar { display:flex; gap:4px; margin:10px 0 8px; }
-.pn-bar i { flex:1; height:5px; border-radius:3px; background:var(--line-strong); }
-.pn-bar i.done { background:var(--accent); }
-.pn-bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
-.pn-bar i.you, .pn-bar i.fail { background:var(--ember); }
-.pn-now { font-size:14px; line-height:1.6; margin:2px 0; }
-.pn-now em { font-style:normal; font-size:12px; font-weight:600; color:var(--accent-ink); margin-right:8px; }
-.pn-now.you em { color:var(--ember-ink); }
 .pn-tag { display:inline-block; margin:0 0 6px; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; color:var(--text-2); background:var(--fill); }
 .pn-tasklink { color:var(--accent-ink); text-decoration:none; font-weight:600; }
 .pn-tasklink:hover { text-decoration:underline; }
@@ -2403,3 +2385,19 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lb-voice { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:620; }
 .lb-voice svg { color:var(--accent); }
 .lead-bar .lb-inbox.waiting { color:var(--ember-ink); background:var(--ember-soft); }
+
+.lb-ticket { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; border:0; background:none; padding:4px 0; color:var(--text-2); font-size:13px; text-align:left; }
+.lb-ticket b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lb-ticket:hover, .lead-update summary:hover { color:var(--accent-ink); }
+.lb-ticket :is(svg,.lb-kicker) { flex:none; }
+.lead-update { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-left:16px; border-left:2px solid var(--line-strong); }
+.lead-update summary { cursor:pointer; color:var(--text-3); font-size:13px; }
+.lead-update details[open] { padding-bottom:12px; border-bottom:1px solid var(--line); }
+.lead-update details .lead-msg { margin-top:14px; }
+
+.lead-origin { color:var(--text-3); font-size:12px; margin-bottom:5px; overflow-wrap:anywhere; }
+.lead-stop-request { margin-left:8px; font-size:12px; }
+.lead-background summary { cursor:pointer; color:var(--text-3); font-size:13px; padding:6px 0; }
+.lead-background .lead-going { margin-top:6px; }
+.lead-outbox { max-height: 84px; overflow: auto; }
+.lead-outbox button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

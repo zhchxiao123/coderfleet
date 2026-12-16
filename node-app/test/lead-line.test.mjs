@@ -85,7 +85,12 @@ test('a card does not stop the run: the work goes on beside it; the user\'s answ
     assert.equal(r.w.counts.start, 1, 'the step that does not wait for the answer went out in the same run');
     assert.equal(r.w.counts.send, 0, 'nothing was said in the conversation the card is about');
     assert.equal(runs(r).length, 1);
-    await lead.answerAsk(card.id, { answer: '选 B' });
+    const view=lead.view().board.tasks.find(t=>t.id===task);
+    assert.equal(view.primary,'decide');
+    assert.deepEqual(view.inbox[0].blocked,[c.id]);
+    assert.ok(view.inbox[0].continuing.length===1 && !view.inbox[0].continuing.includes(c.id));
+    const attempts = await Promise.allSettled([lead.answerAsk(card.id,{answer:'选 B'}),lead.answerAsk(card.id,{answer:'选 A'})]);
+    assert.deepEqual(attempts.map(a=>a.status),['fulfilled','rejected']);
     await r.settle(lead);
     const answered = runs(r).filter(entry => /用户回了你出的卡片/.test(entry.prompt));
     assert.equal(answered.length, 1, 'the answer was put to the session');
@@ -317,6 +322,10 @@ test('a card of a task\'s session the user settles by what they say in the task 
     const [card] = asks(lead);
     assert.equal(card.kind, 'decide');
     assert.equal(lead.view().waiting, 1);
+    r.w.script = () => '回归通过了';
+    await lead.answerAsk(card.id, {answer:'哪个测试失败了？'});
+    await r.settle(lead);
+    assert.equal(lead.view().waiting, 1, 'asking on a decision card leaves the choice open');
     // The user says it in the task: the run on their words is told the open card, and closes it.
     let shown = '';
     r.w.script = ({ prompt, said, results }) => {
@@ -329,6 +338,8 @@ test('a card of a task\'s session the user settles by what they say in the task 
     assert.match(shown, new RegExp('这件任务里还在等用户回的卡片[\\s\\S]*' + card.id + '：列表在两种翻页里选'));
     const end = r.lines().find(line => line.type === 'resolved' && line.ask === card.id);
     assert.deepEqual([end.by, end.answer], ['lead', '用 B 无限滚动']);
+    const saved = lead.view().board.tasks.find(item => item.id === task);
+    assert.deepEqual(saved.decisions.map(d=>d.text), ['用 B 吧'], 'close_card and send do not rewrite the original decision');
     assert.equal(lead.view().waiting, 0);
     assert.equal(asks(lead).filter(item => !item.resolved).length, 0);
     assert.equal(lead.view().board.tasks.find(item => item.id === task).status === 'wait', false, 'the task waits for nobody');
@@ -364,6 +375,9 @@ test('a card about a conversation closes when the user answers there themselves;
     assert.equal(r.w.turns[c.id].at(-1).prompt.startsWith('先把回归测试跑了'), true);
     await r.scans(lead, 5);
     assert.equal(lead.view().waiting, 1);
+    r.w.turn(c, { status:'done', prompt:'哪个测试失败了？', answer:'登录测试' });
+    await r.scans(lead, 5);
+    assert.equal(lead.view().waiting, 1, 'a progress query did not settle the decision');
     // The user types the answer in the conversation itself.
     const theirs = r.w.turn(c, { status: 'running', prompt: '用 B 吧，无限滚动' });
     await r.scans(lead, 5);

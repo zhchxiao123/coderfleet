@@ -97,25 +97,14 @@
       if (!record) return CF.toast('这个执行对话暂时不可用');
       if (!CF.findConversation(w.id)) CF.state.conversations.unshift(record);
     }
-    CF.app.go({name:'chat',conversationId:w.id,projectId:w.project});
+    CF.app.go({name:'chat',conversationId:w.id,projectId:w.project,...(w.turnId ? {turnId:w.turnId} : {})});
   }
-  // The task under a line of 领航's in the thread: how far its steps are, who is on what now, whether it waits for the user.
+  // One route to the task. Its plan, workers and evidence live on the task page.
   function ticket(id) {
     const t = board()?.tasks.find(t=>t.id===id);
     if (!t) return null;
-    const steps = t.steps || [];
-    const finished = steps.filter(s=>s.state==='done').length;
-    const doing = steps.filter(s=>s.state==='doing'), you = steps.find(s=>s.state==='you');
-    const workers = t.workers.filter(w=>!w.previous);
-    return h('section.lb-ticket.pn-ticket',
-      row(h('b',t.title),h('div.spacer'),h('small.lb-kicker.'+t.status,statusText(t))),
-      steps.length ? h('div.pn-bar',{title:'共 '+steps.length+' 步，做完 '+finished+' 步'},steps.map(s=>h('i.'+s.state))) : null,
-      you ? h('div.pn-now.you',h('em','等你'),you.text) : null,
-      doing.length ? h('div.pn-now',h('em',you?'同时在做':'在做'),doing.map(s=>s.text).join('；')) : null,
-      !you && !doing.length && t.line ? h('div.pn-now',t.line) : null,
-      row(h('small',[steps.length ? '第 '+Math.min(finished+1,steps.length)+' / '+steps.length+' 步' : '',
-        workers.length ? workers.length+' 个执行对话' : t.state==='active' ? '领航自己做的' : ''].filter(Boolean).join(' · ')),
-        h('div.spacer'),button('查看任务',()=>open(id),'primary')));
+    return h('button.lb-ticket', { title: '查看任务 · ' + t.title, on: { click: () => open(id) } },
+      CF.icon('tasks', 15), h('b',t.title), h('span.lb-kicker.' + t.status, statusText(t)), CF.icon('chevron',14));
   }
   function dialog(title, fields, submit, save, subtitle) {
     const sheet = CF.sheet({ title, subtitle }, () => fields);
@@ -314,12 +303,20 @@
   }
   function worker(t,w,act) {
     const part = w.part;
-    const ask = !w.previous && t.state==='active' && CF.state.lead.items.find(i=>i.type==='ask' && !i.resolved && i.conversationId===w.id && !i.dismissed && !i.archived);
+    const ask = !w.previous && t.state==='active' && CF.lead.waitingAsks(CF.state.lead).find(i=>i.conversationId===w.id);
+    const dependency = t.dependencies?.find(d=>d.worker===w.id);
+    const options = t.dependencies && !w.previous && t.state==='active' ?
+      board().tasks.filter(other=>other.project===t.project && other.id!==t.id) : [];
     const tools = [
+      (dependency || options.length) && !w.previous && t.state==='active' ? button('设置前置任务',()=>{
+        const choice=select('前置任务',[['','无需等待'],...options.map(o=>[o.id,o.title])],dependency?.id || '');
+        dialog('设置前置任务',[field('前置任务',choice),h('p','只约束这个分工的后续推进。当前执行继续，其他分工不受影响。')],
+          '保存',()=>act('depends',{conversation:w.id,dependency:choice.value}),w.name);
+      },'outline') : null,
       ask ? button('处理决定',()=>CF.lead.openPending(ask.id),'outline') : null,
-      board().lessons && w.delegated && !w.previous && t.state==='active' ? button('我来接管',()=>act('takeover',{conversation:w.id}),'outline') : null,
+      board().lessons && w.delegated && !w.previous && t.state==='active' ? button('我来接管',()=>act('takeover',{conversation:w.id,control:w.control}),'outline') : null,
       w.delegated === false && !w.previous && t.state==='active' && w.state!=='missing'
-        ? button('交给领航跟进',()=>act('delegate',{conversation:w.id}),'outline') : null,
+        ? button('交给领航跟进',()=>act('delegate',{conversation:w.id,control:w.control}),'outline') : null,
       w.canHandoff && !w.previous && !t.arranging && t.state==='active' ? button('交接到新对话',()=>handoff(w,act)) : null,
     ];
     return h('article.lb-worker',
@@ -327,6 +324,7 @@
         h('span.lb-kind.chats',CF.icon('chats',17)),
         h('span.lb-tile-name',h('b',w.name),h('small',[part?'领航派发':'',w.project,w.account].filter(Boolean).join(' · '))),
         h('small',workerText(w)),CF.icon('chevron',14)),
+      dependency ? h('p.lb-check',dependency.reason) : null,
       part?.steps?.length || part?.check || part?.environment || w.previous || tools.some(Boolean)
         ? h('details.lb-assignment',{dataset:{at:'part-'+w.id}},h('summary','分工与操作'),
           part?.environment ? h('small','独立分支 · '+part.environment.branch+(t.resultOnly?' · 仅交付分支':part.environment.target?' · 交付到 '+part.environment.target:'')) : null,
@@ -347,21 +345,22 @@
     h('small',CF.shortTime(note.at)),h('span.pn-kind.'+(note.kind||'lead'),KINDS[note.kind]||''),
     h('div.pn-update-text',note.text,note.evidence ? h('details',{dataset:{at:at+'-evidence'}},h('summary',note.text==='领航建议'?'看来源':'依据'),h('div.lb-evidence',note.evidence)) : null));
   // The card of the task that waits for the user: one about the task itself, or about one of its conversations.
-  const askOf = t => t.state==='active' && CF.state.lead.items.find(i=>i.type==='ask' && !i.resolved && !i.archived && !i.dismissed
-    && (i.taskId===t.id || t.conversations.includes(i.conversationId)));
+  const asksOf = t => t.state==='active' ? CF.lead.waitingAsks(CF.state.lead)
+    .filter(i => i.taskId ? i.taskId === t.id : t.conversations.includes(i.conversationId)) : [];
   // What was last said in the task from its page, and its answer: as it is being written while the run on it goes on, then
   // as the task's conversation recorded it (a line of 决定与更新 of 领航's after it).
   function talk(t) {
     const state = CF.state.lead;
     const said = state.items.findLast(i=>i.type==='user' && i.taskId===t.id && !i.verify);
     if (!said) return null;
-    const answering = state.run && state.run==='u:'+(said.into||said.id);
+    const answering = state.chatTurns?.find(turn=>turn.id===(said.into||said.id)) ||
+      (!state.chatTurns && state.run==='u:'+(said.into||said.id) && state);
     // (The history is newest first: its answer is the first of 领航's lines after the words.)
     const answer = !answering && (state.items.findLast(i=>
       (i.type==='lead' || i.type==='note') && i.requestId===(said.into||said.id)) ||
       (!state.items.some(i=>i.taskId===t.id && i.requestId) &&
         t.history.findLast(n=>n.kind==='lead' && n.at>=said.at && n.text!==said.text)));
-    const live = answering ? (state.draft || state.step || '在想…') : answer?.text;
+    const live = answering ? ((!answering.draftInProgress && answering.draft) || answering.step || '在想…') : answer?.text;
     return h('div.pn-talk',h('div.pn-line.you',h('small','你'),h('div',said.text)),
       live ? h('div.pn-line.lead',h('small','这件任务的会话'+(answering?' · 正在回':'')),h('div',live)) : null);
   }
@@ -391,7 +390,7 @@
     };
     const mode = select('巡查范围', options, t.watch?.mode, update);
     update(mode.value);
-    dialog('任务巡查', [field('巡查范围', mode), field('公开 PR 地址', url), field('前置任务', dep), note],
+    dialog('任务巡查', [field('巡查范围', mode), field('公开 PR 地址', url), field('关注的任务（仅观察）', dep), note],
       '保存', () => act('watch', { mode: mode.value, url: url.value, dependency: dep.value }), t.project + ' · 需开启领航和巡查，每五分钟检查一次。');
   }
 
@@ -401,8 +400,58 @@
     const model = h('input', { value: entry.model || '', maxLength: 120, placeholder: '留空使用账号默认模型' });
     const account = select('执行账号偏好', [['', '沿用派发设置'], ...(board().accounts[t.project] || []).map(a => [a, a])], entry.account);
     dialog('项目经验 · ' + t.project, [field('以后如何验证或避免重复出错', value), field('匹配词（可选）', match), field('偏好账号（可选）', account), field('模型 ID（可选）', model)],
-      '保存', () => act('lesson', { lesson: entry.id, base: entry.version, text: value.value, match: match.value, account: account.value, model: account.value ? model.value : '' }),
+      '保存', () => act('lesson', { proposal: entry.id ? undefined : entry.sources?.join(','), lesson: entry.id, base: entry.version, text: value.value, match: match.value, account: account.value, model: account.value ? model.value : '' }),
       '仅供本项目参考，不授予权限。派活命中匹配词且账号有额度时生效，用户点名和已有派发规则优先。');
+  }
+
+  // Raw tool schemas differ across providers. Bind a read once, then show the
+  // resolved reply destination again at the only place that can publish.
+  function connectSource(t,act) {
+    const kinds = [['github','GitHub PR 讨论'],['feishu','飞书'],['email','邮件'],['calendar','日历'],['web','网页']];
+    const tools = tier => (CF.state.lead.tools||[]).filter(s=>s.enabled).flatMap(s=>s.tools.filter(m=>m.tier===tier)
+      .map(m=>[JSON.stringify([s.id,m.name]),s.name+' · '+m.name]));
+    const url=h('input',{value:t.watch?.url||'',placeholder:'https://github.com/owner/repo/pull/42'});
+    const reader=select('可查工具',[['','选择工具'],...tools('read')]);
+    const query=h('textarea',{rows:2,value:'{}'});
+    const writer=select('每次问工具',[['','仅生成草稿'],...tools('ask')]);
+    const args=h('textarea',{rows:2,value:'{"thread_id":"$thread","body":"$reply"}'});
+    const github=field('公开 PR 地址',url);
+    const other=h('div',field('可查工具',reader),field('查询参数 JSON · 不填凭证',query));
+    function update(kind) {github.hidden=kind!=='github';other.hidden=!github.hidden;}
+    const kind=select('来源',kinds.filter(([k])=>!t.sources.some(s=>s.kind===k)),undefined,update);
+    update(kind.value);
+    function call(tool,body) {
+      if (!tool.value) return;
+      const [server,name]=JSON.parse(tool.value);
+      return {server,name,args:JSON.parse(body.value)};
+    }
+    dialog('关联外部讨论',[field('来源',kind),github,other,field('回复工具 · 发送前逐次确认',writer),
+      field('参数 JSON · 原线程 $thread、消息 $id、正文 $reply',args),
+      h('p.lb-check','开启巡查后定期读取，任务完成后仍会检查。暂停或停止后不再自动读取。首批只记录，消息摘要保存在本机。')],
+      '关联',()=>act('source.bind',{kind:kind.value,url:url.value,reader:kind.value==='github'?undefined:call(reader,query),writer:call(writer,args)}));
+  }
+
+  function discussions(t,act) {
+    if (!t.sources) return null;
+    const invoke=(s,op,data)=>act('source.'+op,{source:s.id,...data});
+    const reply=(s,e)=>{
+      const body=h('textarea',{rows:5,value:e.draft,maxLength:3000});
+      const name=CF.state.lead.tools?.find(x=>x.id===e.preview.server)?.name;
+      dialog('确认回复原线程',[h('p',e.text),h('p.lb-check',name+' · '+e.preview.name),
+        h('pre',JSON.stringify(e.preview.args,null,2)),field('仅发送以下正文',body)],'确认发送',
+        ()=>invoke(s,'send',{event:e.key,version:e.version,reply:body.value,confirm:true}),s.label+' · '+e.thread);
+    };
+    return h('details',{dataset:{at:'sources-'+t.id}},h('summary','外部讨论 · '+t.sources.length),
+      t.sources.map(s=>h('div.lb-check',row(h('b',s.label),button('同步',()=>invoke(s,'pull')),
+        button(s.muted?'恢复提醒':'静默记录',()=>invoke(s,'mute',{muted:!s.muted})),
+        button('解除',()=>dialog('解除关联',[h('p','同时移除本机的讨论摘要。')],'解除',()=>invoke(s,'unbind')))),
+        h('small',s.url||s.reader?.name,' · ',s.checked?CF.shortTime(new Date(s.checked).toISOString()):'等待同步'),s.error?h('p',s.error):null,
+        s.events.map(e=>h('details',h('summary',({sent:'已发送',unknown:'发送未确认，请核查',sending:'发送中',dismissed:'已忽略'})[e.status]||e.suggestion,' · ',e.text.slice(0,60)),
+          h('p',e.text),h('small','原线程 · '+e.thread),h('p',e.reply?'回复记录':'回复草稿'),h('p',e.draft),
+          e.status==='new'?row(CF.copyButton(e.draft,'.turn-action.msg-copy'),
+            e.preview && !t.paused && !t.stopped ?button('审阅并回复',()=>reply(s,e),'outline'):null,
+            button('忽略',()=>invoke(s,'dismiss',{event:e.key,version:e.version}))):null)))),
+      t.sources.length<5?button('关联来源',()=>connectSource(t,act),'outline'):null);
   }
 
   function followUp(t, act) {
@@ -415,9 +464,15 @@
       enabled ? row(h('b', '任务巡查'), h('span', ({ observe: '仅记录', read: '只读', repair: '分支修复' })[watch?.mode] || '未设置'),
         h('div.spacer'), button('设置巡查', () => watchTask(t, act), 'outline')) : null,
       enabled && watch ? h('div', watch.url ? h('p', watch.url) : null,
-        (watch.signals || []).map(s => h('p', s)), h('small', watch.checked ? '上次检查 ' + CF.shortTime(new Date(watch.checked).toISOString()) : '等待巡查')) : null,
-      h('details', { dataset: { at: 'lessons-' + t.id } }, h('summary', '项目经验 · ' + lessons.length + (drafts.length ? '　' + drafts.length + ' 条建议' : '')),
-        lessons.map(l => h('div.lb-check', h('b', l.text), h('p', l.match ? [l.match, l.account, l.model].filter(Boolean).join(' · ') : null),
+        watch.events?.map(e=>h('div.lb-check',h('p',e.text),h('small',(e.source==='github'?'GitHub':'本地')+' · '+e.preview)))
+          ?? (watch.signals || []).map(s => h('p', s)), h('small', watch.checked ? '上次检查 ' + CF.shortTime(new Date(watch.checked).toISOString()) : '等待巡查')) : null,
+      discussions(t,act),
+      h('details', { dataset: { at: 'lessons-' + t.id } }, h('summary', '项目经验 · ' + lessons.length + (drafts.length || t.learning ? '　' + (drafts.length + Number(!!t.learning)) + ' 条建议' : '')),
+        t.learning ? h('div.lb-check', h('b', t.learning.why), h('p', t.learning.text),
+          h('details',h('summary','查看依据'),t.learning.sources.map(id=>ticket(id))),
+          button('审阅建议',()=>editLesson(t,act,t.learning),'outline')) : null,
+        lessons.map(l => h('div.lb-check', h('b', l.text), l.stale ? h('p','已停用 · '+l.stale) : null, h('p', l.match ? [l.match, l.account, l.model].filter(Boolean).join(' · ') : null),
+          l.sources?.length ? h('details',h('summary','查看依据'),l.sources.map(id=>ticket(id))) : null,
           h('small', '来自 ' + (board().tasks.find(x => x.id === l.source)?.title || '历史任务')),
           row(button('编辑', () => editLesson(t, act, l)), button('删除', () => dialog('删除项目经验', [h('p', l.text)], '删除', () => act('lesson', { lesson: l.id, base: l.version, remove: true })))))),
         drafts.map(s => h('div.lb-check', h('p', s), button('审阅建议', () => editLesson(t, act, {}, s), 'outline'))),
@@ -445,17 +500,20 @@
     const project = select('执行项目', [['','选择执行项目'], ...choices.map(p => [p,p])], t.project || c?.defaultProject || (choices.length === 1 ? choices[0] : ''));
     const later = t.state === 'later', done = t.state === 'done', suggestion = t.state === 'suggested', active = t.state === 'active';
     const workers = t.workers.filter(w=>!w.previous);
-    const ask = askOf(t);
+    const cards = asksOf(t);
     const inbox = t.inbox || [];
     const primary = (label,run)=>button(label,run,'primary');
     const start = [project.value && choices.length===1 ? null : project,primary('交给领航',()=>act('start',{project:project.value}))];
+    // Compatibility for a server that predates task.primary.
+    const action = t.primary ?? (t.phase==='ask' ? 'decide' : t.phase==='accept' && t.canFinish ? 'finish'
+      : t.phase==='held' && t.paused ? 'resume' : t.phase==='held' && t.canVerify ? 'verify' : '');
     const main = suggestion ? [button('忽略',()=>act('ignore')),...start]
       : done ? button('重新打开',()=>act('reopen'))
       : later ? (t.workers.length || t.summary ? primary('恢复跟进',()=>act('resume')) : start)
-      : t.phase==='ask' && !ask && !inbox.length ? (workers.find(w=>w.attention) ? primary('查看执行对话',()=>openWorker(workers.find(w=>w.attention))) : null)
-      : t.phase==='accept' ? (t.canFinish ? primary('确认完成',()=>act('done')) : null)
-      : t.phase==='held' && t.paused ? primary('恢复自动推进',()=>act('pause',{paused:false}))
-      : t.phase==='held' && t.canVerify ? button('再核对一次',()=>act('verify'))
+      : action==='decide' && !cards.length && !inbox.length ? (workers.find(w=>w.attention) ? primary('查看执行对话',()=>openWorker(workers.find(w=>w.attention))) : null)
+      : action==='finish' ? primary('确认完成',()=>act('done'))
+      : action==='resume' ? primary('恢复自动推进',()=>act('pause',{paused:false}))
+      : action==='verify' ? button('再核对一次',()=>act('verify'))
       : null;
     const options = event => CF.menu(event.currentTarget, [
       t.canFinish && !suggestion && !done && {label:'直接算完成',run:()=>act('done')},
@@ -528,6 +586,10 @@
         t.criteria.map(c=>h('div.lb-check',
           h('b',c.id+' · '+({manual:'待你确认',deferred:'已延期',pending:'待验证',passed:'已通过',failed:'待修复'})[c.status]+'　'+c.title),
           c.evidence?h('p',c.evidence):null,
+          c.source?.runs?.map(r=>h('small',r.test+' · '+r.status)),
+          c.source?.conversation ? button('查看依据 · '+c.source.label+' · '+(c.source.version || '').slice(0,12),
+            ()=>openWorker({id:c.source.conversation,project:t.project,turnId:c.source.turn}),'outline')
+            : c.source ? h('small',c.source.label, c.source.screenshots?.length ? ' · 已核对 '+c.source.screenshots.length+' 张截图' : '') : null,
           active && c.status!=='manual'?button(c.status==='deferred'?'恢复验收':'本轮延期',()=>act('criterion',{item:c.id,defer:c.status!=='deferred'}),'outline'):null))) : null,
       t.issues?.length ? h('details.lb-checklist',{dataset:{at:'issues-'+id}},
         h('summary','复审问题 · '+t.issues.filter(i=>i.status!=='verified').length+' 项待验证'),
@@ -549,14 +611,15 @@
       reply.addEventListener('keydown',e=>{
         if (e.key==='Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
       });
-      const requests = inbox.length ? inbox : ask ? [ask] : [];
+      const requests = inbox.length ? inbox : cards;
       const next = main || ['held','accept'].includes(t.phase) || later || suggestion;
       return [
         t.summary || t.line ? h('p.pn-summary',t.summary || t.line) : null,
         unconfirmed ? h('div.lb-verdict.blocked',h('b','未确认'),'　',unconfirmed) : null,
         requests.map(i=>{
-          const card = CF.state.lead.items.find(x=>x.type==='ask' && x.id===i.id && !x.resolved && !x.dismissed && !x.archived);
-          return card ? CF.lead.inlineAsk(card) : button(distinct(i.label,i.title)||'处理决定',()=>CF.lead.openPending(i.id),'outline');
+          const card = cards.find(x=>x.id===i.id);
+          const decision = card ? CF.lead.inlineAsk(card) : button(distinct(i.label,i.title)||'处理决定',()=>CF.lead.openPending(i.id),'outline');
+          return i.context ? h('div',h('small.lb-muted',i.context),decision) : decision;
         }),
         next ? h('div.lb-next'+(attention(t)?'.pn-wait':''),h('div',h('small','下一步'),t.guide,
           t.next && (active || later) ? h('div.lb-muted','接下来：'+t.next) : null),main) : null,
@@ -713,10 +776,16 @@
   }
   CF.leadBoard = {attention,switcher,channelList,shortcutsPanel,render,connect,linked,open,navigate,ticket,dispatched,workerText,statusText,
     showChat:()=>{ if(tab !== '对话') CF.app.go({name:'lead',channel}); }, channel:()=>{sync();return channel;},
-    filter(items,state) {
-      if (!channel) return items;
-      const projects = state.board.channels.find(c=>c.id===channel)?.projects || [];
-      const ids = new Set(state.board.tasks.filter(t=>t.channel === channel).flatMap(t=>t.conversations));
-      return items.filter(i=> i.channel ? i.channel === channel : projects.includes(i.projectId) || ids.has(i.conversationId));
+    inChannel(state) {
+      if (!channel) return () => true;
+      const projects = new Set(state.board.channels.find(c=>c.id===channel)?.projects);
+      const tasks = new Map(state.board.tasks.map(t=>[t.id,t.channel]));
+      const ids = new Set(state.board.tasks.filter(t=>t.channel===channel)
+        .flatMap(t=>t.conversations.filter(id=>!t.retired?.includes(id))));
+      return item => {
+        const owner = item.channel || tasks.get(item.taskId);
+        if (owner) return owner === channel;
+        return projects.has(item.projectId) || ids.has(item.conversationId);
+      };
     }};
 })();

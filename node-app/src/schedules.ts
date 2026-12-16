@@ -458,6 +458,7 @@ export class Schedules {
    * 3. schedules.json again without the ones of step 1, once they are in schedules-checked.json.
    * An item whose check is taken off is in schedules.json (step 1) before it leaves schedules-checked.json (step 2).
    */
+  public onChange?: () => void;
   private save(file: File): void {
     const extended = file.schedules.filter(item => item.extended);
     const plain = file.schedules.filter(item => !item.check && !item.extended);
@@ -469,6 +470,7 @@ export class Schedules {
     if (checked.length || existsSync(this.checkedPath)) atomicJSON(this.checkedPath, { schedules: checked });
     if (moving.length) atomicJSON(this.path, { schedules: plain, ...head });
     file.stored = new Set(checked.map(item => item.id));
+    this.onChange?.();
     file.repair = false;
   }
 
