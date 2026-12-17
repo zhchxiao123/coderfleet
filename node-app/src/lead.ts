@@ -397,9 +397,9 @@ const TASK_GUIDE = [
   '这些对话是你派出去的、或用户交给你跟的，下面这些你自己办，不用问：回它问的技术问题（reply，选择题用 answer_question）、让它接着做、指出缺口让它补、临时失败让它重试、批准没有命中固定规矩的操作（approve）、按分工派下一步（start_work）、让一轮停下（stop）。读过某个对话交回的东西，用 update_task 写进摘要、下一步和步骤，不另记结论；有界面改动的照「' + UI_PLAYBOOK + '」打法看（read_playbook 读它）。',
   '在独立分支上做的活交回后，要不要独立复审由系统按规则排（用户说要复审，或改动有风险）：新开一个只读对话复审，结论会告诉你。不要用普通的 start_work 另开对话去复审；同一个版本要再复审一次（上次没跑成、没给结论或作废了）才用 start_work 的 review_of。复审要改：用 reply 把理由交回执行对话去改，改完交回会再复审。',
   '用 update_task 写摘要、下一步和分工。对照当前交付约定，尊重用户后来的决定。核对和分支交付由系统安排，不另起执行对话做相同检查，不替用户扩大权限。只交结果或更新 PR 就到此为止。只在需要取舍、可交付或确实无法继续时主动联系用户。',
-  '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。',
+  '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。正在补的证据会改掉这件事的选项或你的建议时，等补完一起出一张，别让用户先答一张、再来一张补充的。',
   '过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。',
-  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。什么都不用办、也没什么要告诉用户的，调用 nothing。',
+  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。这是写给用户看的：称他「你」，不写「用户」；不写卡片、对话、任务的 ID（提到卡片就说它问的是什么事）；他刚在卡片上定的事不用复述，写你接着做了什么。什么都不用办、也没什么要告诉用户的，调用 nothing。',
 ].join('\n');
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
@@ -483,16 +483,18 @@ export class Lead {
       if (key && follows(conversation.id) && !handled.has(key)) attending.add(conversation.id);
     }
     const waits = this.waitsForUser(state);
-    const cards = new Map<string, string>(), taskCards = new Map<string, string>();
+    const cards = new Map<string, string>(), taskCards = new Map<string, string>(), openCards = new Map<string, string[]>();
     const deciding = new Set<string>();
     for (const card of this.open.values()) {
       if (!waits(card)) continue;
       if (card.delivery && card.conversationId) deciding.add(card.conversationId);
       if (card.conversationId) cards.set(card.conversationId, card.title || card.asked);
       else if (card.taskId) taskCards.set(card.taskId, card.title || card.asked);
+      const task = card.taskId || (card.conversationId ? this.board.linked(card.conversationId)?.id : undefined);
+      if (task) openCards.set(task, [...openCards.get(task) ?? [], clip(plain(card.title || card.asked), 60)]);
     }
     const byId = new Map(listed.map(item => [item.id, item] as const));
-    return { arranging, checking, attending, cards, taskCards, deciding, manual: new Set(state.manual),
+    return { arranging, checking, attending, cards, taskCards, openCards, deciding, manual: new Set(state.manual),
       idle: !on ? '领航没开，这件任务没有人在推进' : !this.mayAdvance() ? '今天的花费到上限了，明天接着办' : '',
       noCheck: (taskId, version) => handled.has(jointKey(taskId, version)) ? '上次核对没做成'
         // (Only what stopped after it was switched on is its to take up: `scan`.)

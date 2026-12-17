@@ -104,6 +104,8 @@ export interface BoardFacts {
   /** Open cards, each with what it waits for: by conversation, and those about a task itself (its budget). */
   readonly cards: ReadonlyMap<string, string>;
   readonly taskCards: ReadonlyMap<string, string>;
+  /** Every open card of a task, of its conversations or of itself, by what it asks: a task with more than one says how many and names each. */
+  readonly openCards?: ReadonlyMap<string, readonly string[]>;
   /** Conversations the user keeps to themselves. */
   readonly manual: ReadonlySet<string>;
   /** Why 领航 advances nothing just now ('' when it does): switched off, or today's spend at the cap. */
@@ -1141,7 +1143,8 @@ export class LeadBoard {
       const branch = current.some(w => w.branchPending && !this.kept(t, w.id));
       // What waits for the user: a card of one of its conversations or of the task itself, or a conversation nobody but
       // the user answers (领航 does not follow it) that asks for an approval or an answer.
-      const asked = current.find(w => w.question)?.question || facts.taskCards.get(t.id)
+      const open = facts.openCards?.get(t.id) ?? [];
+      const asked = (open.length > 1 ? open.length + ' 件：' + open.join('；') : '') || current.find(w => w.question)?.question || facts.taskCards.get(t.id)
         || (current.some(w => w.attention && !w.delegated) ? '对话在等你批准或回答' : '');
       const attending = facts.checking.has(t.id) || current.some(w => facts.attending.has(w.id));
       const unfollowed = current.some(w => !w.delegated && w.state !== 'missing');
@@ -1260,7 +1263,7 @@ export class LeadBoard {
         // Held, said apart: paused by the user, or a round of it failed (its reason in guide); otherwise just 停着.
         // `failed` is exactly when the label says 执行失败, so both clients colour red from the same state the label states.
         label: stopped ? activity : awaitingCI ? '等待 CI' : parallel ? activity + ' · 有待决定事项' : phase === 'held' && t.paused ? '已暂停'
-          : heldFailed ? '执行失败' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+          : heldFailed ? '执行失败' : phase === 'ask' && open.length > 1 ? PHASE_LABELS.ask + ' ' + open.length + ' 件' : phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
         failed: heldFailed,
         guide, summary, next, line, steps, deliverables, assessment, version, ready, running,
         // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)

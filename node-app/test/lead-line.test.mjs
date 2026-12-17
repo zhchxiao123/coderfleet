@@ -361,6 +361,32 @@ test('a card of a task\'s session the user settles by what they say in the task 
   } finally { await r.close(); }
 });
 
+test('a task with more than one open card says how many in its label and names each in its line, as 等你 counts them', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('领航分析');
+    const task = handed(lead, c);
+    ended(r, c, '报告交回了，有两组事要你定', { createdAt: past });
+    r.w.script = ({ event, results }) => results ? '' : /两组事/.test(event)
+      ? [['ask_user', { question: '展示取舍', title: '展示取舍要你定', lean: '按第一个' }], ['ask_user', { question: '卡片规则', title: '卡片规则要你定', lean: '按第一个' }]] : '';
+    await r.settle(lead);
+    const view = lead.view();
+    const row = view.board.tasks.find(item => item.id === task);
+    assert.equal(view.waiting, 2);
+    assert.equal(row.label, '等你决定 2 件');
+    assert.equal(row.line, '2 件：展示取舍要你定；卡片规则要你定');
+    const first = asks(lead).find(item => item.title === '展示取舍要你定');
+    r.w.script = () => '';
+    await lead.answerAsk(first.id, { answer: '按你说的' });
+    await r.settle(lead);
+    const after = lead.view().board.tasks.find(item => item.id === task);
+    assert.equal(after.label, '等你决定');
+    assert.equal(after.line, '卡片规则要你定');
+  } finally { await r.close(); }
+});
+
 test('a card the session wrote about no conversation closes when the user answers in one of its task\'s conversations themselves', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
