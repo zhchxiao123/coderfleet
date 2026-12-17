@@ -31,6 +31,18 @@ export type ScheduleChange =
 /** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
 /** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
 export type Answerer = 'user' | 'lead';
+/**
+ * How a card closed without an answer on it (`resolved.by === 'elsewhere'`), as far as it is known:
+ * `you`: the user dealt with it themselves (typed in the conversation or the task, or took the conversation back);
+ * `lead`: 领航 sent the conversation its next message (the user's answer on another card passed on, or its own words);
+ * `auto`: the job machinery moved on (a check, a review, a hand-over);
+ * `approved`: the operation was let through, not on this card;
+ * `denied`: somebody refused it, not on this card; `timeout`: nobody answered in time, so it was refused and did not run;
+ * `task`: its task changed (done, paused, given more rounds); `paused`: 自动推进 was switched off;
+ * `void`: it no longer holds (a new version, a tool taken back, the turn stopped).
+ * Only `denied` and `timeout` are something the user has to know of: an operation they may have counted on did not happen.
+ */
+export type ClosedHow = 'you' | 'lead' | 'auto' | 'approved' | 'denied' | 'timeout' | 'task' | 'paused' | 'void';
 export type LeadQuestion = Question & { readonly lean?: string };
 /** `run`: the run of the model that wrote it (its steps name it too, lead-steps.ts); not on lines an older version wrote, nor on what no run wrote. */
 export interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
@@ -90,6 +102,9 @@ export interface Ask extends Base {
   readonly conversationId: string; readonly conversation: string; readonly projectId: string;
   readonly turnId: string;
   readonly permissionId?: string;
+  /** Written while the user was in its conversation themselves (a turn they typed there had just ended): until this moment it
+   *  waits for nobody and shows nowhere; closed before it (they answered there), it never showed. lead.ts `OWN_TURN_MS`. */
+  readonly heldUntil?: string;
   /** What waits for the user, in a line or two. */
   readonly asked: string;
   /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
@@ -144,7 +159,9 @@ export interface Ask extends Base {
 /** What 领航 comes to the user with by itself. */
 export type Proactive = 'brief' | 'patrol' | 'alarm';
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string;
+    /** (`lead`.) For the task's record only: nothing to decide, no result to use, not stuck. Kept in the thread, shown in 完整来往 and on the task, never in the main thread. */
+    readonly quiet?: true; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
     /** (A user's line.) Taken back before anything read it (`routed`): its words are gone, and neither App shows it. */
@@ -168,6 +185,8 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    * was kept say `user` for both.
    */
   | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere';
+    /** (`elsewhere`.) How the card came to need no answer: see `ClosedHow`. None on lines an older version wrote. */
+    readonly how?: ClosedHow;
     /** (A `decide` card.) Files of the user's given with the answer: the task's session may hand them on with what it says. */
     readonly attachments?: readonly string[] })
   | (Base & { readonly type: 'undone'; readonly did: string })

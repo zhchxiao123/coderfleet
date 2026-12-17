@@ -44,6 +44,7 @@ export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容�
   summary: { ...str, description: '摘要：这件事现在做到哪、结论是什么，给没看过过程的人看，最多 ' + TASK_TEXT.summary + ' 字。没有新内容就不写' },
   next: { ...str, description: '下一步是什么、谁来做，一句话' },
   update: { ...str, description: '记进「决定与更新」的一行：你做了什么决定、依据是什么，或者发生了什么，一两句话' },
+  title: { ...str, description: '只在这件任务的标题还是从用户原话里截出来的时候写（「这件任务」里 titled 为 false）：一句几个字到十几个字的名词短语概括这件事，不照搬原话' },
   steps: { type: 'array', description: '整件任务的步骤，写就写全（会替换原来的），最多 ' + TASK_TEXT.steps + ' 步', items: { type: 'object', properties: {
     text: { ...str, description: '这一步做什么，一句话' },
     by: { ...str, description: '谁做：lead（你自己）、user（要用户定或做）、或这件任务里某个对话的 ID' },
@@ -66,7 +67,7 @@ export const CHECK_FIELDS = {
   checks: {type:'array',description:'逐项填写验收证据，包括未通过项。只有证据完全来自一个独立对话、与其他分工无关时才填 conversation，否则绑定整件任务。',items:{type:'object',properties:{
     id:str,status:{type:'string',enum:['passed','failed']},evidence:str,conversation:str
   },required:['id','status','evidence']}},
-  summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么' },
+  summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么。两三句话、一百二十字以内，先说结果；过程和细节在任务页和证据里，不写进来' },
   evidence: { ...str, description: '依据：你自己看到、读到、查到的东西。执行者自己说的不算你验证过的' },
   scopeNote: { ...str, description: '说明验证方式及边界，例如使用模拟数据、未打包、未上真机。只写约定之外的限制，保留在证据里，不会阻止交付' },
   unconfirmed: { ...str, description: '只写约定范围内缺少证据的要求或必要安全检查。没有要求的额外测试和可选复审不属于缺口。都确认了就省略此字段' },
@@ -138,8 +139,21 @@ export const CLOSE_CARD = tool('close_card', '用户在这件任务里说的话�
 export const asking = (questions: readonly LeadQuestion[]): { questions?: readonly LeadQuestion[] } => questions.length ? { questions } : {};
 /** The questions ask_user wrote: each with something to ask and options to pick from; the rest is dropped. */
 export const askedQuestions = (value: unknown): LeadQuestion[] => questionsFrom(value).map((question, index) => {
-  const lean = text(entries(value)[index]?.lean).trim();
-  return { ...question, options: question.options.filter(option => option.label.trim()), ...(lean ? { lean } : {}) };
+  const said = text(entries(value)[index]?.lean).trim();
+  // The model sometimes marks the option it would pick in the option's own words (「推送到 main（建议）」) instead of `lean`:
+  // read as its view of that question. The option goes first, as every advised one does, and the mark comes off its label
+  // (both Apps tag the first option of a question with a view), so it is never taken for part of the answer.
+  const given = question.options.filter(option => option.label.trim());
+  const marked = given.find(option => ADVISED_MARK.test(option.label));
+  const options = (marked ? [marked, ...given.filter(option => option !== marked)] : given).map(option => ({ ...option, label: unmarked(option.label) })).filter(option => option.label);
+  const lean = said || (marked ? marked.description.trim() || '我会选「' + unmarked(marked.label) + '」' : '');
+  return { ...question, options, ...(lean ? { lean } : {}) };
 }).filter(question => question.question.trim() && question.options.length);
+/** 「（建议）」「(推荐)」 and the like, written into an option's label to say it is the one advised. */
+const ADVISED_MARK = /\s*[（(]\s*(?:我的)?(?:建议|推荐)\s*[）)]\s*/;
+/** Whether an option's label carries that mark (a card an older version wrote keeps it). */
+export const advisedMark = (label: string): boolean => ADVISED_MARK.test(label);
+/** An option's label (or an answer made of one) without that mark. */
+export const unmarked = (label: string): string => label.replace(new RegExp(ADVISED_MARK.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
 export const reason = { reason: { ...str, description: '一句话理由' } };
 

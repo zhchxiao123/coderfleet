@@ -917,6 +917,57 @@ test('main thread keeps replies, groups only background updates per task and ope
   assert.deepEqual([result.opened,result.count,result.overflow],['a',1,false]);
 });
 
+test('main thread is quiet: closed cards and record-only words are gone, a timed-out approval stays, a decision is one faint line under its task', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const host=CF.h('div',{style:'width:900px;height:850px'});
+    document.body.append(host);
+    const task={id:'a',phase:'work',state:'active',status:'run',title:'iPad 转场动效统一',project:'Reminis',workers:[],conversations:['c1']};
+    const at=minute=>'2026-12-17T08:'+String(minute).padStart(2,'0')+':00.000Z';
+    const card=(id,minute,extra)=>({id,type:'ask',at:at(minute),conversationId:'c1',conversation:'Reminis iPad 转场动效',projectId:'Reminis',kind:'finished',key:id,turnId:'t'+id,asked:'这一轮结束了',why:'',lean:'',options:['我去看'],evidence:[],free:true,threadRole:'main',...extra});
+    CF.state.backendId='local';
+    CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:true,watching:[],items:[
+      {id:'u',type:'user',at:at(0),text:'研究一下 iPad 的切换效果',threadRole:'main'},
+      {id:'r',type:'lead',at:at(1),requestId:'u',text:'好，派给 Reminis 去调研。',threadRole:'main'},
+      // Closed with no answer on them: answered in the conversation, moved past by 领航, approved there. None is shown.
+      card('e1',5,{resolved:{at:at(9),answer:'',by:'elsewhere',how:'you'},threadRole:'activity'}),
+      card('e2',6,{resolved:{at:at(9),answer:'',by:'elsewhere',how:'lead'},threadRole:'activity'}),
+      card('e3',7,{kind:'approval',asked:'Bash：git push origin main',why:'要直接推送到主分支',resolved:{at:at(8),answer:'',by:'elsewhere',how:'approved'},threadRole:'activity'}),
+      // Nobody answered in time: the operation did not run, and that is said.
+      card('late',10,{kind:'approval',asked:'Bash：rm -rf ~/rb-base && cp -a ...',why:'要删除整个目录：~/rb-base',options:['批准','拒绝','我去看'],
+        resolved:{at:at(20),answer:'',by:'elsewhere',how:'timeout'},alert:'没人批，超时自动拒了，这个操作没做：要删除整个目录：~/rb-base',threadRole:'main'}),
+      {id:'q1',type:'lead',at:at(22),taskId:'a',text:'让它接着改了。',quiet:true,threadRole:'activity'},
+      {id:'x',type:'lead',at:at(23),taskId:'a',text:'「iPad 转场动效统一」整体核对过了，等你验收：调研和提案交回了。',threadRole:'update'},
+      // Gone to look: nothing to say of it.
+      card('look',24,{resolved:{at:at(25),answer:'我去看',by:'user'}}),
+      // Decided on the card, several questions: only the picks, under the task's block.
+      card('d',30,{kind:'decide',taskId:'a',conversationId:'',conversation:'iPad 转场动效统一',title:'第一阶段提交在本地，要不要推',asked:'两件事要你定',options:[],
+        questions:[{question:'本地提交要推到 main 吗？',options:[{label:'推送到 main（建议）'},{label:'先不推'}]},{question:'第二阶段现在继续吗？',options:[{label:'先停'},{label:'继续改第二阶段'}]}],
+        resolved:{at:at(40),answer:'本地提交要推到 main 吗？：推送到 main（建议）\n第二阶段现在继续吗？：继续改第二阶段',by:'user'}}),
+      {id:'m',type:'remember',at:at(41),target:'memory',project:'Reminis',text:'像「第二阶段现在继续吗？」这类事，照「继续改第二阶段」来',why:'',done:'saved',threadRole:'main'},
+      {id:'y',type:'lead',at:at(42),taskId:'a',text:'已把决定转给执行对话，推送后接着改第二阶段。',threadRole:'update'},
+    ]};
+    CF.app={setBar(){},rerender(){},go(){}};
+    CF.getWithStatus=async()=>CF.state.lead;
+    CF.lead.mount(host);
+    const feed=host.querySelector('.transcript');
+    const block=feed.querySelector('.lead-update');
+    document.querySelector('#result').textContent=JSON.stringify({text:feed.innerText,
+      folded:feed.querySelectorAll('.lead-folded').length,rows:feed.querySelectorAll('.lead-resolved-row').length,remember:feed.querySelectorAll('.lead-remember').length,
+      alerts:[...feed.querySelectorAll('.lead-alert')].map(node=>node.querySelector('.a-text').textContent),blocks:feed.querySelectorAll('.lead-update').length,
+      decided:[...(block?.querySelectorAll('.lead-decided')??[])].map(node=>node.innerText.replace(/\s+/g,' ').trim()),
+      ticket:block?.querySelector('.lb-ticket')?.innerText.replace(/\s+/g,' ').trim(),overflow:feed.scrollWidth>feed.clientWidth+1});
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.deepEqual([result.folded,result.rows,result.remember,result.blocks,result.overflow],[0,0,0,1,false],JSON.stringify(result));
+  assert.deepEqual(result.alerts,['没人批，超时自动拒了，这个操作没做：要删除整个目录：~/rb-base']);
+  assert.equal(result.decided.length,1);
+  assert.match(result.decided[0],/^你定了\s*推送到 main；继续改第二阶段/);
+  assert.match(result.ticket,/Reminis.*iPad 转场动效统一/);
+  assert.match(result.text,/研究一下 iPad 的切换效果[\s\S]*好，派给 Reminis 去调研[\s\S]*没人批，超时自动拒了[\s\S]*iPad 转场动效统一[\s\S]*已把决定转给执行对话/);
+  assert.doesNotMatch(result.text,/已在对话里处理|期间有|让它接着改了|我去看|记住了|（建议）|本地提交要推到 main 吗|rm -rf|「iPad 转场动效统一」整体核对/);
+});
+
 test('channel inbox counts exactly its cards, acceptances and remaining conversations', {skip:!binary},()=>{
   const result=checkBoard(()=>{
     const {CF,document}=window;

@@ -119,3 +119,32 @@ void addLongReply(FakeBackend b) {
   b.leadItems.add({'id': 'l9', 'type': 'lead', 'requestId': 'u9', 'at': currentTime().toUtc().toIso8601String(),
     'text': '${'这一段是很长的说明，用来看换行和行距在窄屏上是否舒服。' * 6}\n\n```\nrm -rf ~/Library/Developer/Xcode/DerivedData/CoderFleet-abcdefghijklmnop/Build/Products/Release-iphoneos\n```\n\n可以清，下次构建会重新生成。'});
 }
+
+/// An afternoon in which a task moved on mostly by itself, as the backend hands it over after the quiet-thread rules
+/// (lead-routing.ts `threadRole`): cards closed away from the card (answered in the conversation, moved past by 领航), words
+/// kept for the task's record only, a card the user only went to look at, an approval nobody answered in time (`alert`), a
+/// decision of two questions, a 记住？ already settled, and the task's latest words. Replaces the thread of [seedLeadScenario].
+void seedQuietAfternoon(FakeBackend b) {
+  final now = currentTime();
+  String at(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
+  final login = b.conversations.firstWhere((c) => c['name'] == '登录页按设计稿改版');
+  Map<String, dynamic> card(String id, int minutes, Map<String, dynamic> extra) => {'id': id, 'type': 'ask', 'at': at(minutes), 'conversationId': login['id'], 'conversation': login['name'], 'projectId': 'reminis-app',
+    'kind': 'finished', 'key': id, 'turnId': 't$id', 'asked': '这一轮结束了', 'why': '', 'lean': '', 'options': ['我去看'], 'evidence': <Map<String, dynamic>>[], 'free': true, 'threadRole': 'main', ...extra};
+  b.leadItems..clear()..addAll([
+    {'id': 'u', 'type': 'user', 'at': at(60), 'text': '把登录页按设计稿改一下', 'threadRole': 'main'},
+    {'id': 'r', 'type': 'lead', 'at': at(59), 'requestId': 'u', 'text': '好，派给 reminis-app 去改。', 'threadRole': 'main'},
+    // Closed with no answer on them, none of them shown: answered in the conversation, moved past by 领航, approved there.
+    card('e1', 50, {'resolved': {'at': at(45), 'answer': '', 'by': 'elsewhere', 'how': 'you'}, 'threadRole': 'activity'}),
+    card('e2', 49, {'resolved': {'at': at(45), 'answer': '', 'by': 'elsewhere', 'how': 'lead'}, 'threadRole': 'activity'}),
+    // Nobody answered in time: the operation did not run, and that is said.
+    card('late', 40, {'kind': 'approval', 'asked': 'Bash：rm -rf ~/rb-base', 'why': '要删除整个目录：~/rb-base', 'options': ['批准', '拒绝', '我去看'],
+      'resolved': {'at': at(30), 'answer': '', 'by': 'elsewhere', 'how': 'timeout'}, 'alert': '没人批，超时自动拒了，这个操作没做：要删除整个目录：~/rb-base'}),
+    {'id': 'q', 'type': 'lead', 'at': at(29), 'taskId': 'tLogin', 'text': '让它接着改了。', 'quiet': true, 'threadRole': 'activity'},
+    card('look', 28, {'resolved': {'at': at(27), 'answer': '我去看', 'by': 'user'}}),
+    card('d', 20, {'kind': 'decide', 'taskId': 'tLogin', 'conversationId': '', 'conversation': '登录页改版', 'title': '第一阶段提交在本地，要不要推', 'asked': '两件事要你定', 'options': <String>[],
+      'questions': [{'question': '本地提交要推到 main 吗？', 'options': [{'label': '推送到 main（建议）'}, {'label': '先不推'}]}, {'question': '第二阶段现在继续吗？', 'options': [{'label': '先停'}, {'label': '继续改第二阶段'}]}],
+      'resolved': {'at': at(10), 'answer': '本地提交要推到 main 吗？：推送到 main（建议）\n第二阶段现在继续吗？：继续改第二阶段', 'by': 'user'}}),
+    {'id': 'm', 'type': 'remember', 'at': at(9), 'target': 'memory', 'project': 'reminis-app', 'text': '像「第二阶段现在继续吗？」这类事，照「继续改第二阶段」来', 'why': '', 'done': 'saved', 'threadRole': 'main'},
+    {'id': 'y', 'type': 'lead', 'at': at(8), 'taskId': 'tLogin', 'text': '已把决定转给执行对话，推送后接着改第二阶段。', 'threadRole': 'update'},
+  ]);
+}

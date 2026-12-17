@@ -139,6 +139,8 @@ export interface Permission {
 export type Decision = 'allow' | 'deny';
 /** `queued`: a Python task waiting in the Python scheduler; this service does not run it. */
 export type Status = 'queued' | 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
+/** How a wait of a turn (an approval, a question) ended. */
+export type PermissionEnd = 'approved' | 'answered' | 'denied' | 'timed_out' | 'cancelled';
 export interface Turn {
   readonly id: string;
   /** `node`: launched by this service; `python`: a Python task, shown read-only. */
@@ -179,6 +181,9 @@ export interface Turn {
   /** Text and tool calls in the order they happened; `answer` keeps the full text. */
   blocks?: Block[];
   permission?: Permission;
+  /** How each wait of the turn ended, by its request id (the latest ones): approved or answered, refused by somebody, or
+   * refused because nobody answered in time (`timed_out`), or dropped with the turn. Read from the log, so a restart keeps it. */
+  closed?: Record<string, PermissionEnd>;
   /** When each wait of the turn still open began, by its request id, kept with the turn's record: reading the log again
    * after a restart gives the wait its first time, not the restart's (a log from before `at` was written in the event). */
   asked?: Record<string, string>;

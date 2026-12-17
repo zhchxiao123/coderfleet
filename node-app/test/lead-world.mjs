@@ -176,8 +176,9 @@ export const CHECKING = '## 现在要你做的事：整体核对';
 /**
  * A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. `clock`: what time it is for alarms,
  * the brief and the patrol. `gather`: how long a task's events are gathered before its session is told (none here unless a test asks).
+ * `hold`: how long a card is held back after a turn the user typed themselves (lead.ts `OWN_TURN_MS`; none here unless a test asks).
  */
-export async function rig({ delegated = false, clock = undefined, gather = 0 } = {}) {
+export async function rig({ delegated = false, clock = undefined, gather = 0, hold = 0 } = {}) {
   const w = world();
   const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
@@ -219,7 +220,7 @@ export async function rig({ delegated = false, clock = undefined, gather = 0 } =
     w, llm, directory, host, checks,
     /** Gives 领航 a 工作间 (a stand-in on a directory here, `fakeWorkspace`); call before `lead()`. */
     room: projects => { box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), projects); host.workspace = box; return box; },
-    lead: () => { current = new Lead(directory, host, clock, gather); w.conversations.filter(c => !c.plain).forEach(delegate); return current; },
+    lead: () => { current = new Lead(directory, host, clock, gather, hold); w.conversations.filter(c => !c.plain).forEach(delegate); return current; },
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
     state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),

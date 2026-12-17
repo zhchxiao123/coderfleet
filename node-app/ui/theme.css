@@ -1508,6 +1508,23 @@ input[type=time], input[type=number] {
 .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-wait-tag, .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-tag-k { grid-area: 1 / 3; }
 .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .r-sum { grid-area: 2 / 2 / auto / 5; }
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
+/* An operation that did not run (nobody answered its card in time, or it was refused elsewhere): the one closed card the main thread keeps. */
+.lead-alert { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--soft-r-row); background: var(--red-soft); color: var(--text); font-size: 13px; }
+.lead-alert > svg { flex: none; color: var(--red); }
+.lead-alert .a-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.lead-alert .lead-link { flex: none; }
+.lead-alert .lead-time { flex: none; margin-left: 4px; }
+/* A card answered, in the main thread: one faint line saying what was decided (the card opens from it). */
+.lead-decided { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; border: 0; padding: 3px 10px; border-radius: 8px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; transition: background .12s, color .12s; }
+.lead-decided:hover { background: var(--fill); color: var(--text-2); }
+.lead-decided > .dot { align-self: center; }
+.lead-decided .d-conv { flex: 0 1 auto; max-width: 32%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.lead-decided .d-who { flex: none; margin-right: -4px; }
+.lead-decided .d-who::after { content: '：'; }
+.lead-decided .d-what { flex: 0 1 auto; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-decided .lead-time { margin-left: auto; padding-left: 8px; flex: none; }
+.lead-chat .transcript-inner > .lead-decided { margin-left: -10px; margin-right: -10px; width: auto; }
+.lead-decided-list { display: grid; gap: 0; margin: 0 -10px; }
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-folded.one { gap: 2px; }
 .lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 5px 10px; border-radius: 10px; background: none; color: var(--text-3); font-size: 13px; text-align: left; transition: background .12s, color .12s; }
@@ -2416,6 +2433,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lb-ticket b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lb-ticket:hover, .lead-update summary:hover { color:var(--accent-ink); }
 .lb-ticket :is(svg,.lb-kicker) { flex:none; }
+.lb-ticket .lb-ticket-project { flex:none; max-width:30%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-3); font-size:12px; }
 .lead-update { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-left:16px; border-left:2px solid var(--line-strong); }
 .lead-update summary { cursor:pointer; color:var(--text-3); font-size:13px; }
 .lead-update details[open] { padding-bottom:12px; border-bottom:1px solid var(--line); }

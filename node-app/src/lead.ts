@@ -53,12 +53,12 @@ import { describePlan, type CreateProjectInput, type ProjectPlan } from './proje
 import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
-import { LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
+import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
-import { LeadError, StaleDelivery, type Answerer, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
+import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
-import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
+import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, advisedMark, asking, askedQuestions, reason, unmarked, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -147,6 +147,13 @@ export const BUDGET_STOP = '先停下';
 const NO_ROUND = '这件任务的自动推进暂停了或预算用完了：这一步不能自己办，把情况告诉用户';
 /** How long a task's events are gathered before they are put to its session: what comes within it is one message. */
 export const EVENT_GATHER_MS = 2000;
+/**
+ * How long a card about a conversation is held back after a turn the user typed there themselves ended: they are reading that
+ * answer where it was given, and mostly reply there within minutes (the card would only say the same thing a second time, then
+ * close as answered elsewhere). Said nothing by then, the card is theirs as any other. Never an approval or a question the
+ * turn itself waits on (those time out), nor a merge decision.
+ */
+export const OWN_TURN_MS = 10 * 60_000;
 /** A run that has not ended by then is cut off, and what it was on is handed to the user. Looking is not capped by steps: a long run is compacted by the engine. */
 const RUN_LIMIT_MS = 10 * 60_000;
 const HANDLED_KEPT = 5000;
@@ -399,7 +406,7 @@ const TASK_GUIDE = [
   '用 update_task 写摘要、下一步和分工。对照当前交付约定，尊重用户后来的决定。核对和分支交付由系统安排，不另起执行对话做相同检查，不替用户扩大权限。只交结果或更新 PR 就到此为止。只在需要取舍、可交付或确实无法继续时主动联系用户。',
   '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。正在补的证据会改掉这件事的选项或你的建议时，等补完一起出一张，别让用户先答一张、再来一张补充的。',
   '过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。',
-  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。这是写给用户看的：称他「你」，不写「用户」；不写卡片、对话、任务的 ID（提到卡片就说它问的是什么事）；他刚在卡片上定的事不用复述，写你接着做了什么。什么都不用办、也没什么要告诉用户的，调用 nothing。',
+  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。这是写给用户看的：称他「你」，不写「用户」；不写卡片、对话、任务的 ID（提到卡片就说它问的是什么事）；他刚在卡片上定的事不用复述，写你接着做了什么。这句话多数时候只记在任务里；只有任务有了可以用的结果、卡住了、或者你是在办他刚定的事，才会送到他面前，所以写短：一两句、八十字以内，先说结果，细节写进 update_task 的摘要。这一轮出了卡片就不用再说「已出卡片」，卡片本身就是给他的话。过一会儿回来看、发现还在正常进行的，调用 nothing，不报平安。什么都不用办、也没什么要告诉用户的，调用 nothing。',
 ].join('\n');
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
@@ -559,10 +566,10 @@ export class Lead {
       }
       for (const ask of this.handedOver()) {
         if (retired.includes(ask.conversationId) && ask.kind === 'job') {
-          this.resolve(ask, '', 'elsewhere');
+          this.resolve(ask, '', 'elsewhere', 'task');
           this.mine.delete(ask.id);
         }
-        if (ask.taskId === id && ask.kind === 'budget') this.resolve(ask, '', 'elsewhere');
+        if (ask.taskId === id && ask.kind === 'budget') this.resolve(ask, '', 'elsewhere', 'task');
       }
       if (this.board.spent(id)) this.askBudget(id);
       this.changedChat();
@@ -626,7 +633,7 @@ export class Lead {
     if (action==='watch') this.patrolAt=-Infinity;
     if (action === 'done' || action === 'reopen') this.shelve(key);
     // A budget raised on the task answers its card, and what waited for it is taken up.
-    if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere'); this.pump(); }
+    if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere', 'task'); this.pump(); }
     if (action === 'delegate' || ((action === 'convert' || action === 'link') && input.delegate === true)) {
       this.update(state => {
         state.manual = state.manual.filter(id => id !== input.conversation);
@@ -668,7 +675,7 @@ export class Lead {
       state.alarms = state.alarms.filter(alarm => alarm.taskId !== key);
       state.handled = state.handled.filter(event => !pending.some(ask => ask.key === event));
     });
-    for (const ask of pending) this.resolve(ask, '', 'elsewhere');
+    for (const ask of pending) this.resolve(ask, '', 'elsewhere', 'task');
     const reviews = Object.values(this.board.task(key)?.branchReviews ?? {}).flat();
     const ids = new Set(this.board.task(key)?.conversations ?? []);
     const failed: string[] = [];
@@ -820,7 +827,7 @@ export class Lead {
     if (names.length) this.changedChat();
   }
 
-  public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS) {
+  public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS, private readonly holdMs: number = OWN_TURN_MS) {
     this.directory = join(stateDirectory, 'lead');
     this.sessions = new KeptSessions(join(this.directory, 'sessions'));
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
@@ -864,7 +871,7 @@ export class Lead {
     this.resume(ready,unknown);
     for (const intent of unknown) this.handOver(intent, true);
     // A card of a kind that is gone (an older version's offer to do one kind of thing by itself) has nothing to answer any more: closed.
-    for (const ask of [...this.open.values()]) if (!(ask.kind in WAITS)) this.resolve(ask, '', 'elsewhere');
+    for (const ask of [...this.open.values()]) if (!(ask.kind in WAITS)) this.resolve(ask, '', 'elsewhere', 'void');
     // Answers the last process took and did not get to tell the task's session.
     const told = new Set(this.read().handled);
     for (const id of [...this.answers.keys()]) if (told.has('a:' + id)) this.answers.delete(id);
@@ -1095,7 +1102,19 @@ export class Lead {
   /** Whether 领航 handles anything at all: started by the user, with a system model to think with. */
   public on(): boolean { return this.read().enabled && configured(this.host.llm()); }
 
-  public assignmentOf(id: string) { return this.board.linked(id)?.assignments?.[id]; }
+  public assignmentOf(id: string) { this.spokenIn(id); return this.board.linked(id)?.assignments?.[id]; }
+  /**
+   * A part dispatched for an answer only runs read-only, and so does everything 领航 sends its conversation afterwards. That
+   * holds until the user says something there themselves (a turn they typed there, not one 领航 or the job machinery sent):
+   * their message ran with the project open to it, and what the conversation may do is what they told it. From then on the
+   * part is no longer answer-only (`LeadBoard.opens`), so a decision of the user's that 领航 passes on does not arrive with
+   * 「不要修改项目里的文件」 in front of it and stop the work it was meant to start.
+   */
+  private spokenIn(conversationId: string): void {
+    if (!this.board.linked(conversationId)?.assignments?.[conversationId]?.answerOnly) return;
+    // (The first turn is the dispatch itself.)
+    if (this.host.turns(conversationId).slice(1).some(turn => !turn.checkRound && !turn.role && !this.fromHere(turn))) this.board.opens(conversationId);
+  }
   public taskPaused(id: string): boolean {
     const task = this.board.task(id);
     return !!task && (!!task.paused || task.state !== 'active');
@@ -1149,7 +1168,7 @@ export class Lead {
    * about an archived conversation stays as it was (nothing answers, closes or drops it); restored, it waits again if it still does.
    */
   private waitsForUser(state: State = this.read(), archived: ReadonlySet<string> = this.host.archived?.() ?? new Set()): (ask: Ask) => boolean {
-    return ask => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId);
+    return ask => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId) && !this.heldBack(ask);
   }
 
   /** What the user may wave off with 我知道了, by conversation: the `reminder` of each card that only tells them something. */
@@ -1182,7 +1201,9 @@ export class Lead {
   public handedSince(): Map<string, { at: string; id: string }> {
     const since = new Map<string, { at: string; id: string }>();
     for (const ask of this.handedOver().filter(this.waitsForUser(this.read(), new Set()))) {
-      if ((since.get(ask.conversationId)?.at ?? '') < ask.at) since.set(ask.conversationId, { at: ask.at, id: ask.id });
+      // (Held back at first: it waits from when it was let through.)
+      const at = ask.heldUntil && ask.heldUntil > ask.at ? ask.heldUntil : ask.at;
+      if ((since.get(ask.conversationId)?.at ?? '') < at) since.set(ask.conversationId, { at, id: ask.id });
     }
     return since;
   }
@@ -1254,7 +1275,30 @@ export class Lead {
   private readonly lines: LeadItem[] = [];
   private readonly supplements = new Map<string,{id:string;text:string}[]>();
   private readonly resolutions = new Map<string,Extract<LeadItem,{type:'resolved'}>>();
-  private threadLines(): readonly LeadItem[] { return this.lines; }
+  /** The thread as both Apps read it: without the cards held back for now (`heldBack`). */
+  private threadLines(): readonly LeadItem[] {
+    return [...this.open.values()].some(ask => this.heldBack(ask)) ? this.lines.filter(item => !(item.type === 'ask' && this.heldBack(item))) : this.lines;
+  }
+  /** A card written while the user was in its conversation themselves (`OWN_TURN_MS`), still open and not due yet: it waits for nobody, and shows nowhere. */
+  private heldBack(ask: Ask): boolean {
+    return Boolean(ask.heldUntil) && this.open.has(ask.id) && this.clock() < Date.parse(ask.heldUntil as string);
+  }
+  /**
+   * Until when a card about these conversations is held back: `holdMs` after the end of the latest turn the user typed in one
+   * of them themselves, when that turn is still its conversation's last. Undefined: nothing holds it (the usual case).
+   */
+  private holdUntil(conversations: readonly string[]): string | undefined {
+    if (!this.holdMs) return undefined;
+    let until = 0;
+    for (const id of conversations) {
+      const turn = this.host.turns(id).at(-1);
+      if (!turn || active(turn) || !typed(item => this.fromHere(item))(turn)) continue;
+      const ended = Date.parse(turn.finishedAt ?? turn.sentAt ?? turn.createdAt);
+      if (Number.isFinite(ended)) until = Math.max(until, ended + this.holdMs);
+    }
+    return until > this.clock() ? new Date(until).toISOString() : undefined;
+  }
+  private readonly released = new Set<string>();
 
   /**
    * Earlier lines of the thread than the page has (`before`: the id of its oldest), at most `THREAD_SHOWN` of them, shown as
@@ -1272,6 +1316,22 @@ export class Lead {
   }
 
   /** Lines of the thread as the Apps show them: named as their conversations are called now, with what can still be done on each. */
+  /** How cards an older version closed came to need no answer, read once (`closedHow`): the line itself says nothing of it. */
+  private readonly inferred = new Map<string, ClosedHow | undefined>();
+  /**
+   * A card's end as both Apps show it: who settled it and with what (`resolved`, with `how` for one closed without an answer on
+   * it), and `alert` when it stood for an operation that then did not run (nobody answered in time, or it was refused away
+   * from the card): the one kind of closed card the user is told of, in these words.
+   */
+  private closedView(ask: Ask, end: (LeadItem & { type: 'resolved' }) | undefined): { resolved: ReturnType<typeof shownResolution>; alert?: string } {
+    if (!end || end.by !== 'elsewhere') return { resolved: shownResolution(end) };
+    if (!end.how && !this.inferred.has(ask.id)) this.inferred.set(ask.id, this.closedHow(ask));
+    const how = end.how ?? this.inferred.get(ask.id);
+    const what = clip(plain(ask.why || ask.title || ask.asked), 80);
+    const alert = how === 'timeout' ? '没人批，超时自动拒了，这个操作没做：' + what : how === 'denied' ? '被拒了，这个操作没做：' + what : '';
+    return { resolved: shownResolution(how ? { ...end, how } : end), ...(alert && ask.kind === 'approval' ? { alert } : {}) };
+  }
+
   private shownLines(lines: readonly LeadItem[], state: State, listed: readonly LeadConversation[], archived: ReadonlySet<string>): Record<string, unknown>[] {
     const resolved = this.resolutions;
     // A line names its conversation as it is called now: the name kept with the line is the one it had then (a new
@@ -1302,7 +1362,7 @@ export class Lead {
         ...(((progress) => progress ? { progress } : {})(this.steps.of(item.id))) } :
       item.type === 'tool' ? { ...item, args: '', error: undefined } :
       item.type === 'remember' ? this.rememberView(item) :
-      item.type === 'ask' ? { ...item, ...(item.pendingStart ? { pendingStart: undefined } : {}), resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+      item.type === 'ask' ? { ...item, ...(item.pendingStart ? { pendingStart: undefined } : {}), ...this.closedView(item, resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
         ...(tappable.has(item.id) ? { reminder: item.key } : {}),
         // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
@@ -1337,7 +1397,7 @@ export class Lead {
     // A decision lives until resolved, independently of the transcript window.
     const page = lines.slice(-THREAD_SHOWN);
     const visible = new Set(page.map(item => item.id));
-    const outside = [...this.open.values()].filter(ask => !visible.has(ask.id) && !retired(ask));
+    const outside = [...this.open.values()].filter(ask => !visible.has(ask.id) && !retired(ask) && !this.heldBack(ask));
     const shown = this.shownLines([...page, ...outside], state, listed, archived);
     const olderAsks = shown.splice(page.length);
     const zone=this.zone(), today=dayOf(this.clock(),zone);
@@ -1658,7 +1718,7 @@ export class Lead {
     // Stopped, it handles no conversation's events; what the user said to it is still answered.
     // A recheck card stays: only the user closes it, also when 领航 is stopped.
     if (!enabled) for (const run of this.going.values()) if (run.event.type !== 'user') run.halt.abort();
-    if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); this.noticed.clear(); for (const ask of [...this.open.values()]) if (!STANDING.has(ask.kind)) this.resolve(ask, '', 'elsewhere'); }
+    if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); this.noticed.clear(); for (const ask of [...this.open.values()]) if (!STANDING.has(ask.kind)) this.resolve(ask, '', 'elsewhere', 'paused'); }
   }
 
   // Compatibility with clients using the old conversation switch.
@@ -1685,7 +1745,8 @@ export class Lead {
     if (!follow) for (const ask of [...this.open.values()]) {
       if (ask.conversationId!==conversationId || !['job','failed','finished','approval','question'].includes(ask.kind)) continue;
       if (ask.kind==='job') this.update(state=>{state.handled=state.handled.filter(key=>key!==ask.key);});
-      this.resolve(ask, '', 'elsewhere');
+      // (The user took the conversation back to themselves.)
+      this.resolve(ask, '', 'elsewhere', 'you');
     }
   }
 
@@ -1932,8 +1993,10 @@ export class Lead {
         const picked = ask.questions.map(item => [item.question, text(input.answers?.[item.question]).trim()] as const);
         if (picked.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
         const words = picked.map(([question, value]) => question + '：' + value).join('\n');
+        // (The user's own answer reaching the conversation: an answer-only part is theirs to widen, `LeadBoard.opens`.)
+        if (by === 'user') this.board.opens(ask.conversationId);
         this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
-        this.answered(ask, picked.map(([, value]) => value).join('；'), by);
+        this.answered(ask, picked.map(([, value]) => value).join('；'), by, picked);
         keep();
         return;
       } else if (!answer) throw new LeadError('写点什么再发');
@@ -1964,6 +2027,7 @@ export class Lead {
       }
       else {
         const words = ask.kind === 'failed' && answer === RETRY ? '继续' : answer;
+        if (by === 'user' && words === answer) this.board.opens(ask.conversationId);
         this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
       }
     } catch (error) {
@@ -1984,7 +2048,7 @@ export class Lead {
     const job = this.host.job(ask.conversationId)?.job;
     const step = version && job && this.reviewStepOf(ask.conversationId, job, version);
     if (!this.waiting(ask) || step?.next !== 'changes' || !step.review || step.review.id !== ask.repairReview || !this.open.has(ask.id)) {
-      this.resolve(ask, '', 'elsewhere');
+      this.resolve(ask, '', 'elsewhere', 'void');
       throw new LeadError('分支或对话已经变了，这张复审卡片已失效');
     }
     return (answer === REPAIR ? '只在原任务范围内核实并修正下面的阻断项，补回归验证后交回。' : '用户对这次复审的答复：' + answer)
@@ -1997,7 +2061,7 @@ export class Lead {
    */
   private staleCard(ask: Ask, why: string): void {
     if (!this.open.has(ask.id)) return;
-    this.resolve(ask, '', 'elsewhere');
+    this.resolve(ask, '', 'elsewhere', 'void');
     this.append({ ...this.stamp(), type: 'note', text: '「' + clip(plain(ask.title || ask.asked), 80) + '」这张合并决定作废了：' + why + '。核对过新的版本后会再给你一张。' }, false);
     this.pump();
   }
@@ -2006,8 +2070,8 @@ export class Lead {
    * The card is answered with what was delivered. The backend's loop may have closed it meanwhile as answered elsewhere (the turn the
    * answer started showed up before the answer returned): it was this answer, and the thread says so after that line.
    */
-  private answered(ask: Ask, answer: string, by: Answerer): void {
-    if (by === 'user') this.offerAgainst(ask, answer);
+  private answered(ask: Ask, answer: string, by: Answerer, picked?: readonly (readonly [string, string])[]): void {
+    if (by === 'user') this.offerAgainst(ask, answer, picked);
     if (this.open.has(ask.id)) { this.resolve(ask, answer, by); return; }
     const last = this.items.findLast(item => item.type === 'resolved' && item.ask === ask.id);
     if (last?.type === 'resolved' && last.by === 'elsewhere') this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
@@ -2031,7 +2095,7 @@ export class Lead {
       return;
     }
     if (source && message) {
-      if (by === 'user') this.offerAgainst(ask, source.words);
+      if (by === 'user') this.offerAgainst(ask, source.words, picked);
       this.board.receive(ask.taskId ?? '', source.from, message);
     }
     const attachments = [...input.attachments ?? []];
@@ -2060,8 +2124,24 @@ export class Lead {
   }
 
   /** The user answered a card against what 领航 leaned to: 记住？ how they settle this kind of thing, for that project. */
-  private offerAgainst(ask: Ask, answer: string): void {
-    if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !ask.lean.trim() || !answer.trim() || this.followedAdvice(ask, answer)) return;
+  private offerAgainst(ask: Ask, answer: string, picked?: readonly (readonly [string, string])[]): void {
+    if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !answer.trim()) return;
+    // Several questions, each picked: each is looked at on its own. Only the ones answered against 领航's view (its first
+    // option, where it had a view of that question or of the card) are offered, in the user's pick without the 「（建议）」 an
+    // older card's option may still carry; one where they did as advised is not said to be otherwise.
+    if (picked?.length && ask.questions?.length) {
+      const against = ask.questions.flatMap(item => {
+        const value = unmarked(picked.find(([question]) => question === item.question)?.[1] ?? '');
+        const marked = item.options.find(option => advisedMark(option.label));
+        const first = unmarked((marked ?? item.options[0])?.label ?? '');
+        return value && first && (item.lean || marked || plain(ask.lean)) && value !== first ? [{ question: plain(item.question), value, first }] : [];
+      });
+      if (!against.length) return;
+      this.offerRemember(against.map(item => '像「' + clip(item.question, 40) + '」这类事，照「' + clip(item.value, 60) + '」来').join('；'),
+        '你没照我的建议（' + clip(against.map(item => item.first).join('；'), 80) + '）', ask.projectId, ask.id, false);
+      return;
+    }
+    if (!ask.lean.trim() || this.followedAdvice(ask, answer)) return;
     const what = clip(plain(ask.title || ask.asked), 60);
     this.offerRemember('像「' + what + '」这类事，照「' + clip(plain(answer), 80) + '」来', '你没照我的建议（' + clip(plain(ask.lean), 80) + '）', ask.projectId, ask.id, false);
   }
@@ -2243,7 +2323,7 @@ export class Lead {
       if (input.action === 'remove') this.saveSecrets(all => { delete all[server.id]; });
     }
     // What can no longer be called (off, switched off, gone, or no longer listed) is not left waiting for a 批准.
-    for (const ask of [...this.open.values()]) if (ask.kind === 'tool' && ask.tool?.server === server.id && !this.callable(ask.tool.server, ask.tool.name)) this.resolve(ask, '', 'elsewhere');
+    for (const ask of [...this.open.values()]) if (ask.kind === 'tool' && ask.tool?.server === server.id && !this.callable(ask.tool.server, ask.tool.name)) this.resolve(ask, '', 'elsewhere', 'void');
     if (failed !== undefined) throw new LeadError('连不上：' + message(failed));
   }
 
@@ -2315,7 +2395,7 @@ export class Lead {
     if (answer === CANCEL) { this.resolve(ask, CANCEL, by); return; }
     if (answer !== TOOL_YES) throw new LeadError('这张卡片只能选「' + TOOL_YES + '」或「' + CANCEL + '」');
     const server = this.callable(call.server, call.name);
-    if (!server) { this.resolve(ask, '', 'elsewhere'); throw new LeadError('这个工具已经关了或收回了'); }
+    if (!server) { this.resolve(ask, '', 'elsewhere', 'void'); throw new LeadError('这个工具已经关了或收回了'); }
     this.resolve(ask, TOOL_YES, by);
     // The call is made in the queue, not before this answer returns (starting 领航工具 alone may take minutes); then 领航 goes on with
     // what the user had asked, the result in hand. (Kept in memory only: a restart loses it, the card's answer stays.)
@@ -2688,6 +2768,10 @@ export class Lead {
 
   public scan(ids?: ReadonlySet<string>): void {
     this.nextAlarm = Infinity;
+    // A card held back while the user was in its conversation is due: it shows now, as any card that waits.
+    let due = false;
+    for (const ask of this.open.values()) if (ask.heldUntil && !this.released.has(ask.id) && !this.heldBack(ask)) { this.released.add(ask.id); due = true; }
+    if (due) this.changedChat();
     for (const ask of [...this.open.values()]) {
       // A new turn supersedes a finished turn even when send's receipt is lost.
       // For in-turn permissions let answerOpen record who answered before scanning.
@@ -2868,7 +2952,7 @@ export class Lead {
   }
 
   /** The patrol queue supplies the normal task budget, cap and serial execution. Never pass GitHub content to a worker. */
-  private async repairCI(event: Stop & { type: 'patrol' }, say: (text: string) => void) {
+  private async repairCI(event: Stop & { type: 'patrol' }, say: (text: string, quiet?: boolean) => void) {
     const t = this.board.task(event.scope.taskId);
     const w = t?.watch, pull = w?.pull, branch = w?.branch;
     if (this.halt?.signal.aborted || !t || !this.on() || !this.read().patrol || t.paused || t.state !== 'active' || !t.resultOnly || !branch
@@ -2897,7 +2981,7 @@ export class Lead {
     if (!this.board.updateWatch(t.id, { ...w, attempted: [...w.attempted ?? [], pull.head] })) return;
     const words = '当前版本持续集成失败。仅在本任务独立分支复现测试，在原交付范围内修正，交回本地测试证据。无法复现就只说明缺少的证据。';
     if (await this.reply(event.key, c, last.id, 'CI 失败', words, '用户允许本分支跟进一次 CI 失败', []))
-      say('已请原执行对话在独立分支检查 CI 失败 · ' + pull.head.slice(0, 10));
+      say('已请原执行对话在独立分支检查 CI 失败 · ' + pull.head.slice(0, 10), true);
   }
 
   /**
@@ -3341,17 +3425,49 @@ export class Lead {
 
   // ── Handling one event ───────────────────────────────
 
-  private resolve(ask: Ask, answer: string, by: Answerer | 'elsewhere'): void {
+  /** `how` (with `elsewhere`): what closed it, where the caller knows; else read from how things stand (`closedHow`). */
+  private resolve(ask: Ask, answer: string, by: Answerer | 'elsewhere', how?: ClosedHow): void {
     if (!this.open.has(ask.id)) return;
     if (by === 'elsewhere' && ask.kind === 'decide' && ask.taskId) {
       const turn = this.typedSince(ask);
       if (turn?.prompt.trim()) this.board.receive(ask.taskId, turn.id, interpret(turn.prompt));
     }
-    this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
+    const closed = by === 'elsewhere' ? how ?? this.closedHow(ask) : undefined;
+    this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by, ...(closed ? { how: closed } : {}) });
+  }
+
+  /**
+   * How a card that no longer waits came to need no answer (`ClosedHow`), read from the conversation and the task as they
+   * stand: who sent the turn that came after the one it is about, how the wait it stands for ended. Undefined where nothing
+   * tells (an older line whose turns are gone): then nothing is claimed of it.
+   */
+  private closedHow(ask: Ask): ClosedHow | undefined {
+    if (ask.kind === 'budget') return 'task';
+    if (ask.kind === 'decide') return this.typedSince(ask) ? 'you' : !this.board.task(ask.taskId ?? '') || this.board.task(ask.taskId ?? '')?.state === 'done' ? 'task' : undefined;
+    const turns = this.host.turns(ask.conversationId);
+    if (ask.kind === 'approval' || ask.kind === 'question') {
+      const turn = turns.find(item => item.id === ask.turnId);
+      const end = turn?.closed?.[ask.permissionId ?? ''];
+      if (end === 'timed_out') return 'timeout';
+      if (end === 'denied') return 'denied';
+      if (end === 'approved') return 'approved';
+      if (end === 'answered') return 'you';
+      if (end === 'cancelled') return 'void';
+      // (A log from before the end of a wait was kept: its step says whether it ran.)
+      const tool = turn?.tools.find(item => item.id === ask.permissionId);
+      if (tool) return tool.status === 'denied' ? 'denied' : tool.status === 'interrupted' ? 'void' : tool.status === 'waiting' ? undefined : 'approved';
+      return turn && !active(turn) ? 'void' : undefined;
+    }
+    const at = turns.findIndex(item => item.id === ask.turnId);
+    const next = at < 0 ? undefined : turns[at + 1];
+    if (!next) return ask.kind === 'job' ? 'auto' : undefined;
+    return next.role || next.checkRound ? 'auto' : this.fromHere(next) ? 'lead' : 'you';
   }
 
   private ask(conversation: LeadConversation, input: Omit<Ask, 'id' | 'at' | 'type' | 'conversationId' | 'conversation' | 'projectId' | 'files'>): void {
-    this.append({ ...this.stamp(), type: 'ask', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, ...input, ...this.filesOf(conversation.id, input.turnId) });
+    // (The user is in the conversation themselves: what its turn ended on is held back a while, `OWN_TURN_MS`.)
+    const heldUntil = input.kind === 'finished' || input.kind === 'failed' ? this.holdUntil([conversation.id]) : undefined;
+    this.append({ ...this.stamp(), type: 'ask', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, ...input, ...(heldUntil ? { heldUntil } : {}), ...this.filesOf(conversation.id, input.turnId) });
   }
 
   /** Whether a card for the event already waits: the same event is never asked twice. */
@@ -3459,7 +3575,7 @@ export class Lead {
     };
     if (this.paused(conversation.id)) { left(PAUSED_WHY); return undefined; }
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）的这一轮';
-    const part = task.assignments?.[conversation.id];
+    const part = this.assignmentOf(conversation.id) ?? task.assignments?.[conversation.id];
     // The overall check already decides whether the answer meets each requirement or needs
     // more work. Don't run a second model just to suggest that same check.
     if (!failed && task.outcome && part?.answerOnly && task.conversations.filter(id => !task.retired?.includes(id)).length === 1 &&
@@ -3832,7 +3948,7 @@ export class Lead {
   }
 
   /** What a patrol found in the task, as its session is told it: looked at again as the run starts, so what is no longer so is not told. */
-  private tellPatrol(event: Stop & { type: 'patrol' }, task: Tasked, say: (words: string) => void): Told | undefined {
+  private tellPatrol(event: Stop & { type: 'patrol' }, task: Tasked, say: (words: string, quiet?: boolean) => void): Told | undefined {
     const state = this.read();
     if (!state.patrol) return undefined;
     const keys = new Set(event.findings.map(item => item.key));
@@ -3846,7 +3962,7 @@ export class Lead {
   }
 
   /** An alarm set in the task that is due, as its session is told it. Off the list as its run begins: after a crash it is not run a second time. */
-  private tellAlarm(event: Stop & { type: 'alarm' }, say: (words: string) => void): Told | undefined {
+  private tellAlarm(event: Stop & { type: 'alarm' }, say: (words: string, quiet?: boolean) => void): Told | undefined {
     const alarm = event.alarm;
     // (Cancelled since it came due.)
     if (!this.read().alarms.some(item => item.id === alarm.id)) return undefined;
@@ -3862,7 +3978,7 @@ export class Lead {
 
   private async switchLimited(event: Stop & { conversationId: string }, task: Tasked) {
     const id = event.conversationId;
-    const part = task.assignments?.[id];
+    const part = this.assignmentOf(id) ?? task.assignments?.[id];
     if (!part?.autoSwitch || !this.on() || this.halt?.signal.aborted || task.retired?.length || this.paused(id) || !this.following(id) || this.runningReview(id)) return false;
     const turns = this.host.turns(id), last = turns.at(-1);
     if (!last || last.status !== 'failed' || last.role || last.answer || last.tools?.length || last.blocks?.length ||
@@ -3894,10 +4010,11 @@ export class Lead {
     const task = this.board.task(batch.scope.taskId);
     if (!task || task.state !== 'active' || task.paused) return;
     const unprompted = batch.events.find(item => item.type === 'patrol' || item.type === 'alarm')?.type as Proactive | undefined;
-    // What it says of the task is said to the user, in its thread and the task's record; come by itself (a patrol, an alarm), marked so.
-    const say = (words: string): void => {
+    // What it says of the task goes in the task's record, and in the thread; come by itself (a patrol, an alarm), marked so.
+    // `quiet`: for the record only (`speaks`): the line is kept, and neither App puts it in the main thread (`threadRole`).
+    const say = (words: string, quiet = false): void => {
       this.board.reply(task.id, words);
-      this.append({ ...this.stamp(), type: 'lead', text: words, ...(unprompted ? { proactive: unprompted } : {}) });
+      this.append({ ...this.stamp(), type: 'lead', text: words, ...(unprompted ? { proactive: unprompted } : {}), ...(quiet ? { quiet: true as const } : {}) });
       this.changedChat();
     };
     try {
@@ -3928,12 +4045,14 @@ export class Lead {
    * `mergeHeld`; new work goes to the task's own projects, on a branch or read-only. ask_user writes the user's card and the
    * run goes on. None of this is the model's to judge: a conversation's words can ask for anything and change none of it.
    */
-  private async carryTask(batch: Batch, task: Tasked, told: readonly Told[], say: (words: string) => void): Promise<void> {
+  private async carryTask(batch: Batch, task: Tasked, told: readonly Told[], say: (words: string, quiet?: boolean) => void): Promise<void> {
     const scope = batch.scope;
     const kept = this.keptFor(keptName('task', task.id));
     const rules = this.host.dispatchRules?.() ?? NO_RULES;
     // The user's answer to a card is their own word: what is done on it takes none of the task's rounds.
     const own = !told.some(item => item.stop.type === 'answer');
+    // (How things stood before the run: whether its words are said to the user goes by what changed, `speaks`.)
+    const stood = this.standing(task.id), cardsBefore = this.cardsOf(task.id);
     const round = (note: string): void => {
       if (!own) this.board.reply(task.id, note);
       else if (!this.round(task.id, note)) throw new LeadError(NO_ROUND);
@@ -4029,6 +4148,8 @@ export class Lead {
         if (turns.some(active)) throw new LeadError('它还在跑，不往里插话：等它停下（会再告诉你）；要它马上停就用 stop，等的是选择题就用 answer_question');
         if (relayed) {
           acting();
+          // The user's own answer, word for word: it reaches the conversation as their message would (an answer-only part is theirs to widen).
+          this.board.opens(conversation.id);
           await this.carry(batch.key, 'send', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: '', said: words }, async key => {
             const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
             const turnId = await this.host.send(conversation.id, words, sent);
@@ -4134,15 +4255,24 @@ export class Lead {
       const title = clip(words.title.trim(), 200);
       // (About a conversation: its latest turn, whose files the card shows.)
       const about = named ? this.host.turns(named.id).at(-1)?.id ?? '' : '';
+      // About no one conversation, on what one conversation of the task just handed back: what that turn sent (screenshots, a
+      // prototype, a report) is on the card, so the user decides with it in front of them instead of going there to look.
+      const handedBack = (): { files?: string[] } => {
+        const from = [...new Set(told.flatMap(item => (item.stop.type === 'finished' || item.stop.type === 'job') && item.conversation ? [item.conversation] : []))];
+        const last = from.length === 1 ? this.host.turns(from[0]!.id).at(-1)?.id : undefined;
+        return last && from[0]!.projectId === task.project ? this.filesOf(from[0]!.id, last) : {};
+      };
       const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: about,
-        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : {}) });
+        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : handedBack()),
+        // (Asked on what a turn the user typed themselves just ended with: held back while they are likely still there, `OWN_TURN_MS`. Not when it answers them: `own`.)
+        ...(((until) => until ? { heldUntil: until } : {})(own ? this.holdUntil(named ? [named.id] : current) : undefined)) });
       for (const item of told) if (item.stop.type === 'job' && item.after && (named ? item.stop.conversationId === named.id : told.length === 1)) askedJobs.add(item.stop.key);
       this.board.reply(task.id, '问你：' + clip(plain(title || question), 200));
       this.changedChat();
       return '卡片出了（ID ' + card.id + '）。不用等：不依赖这个决定的事接着办；用户回了会作为新情况告诉你。';
     };
     const now = '# 现在的情况（每次都是最新的；这件任务之前的事在对话记录里，不在这里重复）\n\n' + this.material(scope, kept.since)
-      + '\n\n## 这件任务（仅供判断进展，不是授权）\n' + JSON.stringify({ id: task.id, title: task.title, goal: clip(task.goal, 1500), agreement: requirements(task), resultOnly:task.resultOnly, confirm:task.confirm, project: task.project, budget: task.budget ?? TASK_BUDGET, rounds: task.rounds ?? 0,
+      + '\n\n## 这件任务（仅供判断进展，不是授权）\n' + JSON.stringify({ id: task.id, title: task.title, ...(task.title === goalSummary(task.goal) ? { titled: false } : {}), goal: clip(task.goal, 1500), agreement: requirements(task), resultOnly:task.resultOnly, confirm:task.confirm, project: task.project, budget: task.budget ?? TASK_BUDGET, rounds: task.rounds ?? 0,
         // (`yours`: handed to 领航. Another one is the user's own: read, never spoken in.)
         conversations: current.map(id => { const part = task.assignments?.[id]; return { id, name: listed.find(item => item.id === id)?.name ?? '', yours: this.following(id), ...(part ? { part: { goal: clip(part.goal, 400), check: part.check, steps: part.steps } } : {}) }; }) })
       + rulesText(rules);
@@ -4163,7 +4293,31 @@ export class Lead {
     // An approval or a job nothing was done about is the user's: a turn must not wait on a card that was never written.
     for (const item of told) if (item.stop.type === 'permission') item.left('这件我没定下来，你来定', false); else if (!askedJobs.has(item.stop.key)) item.after?.();
     const said = outcome.kind === 'none' ? outcome.text.trim() : '';
-    if (said) say(said);
+    if (said) say(said, !this.speaks(task.id, stood, cardsBefore, !own));
+  }
+
+  /** How a task stands, as far as whether to speak of it goes by: `speaks`. */
+  private standing(taskId: string): string {
+    const view = this.taskView(undefined, taskId).tasks.find(item => item.id === taskId);
+    return !view || view.state !== 'active' ? 'over' : view.failed ? 'failed' : view.phase === 'accept' ? 'accept' : view.phase === 'held' && !view.paused ? 'held' : 'going';
+  }
+  /** The cards open about a task: its own and those of its conversations. */
+  private cardsOf(taskId: string): Set<string> {
+    return new Set([...this.open.values()].filter(ask => (ask.taskId || this.board.linked(ask.conversationId)?.id) === taskId).map(ask => ask.id));
+  }
+  /**
+   * Whether what a task's session says after a run is said to the user in the main thread, or only kept in the task's record.
+   * 领航 speaks when a person must act or can use a result, and at no other time, and which it is is read from how the task
+   * stands, not left to the words: a result came (the task became 待验收, or is over), it is stuck (it came to a stop or a
+   * round failed, in this run), or the run was on the user's own answer (they are told once what was done on it). A run that
+   * wrote a card says nothing more: the card is the message. Everything else (it went on, told a conversation to, looked
+   * again when its alarm rang and found it still going) is the task's record.
+   */
+  private speaks(taskId: string, stood: string, cardsBefore: ReadonlySet<string>, answered: boolean): boolean {
+    if ([...this.cardsOf(taskId)].some(id => !cardsBefore.has(id))) return false;
+    if (answered) return true;
+    const now = this.standing(taskId);
+    return now !== stood && (now === 'accept' || now === 'held' || now === 'failed' || now === 'over');
   }
 
   /**
@@ -4638,6 +4792,8 @@ export class Lead {
    * `automatic`: checked by itself, for the version given: the check is that run's round. The user's 再核对一次 takes none.
    */
   private async verifyTask(id: string, automatic?: string, only?: string) {
+    // (A part the user has since widened in its conversation is read as it stands now: `spokenIn`.)
+    for (const conversation of this.board.task(id)?.conversations ?? []) this.spokenIn(conversation);
     const read = () => this.taskView(undefined, id).tasks.find(t => t.id === id && t.state === 'active' && t.canVerify);
     const task = read();
     if (!task || (only && only !== task.version)) throw new LeadError('任务已变化，请稍后核对');
@@ -4708,32 +4864,37 @@ export class Lead {
       room ? async () => room : undefined);
     if (!reported) throw new LeadError('没有得到核对结论');
     const { result, to } = reported as { result: Review; to: string };
-    const line = (words: string): void => { this.append({ ...this.stamp(), type: 'lead', taskId: id, channel: task.channel, text: words }); };
-    const title = '「' + task.title + '」';
+    // What the check found, said to the user or kept for the record (`quiet`: a card already says it, or nothing is theirs to do).
+    // The line is the task's (`taskId`): both Apps show which task, so its words do not start with the task's title.
+    const line = (words: string, quiet = false): void => { this.append({ ...this.stamp(), type: 'lead', taskId: id, channel: task.channel, text: words, ...(quiet ? { quiet: true as const } : {}) }); };
+    // A card of the task's session still waits for the user: they are asked already, and a check that ends on 「等你」 adds nothing to it.
+    const asked = (): boolean => [...this.open.values()].some(ask => ask.kind === 'decide' && ask.taskId === id);
     // Whatever it found, a branch held back for this check is held no longer: merged, or the user's card.
     if (this.board.version(id) !== task.version || this.board.task(id)?.stopped) return;
     if (only) {
-      line(title + '已核对现有材料。' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : '') + (result.next ? '\n还缺：' + result.next : '') + '\n未追加预算，自动推进已暂停。');
+      line('已核对现有材料。' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : '') + (result.next ? '\n还缺：' + result.next : '') + '\n未追加预算，自动推进已暂停。');
       return;
     }
     if (result.verdict === 'ready' && !result.unconfirmed && result.evidence) {
       // A successful recheck replaces only its own missing-proof notice. Never settle a merge or permission here.
       for (const ask of [...this.open.values()]) {
         if (this.board.linked(ask.conversationId)?.id === id && this.proofSatisfied(ask))
-          this.resolve(ask, '', 'elsewhere');
+          this.resolve(ask, '', 'elsewhere', 'auto');
       }
     }
     const branches = this.branchesAfterCheck(id);
     if (result.verdict === 'ready') {
       if (!branches && task.outcome && !task.confirm && !result.unconfirmed && task.canFinish) return;
-      line(title + '整体核对过了' + (branches ? '，' + branches : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''));
+      // One thing said for one hand-back: with a card waiting (the session's, or the merge decision that follows), the card is it.
+      line('整体核对过了' + (branches ? '，' + branches : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''), Boolean(branches) || asked());
       return;
     }
     const worker = current.find(w => w.id === to) ?? (current.length === 1 || result.verdict === 'blocked' ? current[0] : undefined);
     const conversation = worker && this.host.conversations().find(item => item.id === worker.id);
     const last = conversation && this.host.turns(conversation.id).at(-1);
     const found = result.summary + (result.next ? (result.verdict === 'gap' ? '\n还缺：' : '\n要你定：') + result.next : '');
-    if (!conversation || !last) { line(title + '整体核对没过：' + found); return; }
+    if (result.verdict === 'blocked' && asked()) { line('整体核对：' + found, true); return; }
+    if (!conversation || !last) { line('整体核对没过：' + found); return; }
     // What is missing goes back to the conversation that does it, as 领航 tells any conversation it dispatched to go on: its
     // own work, something that can be taken back, a round of the task's budget. Where it cannot, the card says which of these stopped it.
     let held = result.verdict !== 'gap' ? '' : !worker.delegated ? '这个对话不是我派出去的' : this.paused(conversation.id) ? '这个对话还有一件事等你先看一眼'
@@ -4742,14 +4903,14 @@ export class Lead {
     if (result.verdict === 'gap' && !held) {
       if (!this.round(id, '整体核对发现缺口，让它补上')) held = '这件任务的预算用完了';
       else if (await this.reply(origin, conversation, last.id, result.summary, result.next, '整体核对：' + result.summary, proof)) {
-        line(title + '整体核对发现还缺一块，已经让 [' + conversation.name + '](conv:' + conversation.id + ') 补上：' + result.summary);
+        line('整体核对发现还缺一块，已经让 [' + conversation.name + '](conv:' + conversation.id + ') 补上：' + result.summary, true);
         return;
       } else held = '让它补的话没发出去';
     }
     // 领航's own finding (`own`): what it found and what is missing or to decide is said under the title, not folded as if a
     // conversation had wanted it; there are no words of the conversation's behind it (`quote` empty).
     this.ask(conversation, { key: origin, turnId: last.id, kind: 'finished', taskId: id, channel: task.channel, own: true, quote: '',
-      title: title + '整体核对没过，要你定', asked: found,
+      title: result.verdict === 'gap' ? '核对发现还缺一块，要你定怎么补' : '核对完了，有事要你定', asked: found,
       why: held ? '我没让它自己补：' + held : '核对下来有事要你拿主意',
       lean: result.verdict === 'gap' ? result.next : '', evidence: proof, options: [MINE], free: true });
   }
@@ -4780,6 +4941,7 @@ export class Lead {
     const {from,account,turn} = scope.transfer!;
     if (this.taskPaused(scope.taskId!)) throw new LeadError('请先恢复任务');
     const id = scope.taskId!;
+    this.spokenIn(from);
     const info = this.board.transfer(id,from);
     if (this.paused(from) || info.turn !== turn || info.checkout !== scope.transfer!.checkout) throw new LeadError('原对话有变化，请重新确认交接');
     const project = this.host.projects().find(p => p.id === info.project);
@@ -4808,7 +4970,7 @@ export class Lead {
       this.board.opened(scope,origin,this.board.task(id)!.goal,opened,fresh.part || assignment(this.board.task(id)!.goal,{}),fresh.snapshot);
       const route = started.delivery ? '；分支 ' + started.delivery.branch + ' 从 ' + started.delivery.start + '@' + started.delivery.base.slice(0, 7) + ' 起，交付到 ' + started.delivery.target + '（' + TARGET_FROM[started.delivery.from] + '）' : '';
       this.did(opened,{action:'start', turnId:started.turnId, asked:'', said:fresh.message, reason:(automatic?'额度受限 · ':'用户确认交接 · ') + account + route, evidence:[], undo:'stop', intent:key});
-      for (const ask of this.open.values()) if (ask.conversationId === from && ask.turnId === turn && !STANDING.has(ask.kind)) this.resolve(ask,'','elsewhere');
+      for (const ask of this.open.values()) if (ask.conversationId === from && ask.turnId === turn && !STANDING.has(ask.kind)) this.resolve(ask,'','elsewhere','auto');
     });
   }
 
