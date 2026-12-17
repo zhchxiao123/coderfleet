@@ -4,6 +4,7 @@ import 'dart:async';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/ui/lead_board.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
@@ -75,11 +76,35 @@ void main() {
     expect(find.descendant(of: chip, matching: find.text('iOS 测试版上传 TestFlight')), findsOneWidget);
     expect(find.descendant(of: chip, matching: find.text('  已完成')), findsOneWidget);
     expect(find.descendant(of: chip, matching: find.textContaining('发到对应的项目')), findsNothing);
-    // 展开全文 opens it whole in place.
-    await tester.tap(_in('l2', find.byKey(const ValueKey('more:l2'))));
-    await settle(tester, 2);
-    expect(_in('l2', find.byKey(const ValueKey('more:l2'))), findsNothing);
-    expect(tester.getRect(report).height, greaterThan(folded + 60));
+    // 展开全文 opens it whole in a dialog that scrolls; ✕, a tap beside it and Esc each close it, and the thread is folded as before.
+    final whole = find.byKey(const ValueKey('whole:l2'));
+    Future<void> opened(Finder tap) async {
+      await tester.tap(tap);
+      await settle(tester, 2);
+      expect(whole, findsOneWidget);
+      expect(find.descendant(of: whole, matching: find.textContaining('iOS 测试包 0.6.0', findRichText: true)), findsOneWidget);
+      expect(find.descendant(of: whole, matching: find.byKey(const ValueKey('wholeScroll'))), findsOneWidget);
+      expect(find.bySemanticsLabel('全文'), findsWidgets);
+      expect(find.byTooltip('关闭'), findsOneWidget);
+    }
+    Future<void> closed() async {
+      await settle(tester, 2);
+      expect(whole, findsNothing);
+      expect(_in('l2', find.byKey(const ValueKey('more:l2'))), findsOneWidget, reason: 'back to folded');
+      expect(tester.getRect(report).height, moreOrLessEquals(folded, epsilon: 1));
+    }
+    await opened(_in('l2', find.byKey(const ValueKey('more:l2'))));
+    await tester.drag(find.byKey(const ValueKey('wholeScroll')), const Offset(0, -300));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('wholeClose')));
+    await closed();
+    // The folded words themselves open it too.
+    await opened(_in('l2', find.byKey(const ValueKey('fold:l2'))));
+    await tester.tapAt(const Offset(4, 4));
+    await closed();
+    await opened(_in('l2', find.byKey(const ValueKey('more:l2'))));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await closed();
     // The chip opens the task.
     await tester.ensureVisible(chip);
     await tester.tap(chip);
@@ -709,8 +734,16 @@ void main() {
         final folded = tester.getSize(reply).height;
         await tester.tap(find.byKey(const ValueKey('more:l2')));
         await settle(tester, 2);
-        expect(find.byKey(const ValueKey('more:l2')), findsNothing, reason: name);
-        expect(tester.getSize(reply).height, greaterThan(folded + 40), reason: name);
+        final whole = find.byKey(const ValueKey('whole:l2'));
+        expect(find.descendant(of: whole, matching: find.textContaining('修改保留在独立分支', findRichText: true)), findsOneWidget, reason: name);
+        // Inside the screen, whatever the text size.
+        expect(tester.getRect(whole).bottom, lessThanOrEqualTo(667), reason: name);
+        expect(tester.takeException(), isNull, reason: name);
+        await tester.tap(find.byKey(const ValueKey('wholeClose')));
+        await settle(tester, 2);
+        expect(whole, findsNothing, reason: name);
+        expect(find.byKey(const ValueKey('more:l2')), findsOneWidget, reason: name);
+        expect(tester.getSize(reply).height, moreOrLessEquals(folded, epsilon: 1), reason: name);
       }
       tester.platformDispatcher.clearTextScaleFactorTestValue();
       await teardown(tester);
@@ -728,7 +761,16 @@ void main() {
     expect(tester.getSize(reply).height, lessThan(667 / 2));
     await tester.tap(find.byKey(const ValueKey('more:l2')));
     await settle(tester, 2);
-    expect(find.textContaining('横屏通过', findRichText: true), findsWidgets);
+    final whole = find.byKey(const ValueKey('whole:l2'));
+    final end = find.descendant(of: whole, matching: find.textContaining('横屏通过', findRichText: true));
+    expect(end, findsOneWidget);
+    // The dialog scrolls to the last lines.
+    await tester.scrollUntilVisible(end, 200, scrollable: find.descendant(of: find.byKey(const ValueKey('wholeScroll')), matching: find.byType(Scrollable)).first);
+    expect(tester.getRect(end).bottom, lessThanOrEqualTo(tester.getRect(whole).bottom));
+    await tester.tap(find.byKey(const ValueKey('wholeClose')));
+    await settle(tester, 2);
+    expect(whole, findsNothing);
+    expect(find.byKey(const ValueKey('more:l2')), findsOneWidget);
     await teardown(tester);
   });
 }

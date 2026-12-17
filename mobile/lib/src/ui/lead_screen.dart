@@ -1791,21 +1791,22 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Widget _reply(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, List<LeadItem> earlier = const [], List<LeadItem> decided = const []}) {
     final palette = context.palette;
     final tag = const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? '';
-    final stepsKey = 'steps:${item.id}', earlierKey = 'updates:${item.taskId}', wholeKey = 'whole:${item.id}';
+    final stepsKey = 'steps:${item.id}', earlierKey = 'updates:${item.taskId}';
     final stepsOpen = _groups.contains(stepsKey), earlierOpen = _groups.contains(earlierKey);
     // Unasked (a task's update or hand-back): folded to its first lines when it takes more room than that as laid out, at this width
-    // and text size (the whole stays one tap away, and on the task's page). Not by how many characters or lines it has: four short
-    // paragraphs on a narrow phone with large text are as tall as many words.
+    // and text size (the whole stays one tap away in a dialog of its own, and on the task's page; closing it leaves the thread folded
+    // as it was, so nothing stays open with no way back). Not by how many characters or lines it has: four short paragraphs on a
+    // narrow phone with large text are as tall as many words.
     final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty;
-    final open = _groups.contains(wholeKey), folded = foldable && !open && _tall.contains(item.id);
+    final folded = foldable && _tall.contains(item.id);
     Widget words = WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation));
     if (foldable) {
       final room = MediaQuery.sizeOf(context).height;
-      words = _HeightFold(limit: min(112 * MediaQuery.textScalerOf(context).scale(1), max(112.0, room * .25)), open: open,
+      words = _HeightFold(limit: min(112 * MediaQuery.textScalerOf(context).scale(1), max(112.0, room * .25)), open: false,
           onTall: (tall) { if (mounted && tall != _tall.contains(item.id)) setState(() => tall ? _tall.add(item.id) : _tall.remove(item.id)); },
           child: folded ? IgnorePointer(child: words) : words);
       if (folded) {
-        words = Semantics(button: true, label: '展开全文', onTap: () => _toggle(wholeKey), child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _toggle(wholeKey),
+        words = Semantics(button: true, label: '展开全文', onTap: () => _showWhole(item), child: GestureDetector(key: ValueKey('fold:${item.id}'), behavior: HitTestBehavior.opaque, onTap: () => _showWhole(item),
           child: ShaderMask(blendMode: BlendMode.dstIn, shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
               colors: [Colors.black, Colors.black, Colors.transparent], stops: [0, .62, 1]).createShader(rect), child: words)));
       }
@@ -1829,7 +1830,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // What the user decided on this task's cards before these words: faint lines, each opening its card.
       for (final card in decided) _DecidedLine(key: ValueKey('decided:${card.id}'), item: card, onOpen: () => _openCard(card.id)),
       words,
-      if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _toggle(wholeKey), key: ValueKey('more:${item.id}'))),
+      if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _showWhole(item), key: ValueKey('more:${item.id}'))),
       for (final card in cards) _item(card, brief: true),
       if (showTask) _ticket(item.taskId),
       // The footer: its time, then copy, then what its run did and the task's earlier updates (each opens in place).
@@ -1842,6 +1843,21 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       if (stepsOpen && item.steps.isNotEmpty) _stepsBody(item.steps),
     ]));
   }
+
+  /// A folded report whole, in a dialog that scrolls: closed by ✕, a tap beside it, Esc or back (the thread under it stays folded).
+  void _showWhole(LeadItem item) => showDialog<void>(context: context, barrierLabel: '关闭', builder: (dialog) {
+    final palette = dialog.palette;
+    return Dialog(key: ValueKey('whole:${item.id}'), insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: Semantics(scopesRoute: true, namesRoute: true, explicitChildNodes: true, label: '全文',
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(20, 8, 6, 0), child: Row(children: [
+            Expanded(child: Semantics(header: true, child: Text('全文', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: palette.text)))),
+            IconButton(key: const ValueKey('wholeClose'), tooltip: '关闭', icon: const Icon(Icons.close), onPressed: () => Navigator.of(dialog).pop()),
+          ])),
+          Flexible(child: SingleChildScrollView(key: const ValueKey('wholeScroll'), padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, text: item.text, live: false, onConversation: (id) { Navigator.of(dialog).pop(); openConversation(id); })))),
+        ]))));
+  });
 
   /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
   Widget _row(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, bool brief = false}) {

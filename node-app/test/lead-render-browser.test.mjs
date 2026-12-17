@@ -275,8 +275,14 @@ test('an unasked report is folded by the room it takes as laid out: four short p
         asked: [...pane.querySelectorAll('.lead-clamped')].length };
       more?.click();
       await wait(200);
-      const opened = [...pane.querySelectorAll('.lead-clamped')].length;
-      document.getElementById('result').textContent = JSON.stringify({ before, opened });
+      // 展开全文 opens the whole in a sheet over the thread; the thread stays folded, and closing the sheet leaves it so.
+      const sheet = document.querySelector('dialog.lead-whole');
+      const opened = { open: !!sheet?.open, label: sheet?.getAttribute('aria-label'), whole: sheet?.querySelector('.sheet-body').textContent.includes('修改保留在独立分支'),
+        folded: [...pane.querySelectorAll('.lead-clamped')].length, popup: more?.getAttribute('aria-haspopup'), close: sheet?.querySelector('.sheet-head button')?.title };
+      sheet?.querySelector('.sheet-head button').click();
+      await wait(200);
+      const closed = { sheets: document.querySelectorAll('dialog.lead-whole[open]').length, folded: [...pane.querySelectorAll('.lead-clamped')].length, moreShown: !!more && !more.hidden && more.isConnected };
+      document.getElementById('result').textContent = JSON.stringify({ before, opened, closed });
     })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
   });
   assert.equal(result.crash, undefined, result.crash);
@@ -287,7 +293,64 @@ test('an unasked report is folded by the room it takes as laid out: four short p
   assert.ok(before.height < 130 && before.natural > before.height * 1.4, JSON.stringify(before));
   assert.equal(before.short, false);
   assert.equal(before.asked, 1, 'only the tall unasked one');
-  assert.equal(result.opened, 0, '展开全文 opens it whole');
+  assert.deepEqual(result.opened, { open: true, label: '全文', whole: true, folded: 1, popup: 'dialog', close: '关闭' }, '展开全文 opens it whole in a sheet');
+  assert.deepEqual(result.closed, { sheets: 0, folded: 1, moreShown: true }, 'closed: folded as before, 展开全文 still there');
+});
+
+test('the whole of a long folded report: a sheet that scrolls, opened by its words too, closed by a click beside it or a close request (Esc); never left open', { skip: !binary, timeout: 90000 }, () => {
+  const result = checkLater(() => {
+    const { CF, document } = window;
+    const report = Array.from({ length: 60 }, (_, i) => '第 ' + (i + 1) + ' 段：这一项已核对，结果和预期一致。').join('\n\n');
+    const at = '2026-12-16T01:00:00Z';
+    const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [{ id: 'r1', type: 'lead', taskId: 't1', text: report, at }] };
+    CF.state.backendId = 'local'; CF.state.conversations = []; CF.state.lead = state;
+    CF.getWithStatus = async () => state; CF.api = async () => ({});
+    CF.app = { setBar() {}, rerender() {}, go() {}, refreshConversations: async () => {} };
+    CF.chat = { sync() {} };
+    const out = document.getElementById('out');
+    out.style.cssText = 'display:block;height:900px';
+    const pane = CF.h('div.pane', { style: 'width:420px;height:900px;display:flex;flex-direction:column' });
+    out.append(pane);
+    CF.lead.mount(pane);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const sheets = () => document.querySelectorAll('dialog.lead-whole[open]').length;
+    const state1 = () => ({ sheets: sheets(), folded: pane.querySelectorAll('.lead-clamped').length });
+    (async () => {
+      await wait(400);
+      const before = state1();
+      // Its folded words open it too.
+      pane.querySelector('.lead-clamp').click();
+      await wait(200);
+      const sheet = document.querySelector('dialog.lead-whole');
+      const body = sheet.querySelector('.sheet-body');
+      const rect = sheet.getBoundingClientRect();
+      body.scrollTop = body.scrollHeight;
+      await wait(50);
+      const scroll = { inside: rect.bottom <= innerHeight && rect.top >= 0, scrolls: body.scrollHeight > body.clientHeight + 100, moved: body.scrollTop > 0,
+        last: body.textContent.includes('第 60 段'), modal: sheet.matches(':modal') };
+      // A click beside it (on the backdrop: the dialog element itself) closes it; one inside does not.
+      body.click();
+      await wait(50);
+      const insideKept = sheets();
+      sheet.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await wait(200);
+      const afterBackdrop = state1();
+      // Esc is the dialog's close request.
+      pane.querySelector('.lead-more-text').click();
+      await wait(200);
+      const again = document.querySelector('dialog.lead-whole[open]');
+      const canRequest = typeof again.requestClose === 'function';
+      if (canRequest) again.requestClose(); else again.close();
+      await wait(200);
+      document.getElementById('result').textContent = JSON.stringify({ before, scroll, insideKept, afterBackdrop, afterEsc: state1(), canRequest });
+    })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
+  });
+  assert.equal(result.crash, undefined, result.crash);
+  assert.deepEqual(result.before, { sheets: 0, folded: 1 });
+  assert.deepEqual(result.scroll, { inside: true, scrolls: true, moved: true, last: true, modal: true });
+  assert.equal(result.insideKept, 1);
+  assert.deepEqual(result.afterBackdrop, { sheets: 0, folded: 1 });
+  assert.deepEqual(result.afterEsc, { sheets: 0, folded: 1 });
 });
 
 test('board redraws keep both scroll positions and the expanded record, switching tasks starts at the top', { skip: !binary }, () => {
