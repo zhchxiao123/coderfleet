@@ -1,6 +1,8 @@
 import Flutter
 import UIKit
 import UserNotifications
+// FlutterLocalNotificationsPlugin.setPluginRegistrantCallback, for the notification buttons.
+import flutter_local_notifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -10,6 +12,11 @@ import UserNotifications
   ) -> Bool {
     // Taps on notifications (flutter_local_notifications) reach the app through this delegate.
     UNUserNotificationCenter.current().delegate = self
+    // 批准 / 拒绝 / 回复 on a notification run in a background Flutter engine the plugin starts; it needs the plugins
+    // (the keychain, notifications) registered there too, or the plugin calls a callback that was never set.
+    FlutterLocalNotificationsPlugin.setPluginRegistrantCallback { registry in
+      GeneratedPluginRegistrant.register(with: registry)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

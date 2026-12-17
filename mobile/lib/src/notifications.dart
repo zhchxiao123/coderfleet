@@ -1,12 +1,14 @@
 // System notifications while the app is in the background: a conversation
 // waits for an approval or an answer, finished, or failed. They come from the
 // conversation list feed, compared with the list the app had when it left the
-// foreground; tapping one opens that conversation.
+// foreground; tapping one opens that conversation. On iOS, one that waits for an approval also has 批准 / 拒绝 / 回复
+// buttons, settled from the background without opening the App ([notificationActionInBackground]).
 import 'dart:async';
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'backend.dart';
 import 'clock.dart';
 import 'models.dart';
 import 'state.dart';
@@ -46,6 +48,11 @@ class ConversationEvent {
         ConversationEventKind.task => '等你查看',
         ConversationEventKind.lead => '有话对你说',
       }}');
+  /// What its buttons settle (an 等你批准 one from a backend that names the request); null: tapping only opens it.
+  ApprovalRef? get approval => kind == ConversationEventKind.attention && schedule == null && task == null && lead == null &&
+          profile.isNotEmpty && conversation.id.isNotEmpty && conversation.waitingId.isNotEmpty
+      ? ApprovalRef(profile: profile, conversation: conversation.id, turn: conversation.turnId, request: conversation.waitingId, name: conversation.name)
+      : null;
   /// What tapping it opens: the conversation, or the 定时 page.
   String get payload => lead != null ? '${leadPrefix(profile)}${lead!.id}' : task != null ? '${taskPrefix(profile)}${task!.id}' : schedule == null ? conversation.id : '$schedulePayload${schedule!.id}';
 }
@@ -83,6 +90,133 @@ List<ConversationEvent> leadEvents(List<LeadNotice> previous, List<LeadNotice> c
 }
 
 const _active = {'queued', 'starting', 'running'};
+
+// ── 批准 / 拒绝 / 回复 on an 等你批准 notification (iOS) ──────────────────────
+
+/// The notification category with the three buttons, and the buttons' ids.
+const approvalCategory = 'approval';
+const approveAction = 'approve', denyAction = 'deny', replyAction = 'reply';
+
+/// The buttons ask for the phone to be unlocked: they act on the user's computer, and the device token they need is in
+/// the keychain, readable only while the phone is unlocked. 回复 takes text in place (long press on the notification).
+final approvalCategories = [
+  DarwinNotificationCategory(approvalCategory, actions: [
+    DarwinNotificationAction.plain(approveAction, '批准', options: const {DarwinNotificationActionOption.authenticationRequired}),
+    DarwinNotificationAction.plain(denyAction, '拒绝', options: const {DarwinNotificationActionOption.authenticationRequired, DarwinNotificationActionOption.destructive}),
+    DarwinNotificationAction.text(replyAction, '回复', buttonTitle: '发送', placeholder: '写给这个对话', options: const {DarwinNotificationActionOption.authenticationRequired}),
+  ]),
+];
+
+/// One set of settings for the App and for the background isolate a button runs in: the categories registered are the
+/// same whichever initializes the plugin.
+InitializationSettings notificationSettings() => InitializationSettings(
+      android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(notificationCategories: approvalCategories),
+    );
+
+/// What an 等你批准 notification carries for its buttons: the backend (saved profile), the conversation, its newest turn
+/// and the request's id as the feed named them ([Conversation.turnId], [Conversation.waitingId]), and its name for the
+/// line that says how it went.
+class ApprovalRef {
+  const ApprovalRef({required this.profile, required this.conversation, required this.turn, required this.request, this.name = ''});
+  final String profile, conversation, turn, request, name;
+
+  static const prefix = 'approval:';
+  String encode() => '$prefix${[profile, conversation, turn, request, name].map(Uri.encodeComponent).join(':')}';
+
+  static ApprovalRef? decode(String payload) {
+    if (!payload.startsWith(prefix)) return null;
+    final parts = payload.substring(prefix.length).split(':');
+    if (parts.length != 5) return null;
+    try {
+      final [profile, conversation, turn, request, name] = parts.map(Uri.decodeComponent).toList();
+      if (profile.isEmpty || conversation.isEmpty || request.isEmpty) return null;
+      return ApprovalRef(profile: profile, conversation: conversation, turn: turn, request: request, name: name);
+    } on FormatException {
+      return null; // not escaped as encode() does: not one of these
+    } on ArgumentError {
+      return null;
+    }
+  }
+}
+
+/// What tapping a notification opens: an approval's conversation; anything else as it was sent.
+String tapTarget(String payload) => ApprovalRef.decode(payload)?.conversation ?? payload;
+
+enum ApprovalAction { approve, deny, reply }
+
+ApprovalAction? approvalAction(String? id) => switch (id) {
+      approveAction => ApprovalAction.approve,
+      denyAction => ApprovalAction.deny,
+      replyAction => ApprovalAction.reply,
+      _ => null,
+    };
+
+/// Settles what a button asked for, with the same calls as the chat page: 批准 / 拒绝 decide the request ([BackendClient.decide])
+/// once its turn, read again now, still waits on exactly that request and it is one to approve (a question to answer, a
+/// 领航 card, or one that may not be allowed is left to the App); 回复 sends the text into the conversation
+/// ([BackendClient.send]), as the composer does. [done]: whether it happened; [message]: what to tell the user.
+Future<({bool done, String message})> settleApproval(BackendClient client, ApprovalRef ref, ApprovalAction action, {String text = ''}) async {
+  try {
+    if (action == ApprovalAction.reply) {
+      final words = text.trim();
+      if (words.isEmpty) return (done: false, message: '没有写内容，什么也没发');
+      final delivery = await client.send(ref.conversation, prompt: words);
+      return (done: true, message: switch (delivery) {
+        Delivery.turn => '已发出', Delivery.message => '已发出，插进正在进行的这一轮', Delivery.queued => '已发出，排在这一轮之后',
+      });
+    }
+    final changes = await client.turnChanges(ref.conversation, '', wait: Duration.zero, last: 5);
+    final turns = [...changes.turns.where((turn) => turn.id == ref.turn), ...changes.turns.where((turn) => turn.id != ref.turn)];
+    final turn = turns.where((turn) => turn.permission?.id == ref.request).firstOrNull;
+    final permission = turn?.permission;
+    if (turn == null || permission == null) return (done: false, message: '这个请求已经处理过，或要在领航里处理，请打开 App 查看');
+    if (permission.questions != null) return (done: false, message: '这是要你回答的问题，请打开 App 选择答案');
+    final allow = action == ApprovalAction.approve;
+    if (allow && !permission.allow) return (done: false, message: '这一步不能直接批准，请打开 App 查看');
+    await client.decide(turn.id, permission.id, allow: allow);
+    return (done: true, message: allow ? '已批准' : '已拒绝');
+  } on BackendError catch (error) {
+    return (done: false, message: error.message);
+  }
+}
+
+/// Where a button of an 等你批准 notification runs: in a background isolate the plugin starts, the App's screens not
+/// there. It reads the saved backend (the keychain: the buttons ask for the phone to be unlocked), settles the request,
+/// and says how it went in the conversation's notification (tapping it opens the conversation).
+@pragma('vm:entry-point')
+Future<void> notificationActionInBackground(NotificationResponse response) async {
+  final ref = ApprovalRef.decode(response.payload ?? '');
+  final action = approvalAction(response.actionId);
+  if (ref == null || action == null) return;
+  BackendClient? client;
+  ({bool done, String message}) outcome;
+  try {
+    final saved = await SecureProfileStore().load();
+    final profile = saved.profiles.where((item) => item.id == ref.profile).firstOrNull;
+    if (profile == null) {
+      outcome = (done: false, message: '读不到这台手机保存的这个后端，请打开 App 处理');
+    } else {
+      client = BackendClient(profile);
+      outcome = await settleApproval(client, ref, action, text: response.input ?? '');
+    }
+  } catch (_) {
+    outcome = (done: false, message: '没能完成，请打开 App 处理');
+  } finally {
+    client?.close();
+  }
+  try {
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(settings: notificationSettings());
+    await plugin.show(
+      id: ref.conversation.hashCode & 0x7fffffff,
+      title: ref.name.isNotEmpty ? ref.name : 'CoderFleet',
+      body: outcome.done ? outcome.message : '没能处理：${outcome.message}',
+      payload: ref.conversation,
+      notificationDetails: const NotificationDetails(iOS: DarwinNotificationDetails(presentSound: false)),
+    );
+  } catch (_) {/* nothing more to tell it with */}
+}
 
 /// What changed between two lists that deserves a notification. Conversations
 /// absent from `previous` are skipped: there is nothing to compare them with.
@@ -202,19 +336,18 @@ class LocalNotifier implements Notifier {
 
   Future<void> _init() async {
     await _plugin.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-        iOS: DarwinInitializationSettings(),
-      ),
+      settings: notificationSettings(),
       onDidReceiveNotificationResponse: (response) {
-        if (response.payload?.isNotEmpty == true) _taps.add(response.payload!);
+        if (response.payload?.isNotEmpty == true) _taps.add(tapTarget(response.payload!));
       },
+      // 批准 / 拒绝 / 回复 (none of them opens the App): in a background isolate, whether the App runs or not.
+      onDidReceiveBackgroundNotificationResponse: notificationActionInBackground,
     );
     await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
     final launch = await _plugin.getNotificationAppLaunchDetails();
     final payload = launch?.notificationResponse?.payload;
     if (launch?.didNotificationLaunchApp == true && payload != null && payload.isNotEmpty) {
-      scheduleMicrotask(() => _taps.add(payload));
+      scheduleMicrotask(() => _taps.add(tapTarget(payload)));
     }
   }
 
@@ -233,15 +366,17 @@ class LocalNotifier implements Notifier {
   @override
   Future<void> show(ConversationEvent event) async {
     await init();
+    final approval = event.approval;
     await _plugin.show(
       // One notification per conversation (or 定时): a newer state replaces the older one.
       id: event.payload.hashCode & 0x7fffffff,
       title: event.title,
       body: event.body,
-      payload: event.payload,
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails('conversations', '对话', channelDescription: '对话完成、失败或等你处理', importance: Importance.high, priority: Priority.high),
-        iOS: DarwinNotificationDetails(),
+      // An approval's carries what its buttons need; tapping it still opens the conversation ([tapTarget]).
+      payload: approval?.encode() ?? event.payload,
+      notificationDetails: NotificationDetails(
+        android: const AndroidNotificationDetails('conversations', '对话', channelDescription: '对话完成、失败或等你处理', importance: Importance.high, priority: Priority.high),
+        iOS: DarwinNotificationDetails(categoryIdentifier: approval == null ? null : approvalCategory),
       ),
     );
   }
@@ -334,7 +469,9 @@ class BackgroundWatch {
     final others = since != null
         ? [...placedScheduleEvents(previous == null ? null : failures, _failures, since, _told), ...placedLeadEvents(previous == null ? null : said, _said, since, _told, profile)]
         : previous == null ? const <ConversationEvent>[] : [...scheduleEvents(failures, _failures), ...leadEvents(said, _said, profile)];
-    for (final event in [...conversations, ...tasks, ...others]) {
+    // A wait is told with its backend, for the buttons that settle it ([ConversationEvent.approval]).
+    final told = [for (final event in conversations) event.kind == ConversationEventKind.attention ? ConversationEvent(event.kind, event.conversation, profile: profile) : event];
+    for (final event in [...told, ...tasks, ...others]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));
     }

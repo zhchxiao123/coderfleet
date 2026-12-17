@@ -1,10 +1,16 @@
 import 'dart:async';
 
+import 'dart:convert';
+
+import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/notifications.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
@@ -235,6 +241,141 @@ void main() {
     backend.addTurn(other['id'] as String, {'prompt': '构建', 'status': 'failed'});
     await settle(tester);
     expect(notifier.shown.map((event) => (event.conversation.id, event.kind)), [(other['id'], ConversationEventKind.failed)]);
+    await lifecycle(tester, foreground);
+    await teardown(tester);
+  });
+
+  group('批准 / 拒绝 / 回复 on an 等你批准 notification', () {
+    Conversation waiting({String waitingId = 'p9', String turnId = 't2'}) => Conversation(id: 'c1', projectId: 'web', name: '改端口', status: 'running',
+        attention: true, updatedAt: DateTime(2026), turns: 2, turnId: turnId, waitingId: waitingId);
+
+    test('only a wait whose request the backend names, told with its backend, has buttons; tapping still opens the conversation', () {
+      final event = ConversationEvent(ConversationEventKind.attention, waiting(), profile: 'home');
+      final ref = event.approval!;
+      expect((ref.profile, ref.conversation, ref.turn, ref.request, ref.name), ('home', 'c1', 't2', 'p9', '改端口'));
+      // The notification keeps its id (one per conversation), and a tap on it opens the conversation.
+      expect(event.payload, 'c1');
+      expect(tapTarget(ref.encode()), 'c1');
+      expect(ConversationEvent(ConversationEventKind.attention, waiting(waitingId: '')).approval, isNull, reason: 'an older backend names no request');
+      expect(ConversationEvent(ConversationEventKind.attention, waiting()).approval, isNull, reason: 'no backend to settle it with');
+      expect(ConversationEvent(ConversationEventKind.done, item('c1'), profile: 'home').approval, isNull, reason: '完成 / 失败 only open');
+      expect(ConversationEvent(ConversationEventKind.failed, item('c1', status: 'failed'), profile: 'home').approval, isNull);
+    });
+
+    test('what it carries survives any characters, and anything else passes through as it was', () {
+      const ref = ApprovalRef(profile: 'p:1', conversation: 'c/1', turn: '', request: 'toolu_01:x', name: '名字 · a:b%');
+      final back = ApprovalRef.decode(ref.encode())!;
+      expect((back.profile, back.conversation, back.turn, back.request, back.name), ('p:1', 'c/1', '', 'toolu_01:x', '名字 · a:b%'));
+      for (final other in ['c1', '${schedulePayload}s1', '${leadPrefix('p1')}x', '${taskPrefix('p1')}t']) {
+        expect(ApprovalRef.decode(other), isNull);
+        expect(tapTarget(other), other);
+      }
+      expect(ApprovalRef.decode('approval:only:three:parts'), isNull);
+      expect(ApprovalRef.decode('approval:p::t:r:n'), isNull, reason: 'no conversation');
+      expect(ApprovalRef.decode('approval:%E0%A4:c:t:r:n'), isNull, reason: 'broken escapes');
+      expect([approveAction, denyAction, replyAction, null, 'other'].map(approvalAction), [ApprovalAction.approve, ApprovalAction.deny, ApprovalAction.reply, null, null]);
+    });
+
+    test('the iOS category has the three buttons, each needing the phone unlocked; 回复 takes text', () {
+      final category = approvalCategories.single;
+      expect(category.identifier, approvalCategory);
+      expect(category.actions.map((action) => (action.identifier, action.title)), [(approveAction, '批准'), (denyAction, '拒绝'), (replyAction, '回复')]);
+      for (final action in category.actions) {
+        expect(action.options, contains(DarwinNotificationActionOption.authenticationRequired));
+        expect(action.options, isNot(contains(DarwinNotificationActionOption.foreground)), reason: 'settled in the background, the App stays closed');
+      }
+      expect(category.actions.last.type.name, 'text');
+      expect(category.actions.last.buttonTitle, '发送');
+      expect(notificationSettings().iOS!.notificationCategories, approvalCategories);
+    });
+
+    /// A backend whose conversation c1 has turns [t1, t2]; [permission] is what t2 waits on.
+    ({BackendClient client, List<(String, String, Map)> calls}) backend({Map<String, dynamic>? permission, int status = 200}) {
+      final calls = <(String, String, Map)>[];
+      http.Response json(Object value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
+      final mock = MockClient((request) async {
+        final path = request.url.path.replaceFirst('/v1/', '');
+        if (path == 'health') return json({'service': 'coderfleet-node'}, 200);
+        calls.add((request.method, path, request.body.isEmpty ? const {} : jsonDecode(request.body) as Map));
+        if (status != 200) return json({'error': '这一步已经处理过了'}, status);
+        Map<String, dynamic> turn(String id, Map<String, dynamic>? permission) => {'id': id, 'prompt': '', 'status': 'running', 'tools': [], 'blocks': [], 'permission': permission};
+        if (path == 'conversations/c1/changes') {
+          expect(request.url.queryParameters['wait'], '0', reason: 'read now, not a long poll');
+          return json({'etag': 'e', 'full': true, 'order': ['t1', 't2'], 'followUps': [], 'turns': [turn('t1', null), turn('t2', permission)]}, 200);
+        }
+        if (path == 'conversations/c1/turns') return json({'delivered': 'message'}, 200);
+        return json({'accepted': true}, 200);
+      });
+      return (client: BackendClient(Profile(id: 'home', name: 'n', token: 'cfd_t', addresses: ['http://mac:8877']), client: mock), calls: calls);
+    }
+    // The feed's turn may not be the waiting one (an older turn of the same conversation): the request's id decides.
+    const ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: 'p9', name: '改端口');
+    final approval = {'id': 'p9', 'title': 'Bash', 'details': '{}', 'allow': true};
+
+    test('批准 and 拒绝 decide the very request, on the turn that waits on it', () async {
+      for (final (action, decision, said) in [(ApprovalAction.approve, 'allow', '已批准'), (ApprovalAction.deny, 'deny', '已拒绝')]) {
+        final b = backend(permission: approval);
+        final outcome = await settleApproval(b.client, ref, action);
+        expect((outcome.done, outcome.message), (true, said));
+        expect(b.calls.last.$1, 'POST');
+        expect(b.calls.last.$2, 'turns/t2/permission');
+        expect(b.calls.last.$3, {'id': 'p9', 'decision': decision});
+      }
+    });
+
+    test('what the buttons cannot settle is left to the App, and nothing is decided', () async {
+      for (final (permission, action, said) in <(Map<String, dynamic>?, ApprovalAction, String)>[
+        (null, ApprovalAction.approve, '已经处理过'), // answered meanwhile, on the desktop or 领航
+        ({...approval, 'id': 'p10'}, ApprovalAction.deny, '已经处理过'), // a newer request: this one is not the one shown
+        ({...approval, 'questions': [{'question': '用哪个？', 'header': '', 'multiSelect': false, 'options': []}]}, ApprovalAction.approve, '要你回答的问题'),
+        ({...approval, 'allow': false}, ApprovalAction.approve, '不能直接批准'),
+      ]) {
+        final b = backend(permission: permission);
+        final outcome = await settleApproval(b.client, ref, action);
+        expect(outcome.done, isFalse);
+        expect(outcome.message, contains(said));
+        expect(b.calls.where((call) => call.$1 == 'POST'), isEmpty);
+      }
+      // One that may not be allowed can still be refused.
+      final b = backend(permission: {...approval, 'allow': false});
+      expect((await settleApproval(b.client, ref, ApprovalAction.deny)).done, isTrue);
+    });
+
+    test('回复 sends the text into the conversation; empty text sends nothing; the backend\'s refusal is said', () async {
+      final b = backend(permission: approval);
+      final outcome = await settleApproval(b.client, ref, ApprovalAction.reply, text: '  先别改端口，看看配置  ');
+      expect(outcome.done, isTrue);
+      expect(outcome.message, contains('插进正在进行的这一轮'));
+      expect(b.calls.single.$2, 'conversations/c1/turns');
+      expect(b.calls.single.$3['prompt'], '先别改端口，看看配置');
+      final empty = backend(permission: approval);
+      expect((await settleApproval(empty.client, ref, ApprovalAction.reply, text: ' ')).done, isFalse);
+      expect(empty.calls, isEmpty);
+      final refused = backend(permission: approval, status: 409);
+      expect(await settleApproval(refused.client, ref, ApprovalAction.approve), (done: false, message: '这一步已经处理过了'));
+    });
+  });
+
+  testWidgets('in the background a wait notifies with what its buttons need, and 批准 settles it on the backend', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final notifier = FakeNotifier();
+    final target = backend.conversation('coderfleet', '改监听端口', status: 'running');
+    await pumpApp(tester, backend, notifier: notifier);
+    await lifecycle(tester, background);
+    await settle(tester, 3);
+    final turn = backend.addTurn(target['id'] as String, {'prompt': '改端口', 'status': 'running', 'tools': [{'id': 'b1', 'title': 'Bash', 'status': 'waiting'}],
+      'permission': {'id': 'req-7', 'title': 'Bash', 'allow': true, 'toolId': 'b1', 'details': '{}'}});
+    await settle(tester);
+    final event = notifier.shown.single;
+    expect(event.kind, ConversationEventKind.attention);
+    final ref = event.approval!;
+    expect((ref.profile, ref.conversation, ref.request), (profile.id, target['id'], 'req-7'));
+
+    final client = BackendClient(Profile(id: profile.id, name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
+    final outcome = await tester.runAsync(() => settleApproval(client, ApprovalRef.decode(ref.encode())!, ApprovalAction.approve));
+    expect(outcome, (done: true, message: '已批准'));
+    expect(turn['permission'], isNull);
+    expect((turn['tools'] as List).single['status'], 'completed');
     await lifecycle(tester, foreground);
     await teardown(tester);
   });
