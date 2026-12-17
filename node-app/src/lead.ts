@@ -2127,7 +2127,9 @@ export class Lead {
    */
   private advised(ask: Ask): { answer?: string; answers?: Record<string, string>; follow?: boolean } | undefined {
     if (ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') return undefined;
-    if (ask.questions?.length) return ask.questions.every(item => item.lean && item.options.length) ? { answers: Object.fromEntries(ask.questions.map(item => [item.question, item.options[0]?.label ?? ''])) } : undefined;
+    // ask_user puts the option it leans to first; a view on each question, or one for the whole card, says it has one.
+    if (ask.questions?.length) return ask.questions.every(item => item.options.length) && (ask.questions.every(item => item.lean) || plain(ask.lean))
+      ? { answers: Object.fromEntries(ask.questions.map(item => [item.question, item.options[0]?.label ?? ''])) } : undefined;
     const lean = plain(ask.lean);
     if (!lean) return undefined;
     const given = ask.options.filter(option => option !== MINE);

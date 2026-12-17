@@ -286,12 +286,18 @@ test('where the user did not do as advised is what the model reads next, and is 
     const lead = r.lead();
     r.w.script = ({ event, results }) => results || !/这一轮结束了/.test(event) ? ''
       : /第四次/.test(event) ? [['ask_user', { conversation: about(event), question: '旧问题要不要修', lean: '修，你前三次有两次这么定' }]]
+        : /推送/.test(event) ? [['ask_user', { conversation: about(event), question: '要不要推', lean: '建议推，好上真机看', questions: [{ question: '7 个提交要推到 main 吗？', options: [{ label: '推送到 main（建议）' }, { label: '先不推' }] }] }]]
         : [['ask_user', { conversation: about(event), question: '旧问题要不要修', lean: '先不修，不影响这次改动' }]];
     // Three times it advised 先不修: twice the user answered otherwise on the card, once as advised.
     const a = r.w.conv('列表改版'); ended(r.w, a, 0, { answer: '发现一个旧问题，修吗' });
     const b = r.w.conv('详情页'); ended(r.w, b, 0, { answer: '有个旧问题，修吗' });
     const c = r.w.conv('设置页'); ended(r.w, c, 0, { answer: '还有个旧问题，修吗' });
+    // A card split into questions with its view on the whole card only: the first option of each is the advice.
+    const e = r.w.conv('推送'); ended(r.w, e, 0, { answer: '推送吗' });
     await r.settle(lead);
+    const pushed = asks(lead).find(item => item.conversationId === e.id);
+    assert.equal(pushed.advised, true);
+    await lead.answerAsk(pushed.id, { answers: { '7 个提交要推到 main 吗？': '推送到 main（建议）' } });
     // (Each conversation works for a task of its own, so the three are looked at at once: their cards come in any order.)
     const [first, second, third] = [a, b, c].map(conversation => asks(lead).find(item => item.conversationId === conversation.id));
     await lead.answerAsk(first.id, { answer: '要修复的' });
