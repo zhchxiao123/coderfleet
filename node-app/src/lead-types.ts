@@ -31,6 +31,8 @@ export type ScheduleChange =
 /** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
 /** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
 export type Answerer = 'user' | 'lead';
+/** One push the user may grant on a card: which conversation's, of what, and the answer that grants it. */
+export interface PushGrant { readonly conversationId: string; readonly remote: string; readonly branch: string; readonly commit: string; readonly question: string; readonly option: string }
 /**
  * How a card closed without an answer on it (`resolved.by === 'elsewhere'`), as far as it is known:
  * `you`: the user dealt with it themselves (typed in the conversation or the task, or took the conversation back);
@@ -105,6 +107,12 @@ export interface Ask extends Base {
   /** Written while the user was in its conversation themselves (a turn they typed there had just ended): until this moment it
    *  waits for nobody and shows nowhere; closed before it (they answered there), it never showed. lead.ts `OWN_TURN_MS`. */
   readonly heldUntil?: string;
+  /**
+   * (A `decide` card.) What picking `option` of `question` lets through once without asking again: the push of exactly
+   * `commit`, the head of `branch` in that conversation's project when the card was written (read by 领航 itself there, not
+   * taken from anybody's words), to `remote`. Said on the option itself, so the user decides knowing it. lead.ts `pushGranted`.
+   */
+  readonly grant?: PushGrant;
   /** What waits for the user, in a line or two. */
   readonly asked: string;
   /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
@@ -190,6 +198,12 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
     /** (A `decide` card.) Files of the user's given with the answer: the task's session may hand them on with what it says. */
     readonly attachments?: readonly string[] })
   | (Base & { readonly type: 'undone'; readonly did: string })
+  /**
+   * The user picked the answer of a card that grants a push (`Ask.grant`): good once, until `until`, for that conversation
+   * pushing exactly that commit. `used`: the turn it was spent on (written as a line of its own, the grant's `ask` again);
+   * from then on it lets nothing through.
+   */
+  | (Base & { readonly type: 'granted'; readonly ask: string; readonly conversationId: string; readonly remote?: string; readonly branch?: string; readonly commit?: string; readonly until?: string; readonly used?: string })
   /**
    * What became of words the user said while a run went on, after they were said: put into that run (`into`, 插话), back to
    * waiting for a run of their own (no `into`, 排队), or taken back before anything read them (`withdrawn`). Replayed onto the

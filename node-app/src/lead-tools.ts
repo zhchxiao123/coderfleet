@@ -130,6 +130,9 @@ export const TASK_ASK = tool('ask_user', '要用户定的事，出一张卡片�
   conversation: { ...str, description: '这件事是哪个对话的就写它的 ID；它正等着批准一个操作或回答一道选择题时，卡片就是那个操作或那道题，用户在卡片上直接批或答' },
   rule: { ...str, description: '只在等批准的操作上填：用户要是说「这类以后你直接批」，该记下的那条规矩，一句话，范围写窄写具体；合并、推送、发布、部署、删除这类回不了头的事不写；拿不准就留空' },
   questions: ASK_QUESTIONS,
+  push: { type: 'object', description: '只在这张卡片问的就是「某个对话已经提交在本地的改动，要不要推到远端主分支」时填：用户选了你指明的那个选项，就等于批准那一次推送，之后那个对话推这个提交时不用再问他一遍（只这一个提交、只一次，半小时内有效）。conversation 写那个对话的 ID，question 和 option 照 questions 里那道题和「推」的那个选项原样写。要推的是哪个提交由系统自己去读，不用你写。别的情况不要填', properties: {
+    conversation: { ...str, description: '要推送的那个对话的 ID（这件任务里、直接在项目目录里做的对话）' }, question: { ...str, description: 'questions 里问要不要推的那道题，原样' }, option: { ...str, description: '那道题里表示「推」的选项，原样' },
+  }, required: ['conversation', 'question', 'option'] },
 }, ['question']);
 /** In a task's run on the user's words: a card of the task's session the user settled by those words, closed. */
 export const CLOSE_CARD = tool('close_card', '用户在这件任务里说的话定了你出的一张卡片问的事（或者说不用定了）：关掉那张卡片，写清他怎么定的；之后照他说的办。他没说到的卡片别关。', {

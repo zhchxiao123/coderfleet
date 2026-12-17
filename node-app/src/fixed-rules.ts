@@ -158,6 +158,8 @@ function precious(target: string, cwd: string, root = cwd): boolean {
   return [cwd, root].some(dir => Boolean(dir) && (posix.normalize(dir) === path || posix.normalize(dir).startsWith(path + '/')));
 }
 
+/** The fixed rule a push straight to a main branch trips. */
+export const PUSH_MAIN = '要直接推送到主分支';
 function git(args: readonly string[]): string {
   let index = 0;
   while (index < args.length && args[index]?.startsWith('-')) index += args[index] === '-C' || args[index] === '-c' ? 2 : 1;
@@ -176,7 +178,7 @@ function git(args: readonly string[]): string {
     if (ref.startsWith(':')) return '要删除远端的分支或 tag';
     const to = ref.slice(ref.indexOf(':') + 1);
     if (to.startsWith('refs/tags/') || /^(?:[\w-]+-)?v\d+(?:\.\d+)+/.test(to)) return '要推送 tag（可能触发发布）';
-    if (MAIN_BRANCHES.test(to.replace(/^refs\/heads\//, ''))) return '要直接推送到主分支';
+    if (MAIN_BRANCHES.test(to.replace(/^refs\/heads\//, ''))) return PUSH_MAIN;
   }
   return '';
 }
@@ -239,6 +241,44 @@ function rule(words: readonly string[], heres: readonly string[], cwd: string, d
     }
   }
   return '';
+}
+
+/** Commands that only print, and the git subcommands that only read (or fetch): what may stand beside a granted push. */
+const PRINTS = new Set(['echo', 'head', 'tail', 'wc', 'true']);
+const GIT_READS = new Set(['log', 'status', 'diff', 'show', 'rev-parse']);
+const PUSH_FLAGS = new Set(['-u', '--set-upstream', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress', '--porcelain']);
+const REF_NAME = /^[A-Za-z0-9][\w./-]*$/;
+/**
+ * Whether a command is one plain push of `branch` to `remote` and otherwise only looks: what a decision the user gave on a
+ * card for exactly that push may let through without asking again (lead.ts `pushGranted`). Read strictly, since whatever is
+ * beside the push runs before it: `git push <remote> <branch>` once, with no option that changes what is pushed or where, and
+ * around it only `git fetch <remote> [<branch>]`, the git subcommands that read, and commands that print. Nothing that moves
+ * a branch, changes the directory, the remote or the environment, no substitution, no file written. Anything else is false,
+ * and the push is asked of the user as every other.
+ */
+export function onlyPushes(command: string, remote: string, branch: string): boolean {
+  if (!REF_NAME.test(branch) || !REF_NAME.test(remote)) return false;
+  const nested: string[] = [];
+  const simples = split(command, nested);
+  if (nested.length || !simples.length) return false;
+  let pushes = 0;
+  for (const simple of simples) {
+    if (simple.heres.length || simple.files.some(file => !['&1', '&2', '/dev/null'].includes(file))) return false;
+    const [name, ...args] = simple.words;
+    if (!name || simple.words.some(word => /[$`*?{}~]|^-c$|^--output/.test(word))) return false;
+    if (PRINTS.has(name)) continue;
+    if (name !== 'git') return false;
+    const [sub, ...rest] = args;
+    if (sub === 'push') {
+      const refs = rest.filter(arg => !arg.startsWith('-'));
+      if (rest.some(arg => arg.startsWith('-') && !PUSH_FLAGS.has(arg))) return false;
+      if (refs.length !== 2 || refs[0] !== remote || (refs[1] !== branch && refs[1] !== branch + ':' + branch)) return false;
+      pushes += 1;
+    } else if (sub === 'fetch') {
+      if (rest.some(arg => !(arg === '-q' || arg === '--quiet' || REF_NAME.test(arg)))) return false;
+    } else if (!sub || !GIT_READS.has(sub)) return false;
+  }
+  return pushes === 1;
 }
 
 /** Why a shell command must wait for the person, read as a shell would read it; '' when nothing in it is serious. */
