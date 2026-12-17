@@ -1579,7 +1579,7 @@ test('the bar says how much 领航 settled today against what it handed over, an
   assert.deepEqual(shown.drawer.one('lead-ledger-nums').children.map(node => node.textContent), ['3替你办了', '2交给你定', '1还在等你']);
   // One line per kind of thing, folded: no wall of every approval's reason, no list of the rules.
   const kinds = () => shown.drawer.all('lead-ledger-kind');
-  assert.deepEqual(kinds().map(node => node.textContent), ['›批了 1 个操作', '›答了 1 个提问', '›确认 1 件做完', '›2 件', '›它照着办的规矩、记忆和打法，点开看、直接改']);
+  assert.deepEqual(kinds().map(node => node.textContent), ['›批了 1 个操作', '›答了 1 个提问', '›确认 1 件做完', '›2 件', '›已结束 1 件', '›它照着办的规矩、记忆和打法，点开看、直接改']);
   assert.equal(shown.drawer.all('lead-dq-row').length, 0);
   assert.equal(shown.drawer.all('lead-rules').length, 0);
   // A kind unfolds to its own lines and stays so; the others stay folded.

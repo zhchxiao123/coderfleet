@@ -109,8 +109,9 @@
   function ticket(id) {
     const t = board()?.tasks.find(t=>t.id===id);
     if (!t) return null;
+    // (With every project in one thread, the task says whose it is: its project, small, before its name.)
     return h('button.lb-ticket', { title: '查看任务 · ' + t.title, on: { click: () => open(id) } },
-      CF.icon('tasks', 15), h('b',t.title), h('span.lb-kicker' + kicker(t), statusText(t)), CF.icon('chevron',14));
+      CF.icon('tasks', 15), !channel && t.project ? h('span.lb-ticket-project', t.project) : null, h('b',t.title), h('span.lb-kicker' + kicker(t), statusText(t)), CF.icon('chevron',14));
   }
   function dialog(title, fields, submit, save, subtitle) {
     const sheet = CF.sheet({ title, subtitle }, () => fields);

@@ -179,7 +179,13 @@
    * gives 领航's view alone as the answer), 领航转过去; one dealt with in its own conversation has no words.
    */
   const decided = (resolved, item) => item?.kind === 'tool' && resolved?.by === 'elsewhere' ? ['工具关了或删了，没调用', ''] : resolved?.by === 'user' ? [resolved.follow ? '你按建议定了' : '你说', resolved.answer ?? '']
-    : resolved?.by === 'lead' ? ['领航转过去', resolved.answer ?? ''] : ['已在对话里处理', ''];
+    : resolved?.by === 'lead' ? ['领航转过去', resolved.answer ?? ''] : [HOW[resolved?.how] ?? '已在对话里处理', ''];
+  /**
+   * How a card closed without an answer on it, in the user's words (`resolved.how`, lead-types.ts `ClosedHow`). A line an older
+   * backend wrote has none, and keeps the old wording.
+   */
+  const HOW = { you: '你在对话里回了', lead: '我接着转了话', auto: '自动接着推进了', approved: '在对话里批了', denied: '被拒了，没执行', timeout: '超时没人批，没执行',
+    task: '任务变了', paused: '关了自动推进', void: '作废了' };
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation), '→') : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.
@@ -308,9 +314,11 @@
     playbook: { asks: '存成打法？', yes: '存下', kept: '存下了打法：', tab: 'playbooks', note: '只是做法，不当授权：批准、合并、推送还是照规矩来。' },
   };
   /** Keeps it or waves it off. */
+  // (Settled, it leaves the main thread: said once here, and kept in 规矩 where it can be changed or taken out.)
   const settleRemember = (button, item, action) => CF.busy(button, async () => {
     await CF.api('POST', 'lead/remember/' + item.id, { action });
     await CF.lead.refresh();
+    CF.toast?.(action === 'save' ? (REMEMBER[item.target] ?? REMEMBER.memory).kept.replace(/：$/, '') + '，在「规矩」里能改、能删' : '没记');
   });
   /**
    * A 记住？ row, in the thread, on top of 等你, or on its tab of the 规矩 sheet: the line as it would be written, where it came from
@@ -669,7 +677,44 @@
     return answersInline(item) ? pendingAskNode(item) : waitingRow(item);
   }
   function askNode(item) {
-    return item.resolved ? resolvedRow(item) : !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
+    if (item.resolved) return item.alert ? alertRow(item) : waitLines && compactView() ? decidedLine(item) : resolvedRow(item);
+    return !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
+  }
+
+  /**
+   * An operation that did not run because nobody answered its card in time, or it was refused away from the card (`alert`, the
+   * backend's words): the one kind of closed card the main thread keeps, never folded, since the user may have counted on it.
+   */
+  function alertRow(item) {
+    const node = h('div.lead-alert', { role: 'note' }, CF.icon('alert', 15), h('span.a-text', item.alert),
+      item.conversationId ? h('button.lead-link', { on: { click: () => openConversation(item) } }, '打开对话') : null, stamp(item.resolved?.at || item.at));
+    node.dataset.ask = item.id;
+    return node;
+  }
+
+  /** What the user picked, without the question each pick answers and without a 「（建议）」 an option's label carried. */
+  const pickedWords = item => {
+    const lines = String(item.resolved?.answer ?? '').split('\n').map(line => line.trim()).filter(Boolean);
+    const questions = (item.questions ?? []).map(question => question.question);
+    return lines.map(line => { const asked = questions.find(question => line.startsWith(question + '：')); return asked ? line.slice(asked.length + 1) : line; })
+      .map(line => line.replace(/\s*[（(]\s*(?:我的)?(?:建议|推荐)\s*[）)]\s*/g, ' ').trim()).filter(Boolean).join('；');
+  };
+  /**
+   * A card the user (or 领航 for them) answered, in the main thread: one faint line, what was decided. Not the question again,
+   * not the command an approval was about (why it was asked says what it was). Opens the card as it was.
+   */
+  function decidedLine(item, under = false) {
+    const [who] = decided(item.resolved, item);
+    const answer = plain(pickedWords(item));
+    const approval = item.kind === 'approval';
+    const verb = approval ? (answer === '拒绝' ? '你拒了' : item.resolved?.by === 'lead' ? '我按你的话批了' : '你批了') : who === '你说' ? '你定了' : who;
+    const what = approval ? clip(plain(item.why || item.title || summaryOf(item)), 80) : answer || clip(summaryOf(item), 80);
+    const node = h('button.lead-decided', { 'aria-haspopup': 'dialog', title: clip(summaryOf(item), 200), on: { click: () => openDrawer(item.id) } },
+      // (On its own in the thread it says which conversation; under its task's name it need not.)
+      under ? null : dot(item.projectId), under || !item.conversation ? null : h('span.d-conv', item.conversation),
+      h('span.d-who', verb), h('span.d-what', what), stamp(item.resolved?.at || item.at));
+    node.dataset.ask = item.id;
+    return node;
   }
 
   /**
@@ -951,7 +996,7 @@
   const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undo && !item.undone);
   // A card dealt with in its own conversation folds whether or not its turn had files: the user saw them there, and the folded line says how many came back.
   const resolvedElsewhere = item => Boolean(item) && item.type === 'ask' && item.resolved?.by === 'elsewhere';
-  const foldable = item => quiet(item) || resolvedElsewhere(item);
+  const foldable = item => quiet(item) || (resolvedElsewhere(item) && !item.alert);
   const SEEN_SAID = '做完了，我看过，没有留事情给你';
   /** What 领航 did or saw, in its words (the row names the conversation). */
   const quietSaid = item => item.type === 'seen' ? SEEN_SAID : (DID[item.action] || (entry => ['in', entry.action]))(item)[1];
@@ -1024,12 +1069,13 @@
     const today = (state.items ?? []).filter(item => item.at && CF.daysAgo(item.at) <= 0);
     const done = today.filter(item => item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undone);
     const asked = today.filter(item => item.type === 'ask' && item.resolved?.by !== 'elsewhere');
-    return { done, asked, waiting: waitingAsks(state).length };
+    const elsewhere = today.filter(resolvedElsewhere);
+    return { done, asked, elsewhere, waiting: waitingAsks(state).length };
   }
   /** Which kinds in the day's ledger are unfolded. */
   const ledgerOpen = new Set();
   function ledgerBody(state) {
-    const { done, asked, waiting } = ledger(state);
+    const { done, asked, elsewhere, waiting } = ledger(state);
     const section = (title, ...body) => h('section', h('h4', title), body);
     const num = (value, label) => h('div', h('b', String(value)), h('span', label));
     // What it did, by kind; each kind unfolds to its own lines (newest first), and a line opens its conversation.
@@ -1055,6 +1101,11 @@
         h('div.lead-ledger-nums', num(done.length, '替你办了'), num(asked.length, '交给你定'), num(waiting, '还在等你')),
         kinds.length ? section('替你办了的', kinds.map(([key, verb, unit, list]) => group(key, [verb + ' ', h('b', String(list.length)), ' ' + unit], list, quietSaid))) : null,
         asked.length ? section('交给你定的', group('asked', [h('b', String(asked.length)), ' 件'], asked, item => clip(summaryOf(item), 60))) : null,
+        // Cards that closed with no answer on them (not in the main thread): how each came to need none, the ones that did not run first.
+        elsewhere.length ? section('没在卡片上回就结束的', ['timeout', 'denied', 'you', 'lead', 'auto', 'approved', 'task', 'paused', 'void', ''].flatMap(how => {
+          const list = elsewhere.filter(item => (item.resolved.how ?? '') === how);
+          return list.length ? [group('how:' + how, [HOW[how] ?? '已结束', ' ', h('b', String(list.length)), ' 件'], list, item => clip(summaryOf(item), 60))] : [];
+        })) : null,
         section('规矩', h('button.lead-ledger-kind', { on: { click: () => { closeDrawer(); rulesSheet(); } } }, h('span.chev', '›'), h('span', '它照着办的规矩、记忆和打法，点开看、直接改')))),
       h('div.df', h('span.answered', '想加规矩或改一条，点开「规矩」直接改，或者跟它说「记成规矩：…」。')),
     ];
@@ -1066,38 +1117,62 @@
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
 
-  // Fold only unsolicited task updates. Direct answers keep their position, even
-  // when their user line is on an earlier page. Never rewrite the saved items.
+  /** The task a line belongs to: its own, or the one its conversation works for. */
+  const taskOf = item => item.taskId || (item.conversationId && view()?.board?.tasks.find(task => task.conversations?.includes(item.conversationId))?.id) || '';
+  /** A card the user answered with 我去看 only: they went to look, and the line says nothing more. */
+  const wentToLook = item => item.type === 'ask' && item.resolved?.by === 'user' && item.resolved.answer === MINE;
+  /** A card answered on the card (by the user, or 领航 passing their words on): what was decided, for the line of its task. */
+  const decidedCard = item => item.type === 'ask' && item.resolved && item.resolved.by !== 'elsewhere' && !item.alert;
+
+  // The main thread with a board: what the user said and was answered, and one block for each task that has something to
+  // say (its latest words, the earlier ones and what the user decided there folded under it). What needs nothing of the user
+  // is not here (`threadRole` 'activity', the backend's reading; 完整来往 has every line). Never rewrites the saved items.
   function timeline(items) {
     const lines = items.filter(item => !item.progressId);
     if (!compactView()) return lines;
     const updates = new Map(), reported = new Set();
-    const important = item => item.files?.length || item.undo || item.undone || item.error || item.ok === false || item.steps?.some(s=>s.status==='failed');
-    const update = item => item.threadRole ? item.threadRole==='update' : !item.requestId && !item.proactive && !important(item);
+    // (A step that failed along the way is in 执行过程; with the backend's reading at hand it alone does not make a line stand apart.)
+    const important = item => item.files?.length || item.undo || item.undone || item.error || item.ok === false || (!item.threadRole && item.steps?.some(s=>s.status==='failed'));
+    const update = item => item.threadRole ? item.threadRole==='update' || (item.threadRole==='main' && !item.requestId && !item.proactive && !important(item)) : !item.requestId && !item.proactive && !important(item);
+    const hidden = item => item.threadRole === 'activity' || wentToLook(item) || (item.type === 'remember' && item.done);
     for (const item of lines) {
-      if (item.type !== 'lead' || !item.taskId) continue;
+      if (item.type !== 'lead' || !item.taskId || hidden(item)) continue;
       reported.add(item.taskId);
       if (!update(item)) continue;
       if (!updates.has(item.taskId)) updates.set(item.taskId, []);
       updates.get(item.taskId).push(item);
     }
+    // What the user decided on a task's cards goes under that task's block when it has one further down (the words that
+    // came of the decision); with none yet it stays a line where it was answered.
+    const decided = new Map();
+    for (const [index, item] of lines.entries()) {
+      if (!decidedCard(item) || hidden(item)) continue;
+      const task = taskOf(item), last = task && updates.get(task)?.at(-1);
+      if (last && lines.indexOf(last) > index) decided.set(task, [...(decided.get(task) ?? []), item]);
+    }
+    const moved = new Set([...decided.values()].flat());
     return lines.flatMap(item => {
+      if (hidden(item) || moved.has(item)) return [];
       if (important(item)) return [item];
       if (item.type === 'lead' && item.taskId && update(item)) {
         const list = updates.get(item.taskId);
-        return item === list.at(-1) ? [{ ...item, previous: list.slice(0,-1) }] : [];
+        return item === list.at(-1) ? [{ ...item, previous: list.slice(0,-1), decided: decided.get(item.taskId) ?? [] }] : [];
       }
       if (item.type === 'did' && item.action === 'start' && reported.has(item.taskId)) return [];
-      if (item.threadRole) return item.threadRole==='activity' ? [] : [item];
+      if (item.threadRole) return [item];
       return quiet(item) || item.type === 'tool' ? [] : [item];
     });
   }
+  /** A task line's words without the task's own title in front (lines an older backend wrote start with 「title」). */
+  const taskWords = text => String(text ?? '').replace(/^「[^」]{1,80}」(?=整体核对|已核对|已交付)/, '');
+  /** What the user decided on the task's cards before its latest words: faint lines, under the task's name. */
+  const decidedUnder = item => item.decided?.length ? h('div.lead-decided-list', item.decided.map(entry => decidedLine(entry, true))) : null;
   function earlierUpdates(item) {
-    if (!item.previous.length) return null;
+    if (!item.previous?.length) return null;
     const key = JSON.stringify([CF.state.backendId, 'updates', item.taskId]);
     const body = h('div');
     const fill = () => body.replaceChildren(...item.previous.map(old =>
-      leadMsg(words(old.text), leadFoot(old.at, CF.copyButton(old.text,'.turn-action.msg-copy'), process(old)))));
+      leadMsg(words(taskWords(old.text)), leadFoot(old.at, CF.copyButton(old.text,'.turn-action.msg-copy'), process(old)))));
     const details = h('details', { open: groups.has(key) || null, on: { toggle: () => {
       if (!details.isConnected) return;
       if (details.open) { groups.add(key); fill(); }
@@ -1117,7 +1192,7 @@
     if (item.live) return leadMsg(head, CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => liveRequests(view()).find(t=>t.id===item.requestId)?.draft || item.text), ...attachedNodes);
     // Kept while its words were still being written out: they go on where they were.
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
-    let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
+    let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.previous ? taskWords(item.text) : item.text), item.text);
     // A report nobody asked for (a task's update or hand-back) that takes much room as laid out: its first lines, the whole one click
     // away (and on the task's page). By its height at this width and text size, not by how many characters or lines it has (as on the phone).
     const wholeKey = 'whole:' + item.id;
@@ -1133,7 +1208,7 @@
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     if (item.previous) return h('section.lead-update',
-      CF.leadBoard?.ticket(item.taskId) ?? head, earlierUpdates(item),
+      CF.leadBoard?.ticket(item.taskId) ?? head, earlierUpdates(item), decidedUnder(item),
       said, ...attachedNodes, leadFoot(item.at, copy, process(item)));
     return leadMsg(
       head,

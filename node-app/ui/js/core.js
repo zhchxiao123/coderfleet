@@ -105,6 +105,7 @@
     tune: '<path d="M2.5 5.2h5.8M12.1 5.2h1.4M2.5 10.8h1.4M7.7 10.8h5.8"/><circle class="f" cx="10.2" cy="5.2" r="1.9"/><circle class="f" cx="5.8" cy="10.8" r="1.9"/>',
     server: '<rect class="f" x="2.5" y="2.5" width="11" height="4.6" rx="1.3"/><rect class="f" x="2.5" y="8.9" width="11" height="4.6" rx="1.3"/><path d="M5 4.8h.01M5 11.2h.01" stroke-width="2"/>',
     link: '<path d="M6.5 9.5 9.5 6.5M7 4.5 8.2 3.3a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8"/>',
+    alert: '<path d="M8 2.4 14.2 13.2H1.8z"/><path d="M8 6.6v3.1M8 11.5h.01"/>',
   };
   CF.icon = (name, size = 16) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
