@@ -14,25 +14,6 @@ export function separate(words: string, scope?: Scope) {
     || /^(?:另外|此外|除此之外|另请|再帮我|再麻烦你)[，,\s]*(?:帮我|请)?(?:调研|研究|调查|开发|设计|排查|分析|规划|整理|检查|修复|实现|创建|新建|写)/u.test(words);
 }
 
-/**
- * Words said while a run on the user's earlier request is going on that go into that run: only those that say they add to or
- * change it (顺便、还有、改成、别…). Anything else is a request of its own, and runs apart: taken into the wrong run, a new request
- * would be read, dispatched and stopped together with the earlier one.
- */
-export function follows(words: string) {
-  const line = words.trim();
-  // Words that say so wherever they open the sentence (首页顺便也看下…), and short ones that do only at its start (也查网络、别动签名).
-  return /^.{0,10}?(?:顺便|顺带|另外再|再加上|刚才那|刚刚那|上面那|前面那|改成|改为|换成)/u.test(line)
-    || /^(?:请|那|那就)?(?:还有|再加|再把|并且|而且|同时|也|刚才|刚刚|不要|别|不用|先别|只要|记得|注意|补充|对了)/u.test(line);
-}
-
-/** Whether the words name a project the earlier request does not: then they are about other work, whatever they start with. */
-export function elsewhere(words: string, earlier: string, projects: readonly string[]) {
-  const names = (s: string) => new Set(projects.filter(id => new RegExp('(?:^|[^A-Za-z0-9_.-])' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_.-])', 'iu').test(s)));
-  const before = names(earlier);
-  return [...names(words)].some(id => !before.has(id));
-}
-
 export function haltCommand(words:string) {
   const line=words.trim().replace(/[！!。]+$/u,'');
   if (/^(?:请)?(?:先|现在|马上|立即)?(?:停一下|停下|停掉|停止|别做了|不要继续了)(?:这个任务|这件事|执行)?$/u.test(line)) return 'stop';

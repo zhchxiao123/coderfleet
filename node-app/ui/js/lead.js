@@ -1177,6 +1177,31 @@
   }
 
   /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 and 执行过程 (it opens upwards, over the thread). */
+  /**
+   * Words said while 领航 answers that nothing has read yet, one row each above the box (as DeepSeek Harness's queue): 插话中 (put
+   * into the run going on, read before its next step) or 排队中 (a run of their own after it). Each can be moved to the other, taken
+   * back into the box to edit, or taken back. Moved or taken back once read, the backend says so and nothing changes.
+   */
+  function unreadDock(items, state) {
+    const running = liveRequests(state).length > 0;
+    const act = (button, call) => CF.busy(button, async () => { await call(); await CF.lead.refresh(); });
+    const route = (item, to) => event => act(event.currentTarget, () => CF.api('POST', 'lead/messages/' + item.id + '/route', { to }));
+    const withdraw = (item, edit) => event => act(event.currentTarget, async () => {
+      const back = await CF.api('DELETE', 'lead/messages/' + item.id);
+      if (!edit || !parts) return;
+      const { textarea, draft, autosize } = parts;
+      draft.text = textarea.value = [back.text, textarea.value].filter(Boolean).join('\n');
+      draft.revision++; autosize(); parts.updateSend(); textarea.focus();
+    });
+    return h('div.lead-unread', { role: 'list', 'aria-label': '还没处理的话' }, items.map(item => h('div.lead-unread-row', { role: 'listitem', dataset: { message: item.id } },
+      h('span.state' + (item.steering ? '.steer' : ''), { title: item.steering ? '领航下一步就会看到这句' : '这一轮办完再单独办' }, item.steering ? '插话中' : '排队中'),
+      h('span.words', { title: item.text }, clip(item.text || '（附件）', 80)),
+      h('span.acts', item.steering ? h('button.lead-link', { title: '等这一轮办完，再单独办这句', on: { click: route(item, 'queue') } }, '改为排队')
+        : running ? h('button.lead-link', { title: '插进正在办的这一轮，领航下一步就会看到', on: { click: route(item, 'steer') } }, '插话') : null,
+      item.attachments?.length ? null : h('button.lead-link', { title: '收回到输入框里改', on: { click: withdraw(item, true) } }, '编辑'),
+      h('button.lead-link.drop', { title: '收回这句话', on: { click: withdraw(item, false) } }, '删除')))));
+  }
+
   function backgroundStrip(entries) {
     const key = 'background:' + CF.state.backendId + ':' + CF.leadBoard?.channel();
     const first = entries[0];
@@ -1195,8 +1220,9 @@
     if (item.type === 'user') {
       const time = CF.messageTime(item.at);
       if (item.queued) time?.append(h('span', ' · 已排队'));
-      // Said while 领航 was on the line before: that run took it in, and its answer is for both.
-      else if (item.into) time?.append(h('span', ' · 一起处理'));
+      // Said while 领航 was on the line before (插话): that run read it before its next step, and its answer is for both. It stands
+      // where that run read it: after the first words and what the run did, before its answer (`thread`).
+      else if (item.into) time?.append(h('span', ' · 插话'));
       const turns = liveRequests(view());
       const turn = turns.find(t=>t.id===item.id);
       const task = compactView() && item.taskId && view().board.tasks.find(t=>t.id===item.taskId);
@@ -1708,6 +1734,10 @@
     const own = typeof state.patrol === 'boolean' ? [
       { label: '巡查', checked: state.patrol, run: () => set({ patrol: !state.patrol }) },
       { label: '简报时间 · ' + (state.briefAt || '不发'), run: () => briefSheet(state) }] : [];
+    // What Enter does while 领航 answers: 插话 into that run (the default), or 排队 after it.
+    if (state.busyEnter) own.push(
+      { label: '回复中按 Enter · 插话', checked: state.busyEnter === 'steer', run: () => set({ busyEnter: 'steer' }) },
+      { label: '回复中按 Enter · 排队', checked: state.busyEnter === 'queue', run: () => set({ busyEnter: 'queue' }) });
     const more = [...(spend ? [spend] : []), ...own];
     const button = h('button.btn.ghost.small', { title: '领航的模型、思考量、每天花费上限、巡查和简报时间', on: { click: () => CF.menu(button, [
       ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
@@ -1896,7 +1926,12 @@
     }
     const activeConv = onlyConv ? ((state.watching ?? []).find(item => item.id === onlyConv) ?? CF.findConversation?.(onlyConv)) : null;
     if (onlyConv && !activeConv) onlyConv = '';
-    const filtered = timeline(filterItems(threadItems(state), state));
+    const all = timeline(filterItems(threadItems(state), state));
+    // Words nothing has read yet (排队, or 插话 not read): above the box, where they can still be moved or taken back; in the thread
+    // once read, where they were read.
+    const unread = onlyConv ? [] : all.filter(item => item.type === 'user' && (item.queued || item.steering));
+    // (Words taken back stay a line in the thread, empty and marked so: never shown.)
+    const filtered = all.filter(item => !unread.includes(item) && !item.withdrawn);
     if (!onlyConv) {
       const ids = new Set(filtered.map(item => item.id));
       filtered.unshift(...turns.flatMap(t => t.owner && !ids.has(t.id) ? [t.owner] : []));
@@ -1947,10 +1982,11 @@
     for (const [run, stream] of writing) if (!stream.node.isConnected) { stream.stop(); writing.delete(run); }
     restore();
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
+    // The words not read yet go last, right on top of the box they were typed in (a tray tucked under it).
     notice.replaceChildren(strip, !state.configured
       ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
         h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
-      : null);
+      : null, unread.length ? unreadDock(unread, state) : null);
     textarea.disabled = !state.configured;
   }
 
@@ -2109,7 +2145,7 @@
         sendButton.setAttribute('aria-label', sendButton.title);
         hint.textContent = draft.sending ? '发送中…' : draft.inFlight.size ? '发送中 · '+clip([...draft.inFlight].at(-1).text,28) : sendButton.dataset.stopping ? '正在停止…'
           : stopping ? (state.working === '你的话' ? '领航正在回复' : '领航正在处理') + ' · Esc 停止，也可以继续输入'
-          : target ? 'Enter 回它' : liveRequests(state).length ? '可以继续补充、问进度或交代新任务' : 'Enter 发送';
+          : target ? 'Enter 回它' : liveRequests(state).length ? (state.busyEnter === 'queue' ? 'Enter 排到这一轮之后' : 'Enter 插话，领航下一步就会看到') : 'Enter 发送';
       };
       const stop = async () => {
         const run = composerRun(view());

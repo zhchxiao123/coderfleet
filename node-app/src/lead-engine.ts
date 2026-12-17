@@ -78,9 +78,10 @@ export interface RunOptions {
   /**
    * Called once the run can take what is said while it goes on. `add(text)` puts words before the model's next step, or, said
    * while it writes its last words, has it go on with them; false once the run is past taking any (they are then for a run of
-   * their own).
+   * their own). `takeBack(text)` takes words given to `add` back while the model has not read them yet: true when it had not
+   * (they are then the caller's again), false when it had, or they were never given.
    */
-  onOpen?(add: (text: string) => boolean): void;
+  onOpen?(add: (text: string) => boolean, takeBack: (text: string) => Promise<boolean>): void;
   /** Words given to `add` were put to the model. Any that never are (the run ended first) are the caller's to take up again. */
   onTaken?(text: string): void;
   /** What the run used, once, when it is over, however it ended (answered, failed, stopped, out of time). */
@@ -337,6 +338,17 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       if (!open || ended || late || options.signal?.aborted) return false;
       flying.push(words);
       adding.push(live.steer(words).catch(() => { /* not queued: it stays in `flying`, for one more round */ }));
+      return true;
+    }, async words => {
+      // (Words given a moment ago may not be in pi's queue yet: their steer is let finish first.)
+      await Promise.allSettled([...adding]);
+      if (!flying.includes(words) || !open || ended) return false;
+      // pi keeps what waits for the next step as one queue: emptied, and the others put back in their order. Not in it any
+      // more: the model's next step has them already, and they stay given.
+      const { steering } = live.clearQueue();
+      for (const other of steering) if (other !== words) adding.push(live.steer(other).catch(() => { /* stays in `flying` */ }));
+      if (!steering.includes(words)) return false;
+      flying.splice(flying.indexOf(words), 1);
       return true;
     });
     for (let next = options.prompt, first = true; ; first = false) {

@@ -525,6 +525,16 @@ class BackendClient {
   /// 停止 for 领航's own [run] (as the view named it): ended, not carried on. Already over: nothing happens.
   Future<void> leadStop(String run) => _call('POST', 'lead/stop', body: {'run': run});
 
+  /// Words said while 领航 answers and not read yet: [to] 'steer' puts them into the run going on (插话), 'queue' has them wait
+  /// for a run of their own (排队). Read meanwhile: refused, and said.
+  Future<void> leadRoute(String id, String to) => _call('POST', 'lead/messages/$id/route', body: {'to': to});
+
+  /// Takes back words nothing has read yet; their text comes back, to edit and send again.
+  Future<String> leadWithdraw(String id) async { final text = asMap(await _call('DELETE', 'lead/messages/$id'))['text']; return text is String ? text : ''; }
+
+  /// What sending does while 领航 answers: 'steer' (插话) or 'queue' (排队).
+  Future<void> leadBusyEnter(String value) => _call('PUT', 'lead/model', body: {'busyEnter': value});
+
   /// Which model 领航 judges with: one of [LeadView.names], '' for the first.
   Future<void> leadModel(String name) => _call('PUT', 'lead/model', body: {'model': name});
 

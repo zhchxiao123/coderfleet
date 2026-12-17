@@ -2572,7 +2572,8 @@ test('a saved lead message and the next draft do not wait for refresh, regress o
     resolve({ item });
     return item;
   }));
-  const bubbles = () => box.container.all('user-msg');
+  // (Words that wait their turn are a row above the box, not a bubble in the thread: both count here.)
+  const bubbles = () => [...box.container.all('user-msg'), ...box.container.all('lead-unread-row')];
   box.type('相同内容');
   box.send.click();
   box.textarea.fire('keydown', { key: 'Enter' });
@@ -2710,23 +2711,40 @@ test('runs going on for events are listed under the thread, each with the step i
   assert.equal(box.container.all('lead-going').length, 0);
 });
 
-test('words the run took in while it went on sit under the line it began on, marked 一起处理; its answer comes under both, above what is queued', async () => {
-  const { CF, visit } = page();
+test('words the run read while it went on (插话) sit after its first words and before its answer; words not read yet wait above the box, movable or taken back', async () => {
+  const { CF, visit, sent } = page();
   const box = visit();
   await settle();
   const base = { ...CF.state.lead, working:'你的话', run:'u:a', liveRun:'r' };
   CF.markdown = text => CF.h('div',text);
   const at = new Date().toISOString();
-  const items = [{type:'user',id:'a',at,text:'查登录页'},{type:'user',id:'b',at,text:'顺便看注册页',into:'a'},{type:'user',id:'c',at,text:'另一件事',queued:true}];
+  const items = [{type:'user',id:'a',at,text:'查登录页'},{type:'user',id:'b',at,text:'顺便看注册页',into:'a'},{type:'user',id:'c',at,text:'另一件事',queued:true},
+    {type:'user',id:'d',at,text:'还有首页',into:'a',steering:true}];
   const show = async (phase,draft='') => {
     CF.getWithStatus = async () => ({...base,items:[...items],working:phase?'你的话':null,draft,chatTurn:phase?{id:'a',phase,revision:1}:null});
     await CF.lead.refresh();
   };
   await show('reply','两句都在办');
-  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*一起处理.*两句都在办.*另一件事.*已排队/s);
+  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*插话.*两句都在办.*排队中.*另一件事.*插话.*插话中.*还有首页.*改为排队/s);
+  // Not read yet: only above the box, not in the thread.
+  assert.equal(box.container.all('lead-unread-row').length, 2);
+  assert.doesNotMatch(box.container.all('transcript')[0].textContent, /还有首页|另一件事/);
+  const button = (row, label) => box.container.all('lead-unread-row')[row].all('lead-link').find(node => node.textContent === label);
+  CF.api = async (method, path, body) => { sent.push([method, path, body]); return method === 'DELETE' ? { text: '还有首页', attachments: [] } : {}; };
+  button(1, '改为排队').click();
+  button(0, '插话').click();
+  button(1, '编辑').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(call => /lead\/messages\//.test(call[1])))), [
+    ['POST', 'lead/messages/d/route', { to: 'queue' }], ['POST', 'lead/messages/c/route', { to: 'steer' }], ['DELETE', 'lead/messages/d', null]]);
+  assert.equal(box.textarea.value, '还有首页');
+  // d taken back (its line stays, empty, marked so); c went into the run and was read.
+  items.splice(2, 2, {type:'user',id:'c',at,text:'另一件事',into:'a'}, {type:'user',id:'d',at,text:'',withdrawn:true});
   items.push({type:'lead',id:'z',requestId:'a',run:'r',text:'两句都办了'});
   await show(null);
-  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*一起处理.*两句都办了.*另一件事/s);
+  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*插话.*另一件事.*插话.*两句都办了/s);
+  assert.doesNotMatch(box.container.textContent,/还有首页/);
+  assert.equal(box.container.all('lead-unread-row').length, 0);
 });
 
 test('reconnect overrides the forward summary until a fresh snapshot, then text replaces the status', async () => {

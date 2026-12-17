@@ -20,6 +20,8 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 /** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
 /** `decide`: a task's session asks the user to settle something (a scope, a choice, what it is unsure of); their answer goes back to that session, which acts on it. */
 /** `budget`: a task has used up its rounds of automatic advancing (lead-progress.ts) and is not finished; only the user, on the card, says whether it goes on. */
+/** What words said while 领航 answers do: go into that run, or wait their turn. */
+export type BusyEnter = 'steer' | 'queue';
 export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'tool' | 'budget' | 'decide' | 'projectChoice';
 /** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
 export type ScheduleChange =
@@ -143,8 +145,8 @@ export type Proactive = 'brief' | 'patrol' | 'alarm';
 export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
-    /** (A user's line.) A request of its own said while a run on an earlier line went on in the same place: it ran beside that one. */
-    readonly apart?: true;
+    /** (A user's line.) Taken back before anything read it (`routed`): its words are gone, and neither App shows it. */
+    readonly withdrawn?: true;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
     readonly proactive?: Proactive })
   | Did | Ask | Intent
@@ -167,6 +169,12 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
     /** (A `decide` card.) Files of the user's given with the answer: the task's session may hand them on with what it says. */
     readonly attachments?: readonly string[] })
   | (Base & { readonly type: 'undone'; readonly did: string })
+  /**
+   * What became of words the user said while a run went on, after they were said: put into that run (`into`, 插话), back to
+   * waiting for a run of their own (no `into`, 排队), or taken back before anything read them (`withdrawn`). Replayed onto the
+   * user's line; never a line of its own.
+   */
+  | (Base & { readonly type: 'routed'; readonly line: string; readonly into?: string; readonly withdrawn?: true })
   /** Only on lines an older version wrote (改口): the user took back what 领航 said for them (`did`) and said `text` there themselves. Shown with that line, as history. */
   | (Base & { readonly type: 'amended'; readonly did: string; readonly text: string })
   /**
@@ -217,6 +225,8 @@ export interface State {
   tools: McpServer[];
   /** 思考量: how much its model thinks before it answers (lead-engine.ts THINKING); high until the user says otherwise. */
   thinking: Thinking;
+  /** What Enter does while 领航 answers (both Apps): 'steer' puts the words into the run going on (插话, the default), 'queue' has them wait for a run of their own. */
+  busyEnter: BusyEnter;
   /** Since which of the user's words a conversation is kept (lead/sessions/<name>): what was said from then on is in it. */
   kept: Record<string, string>;
   /** What an older version kept here and `migrate` carried into the three texts: written back as it was, never read, so that version still finds it. */

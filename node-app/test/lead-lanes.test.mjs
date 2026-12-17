@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import { until } from './helpers.mjs';
 import { CHECKING, rig, sleep } from './lead-world.mjs';
 import { run } from '../dist/lead-engine.js';
-import { follows, elsewhere } from '../dist/lead-routing.js';
 import { systemModel } from './helpers.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -185,27 +184,79 @@ test('words said while 领航 is on the line before go into that run: one answer
   } finally { first.go(); await r.close(); }
 });
 
-test('a request of its own said while 领航 is on the line before runs beside it, not in it: own run, own answer', { timeout: 60_000 }, async () => {
+test('work for a request said into the run going on is that request\'s own task, not the first words\' in another project', { timeout: 60_000 }, async () => {
+  for (const named of [true, false]) {
+    const r = await rig();
+    const first = gate();
+    try {
+      const [app] = r.host.projects();
+      r.host.projects = () => [app, { ...app, id: 'web' }];
+      const lead = r.lead();
+      let heard = 0;
+      r.w.script = ({ prompt }) => !/又说了一句/.test(prompt) ? first.hold([['start_work', { project: 'app', text: '发一个测试版', deliverable: 'answer' }]])
+        : ++heard === 1 ? [['start_work', { ...(named ? { project: 'web' } : {}), text: '调研不开应用也能收通知', deliverable: 'answer' }]] : '都派出去了';
+      const a = lead.say('app 发一个测试版');
+      await first.held(1);
+      // Said into the run (插话): one run, one answer, but its work is its own.
+      const b = lead.say('web 我想做一个不开应用也能收通知的能力');
+      assert.equal(b.into, a.id);
+      first.go();
+      await idle(lead);
+      const tasks = lead.view().board.tasks.map(task => [task.id, task.project]);
+      if (named) {
+        assert.deepEqual(tasks.toSorted(), [[a.id, 'app'], [b.id, 'web']].toSorted());
+      } else {
+        // No project named for it: the card asks, about these words, and the choice opens their task.
+        assert.deepEqual(tasks, [[a.id, 'app']]);
+        const card = lead.view().items.findLast(item => item.kind === 'projectChoice' && !item.resolved);
+        const { pendingStart } = r.lines().findLast(item => item.id === card.id);
+        assert.deepEqual([pendingStart.from, pendingStart.words, card.options.toSorted()], [b.id, 'web 我想做一个不开应用也能收通知的能力', ['app', 'web']]);
+        await lead.answerAsk(card.id, { answers: { project: 'web' } });
+        await idle(lead);
+        assert.deepEqual(lead.view().board.tasks.map(task => [task.id, task.project]).toSorted(), [[a.id, 'app'], [b.id, 'web']].toSorted());
+      }
+    } finally { first.go(); await r.close(); }
+  }
+});
+
+test('words said while 领航 answers and not read yet can be moved: 插话 to 排队 and back, or taken back to edit; 排队 by default when set so', { timeout: 60_000 }, async () => {
   const r = await rig();
   const first = gate();
   try {
     const lead = r.lead();
-    r.w.script = ({ said }) => /Reminis/.test(said) ? first.hold('第一句办了') : '单独办了：' + said.trim();
-    const a = lead.say('Reminis 发布一个版本到 testflight 吧');
+    r.w.script = ({ prompt }) => /先看第一句/.test(prompt) ? '好' : /登录页/.test(prompt) && !/又说了一句/.test(prompt) ? first.hold('先看第一句') : '单独办了';
+    const a = lead.say('把登录页的报错查一下');
     await first.held(1);
-    // No word that says it adds to the first: a request of its own. Not taken in, not queued behind it: answered while it is held.
-    const b = lead.say('coderfleet 我想做一个能够实现不开应用也支持手机通知的能力');
-    assert.deepEqual([b.into, b.apart, b.queued], [undefined, true, undefined]);
-    await until(() => replies(lead), texts => texts.some(text => /单独办了：coderfleet/.test(text)), 'second answered');
-    assert.equal(r.llm.requests.length, 2);
-    assert.doesNotMatch(JSON.stringify(r.llm.requests.map(request => request.prompt)), /又说了一句/);
-    assert.equal(lead.view().items.find(item => item.id === b.id).apart, true);
-    // A word that says it adds to the first still goes into it.
-    const c = lead.say('顺便把版本号也改成 1.0.1');
-    assert.deepEqual([c.into, c.apart], [a.id, undefined]);
+    const view = id => lead.view().items.find(item => item.id === id);
+    // 插话, not read yet: it can wait for its own run instead.
+    const b = lead.say('顺便看看注册页');
+    assert.deepEqual([b.into, view(b.id).steering], [a.id, true]);
+    await lead.queueWords(b.id);
+    assert.deepEqual([view(b.id).into, view(b.id).queued, view(b.id).steering], [undefined, true, undefined]);
+    // …and back into the run.
+    lead.steerWords(b.id);
+    assert.deepEqual([view(b.id).into, view(b.id).steering, view(b.id).queued], [a.id, true, undefined]);
+    // Taken back: its words handed back to edit, and gone from the thread (its line stays, empty: the thread only grows).
+    const c = lead.say('还有首页');
+    assert.deepEqual(await lead.withdrawWords(c.id), { text: '还有首页', attachments: [] });
+    assert.deepEqual([view(c.id).withdrawn, view(c.id).text], [true, '']);
+    // With Enter set to 排队, words wait for their own run; 插话 sends one into the run going on.
+    lead.setBusyEnter('queue');
+    const d = lead.say('顺便看看个人页');
+    assert.deepEqual([d.into, d.queued], [undefined, true]);
+    lead.setBusyEnter('steer');
     first.go();
     await idle(lead);
-    assert.match(r.llm.requests.at(-1).prompt, /又说了一句[\s\S]*顺便把版本号/);
+    // b went into the first run; d ran by itself; c never ran.
+    const prompts = r.llm.requests.map(request => request.prompt);
+    assert.ok(prompts.some(prompt => /又说了一句[\s\S]*顺便看看注册页/.test(prompt)));
+    assert.ok(!prompts.some(prompt => /还有首页/.test(prompt)));
+    assert.ok(prompts.some(prompt => prompt.split('## 用户刚对你说\n')[1]?.startsWith('顺便看看个人页')));
+    await assert.rejects(lead.withdrawWords(b.id), /已经在办了/);
+    // After a restart the thread still reads so: b went into a, c is gone.
+    const again = r.lead();
+    assert.equal(again.view().items.find(item => item.id === b.id).into, a.id);
+    assert.equal(again.view().items.find(item => item.id === c.id).withdrawn, true);
   } finally { first.go(); await r.close(); }
 });
 
@@ -507,15 +558,4 @@ test('stop during dispatch cancels a late worker and never resubmits its supplem
   assert.equal(r.w.counts.stop,1);
   assert.equal(r.lead().view().board.tasks[0].stopped,true);
   assert.deepEqual(r.state().pending,[]);
-});
-
-test('what goes into the run going on: words that say they add to it, and never words about another project', () => {
-  for (const words of ['顺便看看注册页', '首页顺便也看下加载速度', '也查网络', '别动签名', '改成 1.0.1', '还有，日志也带上', '刚才那个改成蓝色'])
-    assert.equal(follows(words), true, words);
-  for (const words of ['coderfleet我想做一个能够实现不开应用也支持手机通知的能力', '下一条', '版本号用 1.0.1', '帮我查一下支付'])
-    assert.equal(follows(words), false, words);
-  const projects = ['Reminis', 'ai-workspace', 'app'];
-  assert.equal(elsewhere('顺便把 ai-workspace 的通知也做了', 'Reminis 发布一个版本', projects), true);
-  assert.equal(elsewhere('顺便把 reminis 的版本号也改了', 'Reminis 发布一个版本', projects), false);
-  assert.equal(elsewhere('顺便看下 application 日志', '查 app 的报错', projects), false);
 });

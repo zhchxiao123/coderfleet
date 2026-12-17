@@ -477,7 +477,7 @@ class LeadGoing {
 /// 记忆 or 规矩, [target]) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -488,7 +488,7 @@ class LeadItem {
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
         requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']),
         progressId: _text(json['progressId']),
-        id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
+        id: _text(json['id']), queued: json['queued'] == true, steering: json['steering'] == true, withdrawn: json['withdrawn'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
@@ -513,6 +513,10 @@ class LeadItem {
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
   final bool queued, undone;
+  /// (The user's words.) Put into the run going on (插话) and not read by its model yet: they can still wait instead, or be taken back.
+  final bool steering;
+  /// (The user's words.) Taken back before anything read them: the line stays, empty, and is never shown.
+  final bool withdrawn;
   /// (The user's words.) What the run on them did, step by step: each as it comes while the run goes on.
   final List<LeadStep> progress;
   /// What the run that wrote this line did (an event's run: a turn that ended, an approval, a job, a joint check), on the first
@@ -845,7 +849,7 @@ typedef LeadRequest = ({LeadItem? owner, String id, String phase, String run, St
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.busyEnter = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
     this.requests, this.chatRevision = 0, this.chatEpoch = '', this.olderAsks,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
     this.limits = const [], this.remembering = const [],
@@ -857,6 +861,7 @@ class LeadView {
         names: (json['names'] is List ? json['names'] as List : const []).whereType<String>().toList(), chosen: _text(json['chosen']),
         // (A backend from before 思考量 says neither: it runs without thinking, and has nothing to set.)
         thinking: json['thinking'] is String ? json['thinking'] as String : '',
+        busyEnter: json['busyEnter'] is String ? json['busyEnter'] as String : '',
         thinkingLevels: _maps(json['thinkingLevels']).map((item) => (id: _text(item['id']), label: _text(item['label']))).where((item) => item.id.isNotEmpty).toList(),
         spend: switch (json['spend']) {
           final Map<dynamic, dynamic> spend => (cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0, said: _text(spend['said']), note: _text(spend['note'])),
@@ -901,6 +906,8 @@ class LeadView {
   /// 思考量: how much its model thinks before it answers, and the levels it may be set to with the names the backend gives them
   /// (the desktop draws the same list); '' and none from a backend too old to have it.
   final String thinking;
+  /// What sending does while 领航 answers: 'steer' (插话 into that run), 'queue' (排队 after it); '' from a backend before either.
+  final String busyEnter;
   final List<({String id, String label})> thinkingLevels;
   /// What its model cost today, in the backend's words ([said]; [note]: what to know about the cap just now, '' when nothing),
   /// and the daily cap in USD (0: none; [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.

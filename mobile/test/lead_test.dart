@@ -101,7 +101,7 @@ void main() {
       ]});
     });
     double top(String text) => tester.getTopLeft(find.textContaining(text,findRichText:true).first).dy;
-    expect(find.widgetWithText(TextField, '继续补充、问进度或交代新任务'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '插话，领航下一步就会看到'), findsOneWidget);
     expect(top('查页面')<top('还要查网络'),isTrue);
     expect(top('还要查网络')<top('页面答复'),isTrue);
     expect(top('页面答复')<top('进度如何'),isTrue);
@@ -125,21 +125,35 @@ void main() {
     expect(view.cardsIn('a').single.id,'old');
   });
 
-  testWidgets('words the run took in while it went on are marked 一起处理; its answer comes under both, above what is queued', (tester) async {
-    await openLead(tester, width: 390, prepare: (b, _) {
+  testWidgets('words the run read while it went on are marked 插话 and come before its answer; words not read yet wait above the box, movable or taken back', (tester) async {
+    final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
       b.leadItems..clear()..addAll([
         {'type':'user','id':'a','text':'查登录页'},
         {'type':'user','id':'b','text':'顺便看注册页','into':'a'},
         {'type':'user','id':'c','text':'另一件事','queued':true},
+        {'type':'user','id':'d','text':'还有首页','into':'a','steering':true},
+        {'type':'user','id':'e','text':'','withdrawn':true},
         {'type':'lead','id':'z','requestId':'a','run':'r','text':'两句都办了'},
       ]);
     });
     double top(String text) => tester.getTopLeft(find.textContaining(text, findRichText: true).first).dy;
-    expect(find.text('一起处理'), findsOneWidget);
-    expect(find.text('已排队'), findsOneWidget);
+    expect(find.text('插话'), findsOneWidget);
     expect(top('查登录页') < top('顺便看注册页'), isTrue);
     expect(top('顺便看注册页') < top('两句都办了'), isTrue);
+    // Not read yet: rows above the box, under the thread.
+    expect(find.byKey(const ValueKey('leadUnread')), findsOneWidget);
+    expect(find.text('排队中'), findsOneWidget);
+    expect(find.text('插话中'), findsOneWidget);
     expect(top('两句都办了') < top('另一件事'), isTrue);
+    expect(top('两句都办了') < top('还有首页'), isTrue);
+    await tester.tap(find.byKey(const ValueKey('queue:d')));
+    await settle(tester);
+    expect(posts(b, 'lead/messages/d/route').single['body'], {'to': 'queue'});
+    await tester.tap(find.byKey(const ValueKey('edit:c')));
+    await settle(tester);
+    expect(b.requests.where((item) => item['method'] == 'DELETE' && item['path'] == 'lead/messages/c'), hasLength(1));
+    expect(find.widgetWithText(TextField, '另一件事'), findsOneWidget);
+    expect(find.text('排队中'), findsOneWidget);
     await teardown(tester);
   });
 
@@ -216,7 +230,7 @@ void main() {
     await settle(tester);
     expect(compass, findsNothing);
     expect(find.text('查看项目说明。'), findsNothing);
-    expect(tester.getTopLeft(find.text('已停止')).dy,lessThan(tester.getTopLeft(find.byKey(const ValueKey('later'))).dy));
+    expect(tester.getTopLeft(find.text('已停止')).dy,lessThan(tester.getTopLeft(find.byKey(const ValueKey('unread:later'))).dy));
     final toggle = find.widgetWithText(TextButton, '执行过程');
     expect(tester.getSize(toggle).height, greaterThanOrEqualTo(44));
     expect(find.descendant(of: toggle, matching: find.text('1 步')), findsOneWidget);

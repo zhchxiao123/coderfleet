@@ -1225,6 +1225,22 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             )),
         ]),
       ],
+      // What sending does while 领航 answers: 插话 into that run, or 排队 after it (the desktop's model menu has the same two).
+      if (view.busyEnter.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Text('回复中发送', style: _sheetTitle(sheet)),
+        const SizedBox(height: 4),
+        Text('插话：领航下一步就会看到；排队：这一轮办完再单独办。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+        const SizedBox(height: 8),
+        SoftTrack(children: [
+          for (final (id, label) in const [('steer', '插话'), ('queue', '排队')])
+            Expanded(child: SoftTab(
+              inkKey: ValueKey('busyEnter:$id'), selected: id == view.busyEnter,
+              onTap: id == view.busyEnter ? null : () => act(() => widget.client.leadBusyEnter(id)),
+              child: Text(label, style: TextStyle(color: id == view.busyEnter ? palette.text : palette.text2, fontSize: 14, fontWeight: id == view.busyEnter ? FontWeight.w600 : FontWeight.w400)),
+            )),
+        ]),
+      ],
       ..._settings(sheet, view),
       const SizedBox(height: 12),
     ];
@@ -1419,7 +1435,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     _askKeys.removeWhere((id, _) => !asks.contains(id));
     final starts = {for (final item in view.items) if (item.type == 'did' && item.action == 'start') item.id};
     _startKeys.removeWhere((id, _) => !starts.contains(id));
+    // Words nothing has read yet (排队, or 插话 not read): above the box ([_unreadDock]), where they can still be moved or taken
+    // back; in the thread once read, where they were read. Words taken back are never shown.
+    final unread = _fullHistory ? <LeadItem>[] : shown.where((i) => i.type == 'user' && (i.queued || i.steering)).toList();
+    final unreadIds = {for (final item in unread) item.id};
     final turns = view.activeIn(_channel).where((t)=>!shown.any((i)=>i.id==t.id && i.queued)).toList();
+    shown.removeWhere((i) => unreadIds.contains(i.id) || i.withdrawn);
     final visible = shown.map((item) => item.id).toSet();
     shown.insertAll(0, turns.where((t) => !visible.contains(t.id)).map((t) => t.owner).whereType<LeadItem>());
     // Lines new since the user began reading further up wait below ([_keepPlace]); the pages of 看更早的记录 come in as asked.
@@ -1472,8 +1493,54 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         if (heldBack > 0) Positioned(left: 0, right: 0, bottom: 4, child: _newLinesPill(palette, heldBack)),
       ])),
       if (view.board != null && !_fullHistory && background.isNotEmpty) _backgroundStrip(palette, background),
+      if (unread.isNotEmpty) _unreadDock(palette, unread, active),
       _composer(palette, view, room: box.maxHeight),
     ]));
+  }
+
+  /// Words said while 领航 answers that nothing has read yet, a row each above the box (as the desktop's `unreadDock`): 插话中 (put
+  /// into the run going on) or 排队中 (a run of their own after it). Each can be moved to the other, taken back into the box to
+  /// edit, or taken back; read meanwhile, the backend says so and nothing changes.
+  Widget _unreadDock(Palette palette, List<LeadItem> items, bool running) {
+    final soft = context.soft;
+    // The move to the other side stays a word (it is what the row is for); taking back to edit and deleting are icons.
+    Widget link(String key, String label, Future<void> Function() run) => TextButton(key: ValueKey(key), onPressed: () => act(run),
+        style: TextButton.styleFrom(minimumSize: const Size(44, 36), padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact),
+        child: Text(label, style: TextStyle(color: palette.text2, fontSize: 13)));
+    Widget icon(String key, IconData glyph, String tip, Future<void> Function() run) => IconButton(key: ValueKey(key), tooltip: tip, onPressed: () => act(run),
+        visualDensity: VisualDensity.compact, constraints: const BoxConstraints(minWidth: 36, minHeight: 36), icon: Icon(glyph, size: 17, color: palette.text3));
+    Widget chip(bool steering) {
+      final color = steering ? palette.accent : palette.text2;
+      return Container(padding: const EdgeInsets.fromLTRB(7, 2, 8, 2),
+        decoration: BoxDecoration(color: steering ? soft.accentSoft : palette.fill, borderRadius: BorderRadius.circular(99)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 6, height: 6, decoration: BoxDecoration(shape: BoxShape.circle, color: steering ? color : null, border: steering ? null : Border.all(color: color, width: 1.4))),
+          const SizedBox(width: 5),
+          Text(steering ? '插话中' : '排队中', style: TextStyle(color: color, fontSize: 11.5, height: 1.3)),
+        ]));
+    }
+    Future<void> edit(LeadItem item) async {
+      final text = await widget.client.leadWithdraw(item.id);
+      if (!mounted || text.isEmpty) return;
+      input.text = [text, input.text].where((part) => part.isNotEmpty).join('\n');
+      input.selection = TextSelection.collapsed(offset: input.text.length);
+    }
+    // A tray on top of the box, the way a coding CLI shows what it has not read yet.
+    return Padding(key: const ValueKey('leadUnread'), padding: const EdgeInsets.fromLTRB(22, 0, 22, 0), child: Container(
+      padding: const EdgeInsets.fromLTRB(10, 4, 2, 4),
+      decoration: BoxDecoration(color: soft.block, borderRadius: const BorderRadius.vertical(top: Radius.circular(SoftLook.blockRadius))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final item in items) Row(key: ValueKey('unread:${item.id}'), children: [
+          chip(item.steering),
+          const SizedBox(width: 8),
+          Expanded(child: Text(item.text.isEmpty ? '（附件）' : item.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 13.5))),
+          if (item.steering) link('queue:${item.id}', '改为排队', () => widget.client.leadRoute(item.id, 'queue'))
+          else if (running) link('steer:${item.id}', '插话', () => widget.client.leadRoute(item.id, 'steer')),
+          if (item.attachments.isEmpty) icon('edit:${item.id}', Icons.edit_outlined, '编辑', () => edit(item)),
+          icon('withdraw:${item.id}', Icons.close_rounded, '删除', () => widget.client.leadWithdraw(item.id)),
+        ]),
+      ]),
+    ));
   }
 
   /// N 条新消息: lines that came while the user read further up; a tap brings them in and goes to them.
@@ -1767,7 +1834,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // (柔卡: the user's bubble is a white card on the grey canvas.)
-          Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null)),
+          Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '插话' : null)),
           ..._progress(item),
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
@@ -2388,7 +2455,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     // Only a single visible request can be stopped from the composer.
     final active = view.activeIn(_channel);
     final running = active.singleOrNull?.run;
-    final hint = view.requests != null && active.isNotEmpty ? '继续补充、问进度或交代新任务' : leadPlaceholder;
+    final hint = view.requests != null && active.isNotEmpty ? (view.busyEnter == 'queue' ? '排到这一轮之后，或问进度' : '插话，领航下一步就会看到') : leadPlaceholder;
     if (_stoppingRun != null && _stoppingRun != running) _stoppingRun = null;
     final pending=_outgoing.values.where((m)=>m.channel==_channel).lastOrNull;
     final failed=_unconfirmed[_channel];

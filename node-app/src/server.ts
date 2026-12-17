@@ -197,6 +197,8 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
   ['GET', /^lead$/], ['GET', /^lead\/(changes|earlier)$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
+  // Words said while 领航 answers and not read yet: 插话 or 排队, or taken back to edit.
+  ['POST', /^lead\/messages\/[\w-]+\/route$/], ['DELETE', /^lead\/messages\/[\w-]+$/],
   // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
   ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
@@ -2212,6 +2214,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     })],
     // { run }: 停止 for the run the view named; `stopped: false` when that one is already over.
     ['POST', /^lead\/stop$/, async request => leadCall(async () => ({ stopped: lead.stop(text((await body(request)).run)) }))],
+    // Words said while 领航 answers and not read yet: { to: 'steer' } puts them into the run going on (插话), { to: 'queue' } has
+    // them wait for a run of their own (排队); DELETE takes them back and answers their text, to edit and send again.
+    ['POST', /^lead\/messages\/([\w-]+)\/route$/, async (request, [id]) => leadCall(async () => {
+      const to = text((await body(request)).to);
+      if (to !== 'steer' && to !== 'queue') throw new HttpError(400, 'Invalid route');
+      return { item: to === 'steer' ? lead.steerWords(identifier(id)) : await lead.queueWords(identifier(id)) };
+    })],
+    ['DELETE', /^lead\/messages\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => lead.withdrawWords(identifier(id)))],
     // Files for 领航, which belongs to no project: kept in the backend's state directory until handed to a conversation.
     ['POST', /^lead\/uploads$/, async (request, _params, url) => {
       const { file, ...saved } = await saveUpload(request, url, leadUploads(config.stateDirectory));
@@ -2296,10 +2306,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // { model }: which model 领航 judges with ('' = the first one); { thinking }: how much it thinks before it answers
     // (off, low, medium, high); { spendCap }: the most it may cost in a day, in USD (0 = no cap); { patrol }: whether it looks
     // over the tasks by itself every few minutes; { briefAt }: when its daily brief is written (`HH:MM` in the workspace's zone,
-    // '' = never). The App and the phone both set them; a call may set any of them.
+    // '' = never); { busyEnter }: what Enter does while 领航 answers ('steer' 插话 or 'queue' 排队). The App and the phone both
+    // set them; a call may set any of them.
     ['PUT', /^lead\/model$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (!['model', 'thinking', 'spendCap', 'patrol', 'briefAt'].some(key => key in input)) throw new HttpError(400, 'Invalid setting');
+      if (!['model', 'thinking', 'spendCap', 'patrol', 'briefAt', 'busyEnter'].some(key => key in input)) throw new HttpError(400, 'Invalid setting');
+      if ('busyEnter' in input && input.busyEnter !== 'steer' && input.busyEnter !== 'queue') throw new HttpError(400, 'Invalid setting');
       // All are looked at before any is kept: a call that names a wrong one changes nothing.
       if ('thinking' in input && !thinkingOf(input.thinking)) throw new HttpError(400, THINKING_SAID);
       if ('spendCap' in input) { try { spendCapOf(input.spendCap); } catch (error) { throw new HttpError(400, message(error)); } }
@@ -2310,6 +2322,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if ('spendCap' in input) lead.setSpendCap(input.spendCap);
       if ('patrol' in input) lead.setPatrol(input.patrol);
       if ('briefAt' in input) lead.setBriefAt(input.briefAt);
+      if ('busyEnter' in input) lead.setBusyEnter(input.busyEnter);
       return lead.view();
     })],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {

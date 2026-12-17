@@ -163,7 +163,7 @@ export function hostOf(w, port) {
       return { conversationId: conversation.id, turnId: turn.id };
     }),
     start: (projectId, account, text) => w.gate('start', () => {
-      const conversation = w.conv(text.slice(0, 12));
+      const conversation = w.conv(text.slice(0, 12), { projectId });
       const turn = w.turn(conversation, { prompt: text, status: 'running' });
       return { conversationId: conversation.id, turnId: turn.id, job: false, reason: '' };
     }),

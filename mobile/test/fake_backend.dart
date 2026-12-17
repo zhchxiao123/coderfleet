@@ -752,6 +752,22 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         }
         _touch();
         return _json({...lead!, 'items': leadItems});
+      // Words not read yet: moved between 插话 and 排队, or taken back (the line stays, empty, marked so).
+      case ('POST', ['lead', 'messages', final id, 'route']) when lead != null:
+        final line = leadItems.where((item) => item['id'] == id && item['type'] == 'user').firstOrNull;
+        if (line == null) return http.Response('{"error":"这句话已经在办了"}', 409);
+        final steer = (body as Map)['to'] == 'steer';
+        line..remove('queued')..remove('steering');
+        if (steer) { line['steering'] = true; } else { line['queued'] = true; }
+        _touch();
+        return _json({'item': line});
+      case ('DELETE', ['lead', 'messages', final id]) when lead != null:
+        final line = leadItems.where((item) => item['id'] == id && item['type'] == 'user').firstOrNull;
+        if (line == null) return http.Response('{"error":"这句话已经在办了，收不回来"}', 409);
+        final text = line['text'];
+        line..remove('queued')..remove('steering')..['text'] = ''..['withdrawn'] = true;
+        _touch();
+        return _json({'text': text, 'attachments': []});
       case ('DELETE', ['lead', 'limits', final project]) when lead != null:
         (lead!['limits'] as List?)?.removeWhere((item) => (item as Map)['projectId'] == Uri.decodeComponent(project));
         _touch();
