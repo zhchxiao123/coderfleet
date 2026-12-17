@@ -59,6 +59,22 @@ void main() {
     }
   }
 
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    testWidgets('领航 thread quiet afternoon (${mode.name})', skip: out.isEmpty, (tester) async {
+      final b = FakeBackend();
+      seedLeadScenario(b, background: false);
+      seedQuietAfternoon(b);
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester, b, mode: mode, openHistory: false);
+      await workspacePage(tester, '领航');
+      await settle(tester, 4);
+      await screenshot(tester, '$out/${mode.name}-iphone-7-quiet.png');
+      await teardown(tester);
+    });
+  }
+
   testWidgets('领航 thread long text (light)', skip: out.isEmpty, (tester) async {
     final b = FakeBackend();
     seedLeadScenario(b);

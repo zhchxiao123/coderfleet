@@ -358,8 +358,14 @@ class LeadEvidence {
 
 /// How a card closed: `by` is `user` (the user answered the card), `lead` (领航 passed on what the user told it), or `elsewhere`.
 class LeadResolved {
-  LeadResolved({required this.answer, required this.by, this.at, this.follow = false});
+  LeadResolved({required this.answer, required this.by, this.at, this.follow = false, this.how = ''});
   final String answer, by;
+  /// (`elsewhere`.) How the card came to need no answer, as the backend read it (lead-types.ts `ClosedHow`): `you`, `lead`, `auto`,
+  /// `approved`, `denied`, `timeout`, `task`, `paused`, `void`; '' on a line an older backend wrote.
+  final String how;
+  /// The same words as the desktop's `HOW` (ui/js/lead.js).
+  static const hows = {'you': '你在对话里回了', 'lead': '我接着转了话', 'auto': '自动接着推进了', 'approved': '在对话里批了', 'denied': '被拒了，没执行', 'timeout': '超时没人批，没执行',
+    'task': '任务变了', 'paused': '关了自动推进', 'void': '作废了'};
   /// The user took 领航's view (按建议办): the backend says so and gives that view alone as [answer].
   final bool follow;
   /// When it closed (null on what was written before that was kept): the answer shows there in the thread.
@@ -367,7 +373,7 @@ class LeadResolved {
   bool get byUser => by == 'user';
   bool get byLead => by == 'lead';
   /// Who settled the card, as its row and the card say it (the desktop's `decided`, ui/js/lead.js): one dealt with in its own conversation has no words.
-  String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
+  String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : hows[how] ?? '已在对话里处理';
 }
 
 /// One of the texts 领航 goes by (node-app/src/lead-files.ts): 规矩 or 记忆, whole, as GET lead/knowledge gives it. [version]: what a save
@@ -481,12 +487,12 @@ class LeadItem {
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
-    this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '',
+    this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '', this.alert = '',
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
-        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']),
+        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']), alert: _text(json['alert']),
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, steering: json['steering'] == true, withdrawn: json['withdrawn'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
@@ -495,7 +501,7 @@ class LeadItem {
         undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), review: _text(json['review']), quote: json['quote'] is String ? json['quote'] as String : null, own: json['own'] == true,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
-        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
+        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true, how: _text(_map(json['resolved'])['how'])) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
         dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), run: _text(json['run']), reminder: _text(json['reminder']),
         amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
@@ -527,6 +533,9 @@ class LeadItem {
   final String into;
   /// (领航's words.) Said unasked, and what brought them: `brief` (the day's brief), `patrol` (what a patrol found), `alarm` (an alarm it had set); '' for an answer.
   final String proactive, threadRole;
+  /// (A closed card.) It stood for an operation that then did not run (nobody answered in time, or it was refused away from the
+  /// card): the backend's words for it. The one kind of closed card the main thread keeps.
+  final String alert;
   /// `did`, on lines an older version wrote: what the user said instead of 领航's words there (改口; '' when not taken back), shown as history.
   final String amended;
   /// `ask`: 按建议办 means an answer this card takes, so it may be answered with the others at once ([BackendClient.leadFollow]).

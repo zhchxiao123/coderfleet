@@ -36,6 +36,30 @@ Finder _in(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey
 Finder get _thread => find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
 
 void main() {
+  testWidgets('the main thread is quiet: closed cards and record-only words are gone, an approval nobody answered stays and says it did not run, a decision is one faint line under its task', (tester) async {
+    final b = await _open(tester, background: false, edit: (b) {
+      seedQuietAfternoon(b);
+    });
+    expect(b.leadItems.length, 10);
+    // What needs nothing of the user is not in the thread.
+    for (final gone in ['e1', 'e2', 'q', 'look', 'm']) { expect(find.byKey(ValueKey(gone)), findsNothing, reason: gone); }
+    expect(find.textContaining('已在对话里处理', findRichText: true), findsNothing);
+    expect(find.textContaining('已在各自对话里处理', findRichText: true), findsNothing);
+    expect(find.textContaining('记住了', findRichText: true), findsNothing);
+    // The operation that did not run is said, with the way to its conversation.
+    expect(find.text('没人批，超时自动拒了，这个操作没做：要删除整个目录：~/rb-base'), findsOneWidget);
+    expect(find.byKey(const ValueKey('alertOpen:late')), findsOneWidget);
+    // The decision: only the picks, under the task's latest words, without the questions or 「（建议）」.
+    final decided = _in('y', find.byKey(const ValueKey('decided:d')));
+    expect(decided, findsOneWidget);
+    expect(find.descendant(of: decided, matching: find.textContaining('你定了：推送到 main；继续改第二阶段', findRichText: true)), findsOneWidget);
+    expect(find.textContaining('（建议）', findRichText: true), findsNothing);
+    expect(find.textContaining('本地提交要推到 main 吗', findRichText: true), findsNothing);
+    expect(find.byKey(const ValueKey('d')), findsNothing, reason: 'not a row of its own as well');
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
   testWidgets('a finished task: its report once, folded to its first lines, the task a chip that says 已完成, never a card repeating it', (tester) async {
     await _open(tester);
     final report = find.byKey(const ValueKey('l2'));

@@ -87,6 +87,19 @@ String _saidOf(LeadItem item) {
 /// opened: that is a block of its own), and a card dealt with in the conversation itself, with or without files (the user saw them there).
 bool _settled(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && item.undo.isEmpty && !item.undone);
 bool _elsewhere(LeadItem item) => item.type == 'ask' && item.resolved?.by == 'elsewhere';
+/// A card the user answered with 我去看 only: they went to look, and the main thread says nothing more of it.
+bool _wentToLook(LeadItem item) => item.type == 'ask' && item.resolved != null && item.resolved!.byUser && item.resolved!.answer == leadMine;
+/// A card answered on the card (by the user, or 领航 passing their words on): what was decided, a faint line in the main thread.
+bool _decidedCard(LeadItem item) => item.type == 'ask' && item.resolved != null && item.resolved!.by != 'elsewhere' && item.alert.isEmpty;
+/// What the user picked on a card, without the question each pick answers and without a 「（建议）」 an option's label carried
+/// (the desktop's `pickedWords`, ui/js/lead.js).
+String leadPicked(LeadItem item) {
+  final questions = [for (final question in item.questions) question.question];
+  return (item.resolved?.answer ?? '').split('\n').map((line) => line.trim()).where((line) => line.isNotEmpty).map((line) {
+    for (final question in questions) { if (line.startsWith('$question：')) return line.substring(question.length + 1); }
+    return line;
+  }).map((line) => line.replaceAll(RegExp(r'\s*[（(]\s*(?:我的)?(?:建议|推荐)\s*[）)]\s*'), ' ').trim()).where((line) => line.isNotEmpty).join('；');
+}
 
 // The files of the turn a line is about are of two kinds: what its AI sent back (the thing to look at) and what the user attached
 // there themselves (in the project's `.coderfleet-uploads`), which is not something handed over.
@@ -1415,8 +1428,10 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     // A tool audit with a progressId is already shown under its originating message.
     final shown = (view.board?.filter(lead.thread, _channel) ?? lead.thread)
         .where((item) => item.progressId.isEmpty && (view.board == null || _fullHistory ||
-            (item.threadRole.isNotEmpty ? item.threadRole!='activity' :
-                !_settled(item) || item.files.isNotEmpty || item.attachments.isNotEmpty))).toList();
+            // The main thread: what needs nothing of the user is not in it (the backend's reading, `threadRole`), nor a card
+            // they only went to look at, nor a 记住？ already settled. 完整来往 has every line.
+            ((item.threadRole.isNotEmpty ? item.threadRole!='activity' :
+                !_settled(item) || item.files.isNotEmpty || item.attachments.isNotEmpty) && !_wentToLook(item) && !(item.type == 'remember' && !item.remembering)))).toList();
     if (shown.isEmpty && _channel.isNotEmpty && lead.earlier > 0 && !_requestedHistory && !lead.historyLoaded) {
       _requestedHistory = true;
       final channel = _channel;
@@ -1735,8 +1750,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   bool _oneLine(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && _settled(item));
 
   /// A thread line, with what the run that wrote it did folded under it (the view's `steps`, on the first line of an event's run).
-  Widget _item(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, List<LeadItem> earlier = const [], bool brief = false}) {
-    if (item.type == 'lead') return _reply(item, cards: cards, showTask: showTask, earlier: earlier);
+  Widget _item(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, List<LeadItem> earlier = const [], List<LeadItem> decided = const [], bool brief = false}) {
+    if (item.type == 'lead') return _reply(item, cards: cards, showTask: showTask, earlier: earlier, decided: decided);
     final row = _row(item, cards: cards, showTask: showTask, brief: brief);
     if (item.type == 'user' || item.steps.isEmpty) return row;
     return Column(key: ValueKey('line:${item.id}'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1773,7 +1788,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// 领航's reply: its words (no 领航 → 你 head: in this thread what it says is said to the user; only words it said unasked are marked
   /// 简报 / 巡查 / 闹钟), what its run opened, the task it is about as one chip, and one faint footer: time, copy, what its run did,
   /// and the earlier updates of the same task. A report nobody asked for (a task's update) shows its first lines and opens whole on a tap.
-  Widget _reply(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, List<LeadItem> earlier = const []}) {
+  Widget _reply(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false, List<LeadItem> earlier = const [], List<LeadItem> decided = const []}) {
     final palette = context.palette;
     final tag = const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? '';
     final stepsKey = 'steps:${item.id}', earlierKey = 'updates:${item.taskId}', wholeKey = 'whole:${item.id}';
@@ -1811,6 +1826,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         for (final old in earlier) Container(key: ValueKey('earlier:${old.id}'), margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.only(left: 10),
             decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 2))), child: _item(old)),
       ],
+      // What the user decided on this task's cards before these words: faint lines, each opening its card.
+      for (final card in decided) _DecidedLine(key: ValueKey('decided:${card.id}'), item: card, onOpen: () => _openCard(card.id)),
       words,
       if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _toggle(wholeKey), key: ValueKey('more:${item.id}'))),
       for (final card in cards) _item(card, brief: true),
@@ -1857,6 +1874,11 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       'seen' => _quietLine(item, key),
       'remember' => _rememberRow(item, key: key),
       // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
+      // An operation that did not run (nobody answered its card in time, or it was refused elsewhere): said, never folded.
+      'ask' when item.resolved != null && item.alert.isNotEmpty => _AlertRow(key: key, item: item, onOpen: item.conversationId.isEmpty ? null : () => openConversation(item.conversationId)),
+      // Answered, in the main thread: one faint line saying what was decided.
+      'ask' when item.resolved != null && lead.view?.board != null && !_fullHistory && _decidedCard(item) =>
+          _DecidedLine(key: key, item: item, colour: _colour(item.projectId), conversation: item.conversation, onOpen: () => _openCard(item.id)),
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
       // 批准调用 an outside tool: answered right here (only the user approves a call).
@@ -1904,6 +1926,22 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       }
       shown=shown.where((i)=>!hidden.contains(i.id)).toList();
     }
+    // What the user decided on a task's cards goes under that task's latest words when those come after it (they are what came
+    // of the decision); with none yet it stays a line where it was answered (the desktop's `timeline`, ui/js/lead.js).
+    final decided = <String,List<LeadItem>>{};
+    if (lead.view?.board!=null && !_fullHistory) {
+      final tasks = lead.view!.board!.tasks;
+      String taskOf(LeadItem i) => i.taskId.isNotEmpty ? i.taskId : i.conversationId.isEmpty ? '' : (tasks.where((t)=>t.conversations.contains(i.conversationId)).firstOrNull?.id ?? '');
+      final latest = <String,int>{};
+      for (final (at, i) in shown.indexed) { if (i.type=='lead' && i.taskId.isNotEmpty && i.requestId.isEmpty && i.proactive.isEmpty) latest[i.taskId]=at; }
+      for (final (at, i) in shown.indexed) {
+        if (!_decidedCard(i)) continue;
+        final last = latest[taskOf(i)];
+        if (last != null && last > at) (decided[shown[last].id]??=[]).add(i);
+      }
+      final moved = {for (final list in decided.values) for (final i in list) i.id};
+      shown=shown.where((i)=>!moved.contains(i.id)).toList();
+    }
     // Supplements can arrive after another request has started.
     for(final i in shown.where((i)=>!_fullHistory && i.type=='user' && i.into.isNotEmpty).toList()) {
       final owner=shown.indexWhere((o)=>o.id==i.into);
@@ -1949,7 +1987,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     _replyWords = {for (final MapEntry(key: run, value: key) in _words.entries) if (replyOf[run] case final reply?) reply.id: key};
     final moved = {for (final cards in [...under.values, ...underDraft.values]) for (final card in cards) card.id};
     items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
-    bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
+    bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || (_elsewhere(entry.$1) && entry.$1.alert.isEmpty));
     final rows = <Widget>[];
     final replyCounts = <String,int>{};
     final anchors = {for(final item in shown) if(item.type=='user') (item.into.isEmpty ? item.id : item.into) : item.id};
@@ -1970,7 +2008,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         continue;
       }
       if (item.type == 'lead') {
-        place(item.requestId, _item(item, cards: under[item.id] ?? const [], showTask: latest[item.taskId] == item, earlier: previous[item.id] ?? const []));
+        place(item.requestId, _item(item, cards: under[item.id] ?? const [], showTask: latest[item.taskId] == item, earlier: previous[item.id] ?? const [], decided: decided[item.id] ?? const []));
         continue;
       }
       if (!quiet(items[index])) {
@@ -2852,6 +2890,56 @@ class _QuietLine extends StatelessWidget {
 
 /// A card that is settled, as one flat row that opens the card whole: the conversation and when, what was asked (one line), then who
 /// settled it and with what (你说 / 你按建议定了 / 领航转过去; one dealt with in its own conversation only says so), and under it what the AI sent back.
+/// An operation that did not run because of how its card closed ([LeadItem.alert], the backend's words): tinted, with the way to its conversation.
+class _AlertRow extends StatelessWidget {
+  const _AlertRow({super.key, required this.item, this.onOpen});
+  final LeadItem item;
+  final VoidCallback? onOpen;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Semantics(container: true, child: Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      decoration: BoxDecoration(color: palette.red.withValues(alpha: .1), borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(top: 2, right: 8), child: Icon(Icons.warning_amber_rounded, size: 16, color: palette.red)),
+        Expanded(child: Text(item.alert, style: TextStyle(color: palette.text, fontSize: 13.5, height: 1.4))),
+        if (onOpen != null) InkWell(key: ValueKey('alertOpen:${item.id}'), borderRadius: BorderRadius.circular(6), onTap: onOpen,
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('打开对话', style: TextStyle(color: palette.text2, fontSize: 12.5)))),
+        if (_stamp(item.resolved?.at ?? item.at) case final time?) Padding(padding: const EdgeInsets.only(left: 2, top: 1), child: _Time(time)),
+      ]),
+    )));
+  }
+}
+
+/// A card answered, in the main thread: one faint line, what was decided (the desktop's `decidedLine`, ui/js/lead.js). Not the
+/// question again, not the command an approval was about (why it was asked says what it was). [conversation]: said when the line
+/// stands alone; under its task's words it need not be. Opens the card as it was.
+class _DecidedLine extends StatelessWidget {
+  const _DecidedLine({super.key, required this.item, required this.onOpen, this.colour, this.conversation = ''});
+  final LeadItem item;
+  final VoidCallback onOpen;
+  final Color? colour;
+  final String conversation;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, resolved = item.resolved!;
+    final answer = _plain(leadPicked(item)), approval = item.kind == 'approval';
+    final verb = approval ? (answer == leadDeny ? '你拒了' : resolved.byLead ? '我按你的话批了' : '你批了') : resolved.who == '你说' ? '你定了' : resolved.who;
+    final asked = _plain(item.why.isNotEmpty ? item.why : item.title.isNotEmpty ? item.title : _saidOf(item));
+    final what = approval ? asked : answer.isNotEmpty ? answer : _saidOf(item);
+    return Semantics(button: true, child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onOpen, child: Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (colour case final dot?) ...[Padding(padding: const EdgeInsets.only(top: 6), child: _Dot(colour: dot)), const SizedBox(width: 6)],
+      Expanded(child: Text.rich(TextSpan(children: [
+        if (conversation.isNotEmpty) TextSpan(text: '$conversation  ', style: TextStyle(color: palette.text2)),
+        TextSpan(text: '$verb：'),
+        TextSpan(text: what, style: TextStyle(color: palette.text2)),
+      ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.4))),
+      if (_stamp(resolved.at ?? item.at) case final time?) Padding(padding: const EdgeInsets.only(left: 8), child: _Time(time)),
+    ]))));
+  }
+}
+
 class _ResolvedRow extends StatelessWidget {
   const _ResolvedRow({super.key, required this.item, required this.colour, required this.onOpen, this.flash = false, this.chips});
   final LeadItem item;
