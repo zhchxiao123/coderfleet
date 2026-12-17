@@ -60,6 +60,12 @@ export function restriction(request: string, words: string) {
 // Applied after resolving undo rights and tool progress. Full history and
 // pagination always keep the original rows, even across an App upgrade.
 export function threadRole(item: Record<string,unknown>) {
+  // A card closed without an answer on it needs nothing of the user: not in the main thread, whatever came back with it.
+  // The one exception is an operation that did not run because of it (`alert`: timed out, or refused elsewhere).
+  const end = item.type==='ask' ? item.resolved as { by?: string } | null | undefined : undefined;
+  if (end?.by === 'elsewhere') return item.alert ? 'main' : 'activity';
+  // Words 领航 wrote for the task's record only (`quiet`: nothing to decide, no result to use, not stuck).
+  if (item.type==='lead' && item.quiet) return 'activity';
   if (item.requestId || item.error || item.ok===false || item.undo || item.undone ||
       [item.files,item.attachments].some(a=>Array.isArray(a) && a.length) ||
       (Array.isArray(item.steps) && item.steps.some(step=>['failed','denied','interrupted'].includes(step.status)))) return 'main';

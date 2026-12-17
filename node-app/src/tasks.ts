@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { type WorkspaceProject } from './conf.js';
 import { ControlMailbox, type CommandKind } from './control.js';
 import { accountExec, assertContainer, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
-import { entries, message, questionsFrom, record, text, type RecordValue, type ToolStatus, type Turn } from './state.js';
+import { entries, message, questionsFrom, record, text, type PermissionEnd, type RecordValue, type ToolStatus, type Turn } from './state.js';
 import type { WorkspaceStore } from './store.js';
 
 export const PERMISSION_TIMEOUT_SECONDS = 600;
@@ -216,6 +216,14 @@ export function answered(turn: Turn, id: string): void {
 /** Open waits of one turn whose times are kept (the latest; more are never open at once). */
 const ASKED_KEPT = 50;
 
+const ENDS: ReadonlySet<string> = new Set(['approved', 'answered', 'denied', 'timed_out', 'cancelled']);
+/** Keeps how a wait ended (`Turn.closed`): what 领航 says of a card nobody answered goes by it (refused in time, or timed out). */
+export function ended(turn: Turn, id: string, status: string): void {
+  if (!id || !ENDS.has(status)) return;
+  const kept = Object.entries({ ...turn.closed, [id]: status as PermissionEnd }).slice(-ASKED_KEPT);
+  turn.closed = Object.fromEntries(kept);
+}
+
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
   const type = event.type;
   if (type === 'system') {
@@ -266,6 +274,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_question_closed':
       case 'coderfleet_permission_closed': {
         answered(turn, text(event.tool_call_id));
+        ended(turn, text(event.tool_call_id), text(event.status));
         const permission = turn.permission;
         if (!permission || permission.id !== event.tool_call_id) return false;
         const toolId = permission.toolId;
