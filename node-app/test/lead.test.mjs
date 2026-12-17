@@ -1663,10 +1663,11 @@ test('a run that writes, sends a task out and writes again keeps its words on th
     for (let at = Date.now(); Date.now() - at < 60_000;) {
       const { body } = await env.get('lead');
       seen.push({ draft: body.draft, liveRun: body.liveRun, working: body.working, starts: body.items.filter(item => item.type === 'did' && item.action === 'start').map(item => item.run) });
-      if (body.working === null && body.items.some(item => item.type === 'lead')) break;
+      if (body.working !== '你的话' && body.items.some(item => item.type === 'lead')) break;
       await new Promise(resolve => setTimeout(resolve, 15));
     }
-    const live = seen.filter(state => state.working !== null);
+    // The run on the user's words (once it ends, 领航 may go on to the task it sent out: that is not this run).
+    const live = seen.filter(state => state.working === '你的话');
     const first = live.findIndex(state => state.draft);
     assert.ok(first >= 0, 'words were written');
     // From the first words to the end of the run, never without words (the second message starts empty).
