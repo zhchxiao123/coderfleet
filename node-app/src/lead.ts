@@ -55,7 +55,7 @@ import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, ty
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
-import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
+import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type PushGrant, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, tellsOutward, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
 import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, advisedMark, asking, askedQuestions, reason, unmarked, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
@@ -66,7 +66,7 @@ import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_P
 import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
 import { riskLevel } from './jobs.js';
 import { branchProof } from './lead-proof.js';
-import { masked } from './fixed-rules.js';
+import { PUSH_MAIN, commandOf, masked, onlyPushes } from './fixed-rules.js';
 import { SourceBook, type Call as SourceCall } from './lead-sources.js';
 import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
@@ -154,6 +154,8 @@ export const EVENT_GATHER_MS = 2000;
  * turn itself waits on (those time out), nor a merge decision.
  */
 export const OWN_TURN_MS = 10 * 60_000;
+/** How long a push the user granted on a card may still be used (once): long enough for the conversation to be told and to get to it. */
+export const GRANT_MS = 30 * 60_000;
 /** A run that has not ended by then is cut off, and what it was on is handed to the user. Looking is not capped by steps: a long run is compacted by the engine. */
 const RUN_LIMIT_MS = 10 * 60_000;
 const HANDLED_KEPT = 5000;
@@ -169,7 +171,7 @@ const THREAD_SHOWN = 200;
 const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', projectChoice: '等你 · 选择执行项目', schedule: '等你 · 定时要你确认', tool: '等你 · 批一次外部工具调用', budget: '等你 · 任务预算用完了', decide: '等你 · 有件事要你定' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
-const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'outbound', 'failed', 'unsettled', 'remembered', 'routed']);
+const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'outbound', 'failed', 'unsettled', 'remembered', 'routed', 'granted']);
 /**
  * Lines an older version wrote that nothing reads any more: `delivered` (a result handed back to a task), and the user lines
  * it wrote itself (`from`) to hand a task over. Still in a thread file, they are neither shown nor in the model's material.
@@ -1059,6 +1061,8 @@ export class Lead {
       this.open.delete(item.ask);
     }
     else if (item.type === 'undone') this.undone.add(item.did);
+    // A push granted on a card is good once: the line that spends it takes it away (whichever conversation it was for).
+    else if (item.type === 'granted') { if (item.used) { if (this.grants.get(item.conversationId)?.ask === item.ask) this.grants.delete(item.conversationId); } else this.grants.set(item.conversationId, item); }
     else if (item.type === 'amended') this.amended.set(item.did, item.text);
     else if (item.type === 'seen') this.touched.set(item.turnId, 'seen');
     else if (item.type === 'remembered') this.remembered.set(item.remember, item);
@@ -1274,6 +1278,8 @@ export class Lead {
   /** The thread's lines the Apps show, oldest first: what is bookkeeping, or folded into another line, is left out. */
   private readonly lines: LeadItem[] = [];
   private readonly supplements = new Map<string,{id:string;text:string}[]>();
+  /** The push each conversation was granted on a card and has not used yet (`pushGranted`), by conversation. */
+  private readonly grants = new Map<string, Extract<LeadItem, { type: 'granted' }>>();
   private readonly resolutions = new Map<string,Extract<LeadItem,{type:'resolved'}>>();
   /** The thread as both Apps read it: without the cards held back for now (`heldBack`). */
   private threadLines(): readonly LeadItem[] {
@@ -2088,6 +2094,10 @@ export class Lead {
     if (picked?.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
     const words = picked ? picked.map(([question, value]) => question + '：' + value).join('\n') : answer;
     if (!words) throw new LeadError('写点什么再发');
+    // The user's own pick of the answer the card said grants a push: that push, once (`pushGranted`). Never 领航's reading of their words.
+    const grant = by === 'user' ? ask.grant : undefined;
+    if (grant && picked?.some(([question, value]) => question === grant.question && unmarked(value) === grant.option))
+      this.append({ ...this.stamp(), type: 'granted', ask: ask.id, conversationId: grant.conversationId, remote: grant.remote, branch: grant.branch, commit: grant.commit, until: new Date(this.clock() + GRANT_MS).toISOString() }, false);
     const source = by === 'lead' ? this.toolRun : {from:ask.id, words:picked ? picked.map(([,value])=>value).join('；') : answer};
     const message = source && interpret(source.words, !!input.attachments?.length);
     if (!picked && message && message.query && ask.taskId && by === 'user') {
@@ -4022,6 +4032,7 @@ export class Lead {
       for (const item of batch.events) {
         if ('conversationId' in item && this.board.waitingOn(item.conversationId)) continue;
         if ((item.type==='finished'||item.type==='job') && await this.switchLimited(item,task)) continue;
+        if (item.type === 'permission' && await this.pushGranted(item)) continue;
         if (item.type==='patrol' && item.findings[0]?.kind==='ci') {
           await this.repairCI(item,say);
           continue;
@@ -4237,7 +4248,7 @@ export class Lead {
     };
     // ask_user: the user's card, and the run goes on. What a conversation's turn waits on right now is that turn's own card (the
     // user approves or answers there); anything else is the session's question, and the answer comes back to it (`answerDecide`).
-    const ask = (input: Record<string, unknown>): string => {
+    const ask = async (input: Record<string, unknown>): Promise<string> => {
       const question = text(input.question).trim();
       if (!question) throw new LeadError('question 不能为空');
       const lean = text(input.lean).trim();
@@ -4262,8 +4273,24 @@ export class Lead {
         const last = from.length === 1 ? this.host.turns(from[0]!.id).at(-1)?.id : undefined;
         return last && from[0]!.projectId === task.project ? this.filesOf(from[0]!.id, last) : {};
       };
+      // A push the user may grant by their answer (`push`): which commit it is is read here, in the project, never taken from
+      // the model's words; not readable (no 工作间, a branch of its own, no upstream), the card grants nothing and the push is
+      // asked of the user when it comes, as always. What the answer grants is said on the card itself (`why`).
+      const questions = askedQuestions(input.questions);
+      const wanted = record(input.push);
+      let grant: PushGrant | undefined;
+      if (Object.keys(wanted).length) {
+        const pusher = listed.find(item => item.id === text(wanted.conversation).trim());
+        if (!pusher || this.board.linked(pusher.id)?.id !== task.id) throw new LeadError('push.conversation 只能写这件任务里的对话 ID');
+        const asked = questions.find(item => item.question === text(wanted.question).trim());
+        const option = asked?.options.find(item => item.label === unmarked(text(wanted.option)));
+        if (!asked || !option || asked.multiSelect) throw new LeadError('push 的 question 和 option 要照 questions 里那道单选题和它的选项原样写');
+        const head = await this.headOf(pusher);
+        if (head) grant = { conversationId: pusher.id, ...head, question: asked.question, option: option.label };
+      }
+      const grants = grant ? '选「' + grant.option + '」就等于批准把提交 ' + grant.commit.slice(0, 8) + ' 推到 ' + grant.remote + '/' + grant.branch + '：只这一个提交、只这一次，' + Math.round(GRANT_MS / 60_000) + ' 分钟内有效' : '';
       const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: about,
-        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : handedBack()),
+        asked: question, ...(title ? { title } : {}), why: grants, lean, options: [], free: true, evidence: [...evidence], ...asking(questions), ...(grant ? { grant } : {}), ...(named && about ? this.filesOf(named.id, about) : handedBack()),
         // (Asked on what a turn the user typed themselves just ended with: held back while they are likely still there, `OWN_TURN_MS`. Not when it answers them: `own`.)
         ...(((until) => until ? { heldUntil: until } : {})(own ? this.holdUntil(named ? [named.id] : current) : undefined)) });
       for (const item of told) if (item.stop.type === 'job' && item.after && (named ? item.stop.conversationId === named.id : told.length === 1)) askedJobs.add(item.stop.key);
@@ -4294,6 +4321,60 @@ export class Lead {
     for (const item of told) if (item.stop.type === 'permission') item.left('这件我没定下来，你来定', false); else if (!askedJobs.has(item.stop.key)) item.after?.();
     const said = outcome.kind === 'none' ? outcome.text.trim() : '';
     if (said) say(said, !this.speaks(task.id, stood, cardsBefore, !own));
+  }
+
+  /**
+   * Where a conversation that works straight in its project's directory stands: the branch checked out there, the remote
+   * branch of the same name it tracks, and its head. Read by 领航 itself in its 工作间 (the project is mounted read-only), so
+   * what a grant names is what is there, not what anybody said. Undefined when it cannot be read: no 工作间, a conversation on
+   * a branch of its own (those are taken in by the merge rule, never pushed), no such upstream.
+   */
+  private async headOf(conversation: LeadConversation): Promise<{ remote: string; branch: string; commit: string } | undefined> {
+    const box = this.host.workspace;
+    if (!box || this.host.job(conversation.id)) return undefined;
+    try {
+      const { projects } = await box.start();
+      if (!projects.includes(conversation.projectId)) return undefined;
+      let out = '';
+      const git = "git -c safe.directory='*' rev-parse ";
+      const result = await box.exec(git + "--abbrev-ref HEAD 'HEAD@{upstream}' && " + git + 'HEAD', { cwd: projectPath(conversation.projectId), timeoutMs: 5000, onData: chunk => { out += chunk.toString('utf8'); }, onError() { /* not a fact */ } });
+      if (result.exitCode !== 0 || result.stopped) return undefined;
+      const [branch = '', upstream = '', commit = ''] = out.trim().split('\n').map(line => line.trim());
+      const remote = branch && upstream.endsWith('/' + branch) ? upstream.slice(0, -branch.length - 1) : '';
+      return remote && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) ? { remote, branch, commit } : undefined;
+    } catch { return undefined; }
+  }
+
+  /**
+   * A push straight to the main branch that the user already decided on a card (`Ask.grant`, taken with their own pick:
+   * `answerDecide`): let through once without a second card. Everything is checked again as it stands now, and anything
+   * that does not hold leaves the request to the user as every other: the request trips that one fixed rule and nothing else,
+   * its command is that push and otherwise only looks (`onlyPushes`), and the branch's head, read again right now, is still
+   * the commit the user was shown. The grant is spent before the approval goes out: once, whatever becomes of it.
+   */
+  private async pushGranted(event: Stop & { type: 'permission' }): Promise<boolean> {
+    const grant = this.grants.get(event.conversationId);
+    if (!grant?.commit || !grant.branch || !grant.remote || !grant.until || this.clock() > Date.parse(grant.until)) return false;
+    const turn = this.host.liveTurns().find(item => item.id === event.turnId);
+    const permission = turn?.permission;
+    const conversation = this.host.conversations().find(item => item.id === event.conversationId);
+    if (!turn || !permission || permission.id !== event.permissionId || !conversation || permission.questions || !permission.allow) return false;
+    if (!this.on() || !this.following(conversation.id) || this.paused(conversation.id) || userOnly(permission) !== PUSH_MAIN) return false;
+    let input: Record<string, unknown>;
+    try { input = record(JSON.parse(permission.details)); } catch { return false; }
+    if (!onlyPushes(commandOf(input), grant.remote, grant.branch)) return false;
+    const head = await this.headOf(conversation);
+    if (!head || head.commit !== grant.commit || head.branch !== grant.branch || head.remote !== grant.remote) return false;
+    // (Read just now: the request and the grant must still be the ones looked at.)
+    if (this.host.liveTurns().find(item => item.id === turn.id)?.permission?.id !== permission.id || this.grants.get(conversation.id) !== grant) return false;
+    this.append({ ...this.stamp(), type: 'granted', ask: grant.ask, conversationId: conversation.id, used: turn.id }, false);
+    const asked = approvalLine(permission);
+    await this.host.answer(turn.id, { id: permission.id, decision: 'allow' });
+    const what = '把 ' + grant.commit.slice(0, 8) + ' 推到 ' + grant.remote + '/' + grant.branch;
+    this.did(conversation, { action: 'approve', turnId: turn.id, ...(permission.toolId ? { toolId: permission.toolId } : {}), asked, said: ALLOW, reason: '你在卡片上定了：' + what + '（只这一次）', evidence: [], undo: '' });
+    const task = this.board.linked(conversation.id);
+    if (task) this.board.reply(task.id, '按你在卡片上定的，批了「' + conversation.name + '」' + what);
+    return true;
   }
 
   /** How a task stands, as far as whether to speak of it goes by: `speaks`. */
@@ -4599,7 +4680,7 @@ export class Lead {
    * written, and what the model is told of it): the run goes on.
    */
   private async loop(prompt: string, given: readonly ToolSpec[], evidence: Evidence[], act: (call: ToolCall) => Promise<boolean | 'end'>, stopOnAction: boolean, live: boolean, images: readonly Image[] = [], includeSoul = true, kept?: { readonly session: string; readonly now: string; readonly open?: boolean },
-    place?: () => Promise<Room | undefined>, ask?: (input: Record<string, unknown>) => string): Promise<Outcome> {
+    place?: () => Promise<Room | undefined>, ask?: (input: Record<string, unknown>) => string | Promise<string>): Promise<Outcome> {
     let acted = false;
     let asked: Outcome | undefined;
     let open = false;
@@ -4615,7 +4696,7 @@ export class Lead {
     const perform = async (call: ToolCall, progressId?: string, work?: () => Promise<WorkOutput>): Promise<ToolResult> => {
       if (work) return this.worked(call, work, evidence);
       try {
-        if (call.name === 'ask_user' && ask) return { output: ask(call.input) };
+        if (call.name === 'ask_user' && ask) return { output: await ask(call.input) };
         const looked = call.name.startsWith(MCP_PREFIX) ? await this.useTool(call, progressId) : await this.look(call, evidence);
         if (looked !== undefined) return typeof looked === 'string' ? { output: looked } : looked;
         const done = await act(call);
