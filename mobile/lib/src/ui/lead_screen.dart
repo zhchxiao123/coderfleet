@@ -35,8 +35,8 @@ import 'glass.dart';
 import 'turn_view.dart';
 import '../clock.dart';
 
-/// Answers a card's server checks by these exact words (node-app/src/lead.ts).
-const leadAllow = '批准', leadDeny = '拒绝', leadAccept = '收下并合并', leadRetry = '让它重试', leadMine = '我去看';
+/// Answers a card's server checks by these exact words (node-app/src/lead.ts; 批准 / 拒绝 are [leadAllow] / [leadDeny]).
+const leadAccept = '收下并合并', leadRetry = '让它重试', leadMine = '我去看';
 
 /// The box's hint while it talks to 领航; short enough for one line on a 320-point phone (the desktop's lead.js says the same).
 @visibleForTesting

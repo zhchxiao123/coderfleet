@@ -4,7 +4,9 @@
 // foreground; tapping one opens that conversation. On iOS, one that waits for an approval also has 批准 / 拒绝 / 回复
 // buttons, settled from the background without opening the App ([notificationActionInBackground]).
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -26,7 +28,7 @@ String leadPrefix(String profile) => '$leadPayload${Uri.encodeComponent(profile)
 String taskPrefix(String profile) => '$taskPayload${Uri.encodeComponent(profile)}:';
 
 class ConversationEvent {
-  const ConversationEvent(this.kind, this.conversation, {this.schedule, this.task, this.lead, this.profile = ''});
+  const ConversationEvent(this.kind, this.conversation, {this.schedule, this.task, this.lead, this.profile = '', this.approval});
   final ConversationEventKind kind;
   final Conversation conversation;
   final ScheduleFailure? schedule;
@@ -40,6 +42,7 @@ class ConversationEvent {
   }}' : schedule == null ? conversation.name : '定时没开始：${schedule!.label}';
   String get body => lead != null ? lead!.text.characters.take(140).toString() : task?.title ?? (schedule != null
       ? '${schedule!.name.isNotEmpty ? schedule!.name : schedule!.prompt.replaceAll(RegExp(r'\s+'), ' ').characters.take(60)} · ${schedule!.note.characters.take(120)}'
+      : approval != null ? '${conversation.projectId} · 等你批准：${approval!.operation}'
       : '${conversation.projectId} · ${switch (kind) {
         ConversationEventKind.attention => '等你批准或回答',
         ConversationEventKind.done => '已完成',
@@ -48,11 +51,8 @@ class ConversationEvent {
         ConversationEventKind.task => '等你查看',
         ConversationEventKind.lead => '有话对你说',
       }}');
-  /// What its buttons settle (an 等你批准 one from a backend that names the request); null: tapping only opens it.
-  ApprovalRef? get approval => kind == ConversationEventKind.attention && schedule == null && task == null && lead == null &&
-          profile.isNotEmpty && conversation.id.isNotEmpty && conversation.waitingId.isNotEmpty
-      ? ApprovalRef(profile: profile, conversation: conversation.id, turn: conversation.turnId, request: conversation.waitingId, name: conversation.name)
-      : null;
+  /// What its buttons settle: an 等你批准 one whose wait was read and is one to approve ([findApproval]); null: tapping only opens it.
+  final ApprovalRef? approval;
   /// What tapping it opens: the conversation, or the 定时 page.
   String get payload => lead != null ? '${leadPrefix(profile)}${lead!.id}' : task != null ? '${taskPrefix(profile)}${task!.id}' : schedule == null ? conversation.id : '$schedulePayload${schedule!.id}';
 }
@@ -114,24 +114,34 @@ InitializationSettings notificationSettings() => InitializationSettings(
       iOS: DarwinInitializationSettings(notificationCategories: approvalCategories),
     );
 
-/// What an 等你批准 notification carries for its buttons: the backend (saved profile), the conversation, its newest turn
-/// and the request's id as the feed named them ([Conversation.turnId], [Conversation.waitingId]), and its name for the
-/// line that says how it went.
+/// The machine helper's requests carry this prefix (node-app/src/helper-host.ts HELPER_CARD), and its card's answer that
+/// lets the one command run (HELPER_ANSWERS; its refusal is [leadDeny]).
+const helperRequestPrefix = 'helper-', helperAllowOnce = '允许这一次';
+
+/// What waits, as the buttons settle it: an agent's tool approval on its turn (`turn`), the machine helper's request on a
+/// turn (`helper`), 领航's approval card (`lead`) or its card for the machine helper's request (`leadHelper`).
+enum ApprovalKind { turn, helper, lead, leadHelper }
+
+/// What an 等你批准 notification carries for its buttons: the backend (saved profile), the conversation, the turn and the
+/// request (a permission's id, or 领航's card), what kind of wait it is, and the conversation's name for the line that
+/// says how it went. [operation] (not carried) is what would run, shown in the notification for the user to check.
 class ApprovalRef {
-  const ApprovalRef({required this.profile, required this.conversation, required this.turn, required this.request, this.name = ''});
-  final String profile, conversation, turn, request, name;
+  const ApprovalRef({required this.profile, required this.conversation, required this.turn, required this.request, required this.kind, this.name = '', this.operation = ''});
+  final String profile, conversation, turn, request, name, operation;
+  final ApprovalKind kind;
 
   static const prefix = 'approval:';
-  String encode() => '$prefix${[profile, conversation, turn, request, name].map(Uri.encodeComponent).join(':')}';
+  String encode() => '$prefix${[profile, conversation, turn, request, kind.name, name].map(Uri.encodeComponent).join(':')}';
 
   static ApprovalRef? decode(String payload) {
     if (!payload.startsWith(prefix)) return null;
     final parts = payload.substring(prefix.length).split(':');
-    if (parts.length != 5) return null;
+    if (parts.length != 6) return null;
     try {
-      final [profile, conversation, turn, request, name] = parts.map(Uri.decodeComponent).toList();
-      if (profile.isEmpty || conversation.isEmpty || request.isEmpty) return null;
-      return ApprovalRef(profile: profile, conversation: conversation, turn: turn, request: request, name: name);
+      final [profile, conversation, turn, request, kind, name] = parts.map(Uri.decodeComponent).toList();
+      final known = ApprovalKind.values.where((item) => item.name == kind).firstOrNull;
+      if (profile.isEmpty || conversation.isEmpty || request.isEmpty || known == null) return null;
+      return ApprovalRef(profile: profile, conversation: conversation, turn: turn, request: request, kind: known, name: name);
     } on FormatException {
       return null; // not escaped as encode() does: not one of these
     } on ArgumentError {
@@ -140,8 +150,27 @@ class ApprovalRef {
   }
 }
 
-/// What tapping a notification opens: an approval's conversation; anything else as it was sent.
-String tapTarget(String payload) => ApprovalRef.decode(payload)?.conversation ?? payload;
+/// What the line that says how a button went carries: the conversation, on the backend it is on.
+const receiptPayload = 'receipt:';
+String receiptOf(ApprovalRef ref) => '$receiptPayload${Uri.encodeComponent(ref.profile)}:${Uri.encodeComponent(ref.conversation)}';
+/// That line is a notification of its own: arriving late, it never takes the place of a newer wait of the conversation.
+int receiptId(ApprovalRef ref) => receiptOf(ref).hashCode & 0x7fffffff;
+
+/// The conversation an approval's notification or its receipt opens, and the backend it is on; null for any other.
+({String profile, String conversation})? notifiedConversation(String payload) {
+  if (ApprovalRef.decode(payload) case final ref?) return (profile: ref.profile, conversation: ref.conversation);
+  if (!payload.startsWith(receiptPayload)) return null;
+  final parts = payload.substring(receiptPayload.length).split(':');
+  if (parts.length != 2) return null;
+  try {
+    final [profile, conversation] = parts.map(Uri.decodeComponent).toList();
+    return profile.isEmpty || conversation.isEmpty ? null : (profile: profile, conversation: conversation);
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
+}
 
 enum ApprovalAction { approve, deny, reply }
 
@@ -152,10 +181,69 @@ ApprovalAction? approvalAction(String? id) => switch (id) {
       _ => null,
     };
 
-/// Settles what a button asked for, with the same calls as the chat page: 批准 / 拒绝 decide the request ([BackendClient.decide])
-/// once its turn, read again now, still waits on exactly that request and it is one to approve (a question to answer, a
-/// 领航 card, or one that may not be allowed is left to the App); 回复 sends the text into the conversation
-/// ([BackendClient.send]), as the composer does. [done]: whether it happened; [message]: what to tell the user.
+String _clip(String text, int length) {
+  final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return line.characters.length <= length ? line : '${line.characters.take(length)}…';
+}
+
+/// A tool approval in one line: its title and what it acts on (the desktop's and 领航's approvalLine, node-app/src/lead.ts).
+String operationLine(Permission permission) {
+  var detail = '';
+  try {
+    final input = jsonDecode(permission.details);
+    if (input is Map) {
+      detail = [input['command'], input['cmd'], input['file_path'], input['filePath'], input['path'], input['url'], input['description']]
+          .map((value) => value is List ? value.join(' ') : value is String ? value : '')
+          .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+    }
+  } on FormatException {
+    detail = permission.details;
+  }
+  return _clip('${permission.title}${detail.isNotEmpty ? '：$detail' : ''}', 160);
+}
+
+/// What [conversation] waits on ([Conversation.waitingId]), read now, when it is one the buttons can settle, with what would
+/// run; null for anything else (a question to answer, a card of 领航's that is not an approval, one that may only be refused,
+/// one gone meanwhile). On the turn first (the request is a permission's id); else among 领航's open cards (a card's id).
+Future<ApprovalRef?> findApproval(BackendClient client, Conversation conversation, String profile) async {
+  final request = conversation.waitingId;
+  if (request.isEmpty || conversation.id.isEmpty || profile.isEmpty) return null;
+  ApprovalRef ref(String turn, ApprovalKind kind, String operation) => ApprovalRef(profile: profile, conversation: conversation.id, turn: turn,
+      request: request, kind: kind, name: conversation.name, operation: operation);
+  final changes = await client.turnChanges(conversation.id, '', wait: Duration.zero, last: 5);
+  for (final turn in changes.turns) {
+    final permission = turn.permission;
+    if (permission == null || permission.id != request) continue;
+    if (request.startsWith(helperRequestPrefix)) {
+      final asked = permission.questions?.firstOrNull?.question ?? '';
+      return ref(turn.id, ApprovalKind.helper, _clip(asked.isNotEmpty ? asked : operationLine(permission), 160));
+    }
+    if (permission.questions != null || !permission.allow) return null;
+    return ref(turn.id, ApprovalKind.turn, operationLine(permission));
+  }
+  LeadView? view;
+  try {
+    view = (await client.leadChanges('', wait: Duration.zero))?.view;
+  } on BackendError catch (error) {
+    if (error.status == 404) return null; // a backend from before 领航: none of its cards
+    rethrow;
+  }
+  final card = view?.withOlderAsks.where((item) => item.id == request && item.open && item.conversationId == conversation.id).firstOrNull;
+  if (card == null) return null;
+  final words = _clip(card.asked.isNotEmpty ? card.asked : card.title, 160);
+  if (card.kind == 'approval' && card.options.contains(leadAllow) && card.options.contains(leadDeny)) return ref(card.turnId, ApprovalKind.lead, words);
+  final labels = card.questions.length == 1 ? card.questions.single.options.map((option) => option.label).toSet() : const <String>{};
+  if (card.kind == 'question' && card.permissionId.startsWith(helperRequestPrefix) && labels.contains(helperAllowOnce) && labels.contains(leadDeny)) {
+    return ref(card.turnId, ApprovalKind.leadHelper, words);
+  }
+  return null;
+}
+
+/// Settles what a button asked for, with the calls the App's own cards make. 批准 / 拒绝: the wait is read again now and must
+/// still be the very request shown, of the same kind ([findApproval]); then an agent's approval and the machine helper's
+/// request on a turn are decided there ([BackendClient.decide]), 领航's cards are answered as on its page
+/// ([BackendClient.leadAnswer]: 批准 / 拒绝, or 允许这一次 / 拒绝 for the helper's). 回复 sends the text into the
+/// conversation ([BackendClient.send]), as the composer does. [done]: whether it happened; [message]: what to tell the user.
 Future<({bool done, String message})> settleApproval(BackendClient client, ApprovalRef ref, ApprovalAction action, {String text = ''}) async {
   try {
     if (action == ApprovalAction.reply) {
@@ -166,16 +254,19 @@ Future<({bool done, String message})> settleApproval(BackendClient client, Appro
         Delivery.turn => '已发出', Delivery.message => '已发出，插进正在进行的这一轮', Delivery.queued => '已发出，排在这一轮之后',
       });
     }
-    final changes = await client.turnChanges(ref.conversation, '', wait: Duration.zero, last: 5);
-    final turns = [...changes.turns.where((turn) => turn.id == ref.turn), ...changes.turns.where((turn) => turn.id != ref.turn)];
-    final turn = turns.where((turn) => turn.permission?.id == ref.request).firstOrNull;
-    final permission = turn?.permission;
-    if (turn == null || permission == null) return (done: false, message: '这个请求已经处理过，或要在领航里处理，请打开 App 查看');
-    if (permission.questions != null) return (done: false, message: '这是要你回答的问题，请打开 App 选择答案');
+    final now = await findApproval(client, Conversation(id: ref.conversation, projectId: '', name: ref.name, status: '', attention: true,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0, waitingId: ref.request), ref.profile);
+    if (now == null || now.kind != ref.kind) return (done: false, message: '这个请求已经处理过或换了，请打开 App 查看');
     final allow = action == ApprovalAction.approve;
-    if (allow && !permission.allow) return (done: false, message: '这一步不能直接批准，请打开 App 查看');
-    await client.decide(turn.id, permission.id, allow: allow);
-    return (done: true, message: allow ? '已批准' : '已拒绝');
+    switch (ref.kind) {
+      case ApprovalKind.turn || ApprovalKind.helper:
+        await client.decide(now.turn, ref.request, allow: allow);
+      case ApprovalKind.lead:
+        await client.leadAnswer(ref.request, answer: allow ? leadAllow : leadDeny);
+      case ApprovalKind.leadHelper:
+        await client.leadAnswer(ref.request, answer: allow ? helperAllowOnce : leadDeny);
+    }
+    return (done: true, message: '${allow ? '已批准' : '已拒绝'}：${now.operation}');
   } on BackendError catch (error) {
     return (done: false, message: error.message);
   }
@@ -183,7 +274,7 @@ Future<({bool done, String message})> settleApproval(BackendClient client, Appro
 
 /// Where a button of an 等你批准 notification runs: in a background isolate the plugin starts, the App's screens not
 /// there. It reads the saved backend (the keychain: the buttons ask for the phone to be unlocked), settles the request,
-/// and says how it went in the conversation's notification (tapping it opens the conversation).
+/// and says how it went in a notification of its own (tapping it opens the conversation, on that backend).
 @pragma('vm:entry-point')
 Future<void> notificationActionInBackground(NotificationResponse response) async {
   final ref = ApprovalRef.decode(response.payload ?? '');
@@ -209,10 +300,10 @@ Future<void> notificationActionInBackground(NotificationResponse response) async
     final plugin = FlutterLocalNotificationsPlugin();
     await plugin.initialize(settings: notificationSettings());
     await plugin.show(
-      id: ref.conversation.hashCode & 0x7fffffff,
+      id: receiptId(ref),
       title: ref.name.isNotEmpty ? ref.name : 'CoderFleet',
       body: outcome.done ? outcome.message : '没能处理：${outcome.message}',
-      payload: ref.conversation,
+      payload: receiptOf(ref),
       notificationDetails: const NotificationDetails(iOS: DarwinNotificationDetails(presentSound: false)),
     );
   } catch (_) {/* nothing more to tell it with */}
@@ -338,7 +429,7 @@ class LocalNotifier implements Notifier {
     await _plugin.initialize(
       settings: notificationSettings(),
       onDidReceiveNotificationResponse: (response) {
-        if (response.payload?.isNotEmpty == true) _taps.add(tapTarget(response.payload!));
+        if (response.payload?.isNotEmpty == true) _taps.add(response.payload!);
       },
       // 批准 / 拒绝 / 回复 (none of them opens the App): in a background isolate, whether the App runs or not.
       onDidReceiveBackgroundNotificationResponse: notificationActionInBackground,
@@ -347,7 +438,7 @@ class LocalNotifier implements Notifier {
     final launch = await _plugin.getNotificationAppLaunchDetails();
     final payload = launch?.notificationResponse?.payload;
     if (launch?.didNotificationLaunchApp == true && payload != null && payload.isNotEmpty) {
-      scheduleMicrotask(() => _taps.add(tapTarget(payload)));
+      scheduleMicrotask(() => _taps.add(payload));
     }
   }
 
@@ -372,7 +463,7 @@ class LocalNotifier implements Notifier {
       id: event.payload.hashCode & 0x7fffffff,
       title: event.title,
       body: event.body,
-      // An approval's carries what its buttons need; tapping it still opens the conversation ([tapTarget]).
+      // An approval's carries what its buttons need; tapping it still opens the conversation ([notifiedConversation]).
       payload: approval?.encode() ?? event.payload,
       notificationDetails: NotificationDetails(
         android: const AndroidNotificationDetails('conversations', '对话', channelDescription: '对话完成、失败或等你处理', importance: Importance.high, priority: Priority.high),
@@ -384,7 +475,9 @@ class LocalNotifier implements Notifier {
 
 /// Watches the conversation feed while the app is in the background.
 class BackgroundWatch {
-  BackgroundWatch(this.notifier);
+  /// [approvals]: a wait is looked into before it is told, for the buttons that settle it (iOS: the only notifications with them).
+  BackgroundWatch(this.notifier, {bool? approvals}) : approvals = approvals ?? defaultTargetPlatform == TargetPlatform.iOS;
+  final bool approvals;
   final Notifier notifier;
   List<Conversation>? _baseline;
   /// The list the feed held when last looked at: the feed also tells of other things (projects, versions), and only a
@@ -469,10 +562,16 @@ class BackgroundWatch {
     final others = since != null
         ? [...placedScheduleEvents(previous == null ? null : failures, _failures, since, _told), ...placedLeadEvents(previous == null ? null : said, _said, since, _told, profile)]
         : previous == null ? const <ConversationEvent>[] : [...scheduleEvents(failures, _failures), ...leadEvents(said, _said, profile)];
-    // A wait is told with its backend, for the buttons that settle it ([ConversationEvent.approval]).
-    final told = [for (final event in conversations) event.kind == ConversationEventKind.attention ? ConversationEvent(event.kind, event.conversation, profile: profile) : event];
-    for (final event in [...told, ...tasks, ...others]) {
+    final client = _feed!.client;
+    for (final event in [...conversations, ...tasks, ...others]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
+      // A wait is read first: one to approve gets the buttons and says what would run; anything else (a question, a card
+      // of 领航's that is not an approval, or no answer) is told as before, to open.
+      if (approvals && event.kind == ConversationEventKind.attention && event.conversation.waitingId.isNotEmpty) {
+        unawaited(findApproval(client, event.conversation, profile).then<ApprovalRef?>((found) => found, onError: (_) => null)
+            .then((found) => notifier.show(ConversationEvent(event.kind, event.conversation, profile: profile, approval: found))).catchError((_) {}));
+        continue;
+      }
       unawaited(notifier.show(event).catchError((_) {}));
     }
   }

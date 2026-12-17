@@ -478,6 +478,10 @@ class LeadGoing {
   final List<LeadStep> steps;
 }
 
+/// An approval card's two answers, by these exact words (node-app/src/lead.ts ALLOW / DENY): its page and a notification's
+/// buttons answer with them.
+const leadAllow = '批准', leadDeny = '拒绝';
+
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
 /// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a line it offers to add to
 /// 记忆 or 规矩, [target]) or `tool` (an outside tool it called, [tool]).
@@ -486,7 +490,7 @@ class LeadItem {
     required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
+    this.attachments = const [], this.files = const [], this.turnId = '', this.permissionId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '', this.alert = '',
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
   });
@@ -502,7 +506,7 @@ class LeadItem {
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true, how: _text(_map(json['resolved'])['how'])) : null,
-        attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
+        attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']), permissionId: _text(json['permissionId']),
         dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), run: _text(json['run']), reminder: _text(json['reminder']),
         amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
         tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
@@ -573,6 +577,8 @@ class LeadItem {
   /// The files of the turn a line is about (what the user attached there, what its AI sent), relative to [projectId]'s project; [turnId] is that turn.
   final List<String> files;
   final String turnId;
+  /// `ask` about what a turn waits on (an approval, a question, the machine helper's request): that request's id; '' otherwise.
+  final String permissionId;
   /// When the line was written.
   final DateTime? at;
   /// `remember` (记住？): where its line would go (`memory` 记忆, `rules` 规矩, `playbook` a playbook an older version drafted, whole in

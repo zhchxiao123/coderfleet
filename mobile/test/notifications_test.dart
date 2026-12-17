@@ -246,33 +246,85 @@ void main() {
   });
 
   group('批准 / 拒绝 / 回复 on an 等你批准 notification', () {
-    Conversation waiting({String waitingId = 'p9', String turnId = 't2'}) => Conversation(id: 'c1', projectId: 'web', name: '改端口', status: 'running',
-        attention: true, updatedAt: DateTime(2026), turns: 2, turnId: turnId, waitingId: waitingId);
+    Conversation waiting(String request) => Conversation(id: 'c1', projectId: 'web', name: '改端口', status: 'running',
+        attention: true, updatedAt: DateTime(2026), turns: 2, turnId: 't2', waitingId: request);
+    http.Response json(Object value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
+    Map<String, dynamic> turn(String id, Map<String, dynamic>? permission) => {'id': id, 'prompt': '', 'status': 'running', 'tools': [], 'blocks': [], 'permission': permission};
+    final bash = {'id': 'p9', 'title': 'Bash', 'details': jsonEncode({'command': 'rm -rf build && npm test'}), 'allow': true};
+    final helperQuestion = {'question': '要在这台机器上运行：open -a Xcode（目录 /Users/me）', 'header': '机器操作', 'multiSelect': false,
+      'options': [{'label': '允许这一次'}, {'label': '这个任务里同样的命令都允许'}, {'label': '拒绝'}]};
+    final helper = {'id': 'helper-op1', 'title': '要在这台机器上运行命令', 'details': jsonEncode({'command': 'open -a Xcode', 'cwd': '/Users/me'}), 'allow': true, 'questions': [helperQuestion]};
+    Map<String, dynamic> card(String id, String kind, {List<String> options = const [], List<Map<String, dynamic>> questions = const [], String permissionId = '', Map<String, dynamic>? resolved, String conversation = 'c1'}) =>
+        {'id': id, 'type': 'ask', 'kind': kind, 'conversationId': conversation, 'turnId': 't2', 'permissionId': permissionId, 'asked': '$kind 的那件事：git push origin main',
+          'title': '', 'options': options, 'questions': questions, 'resolved': ?resolved};
 
-    test('only a wait whose request the backend names, told with its backend, has buttons; tapping still opens the conversation', () {
-      final event = ConversationEvent(ConversationEventKind.attention, waiting(), profile: 'home');
-      final ref = event.approval!;
-      expect((ref.profile, ref.conversation, ref.turn, ref.request, ref.name), ('home', 'c1', 't2', 'p9', '改端口'));
-      // The notification keeps its id (one per conversation), and a tap on it opens the conversation.
-      expect(event.payload, 'c1');
-      expect(tapTarget(ref.encode()), 'c1');
-      expect(ConversationEvent(ConversationEventKind.attention, waiting(waitingId: '')).approval, isNull, reason: 'an older backend names no request');
-      expect(ConversationEvent(ConversationEventKind.attention, waiting()).approval, isNull, reason: 'no backend to settle it with');
-      expect(ConversationEvent(ConversationEventKind.done, item('c1'), profile: 'home').approval, isNull, reason: '完成 / 失败 only open');
-      expect(ConversationEvent(ConversationEventKind.failed, item('c1', status: 'failed'), profile: 'home').approval, isNull);
+    /// A backend whose conversation c1 has turns [t1, t2] (t2 waits on [permission]) and 领航 with [cards] (null: a backend
+    /// from before 领航); [calls]: every request but the health probe.
+    ({BackendClient client, List<(String, String, Map)> calls}) backend({Map<String, dynamic>? permission, List<Map<String, dynamic>>? cards, int status = 200}) {
+      final calls = <(String, String, Map)>[];
+      final mock = MockClient((request) async {
+        final path = request.url.path.replaceFirst('/v1/', '');
+        if (path == 'health') return json({'service': 'coderfleet-node'});
+        calls.add((request.method, path, request.body.isEmpty ? const {} : jsonDecode(request.body) as Map));
+        if (status != 200 && request.method == 'POST') return json({'error': 'This approval is no longer available'}, status);
+        if (path == 'conversations/c1/changes') {
+          expect(request.url.queryParameters['wait'], '0', reason: 'read now, not a long poll');
+          return json({'etag': 'e', 'full': true, 'order': ['t1', 't2'], 'followUps': [], 'turns': [turn('t1', null), turn('t2', permission)]});
+        }
+        if (path == 'lead/changes') return cards == null ? json({'error': 'Not found'}, 404) : json({'etag': 'l', 'configured': true, 'enabled': true, 'items': cards});
+        if (path == 'conversations/c1/turns') return json({'delivered': 'message'});
+        return json({'accepted': true});
+      });
+      return (client: BackendClient(Profile(id: 'home', name: 'n', token: 'cfd_t', addresses: ['http://mac:8877']), client: mock), calls: calls);
+    }
+    Future<ApprovalRef?> find(String request, {Map<String, dynamic>? permission, List<Map<String, dynamic>>? cards}) =>
+        findApproval(backend(permission: permission, cards: cards).client, waiting(request), 'home');
+    List<(String, String, Map)> posts(List<(String, String, Map)> calls) => calls.where((call) => call.$1 == 'POST').toList();
+
+    test('before it is shown a wait is read: only what can be approved gets the buttons, with what would run', () async {
+      final tool = (await find('p9', permission: bash))!;
+      expect((tool.kind, tool.turn, tool.request, tool.profile, tool.name), (ApprovalKind.turn, 't2', 'p9', 'home', '改端口'));
+      expect(tool.operation, 'Bash：rm -rf build && npm test');
+      final machine = (await find('helper-op1', permission: helper))!;
+      expect((machine.kind, machine.turn), (ApprovalKind.helper, 't2'));
+      expect(machine.operation, '要在这台机器上运行：open -a Xcode（目录 /Users/me）');
+      final leadApproval = (await find('ask-1', permission: bash, cards: [card('ask-1', 'approval', options: [leadAllow, leadDeny, '我去看'], permissionId: 'p9')]))!;
+      expect((leadApproval.kind, leadApproval.request, leadApproval.operation), (ApprovalKind.lead, 'ask-1', 'approval 的那件事：git push origin main'));
+      final leadMachine = (await find('ask-2', permission: helper, cards: [card('ask-2', 'question', questions: [helperQuestion], permissionId: 'helper-op1')]))!;
+      expect(leadMachine.kind, ApprovalKind.leadHelper);
+
+      // What the buttons cannot answer is told as before: only opened.
+      expect(await find('q1', permission: {...bash, 'id': 'q1', 'questions': [{'question': '用哪个？', 'header': '', 'multiSelect': false, 'options': [{'label': 'A'}]}]}), isNull, reason: 'a question');
+      expect(await find('p9', permission: {...bash, 'allow': false}), isNull, reason: 'only to refuse');
+      expect(await find('p8', permission: bash, cards: const []), isNull, reason: 'gone, or a newer one');
+      expect(await find('p8', permission: bash), isNull, reason: 'a backend from before 领航');
+      expect(await find('ask-3', cards: [card('ask-3', 'finished', options: ['我去看'])]), isNull, reason: 'a finished turn');
+      expect(await find('ask-4', cards: [card('ask-4', 'question', questions: [{'question': '用哪个？', 'options': [{'label': 'A'}, {'label': '拒绝'}]}], permissionId: 'q1')]), isNull, reason: '领航 card for a question');
+      expect(await find('ask-5', cards: [card('ask-5', 'approval', options: [leadAllow, leadDeny], resolved: {'answer': '批准', 'by': 'user'})]), isNull, reason: 'answered');
+      expect(await find('ask-6', cards: [card('ask-6', 'approval', options: [leadAllow, leadDeny], conversation: 'c2')]), isNull, reason: 'another conversation');
     });
 
-    test('what it carries survives any characters, and anything else passes through as it was', () {
-      const ref = ApprovalRef(profile: 'p:1', conversation: 'c/1', turn: '', request: 'toolu_01:x', name: '名字 · a:b%');
+    test('the notification says what would run; without the buttons it reads as before', () {
+      const ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'p9', kind: ApprovalKind.turn, operation: 'Bash：npm test');
+      expect(ConversationEvent(ConversationEventKind.attention, waiting('p9'), profile: 'home', approval: ref).body, 'web · 等你批准：Bash：npm test');
+      expect(ConversationEvent(ConversationEventKind.attention, waiting('p9')).body, 'web · 等你批准或回答');
+      // One notification per conversation, as before.
+      expect(ConversationEvent(ConversationEventKind.attention, waiting('p9'), approval: ref).payload, 'c1');
+    });
+
+    test('what it carries survives any characters; the receipt keeps its backend under an id of its own', () {
+      const ref = ApprovalRef(profile: 'p:1', conversation: 'c/1', turn: '', request: 'toolu_01:x', kind: ApprovalKind.leadHelper, name: '名字 · a:b%');
       final back = ApprovalRef.decode(ref.encode())!;
-      expect((back.profile, back.conversation, back.turn, back.request, back.name), ('p:1', 'c/1', '', 'toolu_01:x', '名字 · a:b%'));
-      for (final other in ['c1', '${schedulePayload}s1', '${leadPrefix('p1')}x', '${taskPrefix('p1')}t']) {
-        expect(ApprovalRef.decode(other), isNull);
-        expect(tapTarget(other), other);
+      expect((back.profile, back.conversation, back.turn, back.request, back.kind, back.name), ('p:1', 'c/1', '', 'toolu_01:x', ApprovalKind.leadHelper, '名字 · a:b%'));
+      expect(notifiedConversation(ref.encode()), (profile: 'p:1', conversation: 'c/1'));
+      expect(notifiedConversation(receiptOf(ref)), (profile: 'p:1', conversation: 'c/1'));
+      expect(receiptId(ref), isNot('c/1'.hashCode & 0x7fffffff), reason: 'a late receipt never replaces a newer wait of the conversation');
+      for (final other in ['c1', '${schedulePayload}s1', '${leadPrefix('p1')}x', '${taskPrefix('p1')}t', 'receipt:only', 'receipt::c1']) {
+        expect(notifiedConversation(other), isNull);
       }
-      expect(ApprovalRef.decode('approval:only:three:parts'), isNull);
-      expect(ApprovalRef.decode('approval:p::t:r:n'), isNull, reason: 'no conversation');
-      expect(ApprovalRef.decode('approval:%E0%A4:c:t:r:n'), isNull, reason: 'broken escapes');
+      expect(ApprovalRef.decode('approval:p:c:t:r:other:n'), isNull, reason: 'an unknown kind');
+      expect(ApprovalRef.decode('approval:p::t:r:turn:n'), isNull, reason: 'no conversation');
+      expect(ApprovalRef.decode('approval:%E0%A4:c:t:r:turn:n'), isNull, reason: 'broken escapes');
       expect([approveAction, denyAction, replyAction, null, 'other'].map(approvalAction), [ApprovalAction.approve, ApprovalAction.deny, ApprovalAction.reply, null, null]);
     });
 
@@ -289,94 +341,99 @@ void main() {
       expect(notificationSettings().iOS!.notificationCategories, approvalCategories);
     });
 
-    /// A backend whose conversation c1 has turns [t1, t2]; [permission] is what t2 waits on.
-    ({BackendClient client, List<(String, String, Map)> calls}) backend({Map<String, dynamic>? permission, int status = 200}) {
-      final calls = <(String, String, Map)>[];
-      http.Response json(Object value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
-      final mock = MockClient((request) async {
-        final path = request.url.path.replaceFirst('/v1/', '');
-        if (path == 'health') return json({'service': 'coderfleet-node'}, 200);
-        calls.add((request.method, path, request.body.isEmpty ? const {} : jsonDecode(request.body) as Map));
-        if (status != 200) return json({'error': '这一步已经处理过了'}, status);
-        Map<String, dynamic> turn(String id, Map<String, dynamic>? permission) => {'id': id, 'prompt': '', 'status': 'running', 'tools': [], 'blocks': [], 'permission': permission};
-        if (path == 'conversations/c1/changes') {
-          expect(request.url.queryParameters['wait'], '0', reason: 'read now, not a long poll');
-          return json({'etag': 'e', 'full': true, 'order': ['t1', 't2'], 'followUps': [], 'turns': [turn('t1', null), turn('t2', permission)]}, 200);
-        }
-        if (path == 'conversations/c1/turns') return json({'delivered': 'message'}, 200);
-        return json({'accepted': true}, 200);
-      });
-      return (client: BackendClient(Profile(id: 'home', name: 'n', token: 'cfd_t', addresses: ['http://mac:8877']), client: mock), calls: calls);
-    }
-    // The feed's turn may not be the waiting one (an older turn of the same conversation): the request's id decides.
-    const ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: 'p9', name: '改端口');
-    final approval = {'id': 'p9', 'title': 'Bash', 'details': '{}', 'allow': true};
-
-    test('批准 and 拒绝 decide the very request, on the turn that waits on it', () async {
-      for (final (action, decision, said) in [(ApprovalAction.approve, 'allow', '已批准'), (ApprovalAction.deny, 'deny', '已拒绝')]) {
-        final b = backend(permission: approval);
-        final outcome = await settleApproval(b.client, ref, action);
-        expect((outcome.done, outcome.message), (true, said));
-        expect(b.calls.last.$1, 'POST');
-        expect(b.calls.last.$2, 'turns/t2/permission');
-        expect(b.calls.last.$3, {'id': 'p9', 'decision': decision});
-      }
-    });
-
-    test('what the buttons cannot settle is left to the App, and nothing is decided', () async {
-      for (final (permission, action, said) in <(Map<String, dynamic>?, ApprovalAction, String)>[
-        (null, ApprovalAction.approve, '已经处理过'), // answered meanwhile, on the desktop or 领航
-        ({...approval, 'id': 'p10'}, ApprovalAction.deny, '已经处理过'), // a newer request: this one is not the one shown
-        ({...approval, 'questions': [{'question': '用哪个？', 'header': '', 'multiSelect': false, 'options': []}]}, ApprovalAction.approve, '要你回答的问题'),
-        ({...approval, 'allow': false}, ApprovalAction.approve, '不能直接批准'),
+    test('批准 and 拒绝 settle each kind the way its own card does', () async {
+      final ask = card('ask-1', 'approval', options: [leadAllow, leadDeny, '我去看'], permissionId: 'p9');
+      final machineCard = card('ask-2', 'question', questions: [helperQuestion], permissionId: 'helper-op1');
+      for (final (kind, request, permission, cards, action, path, body) in <(ApprovalKind, String, Map<String, dynamic>, List<Map<String, dynamic>>?, ApprovalAction, String, Map)>[
+        (ApprovalKind.turn, 'p9', bash, null, ApprovalAction.approve, 'turns/t2/permission', {'id': 'p9', 'decision': 'allow'}),
+        (ApprovalKind.turn, 'p9', bash, null, ApprovalAction.deny, 'turns/t2/permission', {'id': 'p9', 'decision': 'deny'}),
+        // The machine helper's request: the backend hands the decision to the helper (允许这一次 / 拒绝).
+        (ApprovalKind.helper, 'helper-op1', helper, null, ApprovalAction.approve, 'turns/t2/permission', {'id': 'helper-op1', 'decision': 'allow'}),
+        (ApprovalKind.helper, 'helper-op1', helper, null, ApprovalAction.deny, 'turns/t2/permission', {'id': 'helper-op1', 'decision': 'deny'}),
+        // 领航's cards: answered as on its page, so 领航 knows the user settled it.
+        (ApprovalKind.lead, 'ask-1', bash, [ask], ApprovalAction.approve, 'lead/asks/ask-1', {'answer': '批准'}),
+        (ApprovalKind.lead, 'ask-1', bash, [ask], ApprovalAction.deny, 'lead/asks/ask-1', {'answer': '拒绝'}),
+        (ApprovalKind.leadHelper, 'ask-2', helper, [machineCard], ApprovalAction.approve, 'lead/asks/ask-2', {'answer': '允许这一次'}),
+        (ApprovalKind.leadHelper, 'ask-2', helper, [machineCard], ApprovalAction.deny, 'lead/asks/ask-2', {'answer': '拒绝'}),
       ]) {
-        final b = backend(permission: permission);
+        final b = backend(permission: permission, cards: cards);
+        // The feed's turn may not be the waiting one: what is read now decides.
+        final ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: request, kind: kind, name: '改端口');
         final outcome = await settleApproval(b.client, ref, action);
-        expect(outcome.done, isFalse);
-        expect(outcome.message, contains(said));
-        expect(b.calls.where((call) => call.$1 == 'POST'), isEmpty);
+        expect(outcome.done, isTrue, reason: '$kind $action');
+        expect(outcome.message, startsWith(action == ApprovalAction.approve ? '已批准：' : '已拒绝：'));
+        expect(posts(b.calls).map((call) => call.$2), [path], reason: '$kind $action');
+        expect(posts(b.calls).single.$3, body, reason: '$kind $action');
       }
-      // One that may not be allowed can still be refused.
-      final b = backend(permission: {...approval, 'allow': false});
-      expect((await settleApproval(b.client, ref, ApprovalAction.deny)).done, isTrue);
     });
 
-    test('回复 sends the text into the conversation; empty text sends nothing; the backend\'s refusal is said', () async {
-      final b = backend(permission: approval);
+    test('a wait that changed since the notification is left to the App, and nothing is decided', () async {
+      const turnRef = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'p9', kind: ApprovalKind.turn);
+      for (final b in [
+        backend(permission: null, cards: const []), // answered meanwhile
+        backend(permission: {...bash, 'id': 'p10'}, cards: const []), // a newer request: not the one shown
+        backend(permission: {...bash, 'allow': false}), // may no longer be allowed
+      ]) {
+        final outcome = await settleApproval(b.client, turnRef, ApprovalAction.approve);
+        expect(outcome.done, isFalse);
+        expect(outcome.message, contains('已经处理过或换了'));
+        expect(posts(b.calls), isEmpty);
+      }
+      // 领航's card was answered meanwhile.
+      final answered = backend(permission: bash, cards: [card('ask-1', 'approval', options: [leadAllow, leadDeny], resolved: {'answer': '拒绝', 'by': 'lead'})]);
+      const leadRef = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'ask-1', kind: ApprovalKind.lead);
+      expect((await settleApproval(answered.client, leadRef, ApprovalAction.approve)).done, isFalse);
+      expect(posts(answered.calls), isEmpty);
+      final refused = backend(permission: bash, status: 409);
+      expect(await settleApproval(refused.client, turnRef, ApprovalAction.approve), (done: false, message: 'This approval is no longer available'));
+    });
+
+    test('回复 sends the text into the conversation; empty text sends nothing', () async {
+      final b = backend(permission: bash);
+      const ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'p9', kind: ApprovalKind.lead);
       final outcome = await settleApproval(b.client, ref, ApprovalAction.reply, text: '  先别改端口，看看配置  ');
-      expect(outcome.done, isTrue);
-      expect(outcome.message, contains('插进正在进行的这一轮'));
+      expect(outcome, (done: true, message: '已发出，插进正在进行的这一轮'));
       expect(b.calls.single.$2, 'conversations/c1/turns');
       expect(b.calls.single.$3['prompt'], '先别改端口，看看配置');
-      final empty = backend(permission: approval);
+      final empty = backend(permission: bash);
       expect((await settleApproval(empty.client, ref, ApprovalAction.reply, text: ' ')).done, isFalse);
       expect(empty.calls, isEmpty);
-      final refused = backend(permission: approval, status: 409);
-      expect(await settleApproval(refused.client, ref, ApprovalAction.approve), (done: false, message: '这一步已经处理过了'));
     });
   });
 
-  testWidgets('in the background a wait notifies with what its buttons need, and 批准 settles it on the backend', (tester) async {
+  testWidgets('on iOS a wait is read before it is told: an approval gets its buttons and what would run, 批准 settles it, a tap from another backend is refused', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final notifier = FakeNotifier();
     final target = backend.conversation('coderfleet', '改监听端口', status: 'running');
+    final asking = backend.conversation('coderfleet', '选方案', status: 'running');
     await pumpApp(tester, backend, notifier: notifier);
     await lifecycle(tester, background);
     await settle(tester, 3);
     final turn = backend.addTurn(target['id'] as String, {'prompt': '改端口', 'status': 'running', 'tools': [{'id': 'b1', 'title': 'Bash', 'status': 'waiting'}],
-      'permission': {'id': 'req-7', 'title': 'Bash', 'allow': true, 'toolId': 'b1', 'details': '{}'}});
+      'permission': {'id': 'req-7', 'title': 'Bash', 'allow': true, 'toolId': 'b1', 'details': jsonEncode({'command': 'npm run build'})}});
+    backend.addTurn(asking['id'] as String, {'prompt': '选', 'status': 'running', 'permission': {'id': 'q-1', 'title': '需要你回答', 'allow': true, 'details': '',
+      'questions': [{'question': '用哪个？', 'header': '', 'multiSelect': false, 'options': [{'label': 'A'}]}]}});
     await settle(tester);
-    final event = notifier.shown.single;
-    expect(event.kind, ConversationEventKind.attention);
-    final ref = event.approval!;
-    expect((ref.profile, ref.conversation, ref.request), (profile.id, target['id'], 'req-7'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await settle(tester);
+    final shown = {for (final event in notifier.shown) event.conversation.id: event};
+    expect(shown.keys.toSet(), {target['id'], asking['id']});
+    expect(shown[asking['id']]!.approval, isNull, reason: 'a question: only opened');
+    final ref = shown[target['id']]!.approval!;
+    expect((ref.profile, ref.conversation, ref.request, ref.kind), (profile.id, target['id'], 'req-7', ApprovalKind.turn));
+    expect(shown[target['id']]!.body, 'coderfleet · 等你批准：Bash：npm run build');
 
     final client = BackendClient(Profile(id: profile.id, name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
     final outcome = await tester.runAsync(() => settleApproval(client, ApprovalRef.decode(ref.encode())!, ApprovalAction.approve));
-    expect(outcome, (done: true, message: '已批准'));
+    expect(outcome, (done: true, message: '已批准：Bash：npm run build'));
     expect(turn['permission'], isNull);
     expect((turn['tools'] as List).single['status'], 'completed');
+
     await lifecycle(tester, foreground);
+    await settle(tester);
+    notifier.tap(receiptOf(ApprovalRef(profile: 'elsewhere', conversation: ref.conversation, turn: '', request: 'x', kind: ApprovalKind.turn)));
+    await settle(tester);
+    expect(find.text('这个对话在另一个后端，请切换后查看'), findsOneWidget);
     await teardown(tester);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
