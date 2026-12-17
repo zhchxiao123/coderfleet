@@ -138,8 +138,21 @@ export const CLOSE_CARD = tool('close_card', '用户在这件任务里说的话�
 export const asking = (questions: readonly LeadQuestion[]): { questions?: readonly LeadQuestion[] } => questions.length ? { questions } : {};
 /** The questions ask_user wrote: each with something to ask and options to pick from; the rest is dropped. */
 export const askedQuestions = (value: unknown): LeadQuestion[] => questionsFrom(value).map((question, index) => {
-  const lean = text(entries(value)[index]?.lean).trim();
-  return { ...question, options: question.options.filter(option => option.label.trim()), ...(lean ? { lean } : {}) };
+  const said = text(entries(value)[index]?.lean).trim();
+  // The model sometimes marks the option it would pick in the option's own words (「推送到 main（建议）」) instead of `lean`:
+  // read as its view of that question. The option goes first, as every advised one does, and the mark comes off its label
+  // (both Apps tag the first option of a question with a view), so it is never taken for part of the answer.
+  const given = question.options.filter(option => option.label.trim());
+  const marked = given.find(option => ADVISED_MARK.test(option.label));
+  const options = (marked ? [marked, ...given.filter(option => option !== marked)] : given).map(option => ({ ...option, label: unmarked(option.label) })).filter(option => option.label);
+  const lean = said || (marked ? marked.description.trim() || '我会选「' + unmarked(marked.label) + '」' : '');
+  return { ...question, options, ...(lean ? { lean } : {}) };
 }).filter(question => question.question.trim() && question.options.length);
+/** 「（建议）」「(推荐)」 and the like, written into an option's label to say it is the one advised. */
+const ADVISED_MARK = /\s*[（(]\s*(?:我的)?(?:建议|推荐)\s*[）)]\s*/;
+/** Whether an option's label carries that mark (a card an older version wrote keeps it). */
+export const advisedMark = (label: string): boolean => ADVISED_MARK.test(label);
+/** An option's label (or an answer made of one) without that mark. */
+export const unmarked = (label: string): string => label.replace(new RegExp(ADVISED_MARK.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
 export const reason = { reason: { ...str, description: '一句话理由' } };
 

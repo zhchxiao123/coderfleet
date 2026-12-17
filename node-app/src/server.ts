@@ -233,6 +233,8 @@ export interface ServeOptions {
   readonly onShutdown?: () => void;
   /** How long 领航 gathers a task's events before it puts them to the task's session (lead.ts `EVENT_GATHER_MS` when not given); a test passes 0. */
   readonly leadGatherMs?: number;
+  /** How long 领航 holds a card back after a turn the user typed themselves ended (lead.ts `OWN_TURN_MS` when not given); a test passes 0. */
+  readonly leadHoldMs?: number;
   /** How often open branches are checked against the facts (`settleJob`; once a minute when not given); a test passes less. */
   readonly branchCheckMs?: number;
 }
@@ -1124,7 +1126,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
-  }, undefined, options.leadGatherMs);
+  }, undefined, options.leadGatherMs, options.leadHoldMs);
   const invalidate = () => { inboxFeed.change(); leadFeed.change(); };
   const reconcile = () => { lead.changed(); invalidate(); };
   lead.onProgress(activity => {

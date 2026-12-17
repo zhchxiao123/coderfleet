@@ -58,7 +58,7 @@ import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
-import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, asking, askedQuestions, reason, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
+import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, advisedMark, asking, askedQuestions, reason, unmarked, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -147,6 +147,13 @@ export const BUDGET_STOP = '先停下';
 const NO_ROUND = '这件任务的自动推进暂停了或预算用完了：这一步不能自己办，把情况告诉用户';
 /** How long a task's events are gathered before they are put to its session: what comes within it is one message. */
 export const EVENT_GATHER_MS = 2000;
+/**
+ * How long a card about a conversation is held back after a turn the user typed there themselves ended: they are reading that
+ * answer where it was given, and mostly reply there within minutes (the card would only say the same thing a second time, then
+ * close as answered elsewhere). Said nothing by then, the card is theirs as any other. Never an approval or a question the
+ * turn itself waits on (those time out), nor a merge decision.
+ */
+export const OWN_TURN_MS = 10 * 60_000;
 /** A run that has not ended by then is cut off, and what it was on is handed to the user. Looking is not capped by steps: a long run is compacted by the engine. */
 const RUN_LIMIT_MS = 10 * 60_000;
 const HANDLED_KEPT = 5000;
@@ -820,7 +827,7 @@ export class Lead {
     if (names.length) this.changedChat();
   }
 
-  public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS) {
+  public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS, private readonly holdMs: number = OWN_TURN_MS) {
     this.directory = join(stateDirectory, 'lead');
     this.sessions = new KeptSessions(join(this.directory, 'sessions'));
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
@@ -1161,7 +1168,7 @@ export class Lead {
    * about an archived conversation stays as it was (nothing answers, closes or drops it); restored, it waits again if it still does.
    */
   private waitsForUser(state: State = this.read(), archived: ReadonlySet<string> = this.host.archived?.() ?? new Set()): (ask: Ask) => boolean {
-    return ask => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId);
+    return ask => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId) && !this.heldBack(ask);
   }
 
   /** What the user may wave off with 我知道了, by conversation: the `reminder` of each card that only tells them something. */
@@ -1194,7 +1201,9 @@ export class Lead {
   public handedSince(): Map<string, { at: string; id: string }> {
     const since = new Map<string, { at: string; id: string }>();
     for (const ask of this.handedOver().filter(this.waitsForUser(this.read(), new Set()))) {
-      if ((since.get(ask.conversationId)?.at ?? '') < ask.at) since.set(ask.conversationId, { at: ask.at, id: ask.id });
+      // (Held back at first: it waits from when it was let through.)
+      const at = ask.heldUntil && ask.heldUntil > ask.at ? ask.heldUntil : ask.at;
+      if ((since.get(ask.conversationId)?.at ?? '') < at) since.set(ask.conversationId, { at, id: ask.id });
     }
     return since;
   }
@@ -1266,7 +1275,30 @@ export class Lead {
   private readonly lines: LeadItem[] = [];
   private readonly supplements = new Map<string,{id:string;text:string}[]>();
   private readonly resolutions = new Map<string,Extract<LeadItem,{type:'resolved'}>>();
-  private threadLines(): readonly LeadItem[] { return this.lines; }
+  /** The thread as both Apps read it: without the cards held back for now (`heldBack`). */
+  private threadLines(): readonly LeadItem[] {
+    return [...this.open.values()].some(ask => this.heldBack(ask)) ? this.lines.filter(item => !(item.type === 'ask' && this.heldBack(item))) : this.lines;
+  }
+  /** A card written while the user was in its conversation themselves (`OWN_TURN_MS`), still open and not due yet: it waits for nobody, and shows nowhere. */
+  private heldBack(ask: Ask): boolean {
+    return Boolean(ask.heldUntil) && this.open.has(ask.id) && this.clock() < Date.parse(ask.heldUntil as string);
+  }
+  /**
+   * Until when a card about these conversations is held back: `holdMs` after the end of the latest turn the user typed in one
+   * of them themselves, when that turn is still its conversation's last. Undefined: nothing holds it (the usual case).
+   */
+  private holdUntil(conversations: readonly string[]): string | undefined {
+    if (!this.holdMs) return undefined;
+    let until = 0;
+    for (const id of conversations) {
+      const turn = this.host.turns(id).at(-1);
+      if (!turn || active(turn) || !typed(item => this.fromHere(item))(turn)) continue;
+      const ended = Date.parse(turn.finishedAt ?? turn.sentAt ?? turn.createdAt);
+      if (Number.isFinite(ended)) until = Math.max(until, ended + this.holdMs);
+    }
+    return until > this.clock() ? new Date(until).toISOString() : undefined;
+  }
+  private readonly released = new Set<string>();
 
   /**
    * Earlier lines of the thread than the page has (`before`: the id of its oldest), at most `THREAD_SHOWN` of them, shown as
@@ -1365,7 +1397,7 @@ export class Lead {
     // A decision lives until resolved, independently of the transcript window.
     const page = lines.slice(-THREAD_SHOWN);
     const visible = new Set(page.map(item => item.id));
-    const outside = [...this.open.values()].filter(ask => !visible.has(ask.id) && !retired(ask));
+    const outside = [...this.open.values()].filter(ask => !visible.has(ask.id) && !retired(ask) && !this.heldBack(ask));
     const shown = this.shownLines([...page, ...outside], state, listed, archived);
     const olderAsks = shown.splice(page.length);
     const zone=this.zone(), today=dayOf(this.clock(),zone);
@@ -1964,7 +1996,7 @@ export class Lead {
         // (The user's own answer reaching the conversation: an answer-only part is theirs to widen, `LeadBoard.opens`.)
         if (by === 'user') this.board.opens(ask.conversationId);
         this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
-        this.answered(ask, picked.map(([, value]) => value).join('；'), by);
+        this.answered(ask, picked.map(([, value]) => value).join('；'), by, picked);
         keep();
         return;
       } else if (!answer) throw new LeadError('写点什么再发');
@@ -2038,8 +2070,8 @@ export class Lead {
    * The card is answered with what was delivered. The backend's loop may have closed it meanwhile as answered elsewhere (the turn the
    * answer started showed up before the answer returned): it was this answer, and the thread says so after that line.
    */
-  private answered(ask: Ask, answer: string, by: Answerer): void {
-    if (by === 'user') this.offerAgainst(ask, answer);
+  private answered(ask: Ask, answer: string, by: Answerer, picked?: readonly (readonly [string, string])[]): void {
+    if (by === 'user') this.offerAgainst(ask, answer, picked);
     if (this.open.has(ask.id)) { this.resolve(ask, answer, by); return; }
     const last = this.items.findLast(item => item.type === 'resolved' && item.ask === ask.id);
     if (last?.type === 'resolved' && last.by === 'elsewhere') this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
@@ -2063,7 +2095,7 @@ export class Lead {
       return;
     }
     if (source && message) {
-      if (by === 'user') this.offerAgainst(ask, source.words);
+      if (by === 'user') this.offerAgainst(ask, source.words, picked);
       this.board.receive(ask.taskId ?? '', source.from, message);
     }
     const attachments = [...input.attachments ?? []];
@@ -2092,8 +2124,24 @@ export class Lead {
   }
 
   /** The user answered a card against what 领航 leaned to: 记住？ how they settle this kind of thing, for that project. */
-  private offerAgainst(ask: Ask, answer: string): void {
-    if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !ask.lean.trim() || !answer.trim() || this.followedAdvice(ask, answer)) return;
+  private offerAgainst(ask: Ask, answer: string, picked?: readonly (readonly [string, string])[]): void {
+    if ((ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide') || !answer.trim()) return;
+    // Several questions, each picked: each is looked at on its own. Only the ones answered against 领航's view (its first
+    // option, where it had a view of that question or of the card) are offered, in the user's pick without the 「（建议）」 an
+    // older card's option may still carry; one where they did as advised is not said to be otherwise.
+    if (picked?.length && ask.questions?.length) {
+      const against = ask.questions.flatMap(item => {
+        const value = unmarked(picked.find(([question]) => question === item.question)?.[1] ?? '');
+        const marked = item.options.find(option => advisedMark(option.label));
+        const first = unmarked((marked ?? item.options[0])?.label ?? '');
+        return value && first && (item.lean || marked || plain(ask.lean)) && value !== first ? [{ question: plain(item.question), value, first }] : [];
+      });
+      if (!against.length) return;
+      this.offerRemember(against.map(item => '像「' + clip(item.question, 40) + '」这类事，照「' + clip(item.value, 60) + '」来').join('；'),
+        '你没照我的建议（' + clip(against.map(item => item.first).join('；'), 80) + '）', ask.projectId, ask.id, false);
+      return;
+    }
+    if (!ask.lean.trim() || this.followedAdvice(ask, answer)) return;
     const what = clip(plain(ask.title || ask.asked), 60);
     this.offerRemember('像「' + what + '」这类事，照「' + clip(plain(answer), 80) + '」来', '你没照我的建议（' + clip(plain(ask.lean), 80) + '）', ask.projectId, ask.id, false);
   }
@@ -2720,6 +2768,10 @@ export class Lead {
 
   public scan(ids?: ReadonlySet<string>): void {
     this.nextAlarm = Infinity;
+    // A card held back while the user was in its conversation is due: it shows now, as any card that waits.
+    let due = false;
+    for (const ask of this.open.values()) if (ask.heldUntil && !this.released.has(ask.id) && !this.heldBack(ask)) { this.released.add(ask.id); due = true; }
+    if (due) this.changedChat();
     for (const ask of [...this.open.values()]) {
       // A new turn supersedes a finished turn even when send's receipt is lost.
       // For in-turn permissions let answerOpen record who answered before scanning.
@@ -3413,7 +3465,9 @@ export class Lead {
   }
 
   private ask(conversation: LeadConversation, input: Omit<Ask, 'id' | 'at' | 'type' | 'conversationId' | 'conversation' | 'projectId' | 'files'>): void {
-    this.append({ ...this.stamp(), type: 'ask', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, ...input, ...this.filesOf(conversation.id, input.turnId) });
+    // (The user is in the conversation themselves: what its turn ended on is held back a while, `OWN_TURN_MS`.)
+    const heldUntil = input.kind === 'finished' || input.kind === 'failed' ? this.holdUntil([conversation.id]) : undefined;
+    this.append({ ...this.stamp(), type: 'ask', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, ...input, ...(heldUntil ? { heldUntil } : {}), ...this.filesOf(conversation.id, input.turnId) });
   }
 
   /** Whether a card for the event already waits: the same event is never asked twice. */
@@ -4201,8 +4255,17 @@ export class Lead {
       const title = clip(words.title.trim(), 200);
       // (About a conversation: its latest turn, whose files the card shows.)
       const about = named ? this.host.turns(named.id).at(-1)?.id ?? '' : '';
+      // About no one conversation, on what one conversation of the task just handed back: what that turn sent (screenshots, a
+      // prototype, a report) is on the card, so the user decides with it in front of them instead of going there to look.
+      const handedBack = (): { files?: string[] } => {
+        const from = [...new Set(told.flatMap(item => (item.stop.type === 'finished' || item.stop.type === 'job') && item.conversation ? [item.conversation] : []))];
+        const last = from.length === 1 ? this.host.turns(from[0]!.id).at(-1)?.id : undefined;
+        return last && from[0]!.projectId === task.project ? this.filesOf(from[0]!.id, last) : {};
+      };
       const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: about,
-        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : {}) });
+        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : handedBack()),
+        // (Asked on what a turn the user typed themselves just ended with: held back while they are likely still there, `OWN_TURN_MS`. Not when it answers them: `own`.)
+        ...(((until) => until ? { heldUntil: until } : {})(own ? this.holdUntil(named ? [named.id] : current) : undefined)) });
       for (const item of told) if (item.stop.type === 'job' && item.after && (named ? item.stop.conversationId === named.id : told.length === 1)) askedJobs.add(item.stop.key);
       this.board.reply(task.id, '问你：' + clip(plain(title || question), 200));
       this.changedChat();

@@ -807,7 +807,7 @@ test('领航 opens work in its own branch by default, in the project when only a
   } finally { await env.close(); await llm.close(); }
 });
 
-test('on the real backend a turn the user typed is taken up as soon as it ends (no 你在聊 wait), its card answered with 这几件都按建议办; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
+test('on the real backend a turn the user typed is taken up as soon as it ends (its card held back only by 你在聊, none here), its card answered with 这几件都按建议办; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     if (results) return '';
     const now = event(prompt);

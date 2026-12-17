@@ -102,6 +102,9 @@ export interface Ask extends Base {
   readonly conversationId: string; readonly conversation: string; readonly projectId: string;
   readonly turnId: string;
   readonly permissionId?: string;
+  /** Written while the user was in its conversation themselves (a turn they typed there had just ended): until this moment it
+   *  waits for nobody and shows nowhere; closed before it (they answered there), it never showed. lead.ts `OWN_TURN_MS`. */
+  readonly heldUntil?: string;
   /** What waits for the user, in a line or two. */
   readonly asked: string;
   /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
