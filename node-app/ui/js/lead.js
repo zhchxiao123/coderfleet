@@ -600,8 +600,8 @@
     return wrap;
   }
 
-  /** A card that is 领航's own question (a task's 预算; 授权 on lines an older version wrote), not something a conversation was going to do. */
-  const ownAsk = item => item.kind === 'grant' || item.kind === 'budget';
+  /** A card that is 领航's own question or finding (a task's 预算 or 整体核对; 授权 on lines an older version wrote), not something a conversation was going to do. */
+  const ownAsk = item => item.kind === 'grant' || item.kind === 'budget' || item.own === true;
   /** Such a card's own words (what the numbers are, what the user said, what each answer does), open under its title: there is nothing else it was going to do. */
   const grantSaid = item => ownAsk(item) && item.asked ? h('p.lead-grant-said', plain(item.asked)) : null;
 

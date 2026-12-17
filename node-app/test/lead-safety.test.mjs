@@ -261,6 +261,10 @@ test('a branch of a task checked as a whole is never merged nor put to a decisio
     assert.equal(r.w.counts.accept, 0);
     assert.equal(jobCards(lead).some(item => item.delivery), false);
     assert.match(lead.view().board.tasks.find(item => item.id === task).summary, /要你定用哪个文案/);
+    // The card is 领航's own finding: what it found is `asked`, said open; no words of the conversation's behind it.
+    const check = lead.view().items.find(item => item.type === 'ask' && item.own && !item.resolved);
+    assert.deepEqual([check?.kind, check?.quote, check?.why], ['finished', '', '核对下来有事要你拿主意']);
+    assert.match(check.asked, /要你定用哪个文案/);
   } finally { await r.close(); }
   const s = await rig();
   try {

@@ -880,6 +880,24 @@ void main() {
       await teardown(tester);
     });
 
+    testWidgets('a 整体核对 that did not pass is 领航\'s own finding: what it found and what is to decide are said in the open, nothing folded as 它的原话', (tester) async {
+      await openLead(tester, prepare: (backend, named) {
+        backend.leadItems
+          ..clear()
+          ..add({...card('oc1', named['port']!), 'own': true, 'quote': '', 'taskId': 'task1',
+            'title': '「发个版本」整体核对没过，要你定',
+            'asked': '构建 5 没上传\n要你定：重新登录 Xcode 账号，还是先不发',
+            'why': '核对下来有事要你拿主意', 'options': ['我去看']});
+      });
+      await openWaiting(tester);
+      await settle(tester);
+      expect(find.textContaining('要你定：重新登录 Xcode 账号'), findsWidgets);
+      expect(find.textContaining('核对下来有事要你拿主意'), findsWidgets);
+      expect(find.text('它原本要做的'), findsNothing);
+      expect(find.text('它的原话'), findsNothing);
+      await teardown(tester);
+    });
+
     testWidgets('a project 领航 proposes is 确认建项目: the plan on the card, no conversation to open, and 创建 or 取消 as the backend takes them', (tester) async {
       final (backend, named) = await openLead(tester, prepare: (backend, named) {
         backend.leadItems

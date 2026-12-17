@@ -479,7 +479,7 @@ class LeadItem {
   LeadItem({
     required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
-    this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
+    this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '',
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
@@ -492,7 +492,7 @@ class LeadItem {
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
-        undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), review: _text(json['review']), quote: json['quote'] is String ? json['quote'] as String : null,
+        undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), review: _text(json['review']), quote: json['quote'] is String ? json['quote'] as String : null, own: json['own'] == true,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
@@ -543,6 +543,8 @@ class LeadItem {
   /// turn's card, with any answer of theirs (how they settle this kind of thing); '' otherwise.
   final String kind, title, rule, why, lean;
   final String? quote;
+  /// `ask`: 领航's own finding (a task's 整体核对 that did not pass): [asked] is what it found, said open under the title.
+  final bool own;
   /// `ask` about a job: what the independent reviewer wrote (verdict and reasons); '' when there is none.
   final String review;
   final List<String> options;

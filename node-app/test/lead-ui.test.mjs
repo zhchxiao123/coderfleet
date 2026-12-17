@@ -2309,6 +2309,19 @@ test('a task\'s budget card: 领航\'s own question, its words open, answered wi
   assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/bq1', { answer: '再给 12 轮' }]);
 });
 
+test('a 整体核对 that did not pass is 领航\'s own finding: what it found and what is missing are said under the title, not folded as 它的原话 / 它原本要做的', () => {
+  const { CF } = rulesPage([]);
+  const check = { ...base, id: 'oc1', type: 'ask', kind: 'finished', own: true, quote: '', conversationId: 'c1', conversation: 'Reminis 上传', projectId: 'app', taskId: 'task1', turnId: 't1',
+    title: '「发个版本」整体核对没过，要你定', asked: '构建 5 没上传\n要你定：重新登录 Xcode 账号，还是先不发', why: '核对下来有事要你拿主意', lean: '', options: ['我去看'], free: true, evidence: [], resolved: null };
+  const inline = CF.lead.pendingCard(check);
+  assert.match(inline.one('lead-grant-said').textContent, /构建 5 没上传.*要你定：重新登录 Xcode 账号/s);
+  assert.match(inline.textContent, /核对下来有事要你拿主意/);
+  assert.equal(inline.one('lead-panel-fold'), undefined);
+  const whole = mount(h('div', CF.lead.card(check)));
+  assert.match(whole.textContent, /要你定：重新登录 Xcode 账号/);
+  assert.doesNotMatch(whole.textContent, /它原本要做的|它的原话/);
+});
+
 test('今天花费 and 每天上限 are one line of the model menu: what today came to and the cap; it opens a sheet that sets the cap', async () => {
   const { sheets, sent, CF, state } = rulesPage();
   assert.equal(CF.lead.spendItem({}), null, 'a backend from before it');

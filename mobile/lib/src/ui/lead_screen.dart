@@ -3132,8 +3132,8 @@ class _AskCardState extends State<_AskCard> {
   Widget build(BuildContext context) {
     final palette = context.palette, item = widget.item;
     final old = _old(item);
-    // A task's budget card is 领航's own question: what each answer does is its words, said in the open.
-    final own = item.kind == 'budget';
+    // A task's budget card is 领航's own question, a failed 整体核对 its own finding: what each says is its words, said in the open.
+    final own = item.kind == 'budget' || item.own;
     final original = old ? item.asked : item.quote ?? '';
     final why = old ? '' : item.why;
     final text = TextStyle(color: palette.text, fontSize: 14.5, height: 1.5);

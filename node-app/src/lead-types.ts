@@ -101,6 +101,8 @@ export interface Ask extends Base {
   readonly rule?: string;
   /** The conversation's own words it comes from, when `asked` is 领航's reading of them. */
   readonly quote?: string;
+  /** 领航's own finding (a task's 整体核对 that did not pass): `asked` is what it found, said open under the title, not what a conversation was going to do. */
+  readonly own?: true;
   /** A job's card: what the independent reviewer wrote (its verdict line and reasons), what the user decides on. */
   readonly review?: string;
   /** Only a repair decision. The verdict the user saw must still belong to this exact version. */
