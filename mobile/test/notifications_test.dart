@@ -260,7 +260,9 @@ void main() {
 
     /// A backend whose conversation c1 has turns [t1, t2] (t2 waits on [permission]) and 领航 with [cards] (null: a backend
     /// from before 领航); [calls]: every request but the health probe.
-    ({BackendClient client, List<(String, String, Map)> calls}) backend({Map<String, dynamic>? permission, List<Map<String, dynamic>>? cards, int status = 200}) {
+    /// [settledBy]: who 领航 records as having settled a card answered here (`elsewhere`: another way won at that moment).
+    ({BackendClient client, List<(String, String, Map)> calls}) backend({Map<String, dynamic>? permission, List<Map<String, dynamic>>? cards, int status = 200,
+        Map<String, dynamic>? settledBy}) {
       final calls = <(String, String, Map)>[];
       final mock = MockClient((request) async {
         final path = request.url.path.replaceFirst('/v1/', '');
@@ -273,6 +275,10 @@ void main() {
         }
         if (path == 'lead/changes') return cards == null ? json({'error': 'Not found'}, 404) : json({'etag': 'l', 'configured': true, 'enabled': true, 'items': cards});
         if (path == 'conversations/c1/turns') return json({'delivered': 'message'});
+        if (path.startsWith('lead/asks/')) {
+          final answered = cards!.firstWhere((card) => card['id'] == path.split('/').last);
+          answered['resolved'] = settledBy ?? {'answer': (jsonDecode(request.body) as Map)['answer'], 'by': 'user'};
+        }
         return json({'accepted': true});
       });
       return (client: BackendClient(Profile(id: 'home', name: 'n', token: 'cfd_t', addresses: ['http://mac:8877']), client: mock), calls: calls);
@@ -289,7 +295,8 @@ void main() {
       expect((machine.kind, machine.turn), (ApprovalKind.helper, 't2'));
       expect(machine.operation, '要在这台机器上运行：open -a Xcode（目录 /Users/me）');
       final leadApproval = (await find('ask-1', permission: bash, cards: [card('ask-1', 'approval', options: [leadAllow, leadDeny, '我去看'], permissionId: 'p9')]))!;
-      expect((leadApproval.kind, leadApproval.request, leadApproval.operation), (ApprovalKind.lead, 'ask-1', 'approval 的那件事：git push origin main'));
+      // What the card stands for is shown as the request on the turn reads now.
+      expect((leadApproval.kind, leadApproval.request, leadApproval.turn, leadApproval.operation), (ApprovalKind.lead, 'ask-1', 't2', 'Bash：rm -rf build && npm test'));
       final leadMachine = (await find('ask-2', permission: helper, cards: [card('ask-2', 'question', questions: [helperQuestion], permissionId: 'helper-op1')]))!;
       expect(leadMachine.kind, ApprovalKind.leadHelper);
 
@@ -301,7 +308,13 @@ void main() {
       expect(await find('ask-3', cards: [card('ask-3', 'finished', options: ['我去看'])]), isNull, reason: 'a finished turn');
       expect(await find('ask-4', cards: [card('ask-4', 'question', questions: [{'question': '用哪个？', 'options': [{'label': 'A'}, {'label': '拒绝'}]}], permissionId: 'q1')]), isNull, reason: '领航 card for a question');
       expect(await find('ask-5', cards: [card('ask-5', 'approval', options: [leadAllow, leadDeny], resolved: {'answer': '批准', 'by': 'user'})]), isNull, reason: 'answered');
-      expect(await find('ask-6', cards: [card('ask-6', 'approval', options: [leadAllow, leadDeny], conversation: 'c2')]), isNull, reason: 'another conversation');
+      expect(await find('ask-6', permission: bash, cards: [card('ask-6', 'approval', options: [leadAllow, leadDeny], conversation: 'c2', permissionId: 'p9')]), isNull, reason: 'another conversation');
+      // 领航's approval card stands for a request on a turn: that request must still wait there and be one to allow.
+      final ask = card('ask-7', 'approval', options: [leadAllow, leadDeny, '我去看'], permissionId: 'p9');
+      expect(await find('ask-7', permission: {...bash, 'allow': false}, cards: [ask]), isNull, reason: 'its request may only be refused');
+      expect(await find('ask-7', permission: null, cards: [ask]), isNull, reason: 'its request was settled elsewhere');
+      expect(await find('ask-7', permission: {...bash, 'id': 'p10'}, cards: [ask]), isNull, reason: 'its turn waits on another request now');
+      expect(await find('ask-8', permission: bash, cards: [card('ask-8', 'approval', options: [leadAllow, leadDeny])]), isNull, reason: 'a card that names no request');
     });
 
     test('the notification says what would run; without the buttons it reads as before', () {
@@ -356,7 +369,8 @@ void main() {
         (ApprovalKind.leadHelper, 'ask-2', helper, [machineCard], ApprovalAction.approve, 'lead/asks/ask-2', {'answer': '允许这一次'}),
         (ApprovalKind.leadHelper, 'ask-2', helper, [machineCard], ApprovalAction.deny, 'lead/asks/ask-2', {'answer': '拒绝'}),
       ]) {
-        final b = backend(permission: permission, cards: cards);
+        // (Each round with the cards as yet unanswered.)
+        final b = backend(permission: permission, cards: cards?.map((card) => {...card}..remove('resolved')).toList());
         // The feed's turn may not be the waiting one: what is read now decides.
         final ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: request, kind: kind, name: '改端口');
         final outcome = await settleApproval(b.client, ref, action);
@@ -384,8 +398,41 @@ void main() {
       const leadRef = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'ask-1', kind: ApprovalKind.lead);
       expect((await settleApproval(answered.client, leadRef, ApprovalAction.approve)).done, isFalse);
       expect(posts(answered.calls), isEmpty);
+      // Answered here, but at the same moment the request ended another way (refused on the desktop): 领航's record decides.
+      final raced = backend(permission: bash, cards: [card('ask-1', 'approval', options: [leadAllow, leadDeny], permissionId: 'p9')],
+          settledBy: {'answer': '', 'by': 'elsewhere', 'how': 'denied'});
+      final outcome = await settleApproval(raced.client, leadRef, ApprovalAction.approve);
+      expect(outcome, (done: false, message: '没按你的决定办：别处处理的：被拒了，请打开 App 查看'));
+      expect(posts(raced.calls).single.$2, 'lead/asks/ask-1');
       final refused = backend(permission: bash, status: 409);
       expect(await settleApproval(refused.client, turnRef, ApprovalAction.approve), (done: false, message: 'This approval is no longer available'));
+    });
+
+    test('what would run is shown whatever shape the agent sends it in, credentials masked', () {
+      Permission tool(String title, Object details) => Permission(id: 'p', title: title, details: details is String ? details : jsonEncode(details), allow: true, questions: null);
+      expect(operationLine(tool('Shell', {'rawInput': {'command': 'make'}})), 'Shell：make', reason: 'ACP');
+      expect(operationLine(tool('bash', {'patterns': ['make', 'test'], 'metadata': {}})), 'bash：make test', reason: 'OpenCode');
+      expect(operationLine(tool('Edit', {'file_path': '/w/src/a.ts', 'old_string': 'x'})), 'Edit：/w/src/a.ts');
+      expect(operationLine(tool('mcp__x', {'repo': 'a/b', 'ref': 'main'})), 'mcp__x：{"repo":"a/b","ref":"main"}', reason: 'nothing known: shown as it is');
+      expect(operationLine(tool('Plain', {'metadata': {}})), 'Plain');
+      expect(operationLine(tool('Raw', 'not json')), 'Raw：not json');
+      for (final (command, kept) in [
+        ('curl -H "Authorization: Bearer review_only_synthetic_token" https://x.invalid', 'curl -H "Authorization: Bearer ***" https://x.invalid'),
+        ('API_KEY=abc123def deploy', 'API_KEY=*** deploy'),
+        ('mysql -u root --password=hunter2 db', 'mysql -u root --password=*** db'),
+        ('psql --token s3cr3t', 'psql --token ***'),
+        ('git push https://me:ghs_abc@github.com/a/b', 'git push https://me:***@github.com/a/b'),
+        ('export OPENAI=sk-proj-0123456789abcdefghij', 'export OPENAI=***'),
+        ('echo ghp_0123456789abcdefghijklmn', 'echo ***'),
+        ('curl -d \'{"password": "p@ss"}\'', 'curl -d \'{"password": "***"}\''),
+        ('echo eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl', 'echo ***'),
+        ('npm test', 'npm test'),
+      ]) {
+        expect(operationLine(tool('Bash', {'command': command})), 'Bash：$kept', reason: command);
+      }
+      final secret = operationLine(tool('Bash', {'command': 'curl -H "Authorization: Bearer review_only_synthetic_token"'}));
+      final event = ConversationEvent(ConversationEventKind.attention, waiting('p9'), approval: ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'p9', kind: ApprovalKind.turn, operation: secret));
+      expect(event.body, isNot(contains('review_only_synthetic_token')));
     });
 
     test('回复 sends the text into the conversation; empty text sends nothing', () async {
@@ -434,6 +481,56 @@ void main() {
     notifier.tap(receiptOf(ApprovalRef(profile: 'elsewhere', conversation: ref.conversation, turn: '', request: 'x', kind: ApprovalKind.turn)));
     await settle(tester);
     expect(find.text('这个对话在另一个后端，请切换后查看'), findsOneWidget);
+    await teardown(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('a wait whose reading comes back late is dropped when something newer was told, or the App came back in front', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final notifier = FakeNotifier();
+    final target = backend.conversation('coderfleet', '改监听端口', status: 'running');
+    final id = target['id'] as String;
+    Completer<void>? gate;
+    // The reading of what it waits on (a look at its turns, not a long poll) waits for the gate.
+    backend.hold = (url) async {
+      if (url.path.endsWith('/conversations/$id/changes') && url.queryParameters['wait'] == '0') await gate?.future;
+    };
+    Map<String, dynamic> asking(String request) => backend.addTurn(id, {'prompt': '改端口', 'status': 'running', 'tools': [{'id': 'b1', 'title': 'Bash', 'status': 'waiting'}],
+      'permission': {'id': request, 'title': 'Bash', 'allow': true, 'toolId': 'b1', 'details': jsonEncode({'command': 'npm run build'})}});
+    List<ConversationEvent> told() => notifier.shown.where((event) => event.conversation.id == id).toList();
+    await pumpApp(tester, backend, notifier: notifier);
+
+    // 1. The turn ends while its wait is being read: the end is told, the late reading is not.
+    await lifecycle(tester, background);
+    await settle(tester, 3);
+    gate = Completer<void>();
+    final first = asking('req-1');
+    await settle(tester);
+    expect(told(), isEmpty, reason: 'still reading');
+    first.remove('permission');
+    first['status'] = 'done';
+    backend.conversations.firstWhere((item) => item['id'] == id)
+      ..['attention'] = false
+      ..['status'] = 'done';
+    backend.changed();
+    await settle(tester);
+    expect(told().map((event) => event.kind), [ConversationEventKind.done]);
+    gate.complete();
+    await settle(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await settle(tester);
+    expect(told().map((event) => event.kind), [ConversationEventKind.done], reason: 'the late reading does not replace the end');
+
+    // 2. Back in front while a wait is being read: nothing is told from the background any more.
+    gate = Completer<void>();
+    asking('req-2');
+    await settle(tester);
+    await lifecycle(tester, foreground);
+    await settle(tester);
+    gate.complete();
+    await settle(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await settle(tester);
+    expect(told().map((event) => event.kind), [ConversationEventKind.done]);
     await teardown(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

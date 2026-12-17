@@ -186,38 +186,83 @@ String _clip(String text, int length) {
   return line.characters.length <= length ? line : '${line.characters.take(length)}…';
 }
 
-/// A tool approval in one line: its title and what it acts on (the desktop's and 领航's approvalLine, node-app/src/lead.ts).
+/// Secrets a command or a request may carry, each with the part to keep before it (group 1; '' for a token whole). A
+/// notification shows on the lock screen and in the notification centre: what would run is shown with these masked.
+final _secretShapes = <RegExp>[
+  RegExp(r'(\b(?:bearer|basic|token)\s+)[^\s"' "'" r'\\]+', caseSensitive: false),
+  RegExp(r'(\b[\w.-]*(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|credential|access[_-]?key|auth(?:orization)?)[\w.-]*["' "'" r']?\s*[=:]\s*["' "'" r']?)(?!(?:bearer|basic|token)\b)[^\s"' "'" r'&,;]+', caseSensitive: false),
+  RegExp(r'(--?(?:password|passwd|pass|token|api-?key|secret|auth|key)(?:=|\s+))[^\s"' "'" r']+', caseSensitive: false),
+  RegExp(r'(://[^/\s:@]+:)[^@\s/]+(?=@)'),
+  RegExp(r'()\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}'),
+  RegExp(r'()\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|cfd_[\w-]{8,})'),
+  RegExp(r'()\beyJ[\w-]+\.[\w-]+\.[\w-]+'),
+  RegExp(r'()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)'),
+];
+
+/// [text] with what looks like a credential replaced by `***` (the part naming it kept).
+String maskSecrets(String text) => _secretShapes.fold(text, (shown, shape) => shown.replaceAllMapped(shape, (match) => '${match[1]}***'));
+
+/// What is shown of a request: on one line, credentials masked, at most [length] characters.
+String _shown(String text, [int length = 160]) => _clip(maskSecrets(text), length);
+
+/// The words in a request's input that say what it acts on, wherever the agent put them: its own fields, or wrapped as ACP
+/// (`rawInput`) or OpenCode (`patterns`) send them.
+const _actsOn = ['command', 'cmd', 'file_path', 'filePath', 'path', 'url', 'patterns', 'pattern', 'query', 'description'];
+
+String _detailOf(Object? input, [int depth = 0]) {
+  if (input is! Map || depth > 2) return '';
+  for (final key in _actsOn) {
+    final value = input[key];
+    final text = value is List ? value.whereType<String>().join(' ') : value is String ? value : '';
+    if (text.trim().isNotEmpty) return text;
+  }
+  for (final key in ['rawInput', 'input', 'params', 'arguments', 'args', 'metadata']) {
+    final inner = _detailOf(input[key], depth + 1);
+    if (inner.isNotEmpty) return inner;
+  }
+  return '';
+}
+
+/// A tool approval in one line: its title and what it acts on (the desktop's and 领航's approvalLine, node-app/src/lead.ts),
+/// credentials masked. Input whose fields say nothing known is shown as it is (compact), so the line never hides what runs.
 String operationLine(Permission permission) {
   var detail = '';
   try {
     final input = jsonDecode(permission.details);
-    if (input is Map) {
-      detail = [input['command'], input['cmd'], input['file_path'], input['filePath'], input['path'], input['url'], input['description']]
-          .map((value) => value is List ? value.join(' ') : value is String ? value : '')
-          .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+    detail = _detailOf(input);
+    if (detail.isEmpty && input is Map && input.values.any((value) => value != null && value != '' && !(value is Map && value.isEmpty) && !(value is List && value.isEmpty))) {
+      detail = jsonEncode(input);
     }
   } on FormatException {
     detail = permission.details;
   }
-  return _clip('${permission.title}${detail.isNotEmpty ? '：$detail' : ''}', 160);
+  return _shown('${permission.title}${detail.trim().isNotEmpty ? '：$detail' : ''}');
 }
 
 /// What [conversation] waits on ([Conversation.waitingId]), read now, when it is one the buttons can settle, with what would
 /// run; null for anything else (a question to answer, a card of 领航's that is not an approval, one that may only be refused,
-/// one gone meanwhile). On the turn first (the request is a permission's id); else among 领航's open cards (a card's id).
+/// one gone meanwhile). On the turn first (the request is a permission's id); else among 领航's open cards (a card's id),
+/// whose request must still wait on its turn and be one to approve, as the turn's own would.
 Future<ApprovalRef?> findApproval(BackendClient client, Conversation conversation, String profile) async {
   final request = conversation.waitingId;
   if (request.isEmpty || conversation.id.isEmpty || profile.isEmpty) return null;
   ApprovalRef ref(String turn, ApprovalKind kind, String operation) => ApprovalRef(profile: profile, conversation: conversation.id, turn: turn,
       request: request, kind: kind, name: conversation.name, operation: operation);
   final changes = await client.turnChanges(conversation.id, '', wait: Duration.zero, last: 5);
+  Permission? waitingOn(String turn, String id) =>
+      changes.turns.where((item) => (turn.isEmpty || item.id == turn) && item.permission?.id == id).firstOrNull?.permission;
+  String helperWords(Permission permission) {
+    final asked = permission.questions?.firstOrNull?.question ?? '';
+    return asked.isNotEmpty ? _shown(asked) : operationLine(permission);
+  }
+  bool helperAnswers(List<Question>? questions) {
+    final labels = questions?.length == 1 ? questions!.single.options.map((option) => option.label).toSet() : const <String>{};
+    return labels.contains(helperAllowOnce) && labels.contains(leadDeny);
+  }
   for (final turn in changes.turns) {
     final permission = turn.permission;
     if (permission == null || permission.id != request) continue;
-    if (request.startsWith(helperRequestPrefix)) {
-      final asked = permission.questions?.firstOrNull?.question ?? '';
-      return ref(turn.id, ApprovalKind.helper, _clip(asked.isNotEmpty ? asked : operationLine(permission), 160));
-    }
+    if (request.startsWith(helperRequestPrefix)) return helperAnswers(permission.questions) ? ref(turn.id, ApprovalKind.helper, helperWords(permission)) : null;
     if (permission.questions != null || !permission.allow) return null;
     return ref(turn.id, ApprovalKind.turn, operationLine(permission));
   }
@@ -229,21 +274,36 @@ Future<ApprovalRef?> findApproval(BackendClient client, Conversation conversatio
     rethrow;
   }
   final card = view?.withOlderAsks.where((item) => item.id == request && item.open && item.conversationId == conversation.id).firstOrNull;
-  if (card == null) return null;
-  final words = _clip(card.asked.isNotEmpty ? card.asked : card.title, 160);
-  if (card.kind == 'approval' && card.options.contains(leadAllow) && card.options.contains(leadDeny)) return ref(card.turnId, ApprovalKind.lead, words);
-  final labels = card.questions.length == 1 ? card.questions.single.options.map((option) => option.label).toSet() : const <String>{};
-  if (card.kind == 'question' && card.permissionId.startsWith(helperRequestPrefix) && labels.contains(helperAllowOnce) && labels.contains(leadDeny)) {
-    return ref(card.turnId, ApprovalKind.leadHelper, words);
+  if (card == null || card.permissionId.isEmpty) return null;
+  // What the card stands for, on its turn now: answered elsewhere, replaced, or one that may only be refused: not one to approve.
+  final permission = waitingOn(card.turnId, card.permissionId);
+  if (permission == null) return null;
+  if (card.kind == 'approval' && card.options.contains(leadAllow) && card.options.contains(leadDeny) &&
+      !card.permissionId.startsWith(helperRequestPrefix) && permission.questions == null && permission.allow) {
+    return ref(card.turnId, ApprovalKind.lead, operationLine(permission));
+  }
+  if (card.kind == 'question' && card.permissionId.startsWith(helperRequestPrefix) && helperAnswers(card.questions) && helperAnswers(permission.questions)) {
+    return ref(card.turnId, ApprovalKind.leadHelper, helperWords(permission));
   }
   return null;
+}
+
+/// How 领航 recorded a card's end, in the user's words: who settled it and how.
+String _leadEnd(LeadResolved resolved) {
+  final how = switch (resolved.how) {
+    'denied' => '被拒了', 'approved' => '已批准', 'timeout' => '超时没批，自动拒了', 'void' => '已失效', _ => resolved.answer.isNotEmpty ? '答的是「${resolved.answer}」' : '已关掉',
+  };
+  final by = switch (resolved.by) { 'user' => '你', 'lead' => '领航', _ => '别处' };
+  return '$by处理的：$how';
 }
 
 /// Settles what a button asked for, with the calls the App's own cards make. 批准 / 拒绝: the wait is read again now and must
 /// still be the very request shown, of the same kind ([findApproval]); then an agent's approval and the machine helper's
 /// request on a turn are decided there ([BackendClient.decide]), 领航's cards are answered as on its page
-/// ([BackendClient.leadAnswer]: 批准 / 拒绝, or 允许这一次 / 拒绝 for the helper's). 回复 sends the text into the
-/// conversation ([BackendClient.send]), as the composer does. [done]: whether it happened; [message]: what to tell the user.
+/// ([BackendClient.leadAnswer]: 批准 / 拒绝, or 允许这一次 / 拒绝 for the helper's) and the card is read once more: only
+/// an end 领航 recorded as the user's, with this answer, counts as done (the request may have been settled another way at the
+/// same moment). 回复 sends the text into the conversation ([BackendClient.send]), as the composer does. [done]: whether it
+/// happened; [message]: what to tell the user.
 Future<({bool done, String message})> settleApproval(BackendClient client, ApprovalRef ref, ApprovalAction action, {String text = ''}) async {
   try {
     if (action == ApprovalAction.reply) {
@@ -258,17 +318,22 @@ Future<({bool done, String message})> settleApproval(BackendClient client, Appro
         updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0, waitingId: ref.request), ref.profile);
     if (now == null || now.kind != ref.kind) return (done: false, message: '这个请求已经处理过或换了，请打开 App 查看');
     final allow = action == ApprovalAction.approve;
+    final said = '${allow ? '已批准' : '已拒绝'}：${now.operation}';
     switch (ref.kind) {
       case ApprovalKind.turn || ApprovalKind.helper:
         await client.decide(now.turn, ref.request, allow: allow);
-      case ApprovalKind.lead:
-        await client.leadAnswer(ref.request, answer: allow ? leadAllow : leadDeny);
-      case ApprovalKind.leadHelper:
-        await client.leadAnswer(ref.request, answer: allow ? helperAllowOnce : leadDeny);
+        return (done: true, message: said);
+      case ApprovalKind.lead || ApprovalKind.leadHelper:
+        final answer = allow ? (ref.kind == ApprovalKind.lead ? leadAllow : helperAllowOnce) : leadDeny;
+        await client.leadAnswer(ref.request, answer: answer);
+        final view = (await client.leadChanges('', wait: Duration.zero))?.view;
+        final resolved = view?.withOlderAsks.where((item) => item.id == ref.request).firstOrNull?.resolved;
+        if (resolved == null) return (done: false, message: '领航还没记下这个决定，请打开 App 查看');
+        if (resolved.by != 'user' || resolved.answer != answer) return (done: false, message: '没按你的决定办：${_leadEnd(resolved)}，请打开 App 查看');
+        return (done: true, message: said);
     }
-    return (done: true, message: '${allow ? '已批准' : '已拒绝'}：${now.operation}');
   } on BackendError catch (error) {
-    return (done: false, message: error.message);
+    return (done: false, message: _shown(error.message));
   }
 }
 
@@ -495,6 +560,12 @@ class BackgroundWatch {
   DateTime? get _since => _placed ? _feed?.backendAt(_left!) : null;
   /// What was told in this run of the App, so a later background does not tell it again.
   final _told = <String>{};
+  /// Each conversation's latest notification, counted, and each watch (from [start] to [stop]): a wait being read
+  /// ([findApproval]) is told only if, by the time the answer comes, nothing newer was told of its conversation and the
+  /// watch it began in still runs. Otherwise its late answer would replace what came after it (the turn's end, the next
+  /// request) or come after the App is back in front.
+  final _latest = <String, int>{};
+  int _watch = 0;
 
   /// The app left the foreground. With a backend that tells when turns end and waits begin, what happens from now on
   /// is told, whatever the phone saw before ([placedEvents]). Without those times, what the feed reports is compared
@@ -513,6 +584,7 @@ class BackgroundWatch {
     _left = left ?? currentTime();
     _placed = feed.backendAt(_left!) != null;
     if (_told.length > 2000) _told.clear();
+    if (_latest.length > 2000) _latest.clear();
     // What came after the moment it left (in the app switcher) is compared with the list as it was then.
     _baseline = current && feed.loaded ? before ?? feed.conversations : null;
     _failures = feed.scheduleFailures;
@@ -530,6 +602,7 @@ class BackgroundWatch {
   bool get watching => _feed != null;
 
   void stop() {
+    _watch++;
     _feed?.removeListener(_changed);
     _feed = null;
   }
@@ -565,11 +638,16 @@ class BackgroundWatch {
     final client = _feed!.client;
     for (final event in [...conversations, ...tasks, ...others]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
+      final id = event.conversation.id;
+      final ticket = _latest[id] = (_latest[id] ?? 0) + 1;
+      final watch = _watch;
       // A wait is read first: one to approve gets the buttons and says what would run; anything else (a question, a card
       // of 领航's that is not an approval, or no answer) is told as before, to open.
       if (approvals && event.kind == ConversationEventKind.attention && event.conversation.waitingId.isNotEmpty) {
-        unawaited(findApproval(client, event.conversation, profile).then<ApprovalRef?>((found) => found, onError: (_) => null)
-            .then((found) => notifier.show(ConversationEvent(event.kind, event.conversation, profile: profile, approval: found))).catchError((_) {}));
+        unawaited(findApproval(client, event.conversation, profile).then<ApprovalRef?>((found) => found, onError: (_) => null).then((found) async {
+          if (watch != _watch || _latest[id] != ticket) return; // something newer was told meanwhile, or the App is back in front
+          await notifier.show(ConversationEvent(event.kind, event.conversation, profile: profile, approval: found));
+        }).catchError((_) {}));
         continue;
       }
       unawaited(notifier.show(event).catchError((_) {}));
