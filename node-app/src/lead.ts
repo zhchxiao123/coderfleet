@@ -90,6 +90,9 @@ const DEFAULT_SOUL = `# 领航的工作原则
 - 遇到超出权限或结果不确定的操作时，交给用户处理。
 `;
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
+/** A turn the user typed in a conversation themselves: not the service's (review, accept, check round), not sent from 领航 (`here`), not a progress ping. */
+const typed = (here: (turn: Turn) => boolean) => (turn: Turn): boolean => !turn.role && !turn.checkRound && !here(turn) && !progressOnly(turn.prompt);
+
 const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'tool', 'budget', 'decide', 'projectChoice']);
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
@@ -2528,12 +2531,19 @@ export class Lead {
    * nor what the job machinery sent.
    */
   private typedSince(ask: Ask): Turn | undefined {
-    if (!ask.conversationId) return undefined;
+    // A card about no one conversation of its task (the session named none): what the user typed in any of the task's
+    // conversations after the card was written answers it, as it would on a card about that conversation.
+    if (!ask.conversationId) {
+      const task = ask.kind === 'decide' && ask.taskId ? this.board.task(ask.taskId) : undefined;
+      if (!task) return undefined;
+      return task.conversations.flatMap(id => this.host.turns(id).filter(turn => (turn.sentAt ?? turn.createdAt) > ask.at).filter(typed(turn => this.fromHere(turn))))
+        .sort((left, right) => (left.sentAt ?? left.createdAt).localeCompare(right.sentAt ?? right.createdAt))[0];
+    }
     // (After the turn that was the conversation's latest when the card was written: `turnId`, none when it had none.)
     const turns = this.host.turns(ask.conversationId);
     const since = ask.turnId ? turns.findIndex(turn => turn.id === ask.turnId) : -1;
     if (ask.turnId && since < 0) return undefined;
-    return turns.slice(since + 1).find(turn => !turn.role && !turn.checkRound && !this.fromHere(turn) && !progressOnly(turn.prompt));
+    return turns.slice(since + 1).find(typed(turn => this.fromHere(turn)));
   }
 
   /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
@@ -3367,7 +3377,8 @@ export class Lead {
    */
   private typedThere(conversation: LeadConversation, turn: Turn): string {
     if (turn.role || turn.checkRound || this.fromHere(turn)) return '';
-    const closed = this.items.flatMap(item => item.type === 'ask' && item.kind === 'decide' && item.conversationId === conversation.id
+    const task = this.board.linked(conversation.id)?.id;
+    const closed = this.items.flatMap(item => item.type === 'ask' && item.kind === 'decide' && (item.conversationId === conversation.id || (!item.conversationId && !!task && item.taskId === task))
       && this.typedSince(item)?.id === turn.id && this.items.some(end => end.type === 'resolved' && end.ask === item.id && end.by === 'elsewhere') ? [item] : []);
     return '这一轮是用户自己在对话里说的：「' + clip(plain(turn.prompt), 300) + '」。'
       + (closed.length ? '你就这个对话出的卡片（' + closed.map(item => item.id + '：' + clip(plain(item.title || item.asked), 80)).join('；') + '）他没在卡片上回，在对话里说了就算回了，卡片已经关了：照他说的办。' : '');

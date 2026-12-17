@@ -316,7 +316,8 @@ test('a card of a task\'s session the user settles by what they say in the task 
     const lead = r.lead();
     const c = r.w.conv('列表改版');
     const task = handed(lead, c);
-    ended(r, c, '有两个方案：A 分页，B 无限滚动，选哪个？');
+    // (Sent before the card is written, as a real turn that leads to one is: a card about no conversation is answered by what is typed after it.)
+    ended(r, c, '有两个方案：A 分页，B 无限滚动，选哪个？', { createdAt: past });
     r.w.script = ({ event, results }) => results ? '' : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', title: '列表在两种翻页里选', lean: 'A 分页' }]] : '';
     await r.settle(lead);
     const [card] = asks(lead);
@@ -357,6 +358,38 @@ test('a card of a task\'s session the user settles by what they say in the task 
     again.boardAction({ action: 'reply', id: task, text: '还是用 B' });
     await r.settle(again);
     assert.match(refused, /这件任务里没有这张还在等的卡片/);
+  } finally { await r.close(); }
+});
+
+test('a card the session wrote about no conversation closes when the user answers in one of its task\'s conversations themselves', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('研发闭环');
+    handed(lead, c);
+    // (Sent before the card is written, as a real turn that leads to one is.)
+    ended(r, c, '调研完了，有几件取舍：机器人账号还是个人账号？', { createdAt: past });
+    // (No `conversation`: the card is about the task as a whole.)
+    r.w.script = ({ event, results }) => results ? '' : /取舍/.test(event) ? [['ask_user', { question: '自动开 PR 用哪个 GitHub 身份', lean: '专用机器人账号' }]] : '';
+    await r.settle(lead);
+    const [card] = asks(lead);
+    assert.equal(card.conversationId, '');
+    await r.scans(lead, 5);
+    assert.equal(lead.view().waiting, 1);
+    // The user answers in the task's conversation, not on the card.
+    const theirs = r.w.turn(c, { status: 'running', prompt: '都按你的建议来，开始做吧' });
+    await r.scans(lead, 5);
+    const end = r.lines().find(line => line.type === 'resolved' && line.ask === card.id);
+    assert.equal(end?.by, 'elsewhere');
+    assert.equal(lead.view().waiting, 0);
+    // Their turn ends: the session is told which of its cards that answered.
+    let told = '';
+    r.w.script = ({ event, results }) => { if (!results && /这一轮结束了/.test(event)) told = event; return results ? '' : [['nothing', {}]]; };
+    Object.assign(theirs, { status: 'done', answer: '好，开始做', finishedAt: later() });
+    c.status = 'done'; c.last = { id: theirs.id, finishedAt: theirs.finishedAt };
+    await r.scans(lead, 10);
+    assert.match(told, new RegExp('卡片（' + card.id + '：自动开 PR 用哪个 GitHub 身份）他没在卡片上回'));
   } finally { await r.close(); }
 });
 
