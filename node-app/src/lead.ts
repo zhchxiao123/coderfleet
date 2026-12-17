@@ -57,7 +57,7 @@ import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from 
 import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
-import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
+import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, tellsOutward, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
 import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, advisedMark, asking, askedQuestions, reason, unmarked, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -138,7 +138,7 @@ export const CANCEL = '取消';
 /** A 定时 card's answer that does what it proposes (with CANCEL). */
 export const CONFIRM = '确认';
 
-export { REPLY_BOUNDARY, outward };
+export { REPLY_BOUNDARY, outward, tellsOutward };
 /** A `budget` card's answers: one more budget's worth of rounds, or the task stops being advanced by itself (it is paused). */
 export const BUDGET_MORE = '再给 ' + TASK_BUDGET + ' 轮';
 const CHECK_ONCE = '仅核对一次';
@@ -4899,7 +4899,7 @@ export class Lead {
     // own work, something that can be taken back, a round of the task's budget. Where it cannot, the card says which of these stopped it.
     let held = result.verdict !== 'gap' ? '' : !worker.delegated ? '这个对话不是我派出去的' : this.paused(conversation.id) ? '这个对话还有一件事等你先看一眼'
       : this.taskPaused(id) ? '这件任务暂停了' : !this.following(conversation.id) ? '这个对话我没在跟'
-      : outward(result.next) || outward(task.goal) ? '要补的事涉及合并、推送、发布这类回不了头的操作' : '';
+      : tellsOutward(result.next) || tellsOutward(task.goal) ? '要补的事涉及合并、推送、发布这类回不了头的操作' : '';
     if (result.verdict === 'gap' && !held) {
       if (!this.round(id, '整体核对发现缺口，让它补上')) held = '这件任务的预算用完了';
       else if (await this.reply(origin, conversation, last.id, result.summary, result.next, '整体核对：' + result.summary, proof)) {

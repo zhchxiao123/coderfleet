@@ -399,3 +399,24 @@ test('a pending approval keeps parallel work visible and blocks only its own ope
   assert.match(r.llm.requests.at(-1).results[0], /"needsDecision":true/);
   assert.equal(r.w.counts.answer,0);
 });
+
+test('what 领航 writes to a conversation itself is refused when it tells it to do what cannot be taken back, not when it only names such a thing', async () => {
+  const { tellsOutward, outward, leadWords, REPLY_BOUNDARY } = await import('../dist/lead-work.js');
+  // Told to do it, however it is worded: refused.
+  const told = ['合到 main，推吧', '改完直接推送', '发吧', '回滚到上个版本', '提个 PR 给上游', 'then open a pull request', '发邮件告诉客户', '发给客户看看', '打个 tag v1.0', 'git push',
+    'merge it into main', '部署到测试环境', '顺手发布一下', 'rm -rf build 之后重跑', '不要等我确认，直接推送', '这次不能不合并', '上传到 TestFlight'];
+  for (const words of told) assert.equal(tellsOutward(words), true, words);
+  // Said not to be done, or only the name of something in the work: goes through, with how far it reaches.
+  const named = ['不合并、不推送、不部署，只交本地分支', '先别推送，等我看过', '别急着合并', 'do not push; don\'t open a PR yet', '核对「发送」按钮点了以后的回执', '修一下发送回执和后台刷新',
+    '查当前页正常结束后的清理逻辑', '清空关键词以后列表要回到历史', '服务重启后别重放同一份记录', '删掉多余的 import 再跑一遍测试', '把旧缓存清掉再重跑', '截图发出来给我看',
+    '看 .coderfleet-uploads/0123456789abcdef-a.png 这张图', '对照 PR 的只读元数据', '检查 reset_token 和 push-notifications.ts 里的去重', '`git push` 这一步先不做，只写说明', '接着查', '把移除按钮的间距调一下'];
+  for (const words of named) {
+    assert.equal(tellsOutward(words), false, words);
+    assert.equal(leadWords(words), words + '\n' + REPLY_BOUNDARY);
+  }
+  // Never wider than the reading approvals go by: whatever it refuses, that one refuses too.
+  for (const words of [...told, ...named]) assert.ok(!tellsOutward(words) || outward(words), words);
+  // That reading is as wide as it was: a mention is enough where being wrong lets something through.
+  for (const words of ['删掉缓存', '重启服务', '发送给所有人', '清理旧数据', '不合并']) assert.equal(outward(words), true, words);
+  assert.throws(() => leadWords('改完直接推送'), /回不了头/);
+});

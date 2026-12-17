@@ -28,8 +28,9 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
 }
 
 /**
- * Words 领航 never sends to a conversation as the user's by itself: what they set off cannot be taken back with another message.
- * Read widely on purpose (a reply that only mentions one of them goes to the user as a card too).
+ * Words that name what cannot be taken back with another message, read widely on purpose: any mention counts. What an approval
+ * would let through is read this way (a question's option 领航 would pick, an outside tool's name: `userOnly`), where being
+ * wrong lets something happen. What 领航 writes to a conversation itself is read as an instruction instead (`tellsOutward`).
  */
 const OUTWARD = new RegExp([
   '合并', '合进', '合入', '合到', '合回', '合吧', '推送', '推到', '推上', '推吧', '推了', '推一下', '强推', '发布', '发版', '发吧', '发出', '发送', '发邮件', '发消息', '发给', '发到',
@@ -38,6 +39,39 @@ const OUTWARD = new RegExp([
 ].join('|'), 'i');
 /** Whether words name something that cannot be taken back with another message (`OUTWARD`). */
 export const outward = (words: string): boolean => OUTWARD.test(words);
+/**
+ * What a sentence 领航 writes itself may not tell a conversation to do: the same line as `OUTWARD`, read as an instruction and
+ * not as any mention. `OUTWARD` refused four in ten of its replies (2026-12, docs/plans/lead-quiet.md), nearly all of them
+ * about the work itself: the product's own 发送 button, code that 清理s or 重启s something, a path with `uploads` in it, 「不合并、
+ * 不推送」. So:
+ * - Deleting and tidying (删、移除、清理、清空、重启, delete, remove, restart) are not here. In a conversation's own worktree they
+ *   are ordinary work that git takes back; what is not (a whole directory, the remote, uncommitted files) is a fixed rule
+ *   when the command runs, which only the user approves (fixed-rules.ts `rule`).
+ * - 发送 / 发出 are the product's words far more often than an order; sending to someone stays (发邮件、发消息、发给、发到).
+ * - A PR is named when it is to be opened, not whenever one is mentioned.
+ * What merges, pushes, publishes, deploys, pays or goes to other people stays, as widely worded as before.
+ */
+const TOLD = new RegExp([
+  '合并', '合进', '合入', '合到', '合回', '合吧', '推送', '推到', '推上', '推吧', '推了', '推一下', '强推', '发布', '发版', '发吧', '发邮件', '发消息', '发给', '发到',
+  '上线', '上架', '上传', '部署', '回滚', '重置', '提交审核', '提审', '转账', '付款', '购买', '打\\s*(?:个|一个)?\\s*tag',
+  '(?:提|开|发|建|创建)\\s*(?:个|一个)?\\s*(?:PR|pull request)', '(?:open|create|file|submit|raise)\\s+(?:an?\\s+)?(?:PR|pull request)',
+  '\\b(?:merg|push|releas|publish|deploy|revert|reset|rollback|upload)\\w*', '\\b(?:drop|send|tag)\\b', '\\brm\\s+-\\w*[rRf]',
+].join('|'), 'gi');
+/** Right before one of those words: it is said not to be done (「不合并」「先别推送」「don't push」). Only right before it: 「不要等我，直接推送」 is not. */
+const NOT_DONE = /(?:不要|不用|不必|不能|不得|不该|无需|禁止|先别|别|勿|不|没有|没|未|\bdon['’]?t|\bdo not|\bnever|\bnot|\bwithout|\bno)\s*(?:再|去|要|会|急着|自己|擅自)?\s*$/i;
+/** …unless that is itself denied (「不能不合并」): then it is to be done. */
+const DOUBLED = /(?:不能|不得|不可|不会|非)\s*(?:不|没)\s*(?:再|去|要|会)?\s*$/;
+/** Code, paths, file names and identifiers: names of things, not orders (`.coderfleet-uploads/…`, `git-push.sh`, `reset_token`). */
+const NAMES = /```[\s\S]*?```|`[^`\n]*`|(?:[\w.~@-]*\/)+[\w.@-]*|[\w-]+\.[a-z]{1,5}\b|[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+/g;
+/** Whether a sentence of 领航's own tells a conversation to do what cannot be taken back with another message (`TOLD`). */
+export function tellsOutward(words: string): boolean {
+  const said = words.replace(NAMES, ' ');
+  for (const found of said.matchAll(TOLD)) {
+    const before = said.slice(Math.max(0, found.index - 14), found.index);
+    if (!NOT_DONE.test(before) || DOUBLED.test(before)) return true;
+  }
+  return false;
+}
 /** What every message 领航 sends into a conversation by itself ends with: how far the conversation may go on it. */
 export const REPLY_BOUNDARY = '（这句是领航替我回的：只做能退回的事；要删除、推送、发布、合并或往外发东西，先停下问我。）';
 /** What the model is told when words it would send name what cannot be taken back. */
@@ -45,11 +79,11 @@ export const OUTWARD_SAID = '这句话里有合并、推送、发布、部署、
 
 /**
  * Words 领航 sends into a conversation by itself (a reply, a gap to fill, a retry, the next step it dispatches), as they are
- * sent: with the line on how far they reach (`REPLY_BOUNDARY`). Throws when they name what cannot be taken back (`outward`):
- * those are the user's to say.
+ * sent: with the line on how far they reach (`REPLY_BOUNDARY`). Throws when they tell the conversation to do what cannot be
+ * taken back (`tellsOutward`): that is the user's to say.
  */
 export function leadWords(words: string): string {
-  if (outward(words)) throw new LeadError(OUTWARD_SAID);
+  if (tellsOutward(words)) throw new LeadError(OUTWARD_SAID);
   return words + '\n' + REPLY_BOUNDARY;
 }
 
