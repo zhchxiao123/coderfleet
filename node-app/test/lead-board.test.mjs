@@ -533,3 +533,22 @@ test('the tools that open a task ask 领航 for a short title', async () => {
   assert.match(spec.title.description, /不要照搬用户原话/);
   assert.ok(JSON.stringify(SUGGEST).includes('title'));
 });
+
+test('a project card for work that joins a task lists only what that task can take, and says plainly when it no longer fits', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, { ...app, id: 'web' }];
+  const lead = r.lead();
+  // One message, two pieces of work: the first names its project (the task is app's), the second names none.
+  r.w.script = ({ results }) => results ? '好' : [['start_work', { project: 'app', text: '查登录页' }], ['start_work', { text: '查注册页' }]];
+  const said = lead.say('在 app 查登录页，再查注册页');
+  await r.settle(lead);
+  const task = lead.view().board.tasks.find(item => item.id === said.id);
+  assert.equal(task.channel, 'project:app');
+  const card = lead.view().items.findLast(item => item.kind === 'projectChoice' && !item.resolved);
+  assert.deepEqual(card.options, ['app'], 'web cannot join an app task: it is not offered');
+  lead.boardAction({ action: 'pause', id: task.id, paused: true });
+  await assert.rejects(lead.answerAsk(card.id, { answers: { project: 'app' } }), /对不上了[\s\S]*取消/);
+  await lead.answerAsk(card.id, { answer: '取消' });
+  assert.equal(lead.view().items.find(item => item.id === card.id).resolved.answer, '取消');
+});

@@ -143,6 +143,8 @@ export type Proactive = 'brief' | 'patrol' | 'alarm';
 export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
+    /** (A user's line.) A request of its own said while a run on an earlier line went on in the same place: it ran beside that one. */
+    readonly apart?: true;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
     readonly proactive?: Proactive })
   | Did | Ask | Intent

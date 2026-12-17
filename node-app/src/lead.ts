@@ -53,7 +53,7 @@ import { describePlan, type CreateProjectInput, type ProjectPlan } from './proje
 import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
-import { LeadBoard, type BoardFacts, type Scope } from './lead-board.js';
+import { LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
@@ -68,7 +68,7 @@ import { riskLevel } from './jobs.js';
 import { branchProof } from './lead-proof.js';
 import { masked } from './fixed-rules.js';
 import { SourceBook, type Call as SourceCall } from './lead-sources.js';
-import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
+import { separate, follows, elsewhere, restriction, threadRole, haltCommand } from './lead-routing.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
 import { preferred, suggestions } from './lead-lessons.js';
 import { githubPull, localSignals, watchReport, type Watch } from './lead-watch.js';
@@ -282,7 +282,8 @@ type Event = Stop | Batch
   | { readonly key: string; readonly type: 'joint'; readonly conversationId: string; readonly scope: {taskId:string; channel:string}; readonly version:string }
   // `call`: an outside tool call the user approved, made first; what it answered goes to a run that goes on with their earlier words
   // (`text`, said in the line `from`), as material, apart from those words.
-  | { readonly key: string; readonly type: 'user'; readonly recovery?: Intent; readonly inquiry?: boolean; readonly text: string; readonly attachments: readonly string[]; readonly scope?: Scope; readonly from?: string;
+  // `apart`: a request of its own said while a run on an earlier one went on in the same place: it runs beside that one (`laneOf`).
+  | { readonly key: string; readonly type: 'user'; readonly recovery?: Intent; readonly inquiry?: boolean; readonly apart?: true; readonly text: string; readonly attachments: readonly string[]; readonly scope?: Scope; readonly from?: string;
       readonly call?: { readonly server: string; readonly name: string; readonly args: Record<string, unknown> } }
   // The day's brief, in 领航's own thread.
   | { readonly key: string; readonly type: 'brief'; readonly scope?: undefined; readonly day: string };
@@ -370,6 +371,8 @@ function agreementOf(input: Record<string, unknown>, original?: string) {
   if (original) constrain(agreement, interpret(original));
   return agreement;
 }
+/** A project card that can no longer be answered as it stands: said so, with the way out. */
+const STALE_CHOICE = '这张卡片对不上了（任务或项目已经变了），请点「取消」，再把这件事重新说一遍';
 const KEEP_WORDS = /^记住[：:]/u;
 const RULE_WORDS = /^记成规矩[：:]/u;
 const APPROVE_WORDS = /^(?:(?:都)?批准(?:吧)?|批了吧)$/u;
@@ -897,7 +900,7 @@ export class Lead {
       // (With what was said into that run meanwhile: it went down with it.)
       const recovery = ready.get('u:'+item.id);
       if (entry.started && !recovery) cut.push({ id: item.id, words: clip(item.text || '（只发了附件）', 60), more: this.items.filter(line => line.type === 'user' && line.into === item.id).length });
-      else this.queue.push({ key: 'u:' + item.id, type: 'user', recovery, inquiry:item.inquiry, text: item.text, attachments: item.attachments ?? [], scope: { channel: item.channel, taskId: item.taskId, targetProject: item.targetProject, transfer: item.transfer, verify:item.verify, verifyVersion:item.verifyVersion } });
+      else this.queue.push({ key: 'u:' + item.id, type: 'user', recovery, inquiry:item.inquiry, ...(item.apart ? { apart: true as const } : {}), text: item.text, attachments: item.attachments ?? [], scope: { channel: item.channel, taskId: item.taskId, targetProject: item.targetProject, transfer: item.transfer, verify:item.verify, verifyVersion:item.verifyVersion } });
     }
     const queued = new Set(this.queue.map(event => event.key.slice(2)));
     this.update(state => { state.pending = state.pending.filter(entry => queued.has(entry.id)); });
@@ -1721,18 +1724,26 @@ export class Lead {
     const inquiry = !special && message.query;
     const going = this.going.get(this.sessionName(scope));
     const early = !task && going?.event.type === 'user' && restriction(going.event.text,words);
-    const plain = Boolean(words) && !special && !inquiry && !separate(words,scope) && (early || (!message.resultOnly && !message.confirm && !message.additions.length))
+    // Said while a run on the user's earlier request goes on here: only what adds to or changes that request goes into it; a request
+    // of its own (anything else that starts work) runs apart, so it is read, dispatched and stopped on its own.
+    const earlier = !task && going?.event.type === 'user' && !going.event.inquiry && !going.event.call && !going.event.recovery
+      && !going.halt.signal.aborted ? going.event : undefined;
+    const other = Boolean(earlier && elsewhere(words, earlier.text, this.host.projects().map(project => project.id)));
+    const plain = Boolean(words) && !special && !inquiry && !separate(words,scope) && !other
+      && (early || (follows(words) && !message.resultOnly && !message.confirm && !message.additions.length))
       && !attachments.length && !instruction(words) && !this.queue.some(event => event.type === 'user' && this.laneOf(event) === this.sessionName(scope));
-    const into = plain && going?.event.type === 'user' && !going.event.inquiry && !going.event.call && !going.event.recovery
-      && !going.halt.signal.aborted && (going.add ? going.add(ALSO + words) :
-        !instruction(going.event.text) && !going.event.scope?.verify && !going.event.scope?.transfer && !going.event.scope?.targetProject)
-      ? going.event.key.slice(2) : '';
-    const item = this.append({ ...this.stamp(), type: 'user', ...scope, text: words, inquiry, ...(attachments.length ? { attachments: [...attachments] } : {}), ...(into ? { into } : {}) }, false);
+    const into = plain && earlier && going && (going.add ? going.add(ALSO + words) :
+        !instruction(earlier.text) && !earlier.scope?.verify && !earlier.scope?.transfer && !earlier.scope?.targetProject)
+      ? earlier.key.slice(2) : '';
+    // (What is about the earlier request without going into it — 只要结果, 要确认, an approval, 记住… — waits for that run as before.)
+    const apart = Boolean(earlier) && !into && !special && !inquiry && !instruction(words)
+      && (other || (!follows(words) && !early && !message.resultOnly && !message.confirm && !message.additions.length));
+    const item = this.append({ ...this.stamp(), type: 'user', ...scope, text: words, inquiry, ...(attachments.length ? { attachments: [...attachments] } : {}), ...(into ? { into } : {}), ...(apart ? { apart: true as const } : {}) }, false);
     if (task && !special && !inquiry) {
       if (message.change) this.board.receive(task.id, item.id, message, words || '用户补充了附件');
       else this.board.reply(task.id, words, 'you');
     }
-    const event: Event = { key: 'u:' + item.id, type: 'user', inquiry, text: words, attachments, scope };
+    const event: Event = { key: 'u:' + item.id, type: 'user', inquiry, text: words, attachments, scope, ...(apart ? { apart: true as const } : {}) };
     if (inquiry && !this.startable(event)) {
       // Saturated model slots must never turn a status read into queued work.
       const selected=this.taskView().tasks.filter(t=>task ? t.id===task.id :
@@ -2344,8 +2355,9 @@ export class Lead {
     if (!project || !ask.options.includes(project.id)) throw new LeadError('请选择卡片上的可用项目');
     const task = this.board.task(pending.saved || ask.taskId || pending.from);
     if ((ask.taskId && task?.state !== 'active') || task?.paused || task?.state === 'done' ||
-        (ask.channel && task && task.channel !== ask.channel)) throw new LeadError('任务已变化，请重新选择');
-    this.board.target(task?.channel || ask.channel || '', project.id, true);
+        (ask.channel && task && task.channel !== ask.channel)) throw new LeadError(STALE_CHOICE);
+    try { this.board.target(task?.channel || ask.channel || '', project.id, true); }
+    catch (error) { if (error instanceof BoardError) throw new LeadError(STALE_CHOICE); throw error; }
     if (pending.saved) {
       if (task?.state !== 'later' || task.conversations.length) throw new LeadError('任务已开始或不在稍后清单');
       this.boardAction({ action: 'start', id: pending.saved, project: project.id });
@@ -3036,7 +3048,7 @@ export class Lead {
    * on and what its session is told of. '': a conversation's stop whose task is gone (nothing is run for it).
    */
   private laneOf(event: Event): string {
-    if (event.type === 'user') return event.inquiry || (!event.call && separate(event.text,event.scope)) ? 'isolated:' + event.key : this.sessionName(event.scope);
+    if (event.type === 'user') return event.inquiry || event.apart || (!event.call && separate(event.text,event.scope)) ? 'isolated:' + event.key : this.sessionName(event.scope);
     if (event.type === 'brief') return 'main';
     if (event.type === 'alarm' && !event.scope.taskId) return event.alarm.session;
     const task = this.taskOf(event);
@@ -4124,7 +4136,7 @@ export class Lead {
     // (`kept`: since when a conversation is kept for these words. What the user said and 领航 answered in it from then on is there
     // already and is not said twice. What is not in it stays: words no run took up, and what 领航 wrote on its own, after an event.)
     const answered = new Set(this.items.flatMap(item => item.type === 'lead' && item.requestId ? [item.requestId] : []));
-    const transient = new Set(this.items.flatMap(item => item.type === 'user' && (item.inquiry || separate(item.text,item)) ? [item.id] : []));
+    const transient = new Set(this.items.flatMap(item => item.type === 'user' && (item.inquiry || item.apart || separate(item.text,item)) ? [item.id] : []));
     const inKept = (item: LeadItem): boolean => Boolean(kept) && item.at >= kept && !transient.has(item.id)
       && !(item.type === 'lead' && item.requestId && transient.has(item.requestId))
       && (item.type === 'lead' ? Boolean(item.requestId) : item.type === 'user' && [item.id, item.into].some(id => id && (answered.has(id) || this.busy?.key === 'u:' + id)));
@@ -5061,7 +5073,9 @@ export class Lead {
           const mentioned = everything().match(/[A-Za-z0-9_.-]+/g) ?? [];
           if (!project || (!scope.targetProject && !mentioned.some(name => name === target) && target !== preferred)) {
             if (recovery) throw new LeadError('项目需要重新确认，未重新派发');
-            const allowed = saved ? this.board.channel(saved.channel)?.projects : undefined;
+            // Only what the answer can take (`answerProjectChoice`): the projects of the channel of the task the work would join.
+            const owner = saved || this.board.task(scope.taskId || from);
+            const allowed = this.board.channel(owner?.channel || scope.channel || '')?.projects;
             const options = this.board.projectOptions(projects.map(p => p.id).filter(id => !allowed?.length || allowed.includes(id)));
             if (!options.length) throw new LeadError('没有可用项目');
             this.append({ ...this.stamp(), type: 'ask', kind: 'projectChoice', key: 'pc:' + short(),

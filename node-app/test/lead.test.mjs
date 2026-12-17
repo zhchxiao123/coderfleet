@@ -1258,7 +1258,7 @@ test('what the user said to 领航 outlives a restart: waiting words are answere
   const slow = '这一句很长，一段一段慢慢到，用来在中途被停下。'.repeat(8);
   const { llm, env, items, close } = await setup(prompt => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
-    return said.startsWith('第一句') ? slow : said.startsWith('第二句') ? '第二句收到了。' : '收到。';
+    return said.startsWith('第一句') ? slow : said.startsWith('顺便第二句') ? '第二句收到了。' : '收到。';
   }, { pace: 100 });
   const directory = join(env.root, 'state', 'lead');
   const pending = () => JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8')).pending;
@@ -1266,7 +1266,7 @@ test('what the user said to 领航 outlives a restart: waiting words are answere
     // While a run is on the first words, they are kept as begun; the second, said meanwhile, are that run's too (lead-lanes.test.mjs).
     await env.post('lead/messages', { text: '第一句' });
     const writing = await until(() => env.get('lead'), value => value.body.draft, 'the first words');
-    await env.post('lead/messages', { text: '第二句' });
+    await env.post('lead/messages', { text: '顺便第二句' });
     const [first, second] = await items('user');
     assert.equal(second.into, first.id);
     assert.deepEqual(pending(), [{ id: first.id, started: true }]);
@@ -1307,12 +1307,12 @@ test('what the user said to 领航 outlives a restart: waiting words are answere
 test('switching 领航 off drops what conversations wait with, not what the user said to it', { timeout: 120_000 }, async () => {
   const slow = '这一句很长，一段一段慢慢到，用来在中途被停下。'.repeat(4);
   // (The second words are said while the first are answered: that run takes them in.)
-  const { env, items, close } = await setup(prompt => /\n第二句$/.test(prompt) ? '第二句收到了。' : slow, { pace: 100 });
+  const { env, items, close } = await setup(prompt => /\n顺便第二句$/.test(prompt) ? '第二句收到了。' : slow, { pace: 100 });
   try {
     await env.put('lead/settings', { enabled: true });
     await env.post('lead/messages', { text: '第一句' });
     await until(() => env.get('lead'), value => value.body.draft, 'the first words');
-    await env.post('lead/messages', { text: '第二句' });
+    await env.post('lead/messages', { text: '顺便第二句' });
     await env.put('lead/settings', { enabled: false });
     const said = await until(() => items('lead'), value => value.some(item => item.text === '第二句收到了。'), 'the second answered');
     assert.ok(said.length >= 1);
@@ -1682,7 +1682,7 @@ test('a run that writes, sends a task out and writes again keeps its words on th
 });
 
 test('lead changes recover slow tools by id before the reply, keep them off the line said meanwhile and replay after restart', { timeout: 60000 }, async () => {
-  const { env, close } = await setup((prompt, results) => /又说了一句[^\n]*\n下一条$/.test(prompt) ? '两条都办了' : results ? '检查结束' :
+  const { env, close } = await setup((prompt, results) => /又说了一句[^\n]*\n顺便看下一条$/.test(prompt) ? '两条都办了' : results ? '检查结束' :
       { text: '先看目录。', calls: [
         ['bash', { command: 'sleep 1; echo PRIVATE_OUTPUT' }],
         ['bash', { command: 'sleep 1; cat PRIVATE_PATH' }],
@@ -1695,7 +1695,7 @@ test('lead changes recover slow tools by id before the reply, keep them off the 
     assert.equal(start.chatTurn.id, id);
     assert.equal(start.chatTurn.phase, 'tool');
     // Said while the tools run: the run takes it in (it is not queued), and its steps stay with the line it began on.
-    const next = (await env.post('lead/messages', { text: '下一条' })).body.item;
+    const next = (await env.post('lead/messages', { text: '顺便看下一条' })).body.item;
     assert.deepEqual([next.into, next.queued], [id, undefined]);
     const poll = async since => (await env.get('lead/changes?since=' + since + '&wait=3000')).body;
     let view = start;

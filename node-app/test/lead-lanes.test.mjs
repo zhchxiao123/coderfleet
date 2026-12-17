@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { until } from './helpers.mjs';
 import { CHECKING, rig, sleep } from './lead-world.mjs';
 import { run } from '../dist/lead-engine.js';
+import { follows, elsewhere } from '../dist/lead-routing.js';
 import { systemModel } from './helpers.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -181,6 +182,30 @@ test('words said while 领航 is on the line before go into that run: one answer
     assert.equal(replies(lead).some(text => /记住了/.test(text)), true);
     const order = r.llm.requests.map(request => request.prompt.split('## 用户刚对你说\n')[1] ?? '').filter(Boolean);
     assert.deepEqual(order.slice(-6), ['再查一下首页', '记成规矩：文档改动直接批', '批准', '都批准吧。', '收下并合并', '这个对话交给领航', '首页顺便也看下加载速度'].slice(-6));
+  } finally { first.go(); await r.close(); }
+});
+
+test('a request of its own said while 领航 is on the line before runs beside it, not in it: own run, own answer', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const first = gate();
+  try {
+    const lead = r.lead();
+    r.w.script = ({ said }) => /Reminis/.test(said) ? first.hold('第一句办了') : '单独办了：' + said.trim();
+    const a = lead.say('Reminis 发布一个版本到 testflight 吧');
+    await first.held(1);
+    // No word that says it adds to the first: a request of its own. Not taken in, not queued behind it: answered while it is held.
+    const b = lead.say('coderfleet 我想做一个能够实现不开应用也支持手机通知的能力');
+    assert.deepEqual([b.into, b.apart, b.queued], [undefined, true, undefined]);
+    await until(() => replies(lead), texts => texts.some(text => /单独办了：coderfleet/.test(text)), 'second answered');
+    assert.equal(r.llm.requests.length, 2);
+    assert.doesNotMatch(JSON.stringify(r.llm.requests.map(request => request.prompt)), /又说了一句/);
+    assert.equal(lead.view().items.find(item => item.id === b.id).apart, true);
+    // A word that says it adds to the first still goes into it.
+    const c = lead.say('顺便把版本号也改成 1.0.1');
+    assert.deepEqual([c.into, c.apart], [a.id, undefined]);
+    first.go();
+    await idle(lead);
+    assert.match(r.llm.requests.at(-1).prompt, /又说了一句[\s\S]*顺便把版本号/);
   } finally { first.go(); await r.close(); }
 });
 
@@ -482,4 +507,15 @@ test('stop during dispatch cancels a late worker and never resubmits its supplem
   assert.equal(r.w.counts.stop,1);
   assert.equal(r.lead().view().board.tasks[0].stopped,true);
   assert.deepEqual(r.state().pending,[]);
+});
+
+test('what goes into the run going on: words that say they add to it, and never words about another project', () => {
+  for (const words of ['顺便看看注册页', '首页顺便也看下加载速度', '也查网络', '别动签名', '改成 1.0.1', '还有，日志也带上', '刚才那个改成蓝色'])
+    assert.equal(follows(words), true, words);
+  for (const words of ['coderfleet我想做一个能够实现不开应用也支持手机通知的能力', '下一条', '版本号用 1.0.1', '帮我查一下支付'])
+    assert.equal(follows(words), false, words);
+  const projects = ['Reminis', 'ai-workspace', 'app'];
+  assert.equal(elsewhere('顺便把 ai-workspace 的通知也做了', 'Reminis 发布一个版本', projects), true);
+  assert.equal(elsewhere('顺便把 reminis 的版本号也改了', 'Reminis 发布一个版本', projects), false);
+  assert.equal(elsewhere('顺便看下 application 日志', '查 app 的报错', projects), false);
 });
