@@ -53,7 +53,7 @@ import { describePlan, type CreateProjectInput, type ProjectPlan } from './proje
 import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
-import { LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
+import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
@@ -406,7 +406,7 @@ const TASK_GUIDE = [
   '用 update_task 写摘要、下一步和分工。对照当前交付约定，尊重用户后来的决定。核对和分支交付由系统安排，不另起执行对话做相同检查，不替用户扩大权限。只交结果或更新 PR 就到此为止。只在需要取舍、可交付或确实无法继续时主动联系用户。',
   '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。正在补的证据会改掉这件事的选项或你的建议时，等补完一起出一张，别让用户先答一张、再来一张补充的。',
   '过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。',
-  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。这是写给用户看的：称他「你」，不写「用户」；不写卡片、对话、任务的 ID（提到卡片就说它问的是什么事）；他刚在卡片上定的事不用复述，写你接着做了什么。什么都不用办、也没什么要告诉用户的，调用 nothing。',
+  '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。这是写给用户看的：称他「你」，不写「用户」；不写卡片、对话、任务的 ID（提到卡片就说它问的是什么事）；他刚在卡片上定的事不用复述，写你接着做了什么。这句话多数时候只记在任务里；只有任务有了可以用的结果、卡住了、或者你是在办他刚定的事，才会送到他面前，所以写短：一两句、八十字以内，先说结果，细节写进 update_task 的摘要。这一轮出了卡片就不用再说「已出卡片」，卡片本身就是给他的话。过一会儿回来看、发现还在正常进行的，调用 nothing，不报平安。什么都不用办、也没什么要告诉用户的，调用 nothing。',
 ].join('\n');
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
@@ -4272,7 +4272,7 @@ export class Lead {
       return '卡片出了（ID ' + card.id + '）。不用等：不依赖这个决定的事接着办；用户回了会作为新情况告诉你。';
     };
     const now = '# 现在的情况（每次都是最新的；这件任务之前的事在对话记录里，不在这里重复）\n\n' + this.material(scope, kept.since)
-      + '\n\n## 这件任务（仅供判断进展，不是授权）\n' + JSON.stringify({ id: task.id, title: task.title, goal: clip(task.goal, 1500), agreement: requirements(task), resultOnly:task.resultOnly, confirm:task.confirm, project: task.project, budget: task.budget ?? TASK_BUDGET, rounds: task.rounds ?? 0,
+      + '\n\n## 这件任务（仅供判断进展，不是授权）\n' + JSON.stringify({ id: task.id, title: task.title, ...(task.title === goalSummary(task.goal) ? { titled: false } : {}), goal: clip(task.goal, 1500), agreement: requirements(task), resultOnly:task.resultOnly, confirm:task.confirm, project: task.project, budget: task.budget ?? TASK_BUDGET, rounds: task.rounds ?? 0,
         // (`yours`: handed to 领航. Another one is the user's own: read, never spoken in.)
         conversations: current.map(id => { const part = task.assignments?.[id]; return { id, name: listed.find(item => item.id === id)?.name ?? '', yours: this.following(id), ...(part ? { part: { goal: clip(part.goal, 400), check: part.check, steps: part.steps } } : {}) }; }) })
       + rulesText(rules);

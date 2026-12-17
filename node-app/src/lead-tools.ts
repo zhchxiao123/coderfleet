@@ -44,6 +44,7 @@ export const UPDATE_TASK = tool('update_task', '写这件任务自己的内容�
   summary: { ...str, description: '摘要：这件事现在做到哪、结论是什么，给没看过过程的人看，最多 ' + TASK_TEXT.summary + ' 字。没有新内容就不写' },
   next: { ...str, description: '下一步是什么、谁来做，一句话' },
   update: { ...str, description: '记进「决定与更新」的一行：你做了什么决定、依据是什么，或者发生了什么，一两句话' },
+  title: { ...str, description: '只在这件任务的标题还是从用户原话里截出来的时候写（「这件任务」里 titled 为 false）：一句几个字到十几个字的名词短语概括这件事，不照搬原话' },
   steps: { type: 'array', description: '整件任务的步骤，写就写全（会替换原来的），最多 ' + TASK_TEXT.steps + ' 步', items: { type: 'object', properties: {
     text: { ...str, description: '这一步做什么，一句话' },
     by: { ...str, description: '谁做：lead（你自己）、user（要用户定或做）、或这件任务里某个对话的 ID' },
@@ -66,7 +67,7 @@ export const CHECK_FIELDS = {
   checks: {type:'array',description:'逐项填写验收证据，包括未通过项。只有证据完全来自一个独立对话、与其他分工无关时才填 conversation，否则绑定整件任务。',items:{type:'object',properties:{
     id:str,status:{type:'string',enum:['passed','failed']},evidence:str,conversation:str
   },required:['id','status','evidence']}},
-  summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么' },
+  summary: { ...str, description: '结论，给用户看的摘要：做成了什么、结果是什么。两三句话、一百二十字以内，先说结果；过程和细节在任务页和证据里，不写进来' },
   evidence: { ...str, description: '依据：你自己看到、读到、查到的东西。执行者自己说的不算你验证过的' },
   scopeNote: { ...str, description: '说明验证方式及边界，例如使用模拟数据、未打包、未上真机。只写约定之外的限制，保留在证据里，不会阻止交付' },
   unconfirmed: { ...str, description: '只写约定范围内缺少证据的要求或必要安全检查。没有要求的额外测试和可选复审不属于缺口。都确认了就省略此字段' },

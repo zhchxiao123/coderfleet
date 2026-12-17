@@ -214,3 +214,21 @@ test('记住？ is not offered when every question was answered as advised', { t
   await r.scans(lead, 6);
   assert.equal(lead.view().items.filter(item => item.type === 'remember').length, 0);
 });
+
+test('a task an older version named with the start of the user\'s sentence is summed up when the board is read', async t => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { goalSummary } = await import('../dist/lead-board.js');
+  const r = await rig(); t.after(r.close);
+  const goal = '研究一下littlewhen在ipad下的各种切换效果，现在是有点生硬的，比如说打开记录、关闭记录、时间线/日历/媒体之间的tab切换等其实我觉得我们的整个产品需要有一个完整的设计风格';
+  mkdirSync(join(r.directory, 'lead'), { recursive: true });
+  const task = extra => ({ createdAt: new Date().toISOString(), goal, channel: 'project:app', project: 'app', state: 'active', conversations: [], history: [], pinned: false, updated: '', ...extra });
+  writeFileSync(join(r.directory, 'lead', 'board.json'), JSON.stringify({ channels: [], tasks: [
+    task({ id: 'old', title: goal.slice(0, 65) }), task({ id: 'named', title: 'iPad 转场动效统一' }), task({ id: 'done', title: goal.slice(0, 65), state: 'done' })] }));
+  const tasks = r.lead().view().board.tasks;
+  const title = id => tasks.find(item => item.id === id).title;
+  assert.equal(title('old'), goalSummary(goal));
+  assert.ok([...title('old')].length <= 24);
+  assert.equal(title('named'), 'iPad 转场动效统一');
+  assert.equal(title('done'), goal.slice(0, 65), 'a finished task keeps the name it was known by');
+});

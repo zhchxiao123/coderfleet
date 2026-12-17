@@ -187,6 +187,9 @@ export function goalSummary(goal: string): string {
   const title = [topic, [...what].length >= 2 ? what : main].filter(Boolean).join(' ');
   return clip(title, 24);
 }
+/** Whether a task's title is still the start of its goal as an older version cut it (the user's sentence, up to 65 characters). */
+const untitled = (t: Pick<Task, 'title' | 'goal' | 'source'>): boolean => [...t.title].length > 24
+  && [t.goal, t.source ?? ''].some(words => words && t.title === words.replace(/\s+/g, ' ').slice(0, 65));
 /** A task's title: the short one 领航 wrote when it has one (one line, at most 40 characters), else a summary of the goal. */
 export function taskTitle(goal: string, title = ''): string {
   const own = title.replace(/\s+/g, ' ').trim();
@@ -233,6 +236,9 @@ export class LeadBoard {
           t.title = create(goal, t.channel, t.project).title;
         }
       }
+      // An older version titled a task with the start of the user's own sentence (65 characters of it): in a list and in front
+      // of every card of the task that is a wall of words. Summed up as a new task's is; 领航 may write a better one (`record`).
+      if (t.state !== 'done' && untitled(t)) t.title = goalSummary(t.goal);
     }
   }
   /** The titles of the tasks (not done) an older version let 领航 merge by itself (做完直接合): for lead.ts to tell the user once. */
@@ -418,12 +424,15 @@ export class LeadBoard {
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state === 'done') throw new BoardError('这件任务不在了，或已经完成');
     const summary = clipped(input.summary, TASK_TEXT.summary), next = clipped(input.next, TASK_TEXT.next), update = clipped(input.update, TASK_TEXT.update);
+    // (A title of 领航's own, for a task still named by a cut of the user's sentence; one it or the user already named keeps its name.)
+    const title = t.title === goalSummary(t.goal) ? text(input.title).replace(/\s+/g, ' ').trim() : '';
     const steps = Array.isArray(input.steps) && input.steps.length ? stepsFrom(input.steps, new Set(currentIds(t))) : undefined;
     const expanded = checklist(input.criteria,t.criteria);
     if (expanded.length > (t.criteria?.length??0)) {
       t.criteria = expanded;
       t.revision = (t.revision??0)+1;
-    } else if (!summary && !next && !update && !steps) throw new BoardError('summary、next、update、steps 至少写一样');
+    } else if (!summary && !next && !update && !steps && !title) throw new BoardError('summary、next、update、steps 至少写一样');
+    if (title) t.title = taskTitle(t.goal, title);
     if (summary) t.summary = summary;
     if (next) t.next = next;
     if (steps) t.steps = steps;
