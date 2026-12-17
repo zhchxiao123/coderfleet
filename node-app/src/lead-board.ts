@@ -728,6 +728,24 @@ export class LeadBoard {
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
       message:handoff([t.goal, requirements(t)].filter(Boolean).join('\n'),t.assignments?.[conversation],output.result,output.files) + findings };
   }
+  /**
+   * A part dispatched for an answer only (its turns read-only) whose conversation the user's own words have since reached: typed
+   * there, or an answer of theirs on a card passed on as they gave it. What they say there runs with the project open to it, so
+   * how far the conversation may go is theirs from then on, and what 领航 sends it no longer says not to touch a file. Kept on
+   * the task and said once in its record. Answers whether it changed anything.
+   */
+  opens(conversation: string): boolean {
+    const task = this.linked(conversation);
+    if (!task?.assignments?.[conversation]?.answerOnly) return false;
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(item => item.id === task.id);
+    const part = t?.assignments?.[conversation];
+    if (!t || !part) return false;
+    part.answerOnly = false;
+    log(t, '这件原本只读着答；你自己又往它的对话里交代了事情，之后我往那里转话不再带「不要改文件」', undefined, 'lead');
+    this.write(data);
+    return true;
+  }
   /** A line of 决定与更新: what the user said in the task (`you`), or what 领航 answered or did there. */
   reply(key: string, note: string, kind: NoteKind = 'lead') {
     const data = structuredClone(this.data);

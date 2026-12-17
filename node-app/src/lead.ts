@@ -1095,7 +1095,19 @@ export class Lead {
   /** Whether 领航 handles anything at all: started by the user, with a system model to think with. */
   public on(): boolean { return this.read().enabled && configured(this.host.llm()); }
 
-  public assignmentOf(id: string) { return this.board.linked(id)?.assignments?.[id]; }
+  public assignmentOf(id: string) { this.spokenIn(id); return this.board.linked(id)?.assignments?.[id]; }
+  /**
+   * A part dispatched for an answer only runs read-only, and so does everything 领航 sends its conversation afterwards. That
+   * holds until the user says something there themselves (a turn they typed there, not one 领航 or the job machinery sent):
+   * their message ran with the project open to it, and what the conversation may do is what they told it. From then on the
+   * part is no longer answer-only (`LeadBoard.opens`), so a decision of the user's that 领航 passes on does not arrive with
+   * 「不要修改项目里的文件」 in front of it and stop the work it was meant to start.
+   */
+  private spokenIn(conversationId: string): void {
+    if (!this.board.linked(conversationId)?.assignments?.[conversationId]?.answerOnly) return;
+    // (The first turn is the dispatch itself.)
+    if (this.host.turns(conversationId).slice(1).some(turn => !turn.checkRound && !turn.role && !this.fromHere(turn))) this.board.opens(conversationId);
+  }
   public taskPaused(id: string): boolean {
     const task = this.board.task(id);
     return !!task && (!!task.paused || task.state !== 'active');
@@ -1932,6 +1944,8 @@ export class Lead {
         const picked = ask.questions.map(item => [item.question, text(input.answers?.[item.question]).trim()] as const);
         if (picked.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
         const words = picked.map(([question, value]) => question + '：' + value).join('\n');
+        // (The user's own answer reaching the conversation: an answer-only part is theirs to widen, `LeadBoard.opens`.)
+        if (by === 'user') this.board.opens(ask.conversationId);
         this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
         this.answered(ask, picked.map(([, value]) => value).join('；'), by);
         keep();
@@ -1964,6 +1978,7 @@ export class Lead {
       }
       else {
         const words = ask.kind === 'failed' && answer === RETRY ? '继续' : answer;
+        if (by === 'user' && words === answer) this.board.opens(ask.conversationId);
         this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
       }
     } catch (error) {
@@ -3459,7 +3474,7 @@ export class Lead {
     };
     if (this.paused(conversation.id)) { left(PAUSED_WHY); return undefined; }
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）的这一轮';
-    const part = task.assignments?.[conversation.id];
+    const part = this.assignmentOf(conversation.id) ?? task.assignments?.[conversation.id];
     // The overall check already decides whether the answer meets each requirement or needs
     // more work. Don't run a second model just to suggest that same check.
     if (!failed && task.outcome && part?.answerOnly && task.conversations.filter(id => !task.retired?.includes(id)).length === 1 &&
@@ -3862,7 +3877,7 @@ export class Lead {
 
   private async switchLimited(event: Stop & { conversationId: string }, task: Tasked) {
     const id = event.conversationId;
-    const part = task.assignments?.[id];
+    const part = this.assignmentOf(id) ?? task.assignments?.[id];
     if (!part?.autoSwitch || !this.on() || this.halt?.signal.aborted || task.retired?.length || this.paused(id) || !this.following(id) || this.runningReview(id)) return false;
     const turns = this.host.turns(id), last = turns.at(-1);
     if (!last || last.status !== 'failed' || last.role || last.answer || last.tools?.length || last.blocks?.length ||
@@ -4029,6 +4044,8 @@ export class Lead {
         if (turns.some(active)) throw new LeadError('它还在跑，不往里插话：等它停下（会再告诉你）；要它马上停就用 stop，等的是选择题就用 answer_question');
         if (relayed) {
           acting();
+          // The user's own answer, word for word: it reaches the conversation as their message would (an answer-only part is theirs to widen).
+          this.board.opens(conversation.id);
           await this.carry(batch.key, 'send', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: '', said: words }, async key => {
             const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
             const turnId = await this.host.send(conversation.id, words, sent);
@@ -4638,6 +4655,8 @@ export class Lead {
    * `automatic`: checked by itself, for the version given: the check is that run's round. The user's 再核对一次 takes none.
    */
   private async verifyTask(id: string, automatic?: string, only?: string) {
+    // (A part the user has since widened in its conversation is read as it stands now: `spokenIn`.)
+    for (const conversation of this.board.task(id)?.conversations ?? []) this.spokenIn(conversation);
     const read = () => this.taskView(undefined, id).tasks.find(t => t.id === id && t.state === 'active' && t.canVerify);
     const task = read();
     if (!task || (only && only !== task.version)) throw new LeadError('任务已变化，请稍后核对');
@@ -4780,6 +4799,7 @@ export class Lead {
     const {from,account,turn} = scope.transfer!;
     if (this.taskPaused(scope.taskId!)) throw new LeadError('请先恢复任务');
     const id = scope.taskId!;
+    this.spokenIn(from);
     const info = this.board.transfer(id,from);
     if (this.paused(from) || info.turn !== turn || info.checkout !== scope.transfer!.checkout) throw new LeadError('原对话有变化，请重新确认交接');
     const project = this.host.projects().find(p => p.id === info.project);

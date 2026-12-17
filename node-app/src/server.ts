@@ -997,6 +997,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = leadConversation(id);
       // As the conversation's own last message was sent: the same model, tools asked for or not.
       const last = turnsOf(id).findLast(turn => !turn.checkRound && !turn.role);
+      // (Read as it stands now: an answer-only part the user has since spoken in is no longer read-only, lead.ts `spokenIn`.)
       const part = lead.assignmentOf(id);
       const checkout = jobs.get(id);
       if (part?.environment && (!checkout || !jobOpen(checkout) || checkout.id !== part.environment.id))
