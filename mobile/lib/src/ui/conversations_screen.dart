@@ -379,8 +379,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   /// An explicit notification always wins over a pending cold-start restore.
-  void _openTapped(String conversationId) {
+  void _openTapped(String payload) {
     if (!mounted) return;
+    // An approval's notification, or the line that says how its button went: the conversation, on the backend it is on.
+    final notified = notifiedConversation(payload);
+    if (notified != null && notified.profile != widget.state.client?.profile.id) {
+      showMessage(context, '这个对话在另一个后端，请切换后查看');
+      return;
+    }
+    final conversationId = notified?.conversation ?? payload;
     final prefix = taskPrefix(widget.state.client?.profile.id ?? '');
     if (conversationId.startsWith(taskPayload) && !conversationId.startsWith(prefix)) {
       showMessage(context, '这件任务在另一个后端，请切换后查看');

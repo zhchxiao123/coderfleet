@@ -387,7 +387,10 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         Map<String, dynamic> told(Map<String, dynamic> row) {
           final seen = _turnsSeen[row['id']];
           if (!placed || seen == null) return row;
-          return {'turnId': '${row['id']}:${seen.run}', 'endedAt': seen.endedAt, 'waitingSince': seen.waitingSince, ...row};
+          // `waitingId`: the request it waits on (the backend's askedId), what an approval's notification buttons settle.
+          final asked = (turns[row['id']] ?? const []).where((turn) => turn['permission'] is Map).lastOrNull?['permission'] as Map?;
+          return {'turnId': '${row['id']}:${seen.run}', 'endedAt': seen.endedAt, 'waitingSince': seen.waitingSince,
+            if (row['attention'] == true && asked != null) 'waitingId': asked['id'], ...row};
         }
         return _json({'etag': etag, 'conversations': [for (final row in ordered.take(limit)) told(row)], 'total': found.length, 'scheduleFailures': scheduleFailures,
           'taskNotices': taskNotices, 'leadNotices': leadNotices, if (placed) 'now': _now()});
