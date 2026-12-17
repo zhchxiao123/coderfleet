@@ -612,6 +612,10 @@ void main() {
     await tester.runAsync(() => state.switchTo(first));
     await settle(tester, 4);
     expect(contextPlace(tester).pixels, 500);
+    // A conversation stays open across the turn: portrait's full-page list has no overlay of its own.
+    await tester.tap(find.textContaining('旧对话').hitTestable().first);
+    await settle(tester, 3);
+    expect(contextPlace(tester).pixels, 500);
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester, 3);
     await tester.tap(find.byTooltip('打开侧栏'));

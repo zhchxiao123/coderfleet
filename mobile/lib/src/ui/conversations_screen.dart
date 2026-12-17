@@ -1356,11 +1356,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       drawer: current == null ? null : _drawer(current),
       appBar: (hasWorkspaceRail) => AppBar(
         automaticallyImplyLeading: !hasWorkspaceRail,
-        leading: hasWorkspaceRail ? const RailLeading() : searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
+        // With the rail this page is the conversation list itself (the docked width shows it as the side
+        // list instead), so a list toggle here would only slide the same list over it.
+        leading: hasWorkspaceRail ? null : searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
         flexibleSpace: !hasWorkspaceRail && iosGlass(context) ? glassBar : null,
         backgroundColor: !hasWorkspaceRail && iosGlass(context) ? Colors.transparent : null,
         shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
-        titleSpacing: 0,
+        titleSpacing: hasWorkspaceRail ? 16 : 0,
         title: searching
             ? TextField(controller: _searchText, autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
             : hasWorkspaceRail ? const Text('对话') : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [

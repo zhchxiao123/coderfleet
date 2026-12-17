@@ -23,6 +23,8 @@ void main() {
     // Medium (744pt portrait): 54pt rail stays docked; main shows conversation list until opened.
     expect(find.byType(WorkspaceRail), findsOneWidget);
     expect(tester.getSize(find.byType(WorkspaceRail)).width, 54);
+    // The page is the conversation list itself: no toggle that would slide the same list over it.
+    expect(find.byType(SidebarToggle), findsNothing);
     await tester.tap(find.text('检查横屏'));
     await settle(tester);
     await tester.enterText(find.byType(TextField), '还没发出去');

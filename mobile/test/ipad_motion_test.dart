@@ -1214,7 +1214,8 @@ void main() {
     expect(overlayPanel, findsNothing);
     await settle(tester);
     expect(overlayPanel, findsNothing);
-    expect(find.byTooltip('打开侧栏'), findsOneWidget);
+    // Back on the full-page list, which is the list itself: no toggle to slide it over again.
+    expect(find.byType(SidebarToggle), findsNothing);
     await teardown(tester);
   });
 
@@ -2828,6 +2829,8 @@ void main() {
     await pumpApp(tester, fake, openHistory: false);
     await rail(tester, '对话');
     await settle(tester);
+    await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
+    await settle(tester);
     await tester.tap(find.byTooltip('打开侧栏').hitTestable());
     await settle(tester);
     final held = await tester.startGesture(tester.getCenter(find.byTooltip('收起侧栏').hitTestable()));
@@ -2869,6 +2872,8 @@ void main() {
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
     await workspacePage(tester, '对话');
+    await tester.tap(find.text('减少动态效果').first);
+    await settle(tester);
     await tester.tap(find.byTooltip('打开侧栏'));
     await tester.pump();
     expect(tester.getTopLeft(overlayList).dx, 54);
