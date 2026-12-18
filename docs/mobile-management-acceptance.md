@@ -1,6 +1,6 @@
 # CoderFleet 管理功能双端验收
 
-本次复查以相同工作区、相同权限和相同输入下的行为为准。桌面端使用 Chromium 加载正式渲染代码，手机端使用正式 Flutter 界面及独立的模拟账号。两端共用 [management.json](../mobile/test/fixtures/management.json)。涉及服务端的验证在项目容器的临时工作区完成。
+本次复查以相同工作区、相同权限和相同输入下的行为为准。桌面端使用 Chromium 加载正式渲染代码，手机端使用正式 Flutter 界面及独立的模拟账号。两端共用 [management.json](https://github.com/zhchxiao123/coderfleet/blob/main/mobile/test/fixtures/management.json)。涉及服务端的验证在项目容器的临时工作区完成。
 
 ## 逐项复查
 
