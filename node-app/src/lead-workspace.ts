@@ -405,10 +405,14 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       // Files by a glob, .gitignore respected where ripgrep is there; else `find`, without the usual heavy directories.
       glob: async (pattern: string, cwd: string, options: { limit: number }): Promise<string[]> => {
         const glob = pattern.replace(/^(?:\.\/)+/, '');
+        // find -path requires at least one directory for **/ and lets * cross slashes.
+        // Mark the fallback with an empty record and match directory segments on the host.
         const found = await sh('if command -v rg >/dev/null 2>&1; then rg --no-config --files --hidden --null --glob \'!.git\' --glob \'!node_modules\' --glob ' + quote(glob) + ' .; '
-          + 'else find . \\( -name .git -o -name node_modules \\) -prune -o -type f ' + (glob.includes('/') ? '-path ' + quote('./' + glob) : '-name ' + quote(glob)) + ' -print0; fi', { cwd, most: SEARCH_MOST });
+          + "else printf '\\0'; find . \\( -name .git -o -name node_modules \\) -prune -o -type f -name " + quote(posix.basename(glob)) + ' -print0; fi', { cwd, most: SEARCH_MOST });
         if (found.code !== 0 && found.code !== 1 && !found.over) throw new Error(found.err || '找不了');
-        return found.out.toString().split('\0').filter(Boolean).map(path => path.replace(/^\.\//, '')).sort().slice(0, options.limit);
+        const matchPath = found.out[0] === 0 && glob.includes('/');
+        return found.out.toString().split('\0').filter(Boolean).map(path => path.replace(/^\.\//, ''))
+          .filter(path => !matchPath || posix.matchesGlob(path, glob)).sort().slice(0, options.limit);
       },
     },
     bash: {

@@ -245,7 +245,7 @@ function checkLater(run) {
 test('an unasked report is folded by the room it takes as laid out: four short paragraphs in a narrow window; a short one or an answer never', { skip: !binary, timeout: 90000 }, () => {
   const result = checkLater(() => {
     const { CF, document } = window;
-    const report = '已完成这轮回归，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话。\n\n断线重连后草稿仍在，已发送的消息只出现一次。\n\n修改保留在独立分支，等待你确认后再合并。';
+    const report = '已完成这轮回归，电脑端和手机端都跑过一遍，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话，历史消息也都在。\n\n断线重连后草稿仍在，已发送的消息只出现一次，重新打开窗口也能看到。\n\n修改保留在独立分支，等待你确认后再合并。';
     const at = '2026-12-16T01:00:00Z';
     const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [
       { id: 'u0', type: 'user', text: '看看回归', at },

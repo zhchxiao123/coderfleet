@@ -3341,7 +3341,12 @@ export class Lead {
     // the original event unhandled so scan can rediscover it on release.
     const held = waits.filter(e=>'conversationId' in e && this.board.waitingOn(e.conversationId));
     this.unqueue(held);
-    const available = waits.filter(e=>!held.includes(e));
+    // A user run in the main or channel session may still be adding branches to this task.
+    // Leave early deliveries queued until it settles and pumps again. A single branch could otherwise
+    // get a merge decision before we know that the task needs an overall check.
+    const arranging = [...this.going.values()].some(run => run.event.type === 'user' && !run.event.inquiry
+      && (this.taskOf(run.event) === taskId || run.took.some(line => line.taken && this.taskOf(line.event) === taskId)));
+    const available = waits.filter(e => !held.includes(e) && !(arranging && e.type === 'job'));
     const answers = available.filter(event => event.type === 'answer');
     const spent = this.board.spent(taskId);
     const take = answers.length ? answers : capped || spent ? available.filter(event => this.codeSettles(event)) : available;

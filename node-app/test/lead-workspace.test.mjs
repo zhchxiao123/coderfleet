@@ -264,12 +264,14 @@ test('the model\'s tools are pi\'s own, carried out in the 工作间: read, ls, 
   // An image without ripgrep: grep and find do the same.
   box.plain = true;
   const plain = await runIn(box, [['grep', { pattern: 'PORT', path: '/projects/app/src' }], ['grep', { pattern: 'port =', path: '/projects/app', ignoreCase: true, glob: '*.ts', context: 1 }],
-    ['grep', { pattern: 'TOKEN', path: '/projects/app' }], ['find', { pattern: '*.ts', path: '/projects/app' }], ['find', { pattern: 'src/*/*.ts', path: '/projects/app' }]]);
+    ['grep', { pattern: 'TOKEN', path: '/projects/app' }], ['find', { pattern: '*.ts', path: '/projects/app' }], ['find', { pattern: 'src/*/*.ts', path: '/projects/app' }],
+    ['find', { pattern: 'src/**/*.ts', path: '/projects/app' }]]);
   assert.deepEqual(plain.seen[0].output.split('\n').sort(), ['deep/server.ts:1: import { PORT } from "../port";', 'port.ts:1: export const PORT = 8080;', 'port.ts:2: // PORT is read by the server']);
   assert.match(plain.seen[1].output, /src\/port\.ts:1: export const PORT = 8080;\nsrc\/port\.ts-2- \/\/ PORT is read by the server/);
   assert.equal(plain.seen[2].output, 'No matches found\n\n[1 处在密钥或登录信息的文件里，按固定规矩不看]');
   assert.deepEqual(plain.seen[3].output.split('\n'), ['src/deep/server.ts', 'src/port.ts']);
   assert.equal(plain.seen[4].output, 'src/deep/server.ts');
+  assert.deepEqual(plain.seen[5].output.split('\n'), ['src/deep/server.ts', 'src/port.ts']);
   box.plain = false;
 
   // A run about a conversation starts in its project.
