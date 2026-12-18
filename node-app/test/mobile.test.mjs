@@ -69,6 +69,8 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     }
     assert.equal((await env.get('terminals/' + shell)).body.exited, false, 'the phone ended nothing');
     assert.equal((await env.delete('terminals/' + shell)).status, 200);
+    // DELETE starts a hangup. The fake docker executable must still exist when it runs.
+    await until(async () => (await env.get('terminals/' + shell + '?wait=300')).body, chunk => chunk.exited, 'terminal exit');
     // The desktop sees when and from where it was used, and revokes it.
     const listed = (await env.get('mobile')).body.devices;
     assert.equal(listed[0].name, 'iPhone');
@@ -116,6 +118,7 @@ test('another computer joins with a one-time link and can do everything but mana
     assert.equal((await env.as(token, 'POST', 'terminals/' + far + '/input', { data: '' })).status, 200);
     assert.deepEqual((await env.as(token, 'POST', 'terminals/' + far + '/resize', { cols: 100, rows: 30 })).body, { cols: 100, rows: 30 });
     assert.equal((await env.as(token, 'DELETE', 'terminals/' + far)).status, 200);
+    await until(async () => (await env.get('terminals/' + far + '?wait=300')).body, chunk => chunk.exited, 'terminal exit');
     // ...except adding and revoking devices, which stays on that computer.
     for (const [method, path] of [['GET', 'mobile'], ['PUT', 'mobile'], ['POST', 'devices'], ['DELETE', 'devices/' + device.id]]) {
       assert.equal((await env.as(token, method, path, {})).status, 403, method + ' ' + path);
