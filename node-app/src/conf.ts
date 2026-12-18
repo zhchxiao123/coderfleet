@@ -92,12 +92,12 @@ export interface WorkspaceProject {
   readonly name: string;
   /** The account this view of the project runs as: the project's first one unless `projectAs` chose another. */
   readonly account: Account;
-  /** Every account the project's container holds, of different types; the first names the container. */
+  /** Every account the project's container holds, of different types, in selection order. */
   readonly accounts: readonly Account[];
   /** Host directory mounted at /workspace in the project's container. */
   readonly path: string;
   readonly active: boolean;
-  /** Persistent container created from docker-compose.yml (compose.py: `<type>-<project>`). */
+  /** Persistent container named after the original account type and project. */
   readonly container: string;
   readonly service: string;
   readonly record: ConfRecord;
@@ -118,6 +118,12 @@ function toAccount(workspace: string, record: ConfRecord): Account {
   };
 }
 
+/** Keep the Compose service and container addressable after changing account types. */
+export function projectContainer(record: ConfRecord, type: string): { container: string; service: string } {
+  const prefix = record.CONTAINER_PREFIX || type;
+  return { container: prefix + '-' + record.NAME, service: prefix + '-project-' + record.NAME };
+}
+
 export function readWorkspace(workspace: string): { accounts: Account[]; projects: WorkspaceProject[] } {
   const accounts = parseConf(join(workspace, 'accounts.conf')).filter(record => record.NAME).map(record => toAccount(workspace, record));
   const byName = new Map(accounts.map(account => [account.name, account]));
@@ -129,7 +135,7 @@ export function readWorkspace(workspace: string): { accounts: Account[]; project
     const others = secondaryNames(record).flatMap(item => byName.get(item) ?? []);
     return [{
       name, account, accounts: [account, ...others], path: isAbsolute(path) ? path : resolve(workspace, path), active: truthy(record.ACTIVE ?? 'on'),
-      container: account.type + '-' + name, service: account.type + '-project-' + name, record,
+      ...projectContainer(record, account.type), record,
     }];
   });
   return { accounts, projects };
@@ -177,7 +183,7 @@ export function addAccount(workspace: string, input: NewAccount, env: Record<str
 
 export function removeAccount(workspace: string, name: string): void {
   const used = parseConf(join(workspace, 'projects.conf')).filter(record => record.ACCOUNT === name || secondaryNames(record).includes(name)).map(record => record.NAME);
-  if (used.length) throw new WorkspaceError('账号仍被项目使用：' + used.join('、') + '。请先删除这些项目。');
+  if (used.length) throw new WorkspaceError('账号仍被项目使用：' + used.join('、') + '。请先从这些项目中移除或替换该账号。');
   if (!rewriteConf(join(workspace, 'accounts.conf'), 'NAME', name, () => null)) throw new WorkspaceError('账号不存在');
 }
 
@@ -249,7 +255,7 @@ export function writeProjectEnv(workspace: string, name: string, values: Record<
  * The accounts one project may hold together, in the given order: container accounts of
  * different types that all leave the container the same way (through the relay, or all direct).
  */
-export function projectAccounts(workspace: string, names: readonly string[]): Account[] {
+export function projectAccounts(workspace: string, names: readonly string[]): [Account, ...Account[]] {
   const all = readWorkspace(workspace).accounts;
   if (!names.length) throw new WorkspaceError('至少选一个账号');
   const chosen = names.map(name => {
@@ -265,7 +271,7 @@ export function projectAccounts(workspace: string, names: readonly string[]): Ac
   const first = chosen[0] as Account;
   const other = chosen.find(item => item.proxy !== first.proxy);
   if (other) throw new WorkspaceError('走 relay 的账号和不走代理的账号不能放在同一个项目里：' + first.name + ' 和 ' + other.name);
-  return chosen;
+  return chosen as [Account, ...Account[]];
 }
 
 /** `accounts`: the first one names the container; the others share it. */
@@ -273,7 +279,7 @@ export interface NewProject { name: string; accounts: readonly string[]; path: s
 
 export function addProject(workspace: string, input: NewProject): void {
   if (!NAME.test(input.name)) throw new WorkspaceError('项目名只能包含字母、数字和连字符');
-  const [account, ...others] = projectAccounts(workspace, input.accounts) as [Account, ...Account[]];
+  const [account, ...others] = projectAccounts(workspace, input.accounts);
   const path = expandHome(input.path.trim());
   if (!isAbsolute(path)) throw new WorkspaceError('项目目录必须是绝对路径');
   if (!existsSync(path)) throw new WorkspaceError('项目目录不存在：' + path);
@@ -283,18 +289,17 @@ export function addProject(workspace: string, input: NewProject): void {
   appendConf(conf, { NAME: input.name, ACCOUNT: account.name, PATH: path, ...(others.length ? { SECONDARY_ACCOUNTS: others.map(item => item.name).join(',') } : {}) });
 }
 
-/**
- * Replaces the accounts a project holds. The first one stays: the container is named after
- * its type. The change reaches the container when it is recreated.
- */
+/** Replaces the accounts in selection order. Compose applies the change on the next start. */
 export function setProjectAccounts(workspace: string, name: string, names: readonly string[]): void {
   const project = readWorkspace(workspace).projects.find(item => item.name === name);
   if (!project) throw new WorkspaceError('项目不存在');
-  if (names[0] !== project.accounts[0]?.name) throw new WorkspaceError('项目建在账号 ' + project.accounts[0]?.name + ' 上，它不能去掉');
-  const others = projectAccounts(workspace, names).slice(1);
+  const [first, ...others] = projectAccounts(workspace, names);
   rewriteConf(join(workspace, 'projects.conf'), 'NAME', name, record => {
-    const { SECONDARY_ACCOUNTS: _previous, ...rest } = record;
-    return others.length ? { ...rest, SECONDARY_ACCOUNTS: others.map(item => item.name).join(',') } : rest;
+    const { SECONDARY_ACCOUNTS: _previous, ...next } = record;
+    if (first.type !== project.account.type) next.CONTAINER_PREFIX ||= project.account.type;
+    next.ACCOUNT = first.name;
+    if (others.length) next.SECONDARY_ACCOUNTS = others.map(item => item.name).join(',');
+    return next;
   });
 }
 
@@ -421,11 +426,25 @@ export function setProjectMergeBranch(workspace: string, name: string, branch: s
   if (!found) throw new WorkspaceError('项目不存在');
 }
 
+// UTF-8 locales built into the worker image. Both clients use this list from overview.
+export const CONTAINER_LOCALES = {
+  'zh_CN.UTF-8': '简体中文', 'zh_TW.UTF-8': '繁體中文', 'en_US.UTF-8': 'English (US)', 'en_GB.UTF-8': 'English (UK)',
+  'ja_JP.UTF-8': '日本語', 'ko_KR.UTF-8': '한국어', 'fr_FR.UTF-8': 'Français', 'de_DE.UTF-8': 'Deutsch',
+  'es_ES.UTF-8': 'Español', 'pt_BR.UTF-8': 'Português (Brasil)', 'it_IT.UTF-8': 'Italiano', 'ru_RU.UTF-8': 'Русский',
+};
+
+export function containerLocale(config: ConfRecord): string {
+  const value = (config.CONTAINER_LOCALE ?? '').trim();
+  if (value && !Object.hasOwn(CONTAINER_LOCALES, value)) throw new WorkspaceError('不支持的容器语言 ' + value + '，请在通用设置里重新选择');
+  return value;
+}
+
 /** Settings shown in the desktop client, with config.conf defaults (compose.py / init_wizard.py). */
 export const SETTINGS: Readonly<Record<string, string>> = {
   PROXY_HOST: 'host.docker.internal', PROXY_HTTP_PORT: '7890',
   // The workspace's one time zone (timezone.ts); empty: the backend machine's own.
   CONTAINER_TIMEZONE: '',
+  CONTAINER_LOCALE: '', // Keep the image's own defaults until a language is chosen.
   BUILD_PLATFORM: 'linux/amd64', IMAGE_NAME: 'coderfleet', IMAGE_TAG: 'latest',
   // Where 下载镜像 takes the published image from; a registry mirror can replace it.
   IMAGE_SOURCE: 'ghcr.io/zhchxiao123/coderfleet-worker',
@@ -475,6 +494,7 @@ export function writeSettings(workspace: string, values: Record<string, string>)
   for (const [key, value] of Object.entries(values)) {
     if (!(key in SETTINGS)) throw new WorkspaceError('不支持的设置 ' + key);
     if (!/^[^\s#]*$/.test(value)) throw new WorkspaceError(key + ' 不能包含空白或 #');
+    if (key === 'CONTAINER_LOCALE') containerLocale(values);
     if (key === 'CONTAINER_TIMEZONE' && value && !validTimeZone(value)) throw new WorkspaceError('不认识的时区 ' + value + '，写成 Asia/Shanghai 这样的名字');
   }
   writeConfig(workspace, values);

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { serve } from '../dist/server.js';
+import { parseConf } from '../dist/conf.js';
 
 // Fake Docker CLI. Container state lives in $FAKE_STATE/containers.json.
 // `docker exec` runs the command on this machine with the container's
@@ -22,6 +23,9 @@ const file = state + '/containers.json';
 const containers = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(containers));
 const project = process.env.FAKE_PROJECT;
+const primaryFile = state + '/primary.json';
+const primary = () => existsSync(primaryFile) ? JSON.parse(readFileSync(primaryFile, 'utf8')) : {};
+const projectName = container => container.slice(container.indexOf('-') + 1);
 if (process.env.FAKE_DOCKER_DOWN) { console.error('Cannot connect to the Docker daemon'); process.exit(1); }
 if (command === 'version') { console.log(args.join(' ').includes('Arch') ? process.env.FAKE_ARCH || 'arm64' : '27.0.0'); process.exit(0); }
 if (command === 'ps') { for (const [name, value] of Object.entries(containers)) console.log(name + '\\t' + value + '\\t' + value); process.exit(0); }
@@ -70,7 +74,11 @@ if (command === 'compose') {
   // Without services, compose acts on every container of the file.
   for (const service of services.length || action !== 'stop' ? services : Object.keys(containers)) {
     const name = service.replace('-project-', '-');
-    if (action === 'up') containers[name] = 'running';
+    if (action === 'up') {
+      containers[name] = 'running';
+      const account = JSON.parse(readFileSync(args[1], 'utf8').replace(/^#.*\\n/, '')).services[service]?.environment?.CODERFLEET_ACCOUNT_NAME;
+      if (account) writeFileSync(primaryFile, JSON.stringify({ ...primary(), [projectName(name)]: account }));
+    }
     if (action === 'stop' && containers[name]) containers[name] = 'exited';
   }
   save();
@@ -96,7 +104,7 @@ if (command === 'run' && args.includes(ROOM)) {
 }
 if (command === 'stop') { for (const name of args.filter(value => !value.startsWith('-') && containers[value])) containers[name] = 'exited'; save(); process.exit(0); }
 if (command === 'start') { if (!containers[args.at(-1)]) { console.error('No such container'); process.exit(1); } containers[args.at(-1)] = 'running'; save(); process.exit(0); }
-if (command === 'inspect' && args[1].includes('.Config.Env')) {
+if (command === 'inspect' && args[1].includes('.Config.Env') && !args[1].includes('.State.Running')) {
   // A 定时's check reads the project container's image, environment and networks (stopped or not).
   if (!containers[args.at(-1)]) { console.error('No such object: ' + args.at(-1)); process.exit(1); }
   console.log(JSON.stringify(process.env.FAKE_IMAGE_NAME || 'coderfleet:latest') + '\t' + JSON.stringify(['PATH=/usr/bin', 'HTTP_PROXY=http://172.21.0.2:7890', 'OPENAI_API_KEY=sk-container-secret', 'TZ=UTC'])
@@ -122,7 +130,7 @@ if (command === 'inspect') {
     console.log((mounts[args.at(-1)] ?? []).join(' '));
     process.exit(0);
   }
-  console.log(format.includes('Networks') ? 'true ' + process.env.FAKE_NETWORK + ' ' : 'true');
+  console.log(format.includes('Networks') ? 'true CODERFLEET_ACCOUNT_NAME=' + primary()[projectName(args.at(-1))] + ' ' + process.env.FAKE_NETWORK + ' ' : 'true');
   process.exit(0);
 }
 if (command === 'network') { console.log(args.at(-1) === 'relay-net' ? 'true' : 'false'); process.exit(0); }
@@ -282,6 +290,8 @@ export async function environment({ accounts = '', projects = (project) => '', b
   await writeFile(join(workspace, 'accounts.conf'), accounts);
   await writeFile(join(workspace, 'projects.conf'), projects(project));
   await writeFile(join(root, 'containers.json'), JSON.stringify(containers));
+  await writeFile(join(root, 'primary.json'), JSON.stringify(Object.fromEntries(
+    parseConf(join(workspace, 'projects.conf')).map(item => [item.NAME, item.ACCOUNT]))));
   // Workers start through `setsid -w` (util-linux). macOS has none: a stand-in that starts
   // a new session the same way, so the tests run there too.
   const setsid = ['/usr/bin/setsid', '/bin/setsid'].some(path => existsSync(path))

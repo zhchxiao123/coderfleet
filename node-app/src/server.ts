@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMergeBranch, projectMountSpecs, setProjectHelper, setProjectMergeBranch, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  CONTAINER_LOCALES, containerLocale, addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMergeBranch, projectMountSpecs, setProjectHelper, setProjectMergeBranch, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { imageName, projectMounts } from './compose.js';
@@ -44,6 +44,7 @@ import { active, entries, identifier, message, readConfig, record, text, type Co
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
 import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
+import { ProjectBrowsers } from './project-browser.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -257,6 +258,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   let python: { checked: number; value: PythonService | undefined } = { checked: 0, value: undefined };
   const token = Buffer.from('Bearer ' + config.token);
   const lifecycle = new Lifecycle(workspace, config.dockerPath);
+  const browsers = new ProjectBrowsers(config.dockerPath);
   const terminals = new Terminals(workspace, config.dockerPath);
   const usage = new UsageTracker(workspace, config.dockerPath);
   const template = fileURLToPath(new URL('../template/', import.meta.url));
@@ -939,6 +941,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const leadWorkspace = new Workspace(config.dockerPath, {
     home: leadHome(config.stateDirectory), scratch: config.stateDirectory,
     image: () => imageName(loadConfig(workspace)), platform: () => loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64', timeZone,
+    locale: () => containerLocale(loadConfig(workspace)),
     projects: () => readWorkspace(workspace).projects.map(item => ({ id: item.name, path: item.path })),
     kept: () => [workspace, config.stateDirectory, ...readWorkspace(workspace).accounts.flatMap(item => item.envFile ? [item.envFile] : [])],
     refused: path => { try { assertProjectDirectory(workspace, path); return ''; } catch (error) { return message(error); } },
@@ -1528,7 +1531,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         python: python.value ?? null,
         accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper }) => ({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper })),
         operations: lifecycle.recent(),
-        timeZone: timeZoneView(),
+        timeZone: timeZoneView(), containerLocales: CONTAINER_LOCALES,
       };
     }],
     // The workspace's time zone, for the phone and the command line as for the App (`overview.timeZone`).
@@ -1724,7 +1727,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       setProjectActive(workspace, name as string, action === 'enable');
       return { active: action === 'enable' };
     }],
-    // The accounts the project's container holds, the first unchanged; applies when the container is recreated.
+    // The project's accounts in selection order. Changes apply when the container is recreated.
     // An account whose conversation is running cannot be taken out.
     ['PUT', /^projects\/([\w-]+)\/accounts$/, async (request, [name]) => {
       const target = project(name as string);
@@ -1790,6 +1793,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^helper\/policy$/, () => helper.policy()],
     ['POST', /^helper\/policy$/, async request => helper.changePolicy(await body(request))],
     ['GET', /^helper\/audit$/, (_request, _params, url) => helper.audit(Math.min(Math.max(Number(url.searchParams.get('n')) || 50, 1), 1000))],
+    ['POST', /^projects\/([\w-]+)\/browser$/, async (_request, [name]) => browsers.open(project(name as string))],
+    ['GET', /^browsers\/([\w-]+)$/, async (_request, [id], url) => browsers.session(id as string).read(Number(url.searchParams.get('offset')))],
+    ['POST', /^browsers\/([\w-]+)$/, async (request, [id]) => {
+      await browsers.session(id as string).write(text((await body(request)).data));
+      return { sent: true };
+    }],
+    ['DELETE', /^browsers\/([\w-]+)$/, async (_request, [id]) => { browsers.close(id as string); return { closed: true }; }],
     ['POST', /^projects\/([\w-]+)\/terminal$/, async (request, [name]) => {
       const [cols, rows] = size(await body(request));
       return { terminalId: await terminals.shell(project(name as string).name, cols, rows) };
@@ -2370,7 +2380,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
-        if (method !== 'GET') {
+        if (method !== 'GET' && !path.startsWith('browsers/')) {
           invalidate();
           turnFeed.change();
           if (/^lead\/(board|asks|follow|model|limits)(\/|$)/.test(path)) lead.changed();
@@ -2428,7 +2438,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
+  server.once('close', () => { inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); browsers.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {

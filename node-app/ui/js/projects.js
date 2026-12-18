@@ -104,6 +104,10 @@
   };
 
   CF.projects = {
+    canBrowse(project) {
+      return project?.runtime === 'container' && project.active && project.state === 'running' && !pending.has(project.id)
+        && !inFlight(CF.state.overview?.operations).some(op => op.target === project.id || op.target === '全部容器');
+    },
     /**
      * What the projects page asks the owner to fix: projects whose last create/start/restart failed or whose
      * container Docker gave up on, then accounts nobody can use yet (most used first). A container that is
@@ -131,11 +135,6 @@
     /** The project's shell, in the panel under the page (terminal.js). */
     terminal(id) { CF.dock.show(id, { start: true }); },
 
-    /**
-     * The accounts of one project, as a checklist: one of each type, all with the same proxy
-     * setting (the backend holds the same rules). `chosen` is in the order they were picked,
-     * the first being the account the project is built on; `locked` cannot be unpicked.
-     */
     /** A line for binding Antigravity next to another account: the project's image may not carry its CLI. */
     agyNote(names, added) {
       const fresh = names.slice(1).filter(name => added.includes(name));
@@ -143,20 +142,21 @@
         ? 'Antigravity 要项目镜像里装有 agy，没装的话它的对话会直接失败。' : '';
     },
 
-    accountChoice(accounts, chosen, locked = '') {
+    /** Keep selection order. Any checked account can be removed, including the first. */
+    accountChoice(accounts, chosen) {
       const list = h('div.account-choice');
       const render = () => {
         const picked = chosen.map(name => accounts.find(item => item.name === name)).filter(Boolean);
         list.replaceChildren(...accounts.map(item => {
           const on = chosen.includes(item.name);
-          const why = on ? (item.name === locked ? '项目建在这个账号上' : '')
+          const why = on ? ''
             : picked.some(other => other.type === item.type) ? '每种账号只能选一个'
               : picked.some(other => other.proxy !== item.proxy) ? '代理设置和已选的账号不一样' : '';
           const box = h('input', { type: 'checkbox', checked: on, disabled: Boolean(why), on: { change: () => {
             if (box.checked) chosen.push(item.name); else chosen.splice(chosen.indexOf(item.name), 1);
             render();
           } } });
-          return h('label.check' + (why && !on ? '.off' : ''), { title: why }, box, CF.typeBadge(item.type, item.typeLabel), h('span.name', item.name),
+          return h('label.check' + (why ? '.off' : ''), { title: why }, box, CF.typeBadge(item.type, item.typeLabel), h('span.name', item.name),
             why ? h('span.hint', why) : null);
         }));
       };
@@ -301,17 +301,18 @@
     },
 
     /**
-     * Which accounts the project holds (SECONDARY_ACCOUNTS in projects.conf). An added account
+     * Which accounts the project holds (ACCOUNT and SECONDARY_ACCOUNTS in projects.conf). An added account
      * is in the container once it is recreated; conversations of a removed one stay, to read.
      */
     accounts(project) {
       const chosen = project.accounts.map(item => item.name);
       const running = project.state === 'running';
-      const sheet = CF.sheet({ title: project.name + ' · 账号', subtitle: '每种账号选一个，开始对话时挑用哪个。新加的账号要重启项目后才能用；去掉的账号，它的对话还能看，不能再发消息。' }, () => [
-        CF.projects.accountChoice(CF.state.accounts.filter(item => item.runtime === 'container'), chosen, project.account),
+      const sheet = CF.sheet({ title: project.name + ' · 账号', subtitle: '至少选择一个账号，每种类型最多一个。换账号后重启项目生效，原有对话记录会保留。' }, () => [
+        CF.projects.accountChoice(CF.state.accounts.filter(item => item.runtime === 'container'), chosen),
       ]);
       const save = async restart => {
         sheet.error('');
+        if (!chosen.length) { sheet.error('至少选择一个账号'); return; }
         try { await CF.api('PUT', 'projects/' + project.id + '/accounts', { accounts: chosen }); } catch (error) { sheet.error(error); return; }
         sheet.close();
         await Promise.all([CF.app.refreshProjects(), CF.app.refreshConversations()]);

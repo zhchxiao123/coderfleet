@@ -199,26 +199,48 @@ void main() {
   });
 
   testWidgets('background work is one strip above the box, not lines of the thread; it opens in a sheet where each run stops alone', (tester) async {
-    final b = await _open(tester);
+    final b = await _open(tester, edit: (b) => (b.lead!['going'] as List).add({'run': 'e3', 'label': '巡查', 'step': '读取邮件',
+        'steps': [{'id': 'g3', 'title': '读取邮件', 'status': 'running'}]}));
     expect(find.byKey(const ValueKey('going:e1')), findsNothing);
     final strip = find.byKey(const ValueKey('leadBackground'));
     expect(strip, findsOneWidget);
+    // e1 is on a task whose chip the thread shows (README): said there, with its 停止, not a second time here. e2's task (登录页改版)
+    // has no line in the thread, and e3 is on no task: both stay here.
     expect(find.descendant(of: strip, matching: find.textContaining('后台 2 件', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.textContaining('README', findRichText: true)), findsNothing);
     // Above the box, below the thread.
     expect(tester.getRect(strip).bottom, lessThanOrEqualTo(tester.getRect(find.byType(EditableText).last).top));
     await tester.tap(strip);
     await settle(tester, 3);
-    expect(find.byKey(const ValueKey('going:e1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('going:e3')), findsOneWidget);
     expect(find.byKey(const ValueKey('going:e2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('going:e1')), findsNothing);
     // Its steps open right in the sheet (a route of its own, rebuilt with the page).
-    final shown = find.textContaining('读取对话', findRichText: true).evaluate().length;
-    await tester.tap(find.byKey(const ValueKey('steps:going:e1')));
+    final shown = find.textContaining('读取邮件', findRichText: true).evaluate().length;
+    await tester.tap(find.byKey(const ValueKey('steps:going:e3')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('读取对话', findRichText: true).evaluate().length, greaterThan(shown));
-    await tester.tap(find.byKey(const ValueKey('stop:e2')));
+    expect(find.textContaining('读取邮件', findRichText: true).evaluate().length, greaterThan(shown));
+    await tester.tap(find.byKey(const ValueKey('stop:e3')));
     await settle(tester, 2);
-    expect(_posts(b, 'lead/stop').single['body'], {'run': 'e2'});
+    expect(_posts(b, 'lead/stop').single['body'], {'run': 'e3'});
+    await teardown(tester);
+  });
+
+  testWidgets('a run on a task whose chip is in the thread is that chip\'s state, stopped beside it, and not in the strip', (tester) async {
+    final b = await _open(tester);
+    final strip = find.byKey(const ValueKey('leadBackground'));
+    expect(find.descendant(of: strip, matching: find.textContaining('后台 1 件', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.textContaining('README', findRichText: true)), findsNothing);
+    expect(find.byKey(const ValueKey('ticketStop:tLogin')), findsNothing);
+    final stop = find.byKey(const ValueKey('ticketStop:tReadme'));
+    await tester.scrollUntilVisible(stop, 300, scrollable: _thread);
+    final chip = find.byKey(const ValueKey('ticket:tReadme'));
+    expect(chip, findsOneWidget);
+    expect((tester.getCenter(stop).dy - tester.getCenter(chip).dy).abs(), lessThan(4), reason: 'beside the chip');
+    await tester.tap(stop);
+    await settle(tester, 2);
+    expect(_posts(b, 'lead/stop').single['body'], {'run': 'e1'});
     await teardown(tester);
   });
 
@@ -257,15 +279,17 @@ void main() {
   testWidgets('a screen reader reaches the background strip, the task chip and 等你 as buttons of their own', (tester) async {
     final semantics = tester.ensureSemantics();
     await _open(tester);
-    final strip = find.bySemanticsLabel('领航后台在处理 2 件');
+    // (e1 is on README's chip, so the strip has e2 only.)
+    final strip = find.bySemanticsLabel('领航后台在处理 1 件');
     expect(strip, findsOneWidget, reason: 'its own node, not merged with the box under it');
     expect(_taps(tester, strip), isTrue);
     expect(_taps(tester, find.bySemanticsLabel('待办 4')), isTrue);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('ticket:tReadme')), 300, scrollable: _thread);
     expect(_taps(tester, find.bySemanticsLabel(RegExp('^查看任务 README'))), isTrue);
-    tester.semantics.tap(find.semantics.byLabel('领航后台在处理 2 件'));
+    expect(_taps(tester, find.descendant(of: find.byKey(const ValueKey('ticketStop:tReadme')), matching: find.text('停止'))), isTrue);
+    tester.semantics.tap(find.semantics.byLabel('领航后台在处理 1 件'));
     await settle(tester, 3);
-    expect(find.byKey(const ValueKey('going:e1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('going:e2')), findsOneWidget);
     semantics.dispose();
     await teardown(tester);
   });

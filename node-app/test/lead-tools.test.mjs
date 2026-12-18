@@ -266,6 +266,10 @@ test('the 领航工具 container comes up on first use, with only its profile, a
     assert.match(readFileSync(join(workspace, 'lead-tools-relay-config.yaml'), 'utf8'), /10999/);
     await life.leadTools(['npx', 'server']);
     assert.equal(composeCalls().length, 2);
+    writeFileSync(join(workspace, 'config.conf'), 'CONTAINER_LOCALE=ja_JP.UTF-8\nPROXY_HTTP_PORT=10999\nDOCKER_SOCKET=off\n');
+    const localized = await life.leadTools(['npx', 'server']);
+    assert.ok(localized.includes('LANG=ja_JP.UTF-8') && localized.includes('LC_ALL=ja_JP.UTF-8'));
+    assert.equal(composeCalls().length, 2);
   } finally {
     if (saved.state === undefined) delete process.env.FAKE_STATE; else process.env.FAKE_STATE = saved.state;
     if (saved.image !== undefined) process.env.FAKE_IMAGE = saved.image;

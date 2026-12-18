@@ -28,6 +28,23 @@
   };
   const { section, row } = CF.setting;
 
+  function localeRow(locales, chosen) {
+    const labels = new Map([['', '镜像默认'], ...Object.entries(locales)]);
+    const button = h('button.btn.small.zone-button', { 'aria-label': '容器语言', on: { click: () => {
+      const items = Array.from(labels, ([id, label]) => ({ id, label, hint: id, selected: id === chosen }));
+      CF.picker(button, { items, placeholder: '搜索语言或地区代码', onPick: item => {
+        if (item.id === chosen) return;
+        void CF.busy(button, async () => {
+          const saved = await CF.api('PUT', 'settings', { CONTAINER_LOCALE: item.id });
+          chosen = saved.CONTAINER_LOCALE;
+          button.textContent = labels.get(chosen);
+          CF.toast('已保存容器语言，运行中的项目重启容器后生效');
+        });
+      } });
+    } } }, labels.get(chosen) ?? '不支持，请重新选择');
+    return row('容器语言', '影响项目终端和容器浏览器。重启容器后生效，旧镜像可能需要更新。', button);
+  }
+
   /** Starts a build, or shows the running one: the build continues in the background either way. */
   async function build(button) {
     const operation = await CF.busy(button, () => CF.api('POST', 'image/build'));
@@ -320,8 +337,8 @@
           CF.toast('时间都按 ' + CF.timeZone.current() + ' 算' + (running ? '；运行中的容器重启后才换成它' : ''));
         }) });
       } } }, zoneLabel());
-      page.append(section('显示', '', null, h('div.card',
-        row('时区', '整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。', zoneButton),
+      const zoneRow = row('时区', '整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。', zoneButton);
+      page.append(section('显示', '', null, h('div.card', zoneRow,
         ...(CF.transport?.testNotification ? [
           row('通知', '发一条看看系统通知能不能弹出来。', h('button.btn.small', { on: { click: async () => {
             let result;
@@ -342,6 +359,10 @@
       // The settings file exists once the workspace is initialized.
       let values;
       if (overview.initialized) { try { values = await CF.get('settings'); } catch (error) { CF.fail(error); } }
+
+      if (overview.containerLocales && values?.CONTAINER_LOCALE !== undefined) {
+        zoneRow.after(localeRow(overview.containerLocales, values.CONTAINER_LOCALE));
+      }
 
       // Models: what 领航, translation and titles call, and which one each takes.
       if (overview.initialized) page.append(modelsCard());

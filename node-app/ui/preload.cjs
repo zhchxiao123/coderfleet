@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('coderFleet', {
   list: () => ipcRenderer.invoke('backends:list'),
+  browserFocus: focused => ipcRenderer.invoke('browser:focus', focused),
   addLocal: () => ipcRenderer.invoke('backends:addLocal'),
   addRemote: input => ipcRenderer.invoke('backends:addRemote', input),
   /** Joins another computer's CoderFleet with the link made there; resolves to the new backend's id. */

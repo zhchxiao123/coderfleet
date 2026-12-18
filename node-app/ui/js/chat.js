@@ -1218,9 +1218,10 @@
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
 
       const more = h('button.btn.ghost.icon', { title: '更多', on: { click: () => CF.menu(more, [
-        // The third column's tabs (terminal.js): the project's files and its shell.
+        // The third column's tabs (terminal.js): the current project's tools.
         ...(projectId ? [
           { label: '文件', icon: 'folder', checked: CF.dock.filesShown(), run: () => CF.dock.toggleFiles() },
+          CF.dock.browserItem(projectId),
           { label: '终端', icon: 'terminal', hint: 'Ctrl+`', checked: CF.dock.terminalShown(projectId), run: () => CF.dock.toggle(projectId) },
           '-',
         ] : []),

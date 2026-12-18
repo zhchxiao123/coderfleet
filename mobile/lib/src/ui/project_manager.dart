@@ -248,7 +248,7 @@ extension _Projects on _WorkbenchState {
     );
   }
 
-  Widget accountChoices(List<Json> options, List<String> chosen, {String? locked, List<String> original = const []}) {
+  Widget accountChoices(List<Json> options, List<String> chosen, {List<String> original = const []}) {
     return StatefulBuilder(
       builder: (context, update) {
         final agy = chosen
@@ -262,7 +262,7 @@ extension _Projects on _WorkbenchState {
               Builder(
                 builder: (context) {
                   final name = a['name'] as String;
-                  final why = selectionReason(a, options, chosen, locked: locked);
+                  final why = selectionReason(a, options, chosen);
                   return CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: chosen.contains(name),
@@ -336,9 +336,12 @@ extension _Projects on _WorkbenchState {
       p,
       'accounts',
       '项目账号',
-      (_) => {'accounts': chosen},
-      note: '首个账号与容器绑定。移除账号后，其已有对话不能继续使用该账号。',
-      editor: accountChoices(projectAccounts, chosen, locked: original.firstOrNull, original: original),
+      (_) {
+        if (chosen.isEmpty) throw BackendError('至少选择一个账号');
+        return {'accounts': chosen};
+      },
+      note: '至少选择一个账号。换账号后重启项目生效，原有对话记录会保留。',
+      editor: accountChoices(projectAccounts, chosen, original: original),
     );
   }
 

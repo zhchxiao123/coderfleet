@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { accountType } from './accounts.js';
 import { imageName } from './compose.js';
 import { ensureBindMountDir, loadConfig, readWorkspace, WorkspaceError, workspaceTimeZone, type Account } from './conf.js';
-import { accountMounted } from './docker.js';
+import { assertContainer } from './docker.js';
 import { join } from 'node:path';
 
 const run = promisify(execFile);
@@ -207,10 +207,10 @@ export class Terminals {
     if (account.auth === 'env' || !spec.login.length) throw new WorkspaceError('该账号使用环境变量认证，不需要登录');
     const title = account.name + ' · 登录';
     for (const project of readWorkspace(this.workspace).projects) {
-      if (!project.accounts.some(item => item.name === account.name) || !await this.running(project.container)) continue;
+      if (!project.accounts.some(item => item.name === account.name)) continue;
+      // Never sign in through a container that still mounts the previous account.
+      try { await assertContainer(this.dockerPath, { ...project, account }); } catch { continue; }
       const first = project.accounts[0]?.name === account.name;
-      // A container created before the project held this account has nowhere to keep its sign-in.
-      if (!first && !await accountMounted(this.dockerPath, project.container, account)) continue;
       // The container carries its first account's settings; another account's come with the command.
       const own = first ? [] : Object.entries(spec.envVars).flatMap(([key, value]) => ['-e', key + '=' + value]);
       return this.open(title, project.container, id => ['exec', '-i', ...own, project.container, ...Terminals.wrap(id, [...spec.login], cols, rows)]);

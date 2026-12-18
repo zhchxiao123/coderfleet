@@ -290,6 +290,7 @@ extension _Settings on _WorkbenchState {
       'PROXY_HOST': '代理地址',
       'PROXY_HTTP_PORT': '代理端口',
       'CONTAINER_TIMEZONE': '工作区时区，留空跟随服务器',
+      'CONTAINER_LOCALE': '容器语言，重启容器后生效',
       'PROJECTS_ROOT': '服务器默认项目目录',
       'IMAGE_SOURCE': '镜像源',
       'BUILD_PLATFORM': '构建平台',
@@ -307,6 +308,11 @@ extension _Settings on _WorkbenchState {
       },
       initial: current,
       choices: {
+        if (current.containsKey('CONTAINER_LOCALE'))
+          'CONTAINER_LOCALE': {
+            '': '镜像默认',
+            for (final entry in asMap(overview['containerLocales']).entries) entry.key: entry.value.toString(),
+          },
         for (final key in ['UPDATE_CHECK'])
           if (current.containsKey(key)) key: onOff,
       },

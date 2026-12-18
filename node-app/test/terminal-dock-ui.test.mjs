@@ -82,6 +82,9 @@ function backend() {
     ['GET', /^system-llm$/, () => ({ configured: false })],
     ['GET', /^operations$/, () => []],
     ['GET', /^schedules$/, () => []],
+    ['POST', /^projects\/(\w+)\/browser$/, (_body, id) => { fake.browserStarts = (fake.browserStarts || []).concat(id); return { id: 'browser-' + id }; }],
+    ['GET', /^browsers\/browser-\w+\?offset=0$/, () => new Promise(() => undefined)],
+    ['DELETE', /^browsers\/browser-(\w+)$/, (_body, id) => { fake.browserClosed = id; return {}; }],
     ['POST', /^projects\/(\w+)\/terminal$/, (body, id) => (fake.stopped.includes(id) ? fail('容器未运行，请先启动项目') : open('shell', id, body))],
     ['POST', /^accounts\/(\w+)\/login$/, (body, name) => open('login', name, body)],
     ['GET', /^terminals\/([\w-]+)\?offset=(\d+)/, async (_body, id, offset) => {
@@ -195,6 +198,24 @@ function check() {
     // animation clock, so it would still be sliding while the panel is measured: settle it, as a real window does at once.
     document.getElementById('app').getAnimations().forEach(animation => animation.finish());
     result.before = { last: $('.topbar').lastElementChild === $('.pane-toggle'), oldButtons: Boolean($('.term-toggle, .files-toggle')), dockHidden: dock().hidden, opened: fake().opened.length, side: CF().dock.state().side };
+
+    // The browser follows the conversation's project. Folding and reopening its tab keeps the same session.
+    await menuItem('浏览器');
+    await until(() => fake().browserStarts && $('.pane-browser canvas'), 'browser in the dock');
+    result.browser = { active: dock().dataset.mode, tab: $('.term-tab.on').textContent, side: CF().dock.state().side };
+    $('.term-fold').click();
+    $('.pane-toggle').click();
+    result.browser.reopened = dock().dataset.mode;
+    $('.pane-add').click();
+    result.browser.tools = $$('[role=menuitem] .menu-text').map(node => node.firstChild.textContent);
+    $$('[role=menuitem]').find(node => node.textContent === '浏览器').click();
+    CF().dock.enter('q');
+    result.browser.otherHidden = !$('.pane-browser').getClientRects().length && !$('.browser-tab');
+    CF().dock.enter('p');
+    await menuItem('浏览器');
+    $('.browser-tab .term-tab-close').click();
+    await until(() => fake().browserClosed, 'browser closed');
+    Object.assign(result.browser, { starts: fake().browserStarts, closed: fake().browserClosed, folded: dock().hidden });
 
     // Moved under the page, 终端 in the menu opens it there: the shell starts at the panel's size, and the conversation is still there.
     CF().dock.dockTo('bottom');
@@ -398,6 +419,7 @@ function check() {
     window.fake.stop('p');
     await CF().app.refreshProjects();
     await until(() => sessionOf('p').state === 'exited' && /容器已停止/.test($('.term-note').textContent), 'the stopped container');
+    result.browser.stopped = CF().dock.browserItem('p');
     result.stopped = { note: $('.term-note').textContent };
     $('.term-open').click();
     await until(() => sessionOf('p').state === 'failed', 'the refused shell');
@@ -459,13 +481,16 @@ function page(dir) {
   const scripts = [...index.matchAll(/<script src="([^"]+)" defer><\/script>/g)].map(match => match[1]);
   const body = /<body>([\s\S]*)<\/body>/.exec(index)[1];
   writeFileSync(join(dir, 'backend.js'), `(${backend})();`);
-  writeFileSync(join(dir, 'check.js'), `(${check})();`);
+  // Fetch noVNC before starting the virtual clock's checks. Real file reads can outlast
+  // several seconds of virtual polling while the browser module graph loads.
+  writeFileSync(join(dir, 'check.js'), `import "${pathToFileURL(join(ui, 'js/project-browser.js')).href}";
+(${check})();`);
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
 <link rel="stylesheet" href="vendor/xterm.css"><link rel="stylesheet" href="theme.css">
 <script src="${pathToFileURL(join(dir, 'backend.js')).href}"></script>
 ${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
-<script src="${pathToFileURL(join(dir, 'check.js')).href}" defer></script>
+<script type="module" src="${pathToFileURL(join(dir, 'check.js')).href}"></script>
 </head><body>${body}<pre id="result"></pre></body></html>`);
   return join(dir, 'page.html');
 }
@@ -489,6 +514,9 @@ test('a project\'s terminal and files are tabs of the third column; an account\'
 
   // Nothing until it is asked for; one switch at the end of the bar, the right side by default.
   assert.deepEqual(result.before, { last: true, oldButtons: false, dockHidden: true, opened: 0, side: 'right', checked: false });
+
+  assert.deepEqual(result.browser, { active: 'browser', tab: '浏览器', side: 'right', reopened: 'browser',
+    tools: ['文件', '浏览器', '终端'], otherHidden: true, starts: ['p'], closed: 'p', folded: true, stopped: null });
 
   // Docked: no sheet; under the page (conversation and files panel alike), from the sidebar's edge to the window's.
   const { docked } = result;

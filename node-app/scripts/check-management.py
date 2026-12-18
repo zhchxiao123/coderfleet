@@ -15,7 +15,7 @@ with sync_playwright() as playwright:
     page.set_content('<main id="view" class="content"></main><div id="toasts"></div>')
     page.add_style_tag(path=root / 'ui/theme.css')
     page.evaluate('window.coderFleet = {}')
-    for module in ['core', 'accounts', 'projects', 'job', 'settings', 'mobile', 'dispatch', 'helper']:
+    for module in ['core', 'accounts', 'projects', 'job', 'files', 'settings', 'mobile', 'dispatch', 'helper']:
         page.add_script_tag(path=root / f'ui/js/{module}.js')
     page.evaluate("""sample => {
       const view = document.querySelector('#view');
@@ -23,7 +23,7 @@ with sync_playwright() as playwright:
       window.calls = [];
       Date.now = () => Date.parse('2026-12-12T12:00:00Z');
       CF.timeZone.current = () => 'Asia/Shanghai';
-      CF.app = {isLocal:()=>false, refreshProjects:async()=>{}, refreshAccounts:async()=>{},renderCurrent:()=>{}};
+      CF.app = {isLocal:()=>false, refreshProjects:async()=>{}, refreshConversations:async()=>{}, refreshAccounts:async()=>{},renderCurrent:()=>{}};
       CF.api = async(method, path, body) => {
         calls.push({method, path, body});
         if(method === 'GET') {
@@ -31,13 +31,13 @@ with sync_playwright() as playwright:
           if(path==='settings')return {PROJECTS_ROOT:'/data'};
           if(path==='projects/demo/env')return {vars:{API_TOKEN:'fixture',MODE:'test'},revision:'r1'};
           if(path.endsWith('/job'))return {job:{id:'j',branch:'feature',state:'review',updatedAt:'2026-12-12T12:00:00Z',createdAt:'2026-12-12T11:30:00Z'}};
-          if(path.endsWith('/changes'))return {files:[{path:'a.dart',added:1,removed:1}],added:1,removed:1};
-          if(path.endsWith('/diff'))return {patch:'+<b>text</b>\\n-old',truncated:true};
+          if(path==='projects/demo/files/preview?path=a.dart')return {content:'+<b>text</b>\\n-old',truncated:true};
           if(path==='dispatch-rules')return {order:['codex'],models:{codex:['stale']}};
           if(path==='dispatch-rules/choices')return [{id:'codex', label:'Codex',takes:true,models:[{id:'new',label:'New model'}]}];
           if(path==='helper')return {installed:true,running:true,compatible:false,upgrade:true,bundled:'2',relay:'missing'};
           if(path==='mobile')return {listening:{},devices:[], addresses:[],extra:[],failures:[{address:'127.0.0.1',count:3}]};
         }
+        if(method==='PUT'&&path==='projects/demo/accounts')return body;
         if(method==='PUT'&&path==='projects/demo/env')throw new Error('其他设备已修改项目环境变量');
         if(method==='POST'&&path==='projects')return {name:body.name};
         throw Error('Unexpected call '+method+' '+path);
@@ -54,27 +54,29 @@ with sync_playwright() as playwright:
     def writes():
         return page.evaluate("calls.filter(c=>c.method!=='GET')")
     expect(view).to_contain_text('2 个可用账号')
-    expect(view).to_contain_text('启动 lab')
+    rows = view.locator('.card:not(.needs-fix) li.row')
+    lab = rows.filter(has_text='/data/lab')
+    expect(lab.get_by_role('button', name='启动', exact=True)).to_be_enabled()
     expect(view).to_contain_text('已停止')
     expect(view).not_to_contain_text('网络只经 relay')
     view.get_by_placeholder('搜索项目').fill('LAB')
-    expect(view.locator('li.row')).to_have_count(1)
+    expect(rows).to_have_count(1)
     view.get_by_placeholder('搜索项目').fill('')
     view.locator('.segmented').get_by_text('未运行',exact=True).click()
-    expect(view.locator('li.row')).to_have_count(1)
-    expect(view.locator('li.row')).to_contain_text('lab')
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text('lab')
     view.locator('.segmented').get_by_text('全部',exact=True).click()
-    view.locator('li.row').first.get_by_title('更多').click()
+    rows.first.get_by_title('更多').click()
     click('停止容器')
     expect(dialog).to_contain_text('中断运行中的任务')
     click('取消')
     expect(page.locator('dialog[open]')).to_have_count(0)
     assert writes() == []
     page.evaluate("CF.state.overview.operations=[{kind:'start',target:'lab',status:'running'}];CF.projects.mount(view)")
-    expect(view.get_by_text('启动 lab',exact=True)).to_have_count(0)
+    expect(lab.get_by_role('button', name='启动 lab中', exact=True)).to_be_disabled()
     expect(view.get_by_text('全部容器',exact=True)).to_be_disabled()
     view.locator('.segmented').get_by_text('全部',exact=True).click()
-    view.locator('li.row').first.get_by_title('更多').click()
+    rows.first.get_by_title('更多').click()
     click('停止容器')
     expect(dialog).to_contain_text('中断运行中的任务')
     click('取消')
@@ -105,10 +107,14 @@ with sync_playwright() as playwright:
     expect(dialog.locator('input[type=password]')).to_have_value('fixture')
     close()
     page.evaluate("CF.projects.accounts(CF.state.projects[0])")
-    expect(dialog).to_contain_text('项目建在这个账号上')
-    expect(dialog.locator('.account-choice input:checked')).to_be_disabled()
     expect(dialog).to_contain_text('保存并重启')
-    close()
+    dialog.locator('.account-choice input:checked').click()
+    dialog.get_by_role('button', name='保存', exact=True).click()
+    expect(dialog).to_contain_text('至少选择一个账号')
+    dialog.locator('.account-choice input').first.click()
+    dialog.get_by_role('button', name='保存', exact=True).click()
+    expect(page.locator('dialog[open]')).to_have_count(0)
+    assert writes()[-1] == {'method': 'PUT', 'path': 'projects/demo/accounts', 'body': {'accounts': ['codex']}}
     page.evaluate("CF.projects.mounts(CF.state.projects[0])")
     expect(dialog).to_contain_text('只读')
     close()
@@ -128,8 +134,9 @@ with sync_playwright() as playwright:
     page.evaluate("CF.accounts.editEnv(CF.state.accounts[3])")
     expect(dialog.locator('input[type=password]')).to_have_value('')
     close()
-    page.evaluate("""async()=>{view.replaceChildren();const card=CF.job.mount(view,'c1',{summary(){},changed(){}});await card.refresh()}""")
-    click('查看代码差异')
+    page.evaluate("""async()=>{const job=CF.job.watch('c1', value=>view.replaceChildren(CF.job.line(value)));await job.refresh();job.destroy()}""")
+    expect(view).to_contain_text('在独立分支 feature 上做')
+    page.evaluate("CF.files.preview('demo',{name:'a.dart',path:'a.dart'})")
     expect(dialog).to_contain_text('+<b>text</b>')
     expect(dialog).to_contain_text('512 KB')
     expect(dialog.locator('pre b')).to_have_count(0)
@@ -141,7 +148,7 @@ with sync_playwright() as playwright:
     expect(view).to_contain_text('邀请管理设备')
     page.evaluate("view.replaceChildren(CF.mobileCard({linked:true,name:'lab'}))")
     expect(view).not_to_contain_text('邀请管理设备')
-    assert len(writes())==2, writes()
+    assert len(writes())==3, writes()
     assert not errors, errors
-    print('Desktop renderer: project, accounts, usage, conflict, mounts, job diff, dispatch, helper, devices passed')
+    print('Desktop renderer: project, accounts, usage, conflict, mounts, branch, file preview, dispatch, helper, devices passed')
     browser.close()

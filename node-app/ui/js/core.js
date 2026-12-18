@@ -92,6 +92,7 @@
     tasks: '<path d="M7.5 4.5h6M7.5 8h6M7.5 11.5h6"/><path d="m2.5 4.4 1.1 1.1 1.9-2.1M2.5 7.9l1.1 1.1 1.9-2.1"/><circle cx="3.8" cy="11.5" r=".6"/>',
     clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2 1.4"/>',
     mobile: '<rect x="4" y="1" width="8" height="14" rx="1.6"/><path d="M7.5 12.5h1"/>',
+    globe: '<circle cx="8" cy="8" r="6.25"/><ellipse cx="8" cy="8" rx="2.7" ry="6.25"/><path d="M2 8h12"/>',
     device: '<rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/>',
     // The rail (and 领航 wherever it is named). Shapes with class "f" get a light fill when selected.
     // 16-unit compass, shared geometry with _CompassPainter on mobile.

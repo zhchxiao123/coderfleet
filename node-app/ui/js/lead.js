@@ -1215,13 +1215,13 @@
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     if (item.previous) return h('section.lead-update',
-      CF.leadBoard?.ticket(item.taskId) ?? head, earlierUpdates(item), decidedUnder(item),
+      taskTicket(item.taskId) ?? head, earlierUpdates(item), decidedUnder(item),
       said, ...attachedNodes, leadFoot(item.at, copy, process(item)));
     return leadMsg(
       head,
       said,
       ...attachedNodes,
-      showTask && item.taskId ? CF.leadBoard?.ticket(item.taskId) : null,
+      showTask && item.taskId ? taskTicket(item.taskId) : null,
       leadFoot(item.at, copy, process(item)));
   }
 
@@ -1258,7 +1258,24 @@
       }) } }, '停止'));
   }
 
-  /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 and 执行过程 (it opens upwards, over the thread). */
+  /** Tasks whose ticket the thread drawn now shows (filled as `taskTicket` draws them). */
+  let chipped = new Set();
+  /**
+   * A task's ticket in the thread. A run of 领航's on the task (it checks what came back) is the ticket's own state (领航在核对), not a
+   * second line in the 后台 strip: its 停止 sits beside the ticket (the phone's `_ticket`).
+   */
+  function taskTicket(id) {
+    const chip = CF.leadBoard?.ticket(id);
+    if (!chip) return null;
+    chipped.add(id);
+    const runs = (view()?.going ?? []).filter(entry => entry.taskId === id);
+    if (!runs.length) return chip;
+    return h('div.lead-ticket-row', chip, h('button.lead-link.stop', { title: '停下领航在这件事上的处理', dataset: { task: id }, on: { click: event => CF.busy(event.currentTarget, async () => {
+      for (const entry of runs) await CF.api('POST', 'lead/stop', { run: entry.run });
+      await CF.lead.refresh();
+    }) } }, '停止'));
+  }
+
   /**
    * Words said while 领航 answers that nothing has read yet, one row each above the box (as DeepSeek Harness's queue): 插话中 (put
    * into the run going on, read before its next step) or 排队中 (a run of their own after it). Each can be moved to the other, taken
@@ -1284,6 +1301,7 @@
       h('button.lead-link.drop', { title: '收回这句话', on: { click: withdraw(item, false) } }, '删除')))));
   }
 
+  /** The background strip: a spinner, how many, the first one's step; open, each run with its own 停止 and 执行过程 (it opens upwards, over the thread). */
   function backgroundStrip(entries) {
     const key = 'background:' + CF.state.backendId + ':' + CF.leadBoard?.channel();
     const first = entries[0];
@@ -2039,7 +2057,11 @@
     // With a board, what goes on in the background is one quiet strip above the box, not lines in the conversation: it never moves
     // what the user is reading (the phone's `_backgroundStrip`). An older backend keeps its rows at the end of the thread.
     if (!compactView()) filtered.push(...background);
-    const strip = compactView() && background.length ? backgroundStrip(background) : null;
+    chipped = new Set();
+    const nodes = pageThread(filtered);
+    // A run on a task whose ticket the thread shows is said there, once (`taskTicket`); the strip is for what has no line here.
+    const unchipped = background.filter(entry => !entry.taskId || !chipped.has(entry.taskId));
+    const strip = compactView() && unchipped.length ? backgroundStrip(unchipped) : null;
     const more = older.loaded ? older.earlier : (state.earlier ?? 0);
     inner.replaceChildren(
       state.board && fullHistory ? h('div.lead-filter-banner','完整来往',h('div.spacer'),
@@ -2054,7 +2076,7 @@
         h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { disabled: !state.configured || null, on: { click: () => useExample(said) } }, said)))),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
       // Its answer as it is being written is the reply it will be: this run's cards (a conversation opened) already sit under it, as they will once it is kept.
-      ...pageThread(filtered));
+      ...nodes);
     if (projectPicker && !projectPicker.choose.isConnected) syncProjectPicker(projectPicker);
     if (channel && !transcript.hidden && !filtered.length && more && !older.requested && !onlyConv) {
       older.requested = true;

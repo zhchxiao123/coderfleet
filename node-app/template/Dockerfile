@@ -277,6 +277,16 @@ RUN set -eu; \
     dsh --profile acp --help >/dev/null; \
     rm -rf "$DSH_HOME"
 
+# 容器浏览器的独立 X 显示与窗口管理器（仅通过私有 Unix 套接字连接）
+RUN apt-get update && apt-get install -y --no-install-recommends tigervnc-standalone-server openbox xauth \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# 工作区可选的容器语言（src/conf.ts 的 CONTAINER_LOCALES）
+RUN apt-get update && apt-get install -y --no-install-recommends locales \
+    && locale-gen zh_CN.UTF-8 zh_TW.UTF-8 en_US.UTF-8 en_GB.UTF-8 ja_JP.UTF-8 ko_KR.UTF-8 \
+        fr_FR.UTF-8 de_DE.UTF-8 es_ES.UTF-8 pt_BR.UTF-8 it_IT.UTF-8 ru_RU.UTF-8 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
 # ── 启动脚本 ──────────────────────────────────────────────
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

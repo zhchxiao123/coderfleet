@@ -180,9 +180,11 @@ void main() {
         case 'operations/op2':
           return json({'id': 'op2', 'status': 'succeeded'});
         case 'settings':
-          return json({'PROJECTS_ROOT': '/data'});
+          if (request.method == 'PUT') created[path] = jsonDecode(request.body);
+          return json({'PROJECTS_ROOT': '/data', 'CONTAINER_LOCALE': ''});
         case 'overview':
           return json({
+            'containerLocales': {'zh_CN.UTF-8': '简体中文'},
             'docker': '27.0.0',
             'initialized': true,
             'image': {'exists': true, 'name': 'coderfleet:latest'},
@@ -365,6 +367,14 @@ void main() {
     expect(find.text('设备与配对'), findsNothing);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/manage.png');
 
+    await tester.drag(find.text('开发镜像'), const Offset(0, -320));
+    await settle(tester);
+    await tap('网络、时区与工作区');
+    await tap('镜像默认');
+    await tap('简体中文');
+    await tap('保存');
+    expect(created['settings'], {'CONTAINER_LOCALE': 'zh_CN.UTF-8'});
+
     // Rotate while in settings; pure-icon rail stays mounted across management pages and context list stays collapsed.
     tester.view.physicalSize = const Size(2266, 1488);
     await settle(tester);
@@ -383,7 +393,7 @@ void main() {
     expect(find.text('选择项目'), findsOneWidget);
     await teardown(tester);
   });
-  testWidgets('same device fixture as desktop: failed save keeps the multi-account project form', (tester) async {
+  testWidgets('same device fixture as desktop: keep failed edits and allow replacing the first account', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -392,6 +402,7 @@ void main() {
     final data = jsonDecode(File('test/fixtures/management.json').readAsStringSync());
     final fake = FakeBackend(reachable: {url});
     final sent = <Object>[];
+    final bindings = <Object>[];
     final api = MockClient((request) async {
       final path = request.url.path.substring(4);
       if (path == 'device') return json({'access': 'full'});
@@ -399,6 +410,10 @@ void main() {
       if (path == 'projects' && request.method == 'POST') {
         sent.add(jsonDecode(request.body));
         return json({'error': '该目录已绑定'}, 409);
+      }
+      if (path == 'projects/demo/accounts' && request.method == 'PUT') {
+        bindings.add(jsonDecode(request.body));
+        return json(bindings.last);
       }
       if (data.containsKey(path)) return json(data[path]);
       final copy = http.Request(request.method, request.url)
@@ -441,6 +456,19 @@ void main() {
     expect(find.text('demo-project'), findsOneWidget);
     expect(tester.widget<CheckboxListTile>(checks.at(3)).value, isTrue);
     await tap(find.text('取消'));
+
+    await tap(find.byTooltip('项目详情').first);
+    await tap(find.text('项目账号'));
+    expect(tester.widget<CheckboxListTile>(checks.at(1)).value, isTrue);
+    await tap(checks.at(1));
+    await tap(find.text('保存'));
+    expect(find.text('至少选择一个账号'), findsOneWidget);
+    expect(bindings, isEmpty);
+    await tap(checks.first);
+    await tap(find.text('保存'));
+    expect(bindings, [
+      {'accounts': ['codex']},
+    ]);
     await openMenu(tester);
     await tap(find.text('账号'));
     expect(find.text('还没有登录'), findsOneWidget);

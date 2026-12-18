@@ -481,6 +481,11 @@ function register(): void {
     if (!apiPathAllowed(method, path)) throw new Error('Unsupported request');
     return api(findProfile(raw.id), method, path, raw.body);
   };
+  // While typing into the container, let Chromium receive shortcuts such as Cmd+C and Cmd+L.
+  ipcMain.handle('browser:focus', (event, focused: unknown) => {
+    guard(event);
+    event.sender.setIgnoreMenuShortcuts(focused === true);
+  });
   ipcMain.handle('backends:request', (event, input: unknown) => {
     guard(event);
     return apiCall(input);
@@ -576,6 +581,7 @@ async function createWindow(): Promise<void> {
       preload: fileURLToPath(new URL('../ui/preload.cjs', import.meta.url)),
     },
   });
+  mainWindow.webContents.on('did-start-loading', () => mainWindow?.webContents.setIgnoreMenuShortcuts(false));
   // The window never leaves the app page: a web link opens in the system browser instead.
   const openInBrowser = (url: string): void => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => undefined);

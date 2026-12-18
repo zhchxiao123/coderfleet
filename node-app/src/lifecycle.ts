@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { generateCompose, imageName, LEAD_TOOLS_CONTAINER, LEAD_TOOLS_PROFILE, LEAD_TOOLS_RELAY, LEAD_TOOLS_SERVICE, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
-import { addProject, archiveProjectFiles, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
+import { localeExecArgs } from './docker.js';
+import { addProject, archiveProjectFiles, containerLocale, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
 import { VERSION } from './version.js';
 
 const run = promisify(execFile);
@@ -175,7 +176,8 @@ export class Lifecycle {
       this.leadRelayConfig = relay;
     })().finally(() => { this.leadToolsStarting = undefined; });
     await this.leadToolsStarting;
-    return [this.dockerPath, 'exec', '-i', ...env.flatMap(name => ['-e', name]), LEAD_TOOLS_CONTAINER, ...command];
+    const locale = containerLocale(loadConfig(this.workspace));
+    return [this.dockerPath, 'exec', '-i', ...localeExecArgs(locale), ...env.flatMap(name => ['-e', name]), LEAD_TOOLS_CONTAINER, ...command];
   }
 
   private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string) => Promise<void>): Operation {

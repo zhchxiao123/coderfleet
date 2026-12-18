@@ -2008,6 +2008,12 @@ dialog.lightbox::backdrop { background: transparent; }
 
 /* What a tab shows: the shell on dark, the files and a file on the page's own colour. */
 .term-dock:not([data-mode="terminal"]) .term-body { background: var(--surface); }
+.pane-browser { flex: 1; min-height: 0; min-width: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+.browser-screen { flex: 1; min-height: 0; min-width: 0; }
+.browser-keyboard { position: absolute; width: 1px; height: 1px; opacity: 0; padding: 0; pointer-events: none; }
+.browser-tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); }
+.browser-tools [role=status] { flex: 1; min-width: 0; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-ended { margin: auto; padding: 16px; display: grid; gap: 12px; justify-items: center; color: var(--text-2); overflow: auto; user-select: text; overflow-wrap: anywhere; }
 .pane-files { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .files-tree { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .files-tree .files-head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 6px; }
@@ -2434,6 +2440,10 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lb-ticket:hover, .lead-update summary:hover { color:var(--accent-ink); }
 .lb-ticket :is(svg,.lb-kicker) { flex:none; }
 .lb-ticket .lb-ticket-project { flex:none; max-width:30%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-3); font-size:12px; }
+/* A ticket with 停止 beside it: 领航 is on that task now (its run is said here, not in the 后台 strip). */
+.lead-ticket-row { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; }
+.lead-ticket-row .lb-ticket { flex:0 1 auto; }
+.lead-ticket-row .stop { flex:none; }
 .lead-update { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-left:16px; border-left:2px solid var(--line-strong); }
 .lead-update summary { cursor:pointer; color:var(--text-3); font-size:13px; }
 .lead-update details[open] { padding-bottom:12px; border-bottom:1px solid var(--line); }

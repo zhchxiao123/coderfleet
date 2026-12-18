@@ -108,6 +108,11 @@ test('made on first use, made again when the projects change, started when it st
     assert.deepEqual(await box.exec('true'), { exitCode: 0 });
     assert.deepEqual(await box.start(), { projects: ['app'], left: [] });
     assert.equal(made().length, 1);
+    // A new command picks up the workspace language without interrupting any other command.
+    options.locale = () => 'zh_CN.UTF-8';
+    await box.exec('true');
+    assert.ok(calls().at(-1).includes('LANG=zh_CN.UTF-8') && calls().at(-1).includes('LC_ALL=zh_CN.UTF-8'));
+    assert.equal(made().length, 1);
     // What it reads from stdin, where it failed, and what took too long.
     out = '';
     assert.deepEqual(await box.exec('cat; exit 3', { stdin: '写进去的', onData: chunk => { out += chunk; } }), { exitCode: 3 });

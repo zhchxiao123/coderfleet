@@ -33,7 +33,8 @@ const binary = chrome();
 /** Runs in the page before the App's scripts: the preload bridge, answering from fixed data; one image build runs. */
 function bridge() {
   const answers = {
-    overview: { initialized: true, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
+    settings: { CONTAINER_LOCALE: '' },
+    overview: { initialized: true, containerLocales: { 'ja_JP.UTF-8': '日本語' }, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, accounts: [] }],
     accounts: [],
     conversations: [{ id: 'c1', name: '定时任务', projectId: 'p', account: 'a', status: 'done', updatedAt: '2026-12-01T00:00:00Z' }],
@@ -49,7 +50,13 @@ function bridge() {
     platform: 'darwin',
     list: async () => [{ id: 'local', kind: 'local', name: '本机' }],
     connect: async () => undefined,
-    request: async (_id, _method, path) => answer(path),
+    request: async (_id, method, path, data) => {
+      if (method === 'PUT' && path === '/v1/settings') {
+        window.savedSettings = data;
+        Object.assign(answers.settings, data);
+      }
+      return answer(path);
+    },
     call: async (_id, _method, path) => ({ ok: true, data: await answer(path) }),
   }, { get: (target, key) => key in target || key === 'then' ? target[key] : async () => undefined });
   try { localStorage.setItem('cf.view', JSON.stringify({ name: 'projects' })); } catch { /* storage unavailable */ }
@@ -124,6 +131,14 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       assert.equal(await evaluate(`document.querySelector('#winbar .activity-open, #winbar button[title^="后台任务"]')`), null, 'not in the window bar');
       assert.equal(await evaluate(`document.querySelector('.activity-open').closest('.set-section').querySelector('h2').textContent`), '后台任务');
       await until(`document.querySelector('.activity-open').textContent.includes('1 个进行中')`, 'the entry does not say the build runs');
+      const language = `document.querySelector('button[aria-label="容器语言"]')`;
+      await until(`!!${language}`, 'no container language picker');
+      for (const [label, locale] of [['日本語', 'ja_JP.UTF-8'], ['镜像默认', '']]) {
+        await evaluate(`${language}.click()`);
+        await evaluate(`[...document.querySelectorAll('.picker-item')].find(item => item.textContent.includes('${label}')).click()`);
+        await until(`${language}.textContent === '${label}'`, 'language selection did not update');
+        assert.deepEqual(await evaluate('window.savedSettings'), { CONTAINER_LOCALE: locale });
+      }
       await evaluate(`document.querySelector('.activity-open').click()`);
       await until(`!!document.querySelector('dialog[open] .activity-item')`, 'the entry did not open the list');
       assert.match(await evaluate(`document.querySelector('dialog[open]').textContent`), /后台任务[\s\S]*构建镜像/);

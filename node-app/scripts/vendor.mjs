@@ -49,5 +49,9 @@ cpSync(join(root, 'node_modules', 'mermaid', 'LICENSE'), join(ui, 'mermaid', 'LI
   const dist = join(root, 'dist');
   const hash = createHash('sha256');
   for (const name of readdirSync(dist).filter(name => name.endsWith('.js')).sort()) hash.update(name).update(readFileSync(join(dist, name)));
+  hash.update(readFileSync(join(root, 'template', 'scripts', 'project_browser.py')));
   writeFileSync(join(dist, 'build-id'), hash.digest('hex').slice(0, 12) + '\n');
 }
+
+// The desktop's container browser. Preserve noVNC's ES modules, bundled codecs and licenses.
+cpSync(join(root, 'node_modules', '@novnc', 'novnc'), join(ui, 'novnc'), { recursive: true });

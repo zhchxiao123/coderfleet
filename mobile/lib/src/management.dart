@@ -82,8 +82,8 @@ String usageLabel(Json account) {
   return age.isEmpty ? '' : '$age更新';
 }
 
-String selectionReason(Json account, List<Json> all, List<String> names, {String? locked}) {
-  if (names.contains(account['name'])) return account['name'] == locked ? '项目建在这个账号上' : '';
+String selectionReason(Json account, List<Json> all, List<String> names) {
+  if (names.contains(account['name'])) return '';
   final chosen = all.where((a) => names.contains(a['name']));
   if (chosen.any((a) => a['type'] == account['type'])) return '每种账号只能选一个';
   if (chosen.any((a) => a['proxy'] != account['proxy'])) return '代理设置和已选的账号不一样';

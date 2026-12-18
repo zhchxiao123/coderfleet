@@ -59,8 +59,8 @@ test('one project holds accounts of different types, each conversation with its 
     const listed = async id => (await env.get('conversations')).body.find(item => item.id === id);
     assert.deepEqual([(await listed(kimi.id)).account, (await listed(codex.id)).account], ['kimi-k', 'codex-a']);
 
-    // The first account stays (the container is named after it), one account per type, one way out for all.
-    for (const accounts of [['kimi-k'], ['kimi-k', 'codex-a'], ['codex-a', 'codex-b'], ['codex-a', 'kimi-direct'], ['codex-a', 'nobody'], []]) {
+    // One account per type, one way out for all, at least one valid account.
+    for (const accounts of [['codex-a', 'codex-b'], ['codex-a', 'kimi-direct'], ['codex-a', 'nobody'], []]) {
       assert.equal((await env.put('projects/web/accounts', { accounts })).status, 400, accounts.join('+'));
     }
     assert.equal((await env.put('projects/web/accounts', { accounts: ['codex-a', 'google-a'] })).status, 200);
@@ -80,5 +80,57 @@ test('one project holds accounts of different types, each conversation with its 
     const two = (await env.get('projects')).body.find(item => item.id === 'two');
     assert.deepEqual([two.account, two.container, two.accounts.map(item => item.name)], ['google-a', 'antigravity-two', ['google-a', 'codex-b']]);
     assert.equal((await env.post('projects', { name: 'bad', accounts: ['codex-a', 'codex-b'], path: env.project, start: false })).status, 400);
+  } finally { await env.close(); }
+});
+
+test('replace the original account, keep one managed container and never run with its stale credentials', async () => {
+  const env = await environment({
+    accounts: 'NAME=a TYPE=codex\nNAME=b TYPE=codex\nNAME=k TYPE=kimi\n',
+    projects: path => `NAME=web ACCOUNT=a SECONDARY_ACCOUNTS=k PATH=${path} IMAGE=custom:1\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  try {
+    const set = async accounts => assert.equal((await env.put('projects/web/accounts', { accounts })).status, 200);
+    const web = async () => (await env.get('projects')).body[0];
+    const restart = async () => {
+      const { id } = (await env.post('projects/web/restart')).body;
+      const result = await until(() => env.get('operations/' + id), op => op.body.status !== 'running', 'restart');
+      assert.equal(result.body.status, 'succeeded', result.body.error);
+      return JSON.parse(readFileSync(join(env.workspace, 'docker-compose.yml'), 'utf8').replace(/^#.*\n/, '')).services;
+    };
+    const original = (await env.post('conversations', { projectId: 'web' })).body;
+    await set(['b']);
+    assert.deepEqual((await web()).accounts.map(a => a.name), ['b']);
+    const chat = (await env.post('conversations', { projectId: 'web' })).body;
+    assert.equal(chat.account, 'b');
+    const send = () => env.post('conversations/' + chat.id + '/turns', { prompt: 'slow' });
+    const early = await send();
+    assert.equal(early.status, 409);
+    assert.match(early.body.error, /重启这个项目/);
+    assert.equal(execs(env).length, 0);
+    await restart();
+    assert.equal((await send()).status, 200);
+    const active = await until(() => lastTurn(env, chat.id), turn => turn.answer === 'working' && turn.controlReady, 'replacement turn');
+    assert.equal(active.account, 'b');
+    assert.equal((await env.put('projects/web/accounts', { accounts: ['k'] })).status, 409);
+    await env.post('turns/' + active.id + '/cancel');
+    await until(() => lastTurn(env, chat.id), turn => turn.status === 'cancelled', 'cancel replacement turn');
+
+    await set(['k', 'b']);
+    assert.deepEqual((await web()).accounts.map(a => a.name), ['k', 'b']);
+    await set(['k']);
+    assert.equal((await env.delete('accounts/a')).status, 200);
+    const project = await web();
+    assert.deepEqual([project.account, project.type, project.defaultAccount, project.container, project.state],
+      ['k', 'kimi', 'k', 'codex-web', 'running']);
+    assert.deepEqual(project.accounts.map(a => a.name), ['k']);
+    assert.equal((await env.post('conversations/' + original.id + '/turns', { prompt: 'more' })).status, 409);
+    const services = await restart();
+    const service = services['codex-project-web'];
+    assert.equal(service.container_name, project.container);
+    assert.equal(service.image, 'custom:1');
+    assert.equal(service.environment.CODERFLEET_ACCOUNT_NAME, 'k');
+    assert.deepEqual(service.volumes, ['./accounts/k:/home/byclaw/.kimi-code', env.project + ':/workspace']);
+    assert.equal(services['kimi-project-web'], undefined);
   } finally { await env.close(); }
 });

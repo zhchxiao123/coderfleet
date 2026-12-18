@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountType } from './accounts.js';
-import { ensureBindMountDir, expandHome, loadConfig, parseConf, truthy, WorkspaceError, workspaceTimeZone, type ConfRecord } from './conf.js';
+import { containerLocale, ensureBindMountDir, expandHome, loadConfig, parseConf, projectContainer, truthy, WorkspaceError, workspaceTimeZone, type ConfRecord } from './conf.js';
 
 type Json = Record<string, unknown>;
 
@@ -178,6 +178,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
   const ideProxyImage = config.IDE_PROXY_IMAGE || 'alpine/socat:latest';
   const platform = config.BUILD_PLATFORM || 'linux/amd64';
   const timezone = workspaceTimeZone(config);
+  const locale = containerLocale(config);
   const proxyMode = config.PROXY_MODE || 'host';
   const xrayIp = config.XRAY_IP || '172.21.0.3';
   const xrayPort = config.XRAY_LISTEN_PORT || '10809';
@@ -217,8 +218,9 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     const mixed = secondary.find(item => ((accounts.get(item) as ConfRecord).PROXY || 'relay') !== proxy);
     if (mixed) throw new WorkspaceError('项目 ' + name + ' 的账号 ' + accountName + ' 和 ' + mixed + ' 一个走 relay、一个不走代理，不能放在同一个项目里');
     const spec = accountType(type);
-    const serviceName = type + '-project-' + name;
+    const { service: serviceName, container } = projectContainer(project, type);
     const environment: Record<string, string> = {
+      ...(locale ? { LANG: locale, LC_ALL: locale } : {}),
       TZ: timezone, CODEX_HOME: '/home/byclaw/.codex', CLAUDE_CONFIG_DIR: '/home/byclaw/.claude',
       CODERFLEET_ACCOUNT_NAME: accountName, CODERFLEET_ACCOUNT_TYPE: type, CODERFLEET_ACCOUNT_AUTH: auth, CODERFLEET_ACCOUNT_PROXY: proxy,
       ...(spec.apiKeyEnv ? {} : spec.envVars),
@@ -232,7 +234,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     }
     // The entrypoint ends in sleep. Let Docker reap orphaned worker and browser descendants at PID 1.
     const service: Json = {
-      image: project.IMAGE || image, platform, pull_policy: 'never', container_name: type + '-' + name, init: true, restart: 'unless-stopped',
+      image: project.IMAGE || image, platform, pull_policy: 'never', container_name: container, init: true, restart: 'unless-stopped',
       networks: proxy !== 'off' ? { intnet: {} } : { extnet: {} }, environment,
       volumes: [accountVolume(workspace, accountName, type), path + ':/workspace'], working_dir: '/workspace',
     };

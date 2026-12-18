@@ -13,6 +13,11 @@ const CONTAINER_ROOT = '/workspace';
 const NETWORK_CHECK_TTL = 60_000;
 const internalNetworks = new Map<string, number>();
 
+// Lead containers outlive individual commands. Apply the current locale without restarting them.
+export function localeExecArgs(locale = ''): string[] {
+  return locale ? ['-e', 'LANG=' + locale, '-e', 'LC_ALL=' + locale] : [];
+}
+
 export function quote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
@@ -32,18 +37,23 @@ export async function containerRunning(dockerPath: string, container: string): P
  */
 export async function assertContainer(dockerPath: string, project: WorkspaceProject): Promise<void> {
   let networks: string[];
+  let primary: string | undefined;
   try {
     const { stdout } = await run(dockerPath, ['inspect', '--format',
-      '{{.State.Running}} {{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}', project.container], { timeout: 10_000 });
-    const [running, ...names] = stdout.trim().split(/\s+/);
+      '{{.State.Running}} {{range .Config.Env}}{{if eq (index (split . "=") 0) "CODERFLEET_ACCOUNT_NAME"}}{{.}}{{end}}{{end}} ' +
+      '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}', project.container], { timeout: 10_000 });
+    const [running, account, ...names] = stdout.trim().split(/\s+/);
     if (running !== 'true') throw new Error('stopped');
+    primary = account;
     networks = names;
   } catch {
     throw new Error('Container ' + project.container + ' is not running. Start it with `coderfleet up` first.');
   }
-  // An account added to the project after its container was created is not in the container yet.
-  if (project.account.name !== project.accounts[0]?.name && !await accountMounted(dockerPath, project.container, project.account)) {
-    throw new Error('账号 ' + project.account.name + ' 是后来加进项目的，重启这个项目后才能用（项目的「···」→「重启容器」）');
+  // A same-type replacement still has the old sign-in directory at the same mount point until restart.
+  const first = project.accounts[0]?.name;
+  if (primary !== 'CODERFLEET_ACCOUNT_NAME=' + first ||
+      (project.account.name !== first && !await accountMounted(dockerPath, project.container, project.account))) {
+    throw new Error('项目账号已变更，重启这个项目后才能用账号 ' + project.account.name + '（项目的「···」→「重启容器」）');
   }
   if (project.account.proxy === 'off') return;
   if (!networks.length) throw new Error('Container ' + project.container + ' has no network');

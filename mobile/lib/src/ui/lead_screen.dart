@@ -1472,7 +1472,11 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final active = turns.isNotEmpty;
     _stoppingGoing.removeWhere((run) => !view.going.any((entry) => entry.run == run) && !turns.any((t)=>t.run==run));
     final reconnecting = lead.error != null && !lead.unauthorized;
-    final background = view.going.where((e)=>_channel.isEmpty || e.channel==_channel).toList();
+    final going = view.going.where((e)=>_channel.isEmpty || e.channel==_channel).toList();
+    final thread = _thread(shown, turns, reconnecting);
+    // A run on a task whose chip is in the thread shows there, once: the chip says where it stands (领航在核对) and has its 停止
+    // beside it ([_ticket]). The strip is for what has no line here.
+    final background = view.board == null || _fullHistory ? going : _unchipped(going);
     // Newest at the bottom: the list runs upwards from its end.
     final rows = <Widget>[
       if (lead.earlier > 0) _earlierButton(palette),
@@ -1484,7 +1488,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
       // about a conversation is how it stands now.
       // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
-      ..._thread(shown, turns, reconnecting),
+      ...thread,
       // With a board, what goes on in the background is one quiet strip above the box ([_backgroundStrip]), not lines in the
       // conversation: it never pushes what the user is reading. An older backend (no board) keeps its rows at the end.
       if (view.board == null || _fullHistory) for(final entry in background) _goingRow(entry),
@@ -1592,7 +1596,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// The background runs in a sheet: each with what it is on, its own steps folded, and 停止 for it alone.
   void _openBackground() => showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true, builder: (sheet) =>
       ListenableBuilder(listenable: Listenable.merge([lead, _pageTick]), builder: (context, _) {
-        final list = [...?lead.view?.going.where((e) => _channel.isEmpty || e.channel == _channel)];
+        final list = _unchipped([...?lead.view?.going.where((e) => _channel.isEmpty || e.channel == _channel)]);
         if (list.isEmpty) WidgetsBinding.instance.addPostFrameCallback((_) { if (sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop(); });
         return SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
           Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('领航在后台处理', style: _sheetTitle(context))),
@@ -1665,12 +1669,26 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   /// The task a reply is about, as one small chip under its words: where it stands (a dot and a word) and its short title; a tap opens
   /// the task. Nothing the reply already says is repeated here: the summary, steps and results are on the task's page.
+  /// A run of 领航's on the task (it checks what came back) is this chip's state, not a second line in the 后台 strip: its 停止 sits
+  /// beside the chip.
   Widget _ticket(String id) {
     final task=lead.view?.board?.tasks.where((t)=>t.id==id).firstOrNull;
     if(task==null) return const SizedBox.shrink();
-    return Padding(padding: const EdgeInsets.only(top: 6), child: Align(alignment: Alignment.centerLeft,
-        child: TaskChip(key: ValueKey('ticket:$id'), task: task, onTap: () => _showTask(id))));
+    final runs = [...?lead.view?.going.where((e) => e.taskId == id)];
+    final stopping = runs.isNotEmpty && runs.every((e) => _stoppingGoing.contains(e.run));
+    return Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+      Flexible(child: TaskChip(key: ValueKey('ticket:$id'), task: task, onTap: () => _showTask(id))),
+      if (runs.isNotEmpty) Tooltip(message: '停下领航在这件事上的处理', child: TextButton(key: ValueKey('ticketStop:$id'),
+          onPressed: stopping ? null : () { for (final e in runs) { stopGoing(e.run); } },
+          style: TextButton.styleFrom(minimumSize: const Size(44, 36), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: context.palette.text2),
+          child: Text(stopping ? '正在停止…' : '停止', style: const TextStyle(fontSize: 13)))),
+    ]));
   }
+
+  /// Tasks whose chip the thread shows now (set as [_thread] lays it out).
+  Set<String> _chipped = const {};
+  /// The runs with no chip in the thread: what the 后台 strip and its sheet list.
+  List<LeadGoing> _unchipped(List<LeadGoing> going) => going.where((e) => e.taskId.isEmpty || !_chipped.contains(e.taskId)).toList();
 
   /// A run's steps, each call in a row with the words the model wrote before it.
   List<Widget> _stepRows(List<LeadStep> steps, {required bool compact}) => [
@@ -1983,6 +2001,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     // conversation, say): the reply's words first, then those blocks; the other lines stay where they were. The reply still being
     // written is that run's reply already, so nothing moves when it is kept. A run with no reply keeps its card as a row.
     final latest = {for (final item in shown) if (item.type == 'lead' && item.taskId.isNotEmpty) item.taskId: item};
+    final tasks = {for (final task in lead.view?.board?.tasks ?? const <LeadTask>[]) task.id};
+    _chipped = {for (final id in latest.keys) if (tasks.contains(id)) id};
     final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
     final under = <String, List<LeadItem>>{}, underDraft = <String,List<LeadItem>>{};
     for (final (at, entry) in items.indexed) {

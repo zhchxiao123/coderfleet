@@ -79,13 +79,15 @@ void main() {
   check(containerState('dead'), '异常');
   check(pinnedFirst(projects, ['lab'], (p) => p['id']).first['id'], 'lab');
   final chosen = ['codex-2'];
-  check(accounts.map((a) => selectionReason(a, accounts, chosen, locked: chosen.first)).toList(), [
+  check(accounts.map((a) => selectionReason(a, accounts, chosen)).toList(), [
     '每种账号只能选一个',
-    '项目建在这个账号上',
+    '',
     '代理设置和已选的账号不一样',
     '',
   ]);
-  chosen.add('claude-2');
+  chosen.clear();
+  check(selectionReason(accounts.first, accounts, chosen), '');
+  chosen.addAll(['codex-2', 'claude-2']);
   final input = {
     'name': ' demo-project ',
     'path': ' /data/demo-project ',

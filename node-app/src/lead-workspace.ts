@@ -28,7 +28,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { quote } from './docker.js';
+import { localeExecArgs, quote } from './docker.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, type FileEntry, type Preview } from './files.js';
 import { secretPath, serious } from './fixed-rules.js';
 import { secretFiles } from './schedule-check.js';
@@ -145,8 +145,8 @@ export function workspaceArgs(input: {
  * The `docker exec` arguments of one command. Nothing of this process's environment goes in. The time limit is kept inside
  * the container (`timeout`): a `docker exec` that is killed leaves its command running there.
  */
-export function workspaceExecArgs(command: string, options: { cwd?: string; seconds: number; stdin?: boolean }): string[] {
-  return ['exec', ...(options.stdin ? ['-i'] : []), '-w', options.cwd || WORKSPACE_HOME, WORKSPACE_CONTAINER, 'timeout', '-k', '5', String(options.seconds), 'bash', '-c', command];
+export function workspaceExecArgs(command: string, options: { cwd?: string; seconds: number; stdin?: boolean; locale?: string }): string[] {
+  return ['exec', ...(options.stdin ? ['-i'] : []), ...localeExecArgs(options.locale), '-w', options.cwd || WORKSPACE_HOME, WORKSPACE_CONTAINER, 'timeout', '-k', '5', String(options.seconds), 'bash', '-c', command];
 }
 
 export interface WorkspaceOptions {
@@ -157,6 +157,7 @@ export interface WorkspaceOptions {
   image(): string;
   platform(): string;
   timeZone(): string;
+  locale?(): string;
   projects(): readonly ProjectDirectory[];
   /** What must never be mounted, whole or in part (`workspaceMounts`). */
   kept(): readonly string[];
@@ -247,7 +248,7 @@ export class Workspace implements LeadWorkspace {
     const limit = Math.min(EXEC_TIMEOUT_MOST, Math.max(1000, options.timeoutMs ?? EXEC_TIMEOUT));
     const seconds = Math.ceil(limit / 1000);
     return new Promise<WorkspaceResult>((resolve, reject) => {
-      const child = spawn(this.dockerPath, workspaceExecArgs(command, { ...(options.cwd ? { cwd: options.cwd } : {}), seconds, stdin: options.stdin !== undefined }),
+      const child = spawn(this.dockerPath, workspaceExecArgs(command, { ...(options.cwd ? { cwd: options.cwd } : {}), seconds, locale: this.options.locale?.(), stdin: options.stdin !== undefined }),
         { stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
       let stopped: WorkspaceResult['stopped'];
       let errors = '';

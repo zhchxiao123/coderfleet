@@ -1101,6 +1101,53 @@ test('200 rows in a narrow lead pane, concurrent requests own their controls and
   assert.deepEqual([result.visible,result.stops,result.overflow],[true,2,false]);
 });
 
+test('a run on a task whose ticket the thread shows is said on that ticket with its 停止, not again in the 后台 strip', {skip:!binary},()=>{
+  const result=checkBoard(()=>{
+    const {CF,document}=window;
+    const draw=(going)=>{
+      const host=CF.h('div',{style:'width:420px;height:780px'});
+      document.getElementById('out').append(host);
+      const task={id:'pip',title:'CoderFleet 画中画与悬浮小窗可行性调研',project:'app',status:'run',phase:'check',label:'领航在核对',state:'active',workers:[],conversations:[],steps:[],deliverables:[],history:[]};
+      CF.state.backendId='local';
+      CF.state.lead={board:{tasks:[task],channels:[]},configured:true,enabled:true,going,watching:[],items:[
+        {id:'u1',type:'user',text:'现在我想研究的是 iPad 和 iPhone 的做法'},
+        {id:'l1',type:'lead',requestId:'u1',taskId:'pip',text:'已照着你的方向，让调研对话把范围收窄到 iPad 和 iPhone 两端。交回后我再核对给你。'},
+      ]};
+      CF.app={setBar(){},rerender(){}};
+      CF.getWithStatus=async()=>CF.state.lead;
+      CF.lead.mount(host);
+      return host;
+    };
+    const sent=[];
+    CF.api=async(method,path,body)=>{ sent.push([path,body]); return {}; };
+    CF.lead.refresh=async()=>{};
+    const onTask={run:'e1',label:'这一轮结束了',taskId:'pip',task:'CoderFleet 画中画与悬浮小窗可行性调研',step:'读取对话',steps:[]};
+    const loose={run:'e2',label:'巡查',step:'读取邮件',steps:[]};
+    const both=draw([onTask,loose]);
+    const row=both.querySelector('.lead-ticket-row');
+    const out={ticket:row?.querySelector('.lb-ticket')?.innerText,stop:row?.querySelector('.stop')?.textContent,
+      strip:both.querySelector('.lead-background summary')?.innerText};
+    both.querySelector('.lead-background summary').click();
+    out.list=[...both.querySelectorAll('.lead-background .lead-going')].map(n=>n.dataset.run);
+    row.querySelector('.stop').click();
+    const alone=draw([onTask]);
+    out.aloneStrip=!!alone.querySelector('.lead-background');
+    out.aloneStop=!!alone.querySelector('.lead-ticket-row .stop');
+    const none=draw([]);
+    out.noneRow=!!none.querySelector('.lead-ticket-row');
+    out.noneTicket=!!none.querySelector('.lb-ticket');
+    setTimeout(()=>{ out.sent=sent; document.getElementById('result').textContent=JSON.stringify(out); });
+  });
+  assert.equal(result.crash,undefined,result.crash);
+  assert.match(result.ticket,/画中画[\s\S]*领航在核对/);
+  assert.equal(result.stop,'停止');
+  assert.match(result.strip,/后台 1 件/);
+  assert.doesNotMatch(result.strip,/画中画/);
+  assert.deepEqual(result.list,['e2']);
+  assert.deepEqual([result.aloneStrip,result.aloneStop,result.noneRow,result.noneTicket],[false,true,false,true]);
+  assert.deepEqual(result.sent,[['lead/stop',{run:'e1'}]]);
+});
+
 test('external discussion stays in task management, offers a draft and never executes markup', {skip:!binary},()=>{
   const result=checkBoard(()=>{
     const {CF,document}=window;

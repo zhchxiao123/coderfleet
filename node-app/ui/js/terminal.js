@@ -193,7 +193,7 @@
   main.replaceWith(column);
   const grip = h('div.term-grip', { role: 'separator', 'aria-orientation': 'vertical' });
   const tabs = h('div.term-tabs', { role: 'tablist' });
-  const add = h('button.icon-btn.pane-add', { type: 'button', title: '打开文件或终端', 'aria-label': '打开文件或终端' }, CF.icon('plus', 14));
+  const add = h('button.icon-btn.pane-add', { type: 'button', title: '打开文件、浏览器或终端', 'aria-label': '打开文件、浏览器或终端' }, CF.icon('plus', 14));
   const tools = h('div.term-tools');
   const body = h('div.term-body');
   const note = h('div.term-note');
@@ -204,6 +204,9 @@
 
   /** projectId → { projectId, host, view, state, detail, usedAt, restored }. */
   const sessions = new Map();
+  // A browser stays connected when folded, but its window and clipboard belong to just one project.
+  const browsers = new Map();
+  const browser = () => browsers.get(chatProject);
   let open = false;
   let maximized = false;
   const local = (key, fallback = '') => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -213,7 +216,7 @@
   /** Whether the 文件 tab is there, remembered across launches; whether a file's tab shows the tree beside it. */
   let files = local('cf.filesOpen') === '1';
   let treeBeside = local('cf.fileTree', '1') === '1';
-  /** The tab the column shows: 'files', 'terminal' (the terminal of `shown`) or 'file:<path>' (of the conversation's project). */
+  /** The tab the column shows: 'files', 'browser', 'terminal' (the terminal of `shown`) or 'file:<path>' (of the conversation's project). */
   let active = 'terminal';
   /** The project whose terminal the terminal tab shows. */
   let shown = '';
@@ -235,9 +238,10 @@
   const filesTab = () => files && Boolean(chatProject);
   const ownTabs = () => (chatProject ? fileTabs.filter(item => item.projectId === chatProject) : []);
   const fileTab = path => ownTabs().find(item => item.path === path);
-  /** What the column shows: 'files', a file's tab, or 'terminal' (also for a tab that is not there now); null when folded. */
+  /** What the column shows: 'files', a file's tab, 'browser' or 'terminal' (also for a tab that is not there now); null when folded. */
   const current = () => {
     if (!open) return null;
+    if (active === 'browser' && browser()) return 'browser';
     if (active === 'files' && filesTab()) return 'files';
     if (active.startsWith('file:') && fileTab(active.slice(5))) return active;
     return 'terminal';
@@ -256,7 +260,7 @@
     if (!CF.state.backendId) return;
     const all = stored();
     all[CF.state.backendId] = {
-      open, shown, active: active.startsWith('file:') ? 'files' : active,
+      open: open && active !== 'browser', shown, active: active.startsWith('file:') ? 'files' : active,
       sessions: Object.fromEntries([...sessions.values()].filter(entry => live(entry) && entry.view?.id()).map(entry => [entry.projectId, entry.view.id()])),
     };
     try { sessionStorage.setItem('cf.terminals', JSON.stringify(all)); } catch { /* storage unavailable */ }
@@ -300,6 +304,42 @@
     }
   }
 
+  const closeBrowser = projectId => {
+    const entry = browsers.get(projectId);
+    if (!entry) return;
+    browsers.delete(projectId);
+    entry.view?.dispose();
+    entry.host.remove();
+    if (active === 'browser' && projectId === chatProject) fallBack();
+    remember();
+    render();
+  };
+  const showBrowser = projectId => {
+    if (!projectId || projectId !== chatProject) return;
+    if (!browsers.has(projectId)) {
+      if (!CF.projects.canBrowse(projectOf(projectId))) return;
+      const host = h('div.pane-browser', '正在打开浏览器…');
+      const entry = { host };
+      browsers.set(projectId, entry);
+      body.append(host);
+      const backend = CF.state.backendId;
+      import('./project-browser.js').then(({ browserView }) => {
+        if (browsers.get(projectId) !== entry) return;
+        const start = () => { entry.view = browserView(host, backend, projectId, start); };
+        start();
+      }).catch(error => {
+        if (browsers.get(projectId) !== entry) return;
+        closeBrowser(projectId);
+        CF.fail(error);
+      });
+    }
+    open = true;
+    active = 'browser';
+    remember();
+    render();
+    focus();
+  };
+
   const begin = (projectId, terminalId = '') => {
     const old = sessions.get(projectId);
     old?.view.dispose();
@@ -340,6 +380,7 @@
     const own = ownTabs();
     if (own.length) active = 'file:' + own.at(-1).path;
     else if (filesTab()) active = 'files';
+    else if (browser()) active = 'browser';
     else if (sessions.size) { active = 'terminal'; if (!sessions.has(shown)) shown = recent(); }
     else { open = false; maximized = false; active = 'terminal'; }
   };
@@ -378,6 +419,8 @@
         select: () => CF.dock.showFiles(), close: () => CF.dock.closeFiles(), closeTitle: '关闭文件' }) : null,
       ...ownTabs().map(item => tabNode({ on: view === 'file:' + item.path, cls: '.file-tab', title: item.path, icon: glyphOf(item.path), name: item.view.name,
         select: () => CF.dock.openFile(item.projectId, item.path), close: () => CF.dock.closeFile(item.path) })),
+      browser() ? tabNode({ on: view === 'browser', cls: '.browser-tab', title: nameOf(chatProject) + ' 的浏览器', icon: CF.icon('globe', 13), name: '浏览器',
+        select: () => showBrowser(chatProject), close: () => closeBrowser(chatProject), closeTitle: '关闭浏览器' }) : null,
       ...ids.map(id => {
         const item = sessions.get(id);
         return tabNode({ on: terminal && id === shown, title: nameOf(id) + ' 的终端' + (live(item) ? '（运行中）' : item ? '（已结束）' : ''),
@@ -387,14 +430,25 @@
           close: item && !live(item) ? () => { drop(id); if (terminal && shown === id) fallBack(); remember(); render(); } : null, closeTitle: '关掉这个标签' });
       }));
     add.hidden = !open;
+    const toggleFold = () => {
+      if (open) CF.dock.fold();
+      else if (active === 'browser' && browser()) showBrowser(chatProject);
+      else CF.dock.show(shown || ids[0]);
+    };
+    const foldTitle = view === 'browser' ? '收起侧栏，浏览器继续运行' : '收起侧栏，终端继续运行';
     tools.replaceChildren(...[
       terminal && live(entry) ? h('button.btn.ghost.small.term-end', { type: 'button', title: '结束这个终端：里面跑着的会一起停掉', on: { click: () => void CF.dock.end(shown) } }, '结束') : null,
       open ? iconButton(right ? 'panelBottom' : 'panelRight', right ? '停靠到底部' : '停靠到右侧', () => CF.dock.dockTo(right ? 'bottom' : 'right'), '.term-side') : null,
       open ? iconButton('expand', maximized ? '还原' : '最大化', () => { maximized = !maximized; render(); focus(); }, '.term-maximize' + (maximized ? '.on' : '')) : null,
-      iconButton(right ? 'panelRight' : open ? 'down' : 'panelBottom', open ? '收起侧栏，终端继续运行' : '展开侧栏', () => (open ? CF.dock.fold() : CF.dock.show(shown || ids[0])), '.term-fold' + (right ? '.on' : '')),
+      iconButton(right ? 'panelRight' : open ? 'down' : 'panelBottom', open ? foldTitle : '展开侧栏', toggleFold, '.term-fold' + (right ? '.on' : '')),
     ].filter(Boolean));
     for (const item of sessions.values()) item.host.hidden = !terminal || item.projectId !== shown;
     filesHost.hidden = view !== 'files';
+    for (const [id, item] of browsers) {
+      const visible = view === 'browser' && id === chatProject;
+      item.host.hidden = !visible;
+      item.view?.setVisible(visible);
+    }
     for (const item of fileTabs) {
       const showing = view === 'file:' + item.path && item.projectId === chatProject;
       if (showing && item.view.node.parentNode !== body) body.append(item.view.node);
@@ -418,11 +472,12 @@
 
   const glyphOf = path => CF.files.glyph(path.split('/').pop(), false);
 
-  // ＋: the files, or the terminal of the conversation's project (of the one shown off the conversations).
+  // ＋: files and browser follow the conversation. Off the conversation pages, offer the last shell.
   add.addEventListener('click', () => {
     const project = chatProject || shown;
     CF.menu(add, [
       chatProject ? { label: '文件', icon: 'folder', checked: onFiles(), run: () => CF.dock.showFiles() } : null,
+      CF.dock.browserItem(chatProject),
       project ? { label: '终端', icon: 'terminal', hint: nameOf(project) + ' · Ctrl+`', checked: onTerminal() && shown === project, run: () => CF.dock.show(project, { start: true }) } : null,
     ].filter(Boolean));
   });
@@ -436,15 +491,22 @@
     button.hidden = open && side === 'right';
     button.classList.toggle('on', open);
     button.setAttribute('aria-pressed', String(open));
-    button.title = (open ? '收起' : '展开') + where + '：文件和终端' + (running ? ' · 终端运行中' : '');
+    button.title = (open ? '收起' : '展开') + where + '：文件、浏览器和终端' + (running ? ' · 终端运行中' : '');
     button.setAttribute('aria-label', button.title);
     button.replaceChildren(CF.icon(side === 'right' ? 'panelRight' : 'panelBottom', 16), running ? h('span.term-live', { 'aria-label': '运行中' }) : null);
   }
 
-  const focus = () => { if (onTerminal()) sessions.get(shown)?.view?.focus(); };
+  const focus = () => {
+    if (onTerminal()) sessions.get(shown)?.view?.focus();
+    if (current() === 'browser') browser().view?.focus();
+  };
   const recent = () => [...sessions.values()].sort((a, b) => b.usedAt - a.usedAt)[0]?.projectId || '';
 
   CF.dock = {
+    browserItem(projectId) {
+      if (!projectId || projectId !== chatProject || (!browser() && !CF.projects.canBrowse(projectOf(projectId)))) return null;
+      return { label: '浏览器', icon: 'globe', checked: current() === 'browser', run: () => showBrowser(projectId) };
+    },
     /**
      * Opens the column on a project's terminal. `start`: the user asked for a terminal (the 终端 menu item, Ctrl+`),
      * so a project that has none yet gets one now; one that ended waits for 重新打开.
@@ -520,6 +582,7 @@
     /** The bar's switch: folds the column, or opens it on the tab it showed last (the files when there is no shell). */
     togglePane() {
       if (open) { CF.dock.fold(); return; }
+      if (active === 'browser' && browser()) { showBrowser(chatProject); return; }
       if (active.startsWith('file:') && fileTab(active.slice(5))) { open = true; remember(); render(); return; }
       if (chatProject && ((files && active === 'files') || !sessions.size)) CF.dock.showFiles();
       else CF.dock.show(sessions.has(chatProject) ? chatProject : shown);
@@ -543,6 +606,7 @@
       chatProject = projectId;
       if (projectId) shown = projectId;
       if (arriving && files && projectId && !open) { open = true; active = 'files'; }
+      if (active === 'browser' && !browser()) fallBack();
       // Another project's file was shown: this project's files instead, or its terminal.
       if (active.startsWith('file:') && !fileTab(active.slice(5))) active = filesTab() ? 'files' : 'terminal';
       if (open && sessions.has(shown)) sessions.get(shown).usedAt = Date.now();
@@ -572,6 +636,8 @@
     reset() {
       for (const entry of sessions.values()) { entry.view.dispose(); entry.host.remove(); }
       sessions.clear();
+      for (const item of browsers.values()) { item.view?.dispose(); item.host.remove(); }
+      browsers.clear();
       for (const item of fileTabs) item.view.node.remove();
       fileTabs = [];
       trees.clear();
@@ -621,6 +687,9 @@
     grip.addEventListener('lostpointercapture', done);
   });
   grip.addEventListener('dblclick', () => { try { localStorage.removeItem(sizeKey()); } catch { /* storage unavailable */ } applySize(); });
+  window.addEventListener('pagehide', () => {
+    for (const item of browsers.values()) item.view?.dispose();
+  });
   // A smaller window takes the panel in with it.
   window.addEventListener('resize', () => applySize());
 
@@ -631,7 +700,7 @@
     if (!CF.state.connected || document.querySelector('dialog[open]')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (open && !onFiles()) CF.dock.fold();
+    if (open && !onFiles() && current() !== 'browser') CF.dock.fold();
     else CF.dock.show(chatProject || shown || recent() || CF.chat.defaultProject()?.id || '', { start: true });
   }, true);
 })();
