@@ -41,11 +41,13 @@ test('what a task\'s conversations stop on within the gathering window is one ru
     await r.settle(lead);
     const told = runs(r).map(entry => entry.prompt.split('## 现在要你处理的事\n')[1] ?? '');
     assert.equal(told.length, 2, 'one run for each task');
-    const both = told.find(words => words.includes(a1.id));
+    // Short conversation IDs like c3 can also occur inside the random task UUID.
+    const mentions = c => '（ID ' + c.id + '）';
+    const both = told.find(words => words.includes(mentions(a1)));
     assert.match(both, /有 2 件新情况/);
-    assert.ok(both.includes(a2.id) && both.includes('登录页改好了') && both.includes('注册页改好了'));
+    assert.ok(both.includes(mentions(a2)) && both.includes('登录页改好了') && both.includes('注册页改好了'));
     assert.doesNotMatch(both, /账单查完了/);
-    const other = told.find(words => words.includes(b.id));
+    const other = told.find(words => words.includes(mentions(b)));
     assert.match(other, /有新情况/);
     assert.doesNotMatch(other, /登录页改好了/);
     // What ends while the task's run is still going on waits for the next run of that session.
