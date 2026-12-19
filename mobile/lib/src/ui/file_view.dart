@@ -1,6 +1,6 @@
 // What a message's files and words offer beyond showing them, alike in a conversation and in 领航: an image full screen (zoom,
-// 还原, save, share), a file previewed as the App's file panel shows it (Markdown rendered, HTML as its source) and saved,
-// Markdown rendering shared with chat answers, and 复制整条 on the long-press menu of a message's text.
+// 还原, save, share), a file previewed as the App's file panel shows it (Markdown rendered, HTML rendered in a sandbox with
+// 预览/源码 switch) and saved, Markdown rendering shared with chat answers, and 复制整条 on the long-press menu of a message's text.
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
@@ -13,8 +13,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
+import 'html_view.dart';
 import 'theme.dart';
 import 'video_view.dart';
+
+export 'html_view.dart' show HtmlPreview, allowHtmlNavigation, htmlFramePolicy, htmlPreviewBuilder, sandboxHtml;
 
 /// Saves a file where the user chooses; false when they cancelled. Tests replace it.
 Future<bool> Function(String name, Uint8List bytes) saveSentFile =
@@ -259,8 +262,9 @@ Future<void> openFile(BuildContext context, {required String name, required Futu
     required Future<({String name, Uint8List bytes})> Function() read}) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileView(name: name, load: load, read: read)));
 
-/// A file: an image (tap for full screen), text, Markdown rendered, or HTML as its source (nothing of it runs here; the desktop
-/// App can draw it); a binary file only named. 复制 copies text as-is; 下载 saves it whole. A failure says so and still offers 下载.
+/// A file: an image (tap for full screen), text, Markdown rendered, or HTML rendered in a sandbox with a 预览/源码 switch
+/// (nothing of its scripts or network loads run); a binary file only named. 复制 copies text as-is; 下载 saves it whole.
+/// A failure says so and still offers 下载.
 class FileView extends StatefulWidget {
   const FileView({super.key, required this.name, required this.load, required this.read});
   final String name;
@@ -273,6 +277,7 @@ class FileView extends StatefulWidget {
 class _FileViewState extends State<FileView> {
   late final Future<FilePreview> preview = widget.load();
   bool saving = false;
+  bool htmlPreview = true;
 
   Future<void> _save() async {
     setState(() => saving = true);
@@ -291,6 +296,63 @@ class _FileViewState extends State<FileView> {
   Future<void> _copy(String content) async {
     await Clipboard.setData(ClipboardData(text: content));
     if (mounted) showMessage(context, '已复制');
+  }
+
+  Widget _sourceBox(String content, Palette palette) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+        child: SelectableText(content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
+      );
+
+  Widget _htmlBody(FilePreview file, Palette palette, TextStyle note) {
+    if (file.truncated) {
+      return Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          _sourceBox(file.content, palette),
+          Padding(padding: const EdgeInsets.only(top: 10),
+              child: Text('只显示了前 512 KB 的源码；文件太大，不预览，可以下载后用浏览器打开。', style: note)),
+        ]),
+      ));
+    }
+    return SafeArea(
+      top: false,
+      child: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1000),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: true, label: Text('预览')),
+                  ButtonSegment(value: false, label: Text('源码')),
+                ],
+                selected: {htmlPreview},
+                onSelectionChanged: (next) => setState(() => htmlPreview = next.first),
+              ),
+            ),
+          ),
+          Expanded(
+            child: htmlPreview
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: HtmlPreview(content: file.content),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [_sourceBox(file.content, palette)],
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Text('预览不运行脚本、不加载网络资源，看起来可能和浏览器里不一样；要看完整效果，下载后用浏览器打开。', style: note),
+          ),
+        ]),
+      )),
+    );
   }
 
   Widget _body(BuildContext context, AsyncSnapshot<FilePreview> snapshot, Palette palette, TextStyle note) {
@@ -315,12 +377,11 @@ class _FileViewState extends State<FileView> {
     }
     final fileName = widget.name.isNotEmpty ? widget.name : file.name;
     final html = RegExp(r'\.html?$', caseSensitive: false).hasMatch(fileName);
+    if (html) return _htmlBody(file, palette, note);
     final markdown = RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(fileName);
     return Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 820),
       child: ListView(padding: const EdgeInsets.all(16), children: [
-        if (html) Padding(padding: const EdgeInsets.only(bottom: 10),
-            child: Text('这是网页的源码，这里不运行它。要看效果，在电脑上的 App 里预览，或下载后用浏览器打开。', style: note)),
         if (markdown)
           Container(
             padding: const EdgeInsets.all(16),
@@ -328,11 +389,7 @@ class _FileViewState extends State<FileView> {
             child: Answer(text: file.content, padding: EdgeInsets.zero),
           )
         else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
-            child: SelectableText(file.content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
-          ),
+          _sourceBox(file.content, palette),
         if (file.truncated) Padding(padding: const EdgeInsets.only(top: 10), child: Text('只显示了前 512 KB。', style: note)),
       ]),
     ));

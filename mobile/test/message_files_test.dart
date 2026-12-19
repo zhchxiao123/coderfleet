@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/state.dart';
+import 'package:coderfleet_mobile/src/ui/file_view.dart';
 import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
@@ -94,10 +95,13 @@ void main() {
     await tester.pageBack();
     await settle(tester, 2);
 
-    // An HTML file the AI sent opens as its source: nothing of it runs here, and the page says how to see it drawn.
+    // An HTML file the AI sent defaults to sandboxed 预览 (no scripts, no network) with a switch to 源码.
     await tester.tap(find.text('page.html'));
     await settle(tester, 3);
-    expect(find.textContaining('这是网页的源码，这里不运行它', findRichText: true), findsOneWidget);
+    expect(find.byType(HtmlPreview), findsOneWidget);
+    expect(find.textContaining('预览不运行脚本、不加载网络资源', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('源码'));
+    await settle(tester, 2);
     expect(find.text(page), findsOneWidget);
     expect(backend.queries.where((url) => url.path.endsWith('/files') && url.queryParameters['preview'] == '1').single.queryParameters['path'], 'out/page.html');
     await tester.pageBack();
@@ -174,6 +178,9 @@ void main() {
     expect(find.descendant(of: seen, matching: find.text('说明.txt')), findsNothing);
     await tester.tap(find.descendant(of: seen, matching: find.text('page.html')));
     await settle(tester, 3);
+    expect(find.byType(HtmlPreview), findsOneWidget);
+    await tester.tap(find.text('源码'));
+    await settle(tester, 2);
     expect(find.text(page), findsOneWidget);
     expect(backend.queries.where((url) => url.path.endsWith('turns/t9/files')).single.queryParameters, {'preview': '1', 'path': 'out/page.html'});
     await tester.pageBack();
