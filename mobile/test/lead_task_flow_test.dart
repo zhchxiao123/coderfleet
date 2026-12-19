@@ -83,7 +83,8 @@ void main() {
     await tester.pageBack();
     await settle(tester);
     await tap('sidebar.html');
-    expect(find.textContaining('这是网页的源码'), findsOneWidget);
+    await tap('源码');
+    expect(find.text('<p>Sidebar demo</p>'), findsOneWidget);
     expect(b.queries.any((q) => q.path.endsWith('/turns/turn1/files') && q.queryParameters['preview']=='1'),isTrue);
     await tester.pageBack();
     await settle(tester);
