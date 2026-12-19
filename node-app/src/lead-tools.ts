@@ -86,7 +86,7 @@ export const SUGGEST = tool('suggest_task', '提议一件后续任务，用户�
 function workFields(rules: DispatchRules): Record<string, unknown> {
   const ruled = rules.order.length > 0 || ruledModels(rules);
   return {
-    account: { ...str, description: ruled ? '项目里的账号名：只在用户点名账号时填；不写就按「派活选模型」的顺序选' : '项目里的账号名；不写就用项目默认' },
+    account: { ...str, description: '项目里的账号名。Copilot、Kiro 和只读 Droid 仅在用户点名时用，必须填账号名。' + (ruled ? '其他账号未点名时按「派活选模型」选择' : '留空用可自动派活的默认账号') },
     model: { ...str, description: '用户点名要用哪个模型时才填（模型 ID，如 opus）；不写就' + (ruledModels(rules) ? '按难度和「派活选模型」选' : '用账号默认的模型') },
     ...(ruledModels(rules) ? { difficulty: { type: 'string', enum: [...DIFFICULTIES], description: '这件活的难易，每次都填：简单（改文案、小修小补）、一般、难（跨模块、要设计或难排查）。模型按它选' } } : {}),
   };
@@ -112,7 +112,8 @@ export function workSpec(rules: DispatchRules): Record<string, unknown> {
     deliverable: { type: 'string', enum: ['change', 'answer'], description: '每次都填：这件事做完会不会在仓库里留下要合并的改动。会（改代码、写文档、加文件）写 change；只要一个结论或说明、什么文件都不改写 answer（那一轮只读）。不填按 change' },
     branch: { type: 'boolean', description: '要不要在独立分支上做。照用户的话填：他说要开分支填 true；他明说这次不用开分支、直接改，填 false。用户没说就不填（默认在独立分支上做）' },
     review: { type: 'boolean', description: '要不要独立复审。照用户的话填：他说要复审填 true；他明说这次不用复审填 false。用户没说就不填（按改动大小和风险定）。复审由系统在分支交回时自动排（新开一个只读对话），不用你另开' },
-    review_of: { ...str, description: '只在要再复审一次时填：要复审的那个对话的 ID（领航派的、在独立分支上做、已经交回的）。填了就只开一个新对话只读复审它现在的版本，别的字段（text 写一句为什么）照常校验但不派活。同一个版本正在复审或已经有了结论会被拒绝；平时复审由系统按规则自动排，不要用普通的 start_work 另开对话去复审' },
+    reviewer: { ...str, description: '只在用户明确指定复审账号时填项目中的账号名（例如只读 Droid）。这会要求分支交回后由它复审，不能和执行账号相同' },
+    review_of: { ...str, description: '只在要再复审一次时填：要复审的那个对话的 ID（领航派的、在独立分支上做、已经交回的）。填了就只开一个新对话只读复审它现在的版本，用户点名复审人时用 account 指定项目里的其他账号（含只读 Droid），别的字段（text 写一句为什么）照常校验但不派活。同一个版本正在复审或已经有了结论会被拒绝；平时复审由系统按规则自动排，不要用普通的 start_work 另开对话去复审' },
     target: { ...str, description: '交付目标：做完合进哪个分支。只照用户的话填：他说了合到哪（如 main、某个研究分支）就填那个分支名；没说就不填（按项目配置的默认集成分支或主线；项目检出的不是主线又没配置时，会让你先问用户）' },
     playbook: { ...str, description: '照哪套打法做（「打法」里的名字）：整套打法会跟在第一条消息后面。用户让你按某套打法做时填；这件活会改界面时填「' + UI_PLAYBOOK + '」（还在的话）。都不是就不填' },
   };

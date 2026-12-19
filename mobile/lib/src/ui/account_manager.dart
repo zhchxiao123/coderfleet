@@ -347,7 +347,7 @@ extension _Accounts on _WorkbenchState {
                 title: Text(type['label']),
                 subtitle: Text(
                   type['chat'] == true
-                      ? (type['apiKeyEnv'] != null || type['envAuth'] == true ? '支持对话 · 可用 API Key 或登录' : '支持对话 · 终端登录')
+                      ? (type['apiKeyEnv'] != null ? '支持对话 · 仅 API Key' : type['envAuth'] == true ? '支持对话 · 可用 API Key 或登录' : '支持对话 · 终端登录')
                       : '终端使用',
                 ),
                 onTap: () => Navigator.pop(ctx, type),
@@ -358,25 +358,28 @@ extension _Accounts on _WorkbenchState {
     );
     if (!mounted || type == null) return;
     final key = type['apiKeyEnv'] as String?;
+    final providers = type['id'] == 'dsh' && key != null;
     final variables = VariableRows();
     final v = await edit(
       context,
       '添加 ${type['label']}',
       {
         'name': '账号名称',
-        if (key == null) 'auth': '认证方式' else ...{'source': '模型提供商', 'apiKey': 'DeepSeek API Key', ..._providerFields},
+        if (key == null) 'auth': '认证方式'
+        else if (!providers) 'apiKey': key
+        else ...{'source': '模型提供商', 'apiKey': 'DeepSeek API Key', ..._providerFields},
         'proxy': '网络出口',
       },
       visible: (field, picked) {
         if (_providerFields.containsKey(field)) return picked['source'] == 'custom';
-        return field != 'apiKey' || picked['source'] == 'official';
+        return !providers || field != 'apiKey' || picked['source'] == 'official';
       },
       hidden: {'apiKey', 'providerKey'},
       multiple: {'models'},
-      validate: (data) => data['source'] == 'official' && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
+      validate: (data) => key != null && (!providers || data['source'] == 'official') && data['apiKey'].trim().isEmpty ? '请填写 API Key' : '',
       initial: {'name': suggestAccount(type['id'], accounts)},
       choices: {
-        if (key != null) ...{
+        if (providers) ...{
           'source': {'official': 'DeepSeek 官方', 'custom': '自定义提供商'},
           'api': _apis,
         },
@@ -384,7 +387,7 @@ extension _Accounts on _WorkbenchState {
         'proxy': {'relay': '代理中继（需配置代理）', 'off': '直连（服务器直接出网）'},
       },
       extra: (picked) => key != null
-          ? Text(picked['source'] == 'official' ? type['envHint'] ?? '' : '填写接口基础地址，不含具体请求路径。Gemini 需带版本号。')
+          ? Text(!providers || picked['source'] == 'official' ? type['envHint'] ?? '' : '填写接口基础地址，不含具体请求路径。Gemini 需带版本号。')
           : picked['auth'] == 'env'
           ? Column(children: [Text(type['envHint'] ?? ''), variables.editor()])
           : const SizedBox.shrink(),

@@ -91,6 +91,8 @@ export interface TaskWork {
   taskId: string;
   /** What start_work was told of the review: the task arranges it by this (lead-review.ts `reviewStep`). */
   reviewPolicy?: 'auto' | 'required' | 'skip';
+  /** A reviewer named for this branch, retained on hand-back and retry. */
+  reviewer?: string;
 }
 export interface Job {
   readonly owner?: TaskWork;

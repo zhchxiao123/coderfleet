@@ -442,3 +442,14 @@ test('repeating the same disallowed automatic instruction stops at the card with
     assert.ok(asks(lead).some(a=>a.repairReview));
   } finally {await r.close();}
 });
+
+test('a named Droid account performs the requested branch review without becoming an automatic reviewer', async () => {
+  const accounts = [{ name: 'a', type: 'claude', used: 0 }, { name: 'fd', type: 'droid', paid: true, used: null }];
+  const { r, lead, reviews } = await branchRig({ accounts, changes: sized(1, 1), owner: { reviewPolicy: 'required', reviewer: 'fd' } });
+  try {
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 15);
+    assert.deepEqual(reviews().map(item => [item.account, item.by]), [['fd','rule']]);
+    assert.equal(r.w.reviews[0].account, 'fd');
+  } finally { await r.close(); }
+});

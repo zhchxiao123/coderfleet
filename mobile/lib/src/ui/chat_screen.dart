@@ -244,7 +244,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Project? get project => widget.feed.project(widget.projectId);
   /// The account this conversation uses, where the project holds several (null: the project's only one).
   String? get account => (project?.accounts.length ?? 0) > 1 ? widget.conversation?.account ?? widget.account : null;
-  bool get harness => (project?.account(account ?? project?.defaultAccount)?.type ?? project?.type) == 'dsh';
+  String? get accountType => project?.account(account ?? project?.defaultAccount)?.type ?? project?.type;
+  bool get harness => accountType == 'dsh';
+  bool get manualOnly => const {'copilot', 'kiro', 'droid'}.contains(accountType);
 
   List<ModelOption> get offeredModels {
     if (!harness) return models;
@@ -439,7 +441,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         widget.onCreated?.call(id);
         _follow(id);
       }
-      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto, job: jobWanted && !jobOpen);
+      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto && !manualOnly, job: jobWanted && !jobOpen);
       if (!mounted) return;
       if (jobWanted) { jobOpen = true; unawaited(_refreshJob()); }
       jobWanted = false;
@@ -685,7 +687,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (slashMatches.isNotEmpty) _slashList(palette, slashMatches),
         ],
         options: [
-          if (!jobWanted && !jobOpen) _chip(palette, Icons.bolt, '自动', auto, () async {
+          if (!manualOnly && !jobWanted && !jobOpen) _chip(palette, Icons.bolt, '自动', auto, () async {
             final next = !auto;
             if (next) {
               final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
@@ -698,8 +700,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             setState(() => auto = next);
             await autos.set(autoKey, next);
           }),
-          if (!jobOpen) ...[
-            if (!jobWanted) const SizedBox(width: 6),
+          if (!jobOpen && accountType != 'droid') ...[
+            if (!manualOnly && !jobWanted) const SizedBox(width: 6),
             _chip(palette, Icons.call_split, '独立分支', jobWanted, _toggleJob),
           ],
           if (models.isNotEmpty) ...[

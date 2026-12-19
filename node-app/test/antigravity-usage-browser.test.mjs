@@ -225,6 +225,23 @@ test('desktop accounts and chat pill show Antigravity 5h and weekly quotas and s
         const chatPng = await session.page('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(shotsDir, 'desktop-chat.png'), Buffer.from(chatPng.data, 'base64'));
       }
+      // Opening a multi-account draft must resolve its actual account before restoring saved switches.
+      const switches = await session.evaluate(`(() => {
+        const project = CF.state.projects.find(p => p.id === 'web');
+        project.accounts.push({name:'fd',type:'droid',chat:true,typeLabel:'Factory Droid（只读）'});
+        project.defaultAccount = 'fd';
+        const div = document.createElement('div');
+        document.body.append(div);
+        const menu = CF.menu;
+        let items;
+        CF.menu = (_, rows) => { items = rows.filter(Boolean).map(row => row.label); };
+        try {
+          CF.chat.mount(div, { projectId: 'web' });
+          div.querySelector('.composer-icon').click();
+          return items;
+        } finally { CF.menu = menu; }
+      })()`);
+      assert.deepEqual(switches, ['添加附件']);
     } finally { session.close(); }
   } finally {
     browser.kill('SIGKILL');

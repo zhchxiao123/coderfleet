@@ -48,7 +48,7 @@ export interface ProjectPlan {
 const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.password-store',
   '.local/share/keyrings', 'Library/Keychains', '.coderfleet', '.coderfleet-backend',
   // The host's own sign-ins of the CLIs the accounts run: another account's container must never see them.
-  '.claude', '.codex', '.gemini', '.config/opencode', '.local/share/opencode', '.kimi', '.grok', '.hermes', '.pi'];
+  '.claude', '.codex', '.gemini', '.config/opencode', '.local/share/opencode', '.kimi', '.grok', '.hermes', '.pi', '.kiro', '.copilot', '.factory', '.augment'];
 
 /** macOS and Windows file systems ignore case by default: `/users/ME/.SSH` is `~/.ssh` there. */
 const FOLD = process.platform === 'darwin' || process.platform === 'win32';

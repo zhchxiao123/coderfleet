@@ -5,13 +5,15 @@
 // go through the control mailbox. Events are translated into the shared
 // stream-json events.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
 import { attachments, fileDeliveryHint, withPaths, emit, errorMessage, list, object, openMailbox, pumpCommands, runMain, str, system, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
-export interface OpencodeSpec extends BaseSpec { vendor_directory: string }
+export interface OpencodeSpec extends BaseSpec { vendor_directory: string; project_id?: string }
 
 interface Result { data?: unknown; error?: unknown; response?: { status: number } }
 interface OpencodeClient {
@@ -36,14 +38,45 @@ function freePort(): Promise<number> {
   });
 }
 
+// Bind retrieval to the selected project and the turn's actual worktree. Never let the
+// model supply an arbitrary directory. Keep the session JSON out of MCP config and argv.
+function configureAugment(spec: OpencodeSpec, env: NodeJS.ProcessEnv): (() => void) | undefined {
+  const projects = env.CODERFLEET_AUGMENT_PROJECTS?.split(',').map(name => name.trim());
+  const auth = env.AUGMENT_SESSION_AUTH;
+  delete env.CODERFLEET_AUGMENT_PROJECTS;
+  delete env.AUGMENT_SESSION_AUTH;
+  if (!spec.project_id || !projects?.includes(spec.project_id)) return;
+  let config: Json;
+  try {
+    if (!auth || !Object.keys(object(JSON.parse(auth))).length) throw new Error();
+  } catch { throw new Error('Augment 需要有效的 AUGMENT_SESSION_AUTH 会话 JSON'); }
+  try {
+    config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
+    if (object(config) !== config || (config.mcp !== undefined && object(config.mcp) !== config.mcp)) throw new Error();
+  } catch { throw new Error('请检查 OPENCODE_CONFIG_CONTENT 的 JSON 配置'); }
+  const name = 'augment-context-engine';
+  const mcp = object(config.mcp);
+  if (name in mcp) throw new Error('已有 augment-context-engine 配置，请勿重复开启');
+  const directory = mkdtempSync(join(tmpdir(), 'cf-augment-'));
+  const cleanup = (): void => rmSync(directory, { recursive: true, force: true });
+  try {
+    const path = join(directory, 'session.json');
+    writeFileSync(path, auth, { mode: 0o600 });
+    const command = ['auggie', '--mcp', '--workspace-root', spec.cwd, '--no-discover-workspaces',
+      '--augment-session-json', path, '--augment-cache-dir', join(env.XDG_CACHE_HOME || directory, 'augment', spec.project_id)];
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, mcp: { ...mcp, [name]: { type: 'local', command, enabled: true } } });
+    return cleanup;
+  } catch (error) { cleanup(); throw error; }
+}
+
 /**
  * Starts `opencode serve` on a free loopback port and resolves to its URL.
  * (`--port=0` falls back to 4096, which concurrent turns in one container would share.)
  */
-async function startServer(cwd: string): Promise<{ url: string; child: ChildProcess }> {
+async function startServer(cwd: string, env: NodeJS.ProcessEnv): Promise<{ url: string; child: ChildProcess }> {
   const port = await freePort();
   return new Promise((resolve, reject) => {
-    const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', '--port=' + port], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', '--port=' + port], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('OpenCode server did not start: ' + output.slice(-500))); }, 30_000);
     const read = (chunk: Buffer): void => {
@@ -67,6 +100,7 @@ export async function runOpencode(spec: OpencodeSpec): Promise<number> {
   const mailbox = openMailbox(spec);
   writeState(spec);
   let interrupted = false;
+  let cleanup: (() => void) | undefined;
   let server: ChildProcess | undefined;
   let client: OpencodeClient | undefined;
   let sessionId = '';
@@ -101,7 +135,9 @@ export async function runOpencode(spec: OpencodeSpec): Promise<number> {
     const sdk = await import(pathToFileURL(join(spec.vendor_directory, 'opencode-sdk', 'client.js')).href) as {
       createOpencodeClient(options: Json): OpencodeClient;
     };
-    const started = await startServer(spec.cwd);
+    const env = { ...process.env };
+    cleanup = configureAugment(spec, env);
+    const started = await startServer(spec.cwd, env);
     server = started.child;
     client = sdk.createOpencodeClient({ baseUrl: started.url, directory: spec.cwd });
     const opencode = client;
@@ -222,6 +258,7 @@ export async function runOpencode(spec: OpencodeSpec): Promise<number> {
     await pump?.done.catch(() => undefined);
     mailbox.close();
     server?.kill();
+    cleanup?.();
   }
 }
 

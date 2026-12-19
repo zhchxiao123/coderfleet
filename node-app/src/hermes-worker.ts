@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { runWorker } from './acp-worker.js';
 import type { Command } from './control.js';
 import { attachments, fileDeliveryHint, emit, errorMessage, object, openMailbox, pumpCommands, runMain, str, system, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
@@ -24,6 +25,10 @@ function delta(text: string): void {
 }
 
 export async function runHermes(spec: BaseSpec): Promise<number> {
+  // Hermes cannot load CLI histories over ACP. Only the first turn observes the account preference.
+  if (spec.session_id ? spec.session_id.startsWith('hermes-acp:') : process.env.CODERFLEET_HERMES_ACP === '1') {
+    return runWorker({ ...spec, agent: 'hermes' });
+  }
   const mailbox = openMailbox(spec);
   writeState(spec);
   const structured = await supportsStreamJson();

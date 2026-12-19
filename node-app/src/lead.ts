@@ -1,3 +1,4 @@
+import { EXPLICIT_ACCOUNTS } from './accounts.js';
 import { Actions, fingerprint, type Destination } from './lead-actions.js';
 // 领航: the agent that carries the user's tasks. The work itself (code, tests, research) is done by the project conversations it
 // dispatches; it follows them to delivery. What one of a task's delegated conversations stops on (a turn that ended or failed,
@@ -4139,7 +4140,7 @@ export class Lead {
     const refused = reviewRefusal(this.board.reviewsOf(conversation.id), version);
     if (refused) throw new LeadError(refused);
     ready?.();
-    await this.openReview(conversation, 'lead', version, text(input.difficulty).trim());
+    await this.openReview(conversation, 'lead', version, text(input.difficulty).trim(), text(input.account).trim());
   }
 
   /** Where the review of a delivery branch stands for `version` (its candidate as handed back), lead-review.ts `reviewStep`. */
@@ -4159,7 +4160,7 @@ export class Lead {
    * `tellDelivery`), or 领航's start_work `review_of` (`lead`). Refused while one of the same version runs or once one gave its
    * verdict (the board checks it in the same write that records it). Throws why it could not; recorded as failed once begun.
    */
-  private async openReview(conversation: LeadConversation, by: BranchReview['by'], version?: Candidate, difficulty = ''): Promise<BranchReview> {
+  private async openReview(conversation: LeadConversation, by: BranchReview['by'], version?: Candidate, difficulty = '', reviewer = ''): Promise<BranchReview> {
     const found = this.host.job(conversation.id);
     const turns = this.host.turns(conversation.id);
     const last = turns.at(-1);
@@ -4178,7 +4179,7 @@ export class Lead {
     this.opening.add(review.id);
     try {
       if (!project) throw new LeadError('项目 ' + conversation.projectId + ' 不在了');
-      const pick = reviewerPick(project, conversation.account ?? '', this.host.dispatchRules?.() ?? NO_RULES, difficulty);
+      const pick = reviewerPick(project, conversation.account ?? '', this.host.dispatchRules?.() ?? NO_RULES, difficulty, reviewer || job.owner?.reviewer);
       await this.checkModel(project.id, pick);
       const part = task.assignments?.[conversation.id];
       const previous = this.board.reviewsOf(conversation.id).findLast(item => item.state === 'pass' || item.state === 'changes');
@@ -4329,7 +4330,7 @@ export class Lead {
     try { info = this.board.transfer(task.id, id); } catch { return false; }
     if (!info.checkout && !part.answerOnly) return false;
     const project = this.host.projects().find(p => p.id === info.project);
-    const free = project?.accounts.filter(a => a.name !== info.account && !a.paid && a.used !== null && a.used < 90);
+    const free = project?.accounts.filter(a => a.name !== info.account && !EXPLICIT_ACCOUNTS.has(a.type) && !a.paid && a.used !== null && a.used < 90);
     if (!project || !free?.length || !this.round(task.id, '账号额度受限，移交原分工')) return false;
     const account = planWork({ ...project, accounts: free, defaultAccount: free[0]!.name }, { difficulty: '一般' }, this.host.dispatchRules?.() ?? NO_RULES).first.account;
     try {
@@ -5486,6 +5487,12 @@ export class Lead {
     const said = at.own ? leadWords(instruction) : instruction;
     const first = playbook ? said + '\n\n照下面这套打法做（' + playbook.title + '）：\n<打法>\n' + playbook.text.trim() + '\n</打法>' : said;
     const mode = workMode(input, at.own);
+    const reviewer = text(input.reviewer).trim();
+    if (reviewer) {
+      if (!mode.job || mode.reviewPolicy === 'skip') throw new LeadError('指定复审账号需要在独立分支上做且允许复审');
+      reviewerPick(project, plan.first.account, rules, text(input.difficulty), reviewer);
+    }
+    if (plan.first.type === 'droid' && !mode.answer) throw new LeadError('Droid 只支持只读分析（deliverable=answer）和复审');
     // 统一交付: where its branch delivers to is settled before anything starts: what the user named (now, or before in this
     // task), else the project's configured branch or its main line; never guessed from what happens to be checked out.
     const named = text(input.target).trim();
@@ -5495,8 +5502,10 @@ export class Lead {
     at.ready?.();
     // No conversation yet: the card names the project.
     await this.carry(origin, 'start', { conversationId: '', conversation: '', projectId: project.id, turnId: '', said: words }, async key => {
-      const { pick, result: started, retried } = await this.attempt(project.id, plan, item => '用账号 ' + item.account + ' 开对话没成功：',
-        item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...(mode.reviewPolicy ? { reviewPolicy: mode.reviewPolicy } : {}), taskId: at.key, ...(delivery && requested ? { target: requested } : {}) }, item.model));
+      const dispatch = reviewer && plan.fallback?.account === reviewer ? { first: plan.first } : plan;
+      const review = reviewer ? { reviewPolicy: 'required' as const, reviewer } : mode.reviewPolicy ? { reviewPolicy: mode.reviewPolicy } : {};
+      const { pick, result: started, retried } = await this.attempt(project.id, dispatch, item => '用账号 ' + item.account + ' 开对话没成功：',
+        item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...review, taskId: at.key, ...(delivery && requested ? { target: requested } : {}) }, item.model));
       const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words), status: '', attention: false, job: '', account: pick.account };
       this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement, text(input.title));
       // A withdrawal may have arrived while awaiting start. It belongs to the

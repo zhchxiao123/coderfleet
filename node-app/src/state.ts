@@ -125,6 +125,8 @@ export function questionsFrom(value: unknown): Question[] {
 
 /** A pending tool approval, or a native question when `questions` is set. */
 export interface Permission {
+  /** Always route this request to the person, even in a conversation assigned by 领航. */
+  readonly manualOnly?: boolean;
   readonly id: string;
   readonly title: string;
   readonly details: string;

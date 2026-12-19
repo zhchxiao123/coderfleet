@@ -34,11 +34,25 @@ export const ACCOUNT_TYPES: Readonly<Record<string, AccountType>> = {
       XDG_DATA_HOME: '/home/byclaw/.opencode/data', XDG_CONFIG_HOME: '/home/byclaw/.opencode/config',
       XDG_STATE_HOME: '/home/byclaw/.opencode/state', XDG_CACHE_HOME: '/home/byclaw/.opencode/cache',
     },
-    login: ['opencode', 'auth', 'login'], envAuth: true, envHint: '在环境变量里配置 API Key。', chat: true, machineHelper: false,
+    login: ['opencode', 'auth', 'login'], envAuth: true, envHint: '填写模型 API Key。可选：CODERFLEET_AUGMENT_PROJECTS 填允许 Augment 远程索引的项目名（逗号分隔），另填 AUGMENT_SESSION_AUTH。', chat: true, machineHelper: false,
+  },
+  copilot: {
+    id: 'copilot', label: 'GitHub Copilot', authDir: '/home/byclaw/.copilot', envVars: { COPILOT_HOME: '/home/byclaw/.copilot' },
+    login: [], envAuth: true, apiKeyEnv: 'COPILOT_GITHUB_TOKEN', envHint: '请填写有 Copilot Requests 权限的 GitHub 令牌。',
+    chat: true, machineHelper: false,
+  },
+  droid: {
+    id: 'droid', label: 'Factory Droid（只读）', authDir: '/home/byclaw/.factory',
+    envVars: { FACTORY_HOME_OVERRIDE: '/home/byclaw' }, login: [], envAuth: true, apiKeyEnv: 'FACTORY_API_KEY',
+    envHint: '使用 Factory API Key，只读分析和复审，按用量计费。', chat: true, machineHelper: false,
+  },
+  kiro: {
+    id: 'kiro', label: 'Kiro CLI', authDir: '/home/byclaw/.kiro', envVars: { KIRO_HOME: '/home/byclaw/.kiro' },
+    login: ['kiro-cli', 'login', '--use-device-flow'], envAuth: false, envHint: '', chat: true, machineHelper: false,
   },
   hermes: {
     id: 'hermes', label: 'Hermes Agent', authDir: '/home/byclaw/.hermes', envVars: { HERMES_HOME: '/home/byclaw/.hermes' },
-    login: ['hermes', 'setup'], envAuth: true, envHint: '在环境变量里配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。', chat: true, machineHelper: false,
+    login: ['hermes', 'setup'], envAuth: true, envHint: '在环境变量里配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。新对话试用 ACP 可加 CODERFLEET_HERMES_ACP=1。', chat: true, machineHelper: false,
   },
   grok: {
     id: 'grok', label: 'Grok Build', authDir: '/home/byclaw/.grok', envVars: { GROK_HOME: '/home/byclaw/.grok', GROK_DISABLE_AUTOUPDATER: '1' },
@@ -63,6 +77,9 @@ export const ACCOUNT_TYPES: Readonly<Record<string, AccountType>> = {
     login: ['pi'], envAuth: true, envHint: '在环境变量里配置 provider API Key；订阅登录在 pi 会话里执行 /login。', chat: true, machineHelper: false,
   },
 };
+
+// These integrations require an explicit account choice, including on retries and reviews.
+export const EXPLICIT_ACCOUNTS: ReadonlySet<string> = new Set(['copilot', 'droid', 'kiro']);
 
 /** Unknown types fall back to Codex, as in compose.py. */
 export function accountType(id: string): AccountType {

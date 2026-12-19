@@ -5,7 +5,7 @@ import { commandOf, fixedRule, leaving, pathsOf, serious } from './fixed-rules.j
 import { record, type Permission } from './state.js';
 import type { Changes } from './jobs.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
-import { accountType } from './accounts.js';
+import { EXPLICIT_ACCOUNTS, accountType } from './accounts.js';
 import { clip } from './lead-text.js';
 import { LeadError, type LeadProject, type MergeLimits, type WorkMode } from './lead-types.js';
 
@@ -96,7 +96,8 @@ const READS = /(?:^|[_\W])(?:get|list|read|search|view|fetch|find|query|show|des
  * itself (`leaving`, `outward` of an outside tool's name); for its question, the question with the option picked (`answers`,
  * none: the question alone). '' when 领航 may judge it. Not the model's to weigh: a conversation can word a request any way.
  */
-export function userOnly(permission: Pick<Permission, 'id' | 'title' | 'details' | 'questions'>, answers?: Readonly<Record<string, string>>): string {
+export function userOnly(permission: Pick<Permission, 'id' | 'title' | 'details' | 'questions' | 'manualOnly'>, answers?: Readonly<Record<string, string>>): string {
+  if (permission.manualOnly) return '这个执行器的请求需要你本人确认';
   const fixed = mustAsk(permission);
   if (fixed) return fixed;
   if (permission.questions) {
@@ -200,12 +201,16 @@ export function planWork(project: LeadProject, input: { account?: string; model?
     if (!entry) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号 ' + named + '，可选：' + project.accounts.map(item => item.name).join('、'));
     return { first: pick(entry, '') };
   }
-  const usual = project.accounts.find(item => item.name === project.defaultAccount) ?? project.accounts[0];
+  const available = project.accounts.filter(item => !EXPLICIT_ACCOUNTS.has(item.type));
+  if (!available.length && project.accounts.length) throw new LeadError('请点名项目账号，不能自动派给 ' + project.accounts.map(item => item.name).join('、'));
+  const usual = available.find(item => item.name === project.defaultAccount) ?? available[0];
   if (!usual) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
   const ranked = rules.order.length > 0;
   const rank = (type: string): number => { const at = rules.order.indexOf(type); return at < 0 ? rules.order.length : at; };
   // Within a type (a project holds one of each, older ones may hold more), the usual account first.
-  const [head, ...rest] = ranked ? [usual, ...project.accounts.filter(item => item !== usual)].sort((left, right) => rank(left.type) - rank(right.type)) : [usual, ...project.accounts.filter(item => item !== usual)];
+  const candidates = [usual, ...available.filter(item => item !== usual)];
+  if (ranked) candidates.sort((left, right) => rank(left.type) - rank(right.type));
+  const [head, ...rest] = candidates;
   if (!head) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
   const free = rest.filter(item => !item.paid && item.used !== null && item.used < NEARLY_FULL);
   if (!ranked) free.sort((left, right) => (left.used as number) - (right.used as number));
@@ -223,9 +228,13 @@ export function planWork(project: LeadProject, input: { account?: string; model?
  * The account and model a branch's review starts on (复审): by the dispatch rules (`planWork`, at the work's 难度, 一般 when not
  * said), among the project's accounts other than the author's that are not billed by use; none such: the whole project's.
  */
-export function reviewerPick(project: LeadProject, author: string, rules: DispatchRules = NO_RULES, difficulty = ''): WorkPick {
-  const others = project.accounts.filter(item => item.name !== author && !item.paid);
+export function reviewerPick(project: LeadProject, author: string, rules: DispatchRules = NO_RULES, difficulty = '', reviewer = ''): WorkPick {
+  const others = project.accounts.filter(item => item.name !== author && !item.paid && !EXPLICIT_ACCOUNTS.has(item.type));
   const level = (DIFFICULTIES as readonly string[]).includes(difficulty) ? difficulty : '一般';
+  if (reviewer) {
+    if (reviewer === author) throw new LeadError('请点名执行者以外的复审账号');
+    return planWork(project, { account: reviewer, difficulty: level }, rules).first;
+  }
   if (!others.length) {
     const pick = planWork(project, { difficulty: level }, rules).first;
     return { ...pick, note: '项目里没有别的账号可用，和执行者同一个账号' + (pick.note ? '；' + pick.note : '') };

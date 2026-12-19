@@ -367,7 +367,7 @@ export interface LeadHost {
   file(conversationId: string, path: string): string;
   projects(): LeadProject[];
   /** Branch work must start in an isolated checkout. A handoff reuses its task's checkout. */
-  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; target?: string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; delivery?: StartDelivery }>;
+  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; reviewer?:string; target?: string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; delivery?: StartDelivery }>;
   // (`model`: the model its turn runs on; not given, the account's default.)
   /** 派活选模型 (config.conf): the order account types are tried in and each type's model per 难度; none set, as before. */
   readonly dispatchRules?: () => DispatchRules;

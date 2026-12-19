@@ -1,6 +1,6 @@
 // Runs one Agent Client Protocol (ACP) turn inside the project's persistent
 // container, for every CLI that speaks ACP over stdio: Antigravity (`agy acp`),
-// Kimi Code (`kimi acp`), DeepSeek Harness (`dsh --profile acp`) and Grok (`grok agent stdio`).
+// Kimi Code (`kimi acp`), DeepSeek Harness (`dsh --profile acp`), Grok (`grok agent stdio`), Kiro V3 and Hermes ACP.
 // Port of coderfleet/data/scripts/coderfleet_antigravity_worker.py: same task
 // specification, same stream-json events on stdout, same control mailbox and
 // exit codes (0 done, 143 interrupted, 1 failed). Only Node built-ins may be
@@ -56,6 +56,8 @@ export interface AcpAgent {
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
+  hermes: { label: 'Hermes ACP', command: ['hermes-acp'], requireDefaultMode: true },
+  kiro: { label: 'Kiro V3', command: ['kiro-cli', 'acp', '--agent-engine=v3', '--workspace-trust=untrusted'], requireDefaultMode: false },
   antigravity: {
     label: 'Antigravity', command: ['agy', 'acp'], version: { command: ['agy', '--version'], expected: AGY_VERSION },
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
@@ -635,7 +637,7 @@ export class Turn {
     const model = this.spec.model;
     if (!model) return;
     for (const option of list(session.configOptions)) {
-      if (option.category === 'model' && option.type === 'select') {
+      if ((option.category === 'model' || option.id === 'model') && option.type === 'select') {
         if (option.currentValue !== model) await rpc.request('session/set_config_option', { sessionId: this.sessionId, configId: option.id, value: model });
         return;
       }
@@ -673,9 +675,14 @@ export class Turn {
       ...(this.agentTools ? [{ type: 'http', name: AGENT_SERVER, url: this.agentTools.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.agentTools.token }] }] : []),
     ];
     const params: Json = { cwd: this.spec.cwd, mcpServers };
-    const supplied = this.spec.session_id;
+    const prefix = this.spec.agent === 'hermes' ? 'hermes-acp:' : '';
+    if (this.spec.session_id && (!this.spec.session_id.startsWith(prefix) || this.spec.session_id === prefix)) {
+      throw new AcpError('无法恢复 Hermes ACP 会话，请使用原来的对话');
+    }
+    const supplied = this.spec.session_id.slice(prefix.length);
+    const load = this.spec.agent === 'kiro' && !('resume' in capabilities) && object(initialized.agentCapabilities).loadSession === true;
     if (supplied) {
-      if (!('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the saved session');
+      if (!load && !('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the saved session');
       params.sessionId = supplied;
     }
     const envAuth = this.agent.envAuth;
@@ -683,12 +690,12 @@ export class Turn {
       if (!list(initialized.authMethods).some(method => method.id === envAuth.method)) throw new AcpError(this.agent.label + ' did not advertise ' + envAuth.method + ' authentication');
       await rpc.request('authenticate', { methodId: envAuth.method });
     }
-    const session = await rpc.request(supplied ? 'session/resume' : 'session/new', params);
+    const session = await rpc.request(supplied ? (load ? 'session/load' : 'session/resume') : 'session/new', params);
     if (supplied && session.sessionId !== undefined && session.sessionId !== supplied) throw new AcpError(this.agent.label + ' returned a different session ID on resume');
     this.sessionId = supplied || str(session.sessionId);
     if (!this.sessionId) throw new AcpError(this.agent.label + ' returned no session ID');
-    this.system('coderfleet_acp_session', { session_id: this.sessionId });
-    this.system('coderfleet_session', { session_id: this.sessionId });
+    this.system('coderfleet_acp_session', { session_id: prefix + this.sessionId });
+    this.system('coderfleet_session', { session_id: prefix + this.sessionId });
     try {
       await this.configureMode(rpc, session);
       await this.configureModel(rpc, session);
@@ -762,6 +769,7 @@ export function missingCli(agent: AcpAgent): string {
 }
 
 export async function runWorker(spec: WorkerSpec): Promise<number> {
+  if (spec.agent === 'kiro' || spec.agent === 'hermes') spec = { ...spec, auto: false };
   const helper = takeHelper();
   const mailbox = openMailbox(spec);
   const original = ACP_AGENTS[spec.agent || 'antigravity'];
@@ -786,6 +794,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
   try {
     const ownershipToken = writeState(spec);
     const env: NodeJS.ProcessEnv = { ...process.env, CODERFLEET_SDK_OWNER_TOKEN: ownershipToken };
+    if (spec.agent === 'kiro') delete env.KIRO_API_KEY;
     const args = agent.command.slice(1);
     if (agent.route) {
       delete env.DEEPSEEK_API_KEY;
@@ -834,7 +843,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
       if (!turn.cancelled) turn.system('coderfleet_interrupted');
       return 143;
     }
-    const text = errorMessage(error);
+    const text = (error as NodeJS.ErrnoException).code === 'ENOENT' ? missingCli(agent) : errorMessage(error);
     emit('error', { message: /authentication required/i.test(text) ? text + '：这个账号还没有登录，请在「账号」页点登录' : text });
     return 1;
   } finally {

@@ -230,13 +230,14 @@
           type = item;
           if (!nameTouched) name.value = suggest();
           render();
-        } } }, h('strong', item.label), h('small', item.apiKeyEnv ? 'API Key / 提供商' : item.envAuth ? '登录或 API Key' : item.chat ? '登录账号' : '终端工具'))));
+        } } }, h('strong', item.label), h('small', item.id === 'dsh' ? 'API Key / 提供商' : item.apiKeyEnv ? '仅 API Key' : item.envAuth ? '登录或 API Key' : item.chat ? '登录账号' : '终端工具'))));
         custom = null;
         keyEditor = type.apiKeyEnv ? apiKeyEditor(type.apiKeyEnv) : null;
         if (keyEditor) {
           auth = 'env';
           envField.hidden = true;
           const fields = h('div', keyEditor.node, h('div.hint', type.envHint));
+          if (type.id !== 'dsh') { authField.replaceChildren(fields); return; }
           authField.replaceChildren(segmented([['official', 'DeepSeek 官方'], ['custom', '自定义提供商']], 'official', mode => {
             custom = mode === 'custom' ? providerEditor(null, true) : null;
             if (custom) fields.replaceChildren(custom.node);
@@ -353,7 +354,7 @@
       const row = account => {
         const menuButton = h('button.btn.ghost.icon.small', { title: '更多', 'aria-label': account.name + ' 更多操作', on: { click: () => CF.menu(menuButton, [
           account.usage ? { label: '刷新额度', icon: 'spark', run: () => refreshUsage(account) } : null,
-          account.auth === 'env' ? { label: account.providers ? '模型提供商' : '编辑环境变量', icon: 'key', run: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
+          account.auth === 'env' ? { label: account.providers ? '模型提供商' : account.apiKeyEnv ? '更新 API Key' : '编辑环境变量', icon: 'key', run: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
           '-',
           { label: '删除账号', icon: 'trash', danger: true, run: async () => {
             if (account.projects.length) {

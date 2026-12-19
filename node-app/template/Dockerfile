@@ -1,7 +1,7 @@
 # ============================================================
 #  CoderFleet — 统一工作容器镜像
 #  包含：Python 3.12 / Node.js 24 / Rust / Java 21 + Maven
-#        Codex CLI / Claude Code / OpenCode / Hermes / Grok / Kimi / Pi / DeepSeek Harness
+#        Codex CLI / Claude Code / OpenCode / Hermes / Grok / Kimi / Pi / DeepSeek Harness / Copilot / Kiro / Droid
 #        FFmpeg / LibreOffice (headless) / Playwright + Chromium
 #  平台：linux/amd64 + linux/arm64（多平台镜像）
 # ============================================================
@@ -117,11 +117,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ripgrep \
 # (e.g. PyJWT installed by apt has no RECORD file and cannot be uninstalled by pip)
 RUN python3 -m venv /opt/hermes-venv \
     && /opt/hermes-venv/bin/pip install --no-cache-dir \
-        hermes-agent \
+        'hermes-agent[acp]' \
         anthropic \
         openai \
         google-genai \
         mistralai \
+    && ln -s /opt/hermes-venv/bin/hermes-acp /usr/local/bin/hermes-acp \
     && ln -s /opt/hermes-venv/bin/hermes /usr/local/bin/hermes
 
 # ── Grok Build CLI (xAI，2.x 统一版，原 Cursor CLI 并入) ──
@@ -276,6 +277,31 @@ RUN set -eu; \
     test "$(dsh --version)" = "$DSH_VERSION"; \
     dsh --profile acp --help >/dev/null; \
     rm -rf "$DSH_HOME"
+
+# Copilot's SDK resolves the matching platform runtime from its optional dependencies.
+RUN npm install --prefix /opt/coderfleet --include=optional --no-audit --no-fund @microsoft/copilot-sdk@2.0.16 \
+    && test -d "/opt/coderfleet/node_modules/@microsoft/copilot-sdk-linux-$(node -p process.arch)" \
+    && npm install -g @augmentcode/auggie@1.3.0
+
+# Kiro V3 and Factory Droid. Hashes from the release manifests (x64 baseline works on non-AVX2 hosts).
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) kiro=x86_64; droid=x64-baseline; \
+        kiro_sha=19440f0d36c9812a8707687c57f35bce4568d2d4cec5ef7d2e078c89f8b77cd4; \
+        droid_sha=201531469c2b6dd866511698213b29f497195119d08027b2c947c765d9d744c9 ;; \
+      arm64) kiro=aarch64; droid=arm64; \
+        kiro_sha=6181f9acc24d1f4ed02cfedd03bdbb54281b735da5e83e2afcdb2efa39d84b87; \
+        droid_sha=f38ae6acf87bb07926520f6d68289c9bff74fc4f98fdb82e83e6f59d98d4d40e ;; \
+      *) exit 1 ;; \
+    esac; \
+    stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT; \
+    curl -fsSL --retry 3 "https://prod.download.cli.kiro.dev/stable/3.13.0/kirocli-$kiro-linux.zip" -o "$stage/kiro.zip"; \
+    echo "$kiro_sha  $stage/kiro.zip" | sha256sum --check --status; \
+    unzip -q "$stage/kiro.zip" 'kirocli/bin/*' -d "$stage"; \
+    install -m 0755 "$stage"/kirocli/bin/kiro-cli* /usr/local/bin/; \
+    curl -fsSL --retry 3 "https://downloads.factory.ai/factory-cli/releases/1.38.0/linux/$droid/droid" -o "$stage/droid"; \
+    echo "$droid_sha  $stage/droid" | sha256sum --check --status; \
+    install -m 0755 "$stage/droid" /usr/local/bin/droid
 
 # 容器浏览器的独立 X 显示与窗口管理器（仅通过私有 Unix 套接字连接）
 RUN apt-get update && apt-get install -y --no-install-recommends tigervnc-standalone-server openbox xauth \

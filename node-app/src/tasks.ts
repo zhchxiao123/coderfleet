@@ -27,7 +27,7 @@ const TASKS = '.coderfleet-tasks';
 /** The in-container worker for each account type that supports conversations. */
 const WORKERS: Readonly<Record<string, string>> = {
   claude: 'claude-worker.js', codex: 'codex-worker.js', opencode: 'opencode-worker.js', pi: 'pi-worker.js', hermes: 'hermes-worker.js',
-  antigravity: 'acp-worker.js', kimi: 'acp-worker.js', dsh: 'acp-worker.js', grok: 'acp-worker.js',
+  antigravity: 'acp-worker.js', kimi: 'acp-worker.js', kiro: 'acp-worker.js', droid: 'droid-worker.js', copilot: 'copilot-worker.js', dsh: 'acp-worker.js', grok: 'acp-worker.js',
 };
 /**
  * Account types whose worker, in auto mode, still asks before what the fixed rules name (fixed-rules.ts): only these
@@ -239,13 +239,14 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
     }
     // Converted history events (Python logs) carry no task ID.
     if (event.task_id !== turn.id && event.history !== true) return false;
+    const manual = turn.type === 'copilot' || turn.type === 'kiro' || turn.type === 'hermes' ? { manualOnly: true } : {};
     switch (event.subtype) {
       case 'coderfleet_session':
       case 'coderfleet_acp_session': turn.sessionId = text(event.session_id) || turn.sessionId; return true;
       case 'coderfleet_question_pending': {
         // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: askedAt(turn, event) };
+        turn.permission = { ...manual, id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: askedAt(turn, event) };
         if (text(event.tool_use_id)) setTool(turn, toolId, 'waiting');
         return true;
       }
@@ -267,7 +268,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
         const details = JSON.stringify(event.tool_input ?? {}, null, 2).slice(0, 16_000);
         // Claude reports the tool-use ID as the approval ID; Antigravity sends it separately.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: askedAt(turn, event) };
+        turn.permission = { ...manual, id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: askedAt(turn, event) };
         setTool(turn, toolId, 'waiting');
         return true;
       }
@@ -436,7 +437,7 @@ export class TaskRunner {
         state_path: inside(turn.id + '.sdk-state.json'), control_module: inside(bundleName + '/control.js'),
         control_directory: inside(turn.id + '.control'), control_token: turn.controlToken,
         permission_timeout: PERMISSION_TIMEOUT_SECONDS, sdk_directory: inside(bundleName + '/claude-agent-sdk'),
-        vendor_directory: inside(bundleName), agent: project.account.type,
+        vendor_directory: inside(bundleName), project_id: turn.projectId, agent: project.account.type,
       }));
       turn.launchedAt = new Date().toISOString();
       this.store.saveTurn(turn);

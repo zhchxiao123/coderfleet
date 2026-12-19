@@ -615,6 +615,8 @@
         CF.picker(accountChip, { items, placeholder: fixed ? '搜索模型' : '搜索账号或模型', onPick: async item => {
           if (item.account !== accountName()) {
             pickedAccount = item.account;
+            jobOffered = account()?.type !== 'droid';
+            setJobWanted(jobOffered && jobWanted);
             loadJobSupport();
           }
           showModels(modelSelect, lists[offered.findIndex(entry => entry.name === item.account)]);
@@ -648,7 +650,8 @@
       ], { alignStart: true }) } }, CF.icon('plus', 16));
       // Auto mode: tools run without asking (Python `auto`), remembered per project.
       const autoKey = 'cf.auto:' + CF.state.backendId + ':' + projectId;
-      const autoOn = () => autoButton.getAttribute('aria-pressed') === 'true';
+      const manualOnly = () => ['kiro', 'copilot', 'droid'].includes(account()?.type);
+      const autoOn = () => !manualOnly() && autoButton.getAttribute('aria-pressed') === 'true';
       const toggleAuto = () => {
         const next = !autoOn();
         try { localStorage.setItem(autoKey, next ? '1' : ''); } catch { /* storage unavailable */ }
@@ -734,9 +737,9 @@
         renderSwitches();
       };
       // While a job is open its messages go to it: neither switch is offered then.
-      let jobOffered = conversation?.job !== 'open';
+      let jobOffered = false;
       let jobSupport = { supported: false, reason: '' };
-      const autoOffered = () => jobOffered && !jobWanted;
+      const autoOffered = () => !manualOnly() && jobOffered && !jobWanted;
       const toggleJob = () => {
         if (!jobWanted && !jobSupport.supported) { CF.toast('在独立分支上做用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), { error: true }); return; }
         setJobWanted(!jobWanted);
@@ -750,7 +753,6 @@
         autoButton.hidden = !(autoOffered() && autoOn());
         jobToggle.hidden = !(jobOffered && jobWanted);
       };
-      setAuto(Boolean(savedAuto));
       const loadJobSupport = () => {
         if (!projectId) return;
         const asked = accountName();
@@ -772,6 +774,8 @@
         reveal: conversation ? view.turnId || '' : '' };
       if (projectId) { try { localStorage.setItem(lastKey(), projectId); } catch { /* storage unavailable */ } }
       const current = session;
+      jobOffered = conversation?.job !== 'open' && account()?.type !== 'droid';
+      setAuto(Boolean(savedAuto));
       loadJobSupport();
       textarea.value = drafts.get(key) || '';
 
@@ -1248,7 +1252,7 @@
           const first = !current.job && job;
           current.job = job;
           // While a job is open its messages go to it; once closed, the next can start here.
-          jobOffered = !jobIsOpen();
+          jobOffered = !jobIsOpen() && account()?.type !== 'droid';
           renderSwitches();
           renderHeader();
           renderJobLines();

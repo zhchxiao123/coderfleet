@@ -7,7 +7,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
-import { ACCOUNT_TYPES, accountType } from './accounts.js';
+import { EXPLICIT_ACCOUNTS, ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
   CONTAINER_LOCALES, containerLocale, addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMergeBranch, projectMountSpecs, setProjectHelper, setProjectMergeBranch, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
@@ -295,8 +295,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    */
   const conversationAccount = (target: WorkspaceProject, conversation: Pick<Conversation, 'account' | 'type'>): Account | undefined => {
     let own = target.accounts.find(item => item.name === conversation.account);
-    // A Harness conversation is bound to an account-specific provider.
-    if (!own && conversation.type && conversation.type !== 'dsh') own = target.accounts.find(item => item.type === conversation.type);
+    // Provider credentials and the new native session stores are bound to the original account.
+    if (!own && conversation.type && conversation.type !== 'dsh' && !EXPLICIT_ACCOUNTS.has(conversation.type)) own = target.accounts.find(item => item.type === conversation.type);
     // Records from before conversations carried a type belong to the project's first account.
     if (!conversation.type && !conversation.account) own = target.accounts[0];
     return own && chatAccount(own) && (!conversation.type || own.type === conversation.type) ? own : undefined;
@@ -752,7 +752,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const turn: Turn = {
       instruction,
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
-      account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
+      account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: !EXPLICIT_ACCOUNTS.has(target.account.type) && (input.auto || Boolean(job)),
       requestedModel: target.account.type === 'dsh' ? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
         input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
       status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
@@ -896,6 +896,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // { job: true }: 做完为止. This message opens a worktree and branch for the conversation,
     // new or already going (its agent session is resumed there), also after an earlier job of
     // it was closed. While a job is open the message just goes to it.
+    if (sender.type === 'droid' && input.job) throw new HttpError(400, 'Droid 只支持只读分析和复审');
     const jobStart = input.job && !(last && jobOpen(last));
     // Claude Code's slash commands: refused here, for every sender, when Claude Code would not run it as one.
     const slash = SLASH_TYPES.has(conversationProject(conversation).account.type) && Boolean(slashName(prompt));
@@ -1158,6 +1159,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     start: async (projectId, account, words, attachments, mode, model) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
+      if (target.account.type === 'droid' && (!mode.answer || mode.job || mode.reuse)) throw new LeadError('Droid 只能接手只读分析');
       const support = mode.job ? await jobs.support(target) : { supported: false, reason: '' };
       if (mode.job && !mode.reuse && !support.supported) throw new LeadError('无法隔离开发，未改动项目目录：' + support.reason);
       if (lead.taskPaused(mode.taskId)) throw new LeadError('任务已暂停');
@@ -1181,7 +1183,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         }
         // Auto mode for an account whose auto mode keeps the fixed rules (Claude, Codex, Grok, Antigravity), where only what they
         // name still asks; for the others 领航 answers the conversation's approvals itself.
-        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, owner:{taskId:mode.taskId,reviewPolicy:mode.reviewPolicy || 'auto'}, answer: !job && mode.answer, target: mode.target });
+        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, owner:{taskId:mode.taskId,reviewPolicy:mode.reviewPolicy || 'auto', reviewer:mode.reviewer}, answer: !job && mode.answer, target: mode.target });
         const made = job ? jobs.get(conversation.id) : undefined;
         const delivery = made && delivers(made) ? { branch: made.branch, start: made.baseBranch, base: made.base, checkout: made.checkout ?? '', target: made.target as string, from: made.targetFrom ?? 'user' as const } : undefined;
         return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason, ...(delivery ? { delivery } : {}) };
@@ -2163,6 +2165,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const named = url.searchParams.get('account');
       const target = named === null ? chatProject(name as string) ?? project(name as string) : chatProject(name as string, named);
       if (!target) throw new HttpError(404, '项目里没有这个账号，或它不支持对话');
+      if (target.account.type === 'droid') return { supported: false, reason: 'Droid 只支持只读分析和复审' };
       return jobs.support(target);
     }],
     ['GET', /^conversations\/([\w-]+)\/job$/, async (_request, [id]) => {

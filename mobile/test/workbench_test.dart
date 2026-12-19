@@ -191,6 +191,7 @@ void main() {
             'operations': [],
             'accountTypes': [
               {'id': 'codex', 'label': 'Codex CLI'},
+              {'id': 'copilot', 'label': 'GitHub Copilot', 'apiKeyEnv': 'COPILOT_GITHUB_TOKEN', 'chat': true, 'envAuth': true},
               {
                 'id': 'dsh',
                 'label': 'DeepSeek Harness',
@@ -329,6 +330,16 @@ void main() {
       'env': {'DEEPSEEK_API_KEY': 'sk-fixture'},
     });
     expect(requests, isNot(contains('POST accounts/ds/login')));
+    await tester.tap(find.byTooltip('添加账号'));
+    await settle(tester);
+    await tap('GitHub Copilot');
+    expect(find.text('DeepSeek 官方'), findsNothing);
+    expect(find.text('在终端登录'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField).last).obscureText, isTrue);
+    await tester.enterText(find.byType(TextField).last, 'test-token');
+    await tap('添加并配置');
+    expect(created['accounts']['env'], {'COPILOT_GITHUB_TOKEN': 'test-token'});
+    expect(created['accounts']['auth'], 'env');
     await tester.tap(find.byTooltip('添加账号'));
     await settle(tester);
     await tap('DeepSeek Harness');
