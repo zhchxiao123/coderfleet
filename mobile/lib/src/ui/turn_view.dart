@@ -7,8 +7,6 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
@@ -17,7 +15,7 @@ import 'streaming_answer.dart';
 import 'theme.dart';
 import '../clock.dart';
 
-export 'file_view.dart' show saveSentFile, shareFile;
+export 'file_view.dart' show Answer, saveSentFile, shareFile;
 
 /// Fetches uploaded images once per path: a project's for the conversation view, 领航's when [projectId] is null.
 class UploadCache {
@@ -449,90 +447,6 @@ class _ThumbState extends State<Thumb> {
       ),
     );
   }
-}
-
-class Answer extends StatelessWidget {
-  const Answer({super.key, required this.text, this.onConversation});
-  final String text;
-  /// Opens a conversation the text names with a `conv:<id>` link (领航's words); without it such links stay inert.
-  final void Function(String conversationId)? onConversation;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text);
-    // The menu is built in the overlay, outside this message: what it copies whole is read here.
-    final whole = WholeMessage.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: MarkdownBody(
-        data: text, selectable: true,
-        // A long press on the words: the system's menu, plus 复制整条 inside a whole message (WholeMessage).
-        contextMenuBuilder: (menuContext, state) => copyMenu(menuContext, state, whole),
-        // An image the words point to is not fetched (as on the desktop): it shows as a link to open in the browser.
-        imageBuilder: (uri, title, alt) => _ImageLink(uri: uri, label: (alt ?? '').trim().isNotEmpty ? alt!.trim() : (title ?? '').trim().isNotEmpty ? title!.trim() : '图片'),
-        styleSheet: MarkdownStyleSheet(
-          p: base, listBullet: base, a: base.copyWith(color: palette.accent),
-          h1: base.copyWith(fontSize: 21, fontWeight: FontWeight.w700), h2: base.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700),
-          h3: base.copyWith(fontSize: 16.5, fontWeight: FontWeight.w600),
-          code: mono.copyWith(color: palette.text, backgroundColor: palette.fill),
-          codeblockDecoration: BoxDecoration(color: palette.code, borderRadius: BorderRadius.circular(12)),
-          codeblockPadding: const EdgeInsets.all(12),
-          blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 3))),
-          blockquotePadding: const EdgeInsets.only(left: 12),
-          blockquote: base.copyWith(color: palette.text2),
-          tableBorder: TableBorder.all(color: palette.line), tableHead: base.copyWith(fontWeight: FontWeight.w600),
-          tableBody: base.copyWith(fontSize: 14), tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        ),
-        // Links open in the phone's browser; anything that is not a web address stays inert.
-        onTapLink: (_, href, _) {
-          final conversation = RegExp(r'^conv:([\w-]+)$').firstMatch(href ?? '')?.group(1);
-          if (conversation != null) return onConversation?.call(conversation);
-          final uri = Uri.tryParse(href ?? '');
-          if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) launchUrl(uri, mode: LaunchMode.externalApplication).ignore();
-        },
-        builders: {'pre': _CodeBlock(palette)},
-      ),
-    );
-  }
-}
-
-/// An image of an answer's Markdown, not fetched: its words as a link that opens a web address in the browser.
-class _ImageLink extends StatelessWidget {
-  const _ImageLink({required this.uri, required this.label});
-  final Uri uri;
-  final String label;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final web = uri.isScheme('http') || uri.isScheme('https');
-    return GestureDetector(
-      onTap: web ? () => launchUrl(uri, mode: LaunchMode.externalApplication).ignore() : null,
-      child: Text.rich(TextSpan(children: [
-        WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.image_outlined, size: 15, color: web ? palette.accent : palette.text3)),
-        TextSpan(text: ' $label', style: TextStyle(color: web ? palette.accent : palette.text3)),
-      ])),
-    );
-  }
-}
-
-/// Code blocks scroll sideways inside their own box, in light text on a dark background.
-class _CodeBlock extends MarkdownElementBuilder {
-  _CodeBlock(this.palette);
-  final Palette palette;
-  @override
-  bool isBlockElement() => true;
-
-  @override
-  Widget? visitText(text, preferredStyle) => Container(
-        width: double.infinity,
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: palette.code, borderRadius: BorderRadius.circular(12)),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Text(text.text.replaceAll(RegExp(r'\n$'), ''), style: mono.copyWith(color: const Color(0xFFE3E7EF), backgroundColor: Colors.transparent)),
-        ),
-      );
 }
 
 const _toolLabels = {

@@ -1,12 +1,15 @@
 // What a message's files and words offer beyond showing them, alike in a conversation and in 领航: an image full screen (zoom,
-// 还原, save, share), a file previewed as the App's file panel shows it (HTML as its source) and saved, and 复制整条 on the
-// long-press menu of a message's text.
+// 还原, save, share), a file previewed as the App's file panel shows it (Markdown rendered, HTML as its source) and saved,
+// Markdown rendering shared with chat answers, and 复制整条 on the long-press menu of a message's text.
 
+// flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
@@ -158,6 +161,97 @@ class _ImageViewerState extends State<ImageViewer> {
       );
 }
 
+// ── Markdown ──
+
+/// Markdown text rendered in the App's style (following light/dark [Palette]): headings, lists, code blocks, tables, links.
+/// Shared by chat answers and Markdown file previews.
+class Answer extends StatelessWidget {
+  const Answer({super.key, required this.text, this.onConversation, this.padding = const EdgeInsets.only(bottom: 8)});
+  final String text;
+  /// Opens a conversation the text names with a `conv:<id>` link (领航's words); without it such links stay inert.
+  final void Function(String conversationId)? onConversation;
+  final EdgeInsetsGeometry padding;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text);
+    // The menu is built in the overlay, outside this message: what it copies whole is read here.
+    final whole = WholeMessage.of(context);
+    return Padding(
+      padding: padding,
+      child: MarkdownBody(
+        data: text, selectable: true,
+        // A long press on the words: the system's menu, plus 复制整条 inside a whole message (WholeMessage).
+        contextMenuBuilder: (menuContext, state) => copyMenu(menuContext, state, whole),
+        // An image the words point to is not fetched (as on the desktop): it shows as a link to open in the browser.
+        imageBuilder: (uri, title, alt) => _ImageLink(uri: uri, label: (alt ?? '').trim().isNotEmpty ? alt!.trim() : (title ?? '').trim().isNotEmpty ? title!.trim() : '图片'),
+        styleSheet: MarkdownStyleSheet(
+          p: base, listBullet: base, a: base.copyWith(color: palette.accent), checkbox: base.copyWith(color: palette.accent),
+          h1: base.copyWith(fontSize: 21, fontWeight: FontWeight.w700), h2: base.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700),
+          h3: base.copyWith(fontSize: 16.5, fontWeight: FontWeight.w600), h4: base.copyWith(fontSize: 15.5, fontWeight: FontWeight.w600),
+          h5: base.copyWith(fontSize: 14.5, fontWeight: FontWeight.w600), h6: base.copyWith(fontSize: 14, fontWeight: FontWeight.w600, color: palette.text2),
+          code: mono.copyWith(color: palette.text, backgroundColor: palette.fill),
+          codeblockDecoration: BoxDecoration(color: palette.code, borderRadius: BorderRadius.circular(12)),
+          codeblockPadding: const EdgeInsets.all(12),
+          blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 3))),
+          blockquotePadding: const EdgeInsets.only(left: 12),
+          blockquote: base.copyWith(color: palette.text2),
+          horizontalRuleDecoration: BoxDecoration(border: Border(top: BorderSide(color: palette.line))),
+          tableBorder: TableBorder.all(color: palette.line), tableHead: base.copyWith(fontWeight: FontWeight.w600),
+          tableBody: base.copyWith(fontSize: 14), tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        ),
+        // Links open in the phone's browser; anything that is not a web address stays inert.
+        onTapLink: (_, href, _) {
+          final conversation = RegExp(r'^conv:([\w-]+)$').firstMatch(href ?? '')?.group(1);
+          if (conversation != null) return onConversation?.call(conversation);
+          final uri = Uri.tryParse(href ?? '');
+          if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) launchUrl(uri, mode: LaunchMode.externalApplication).ignore();
+        },
+        builders: {'pre': _CodeBlock(palette)},
+      ),
+    );
+  }
+}
+
+/// An image of an answer's Markdown, not fetched: its words as a link that opens a web address in the browser.
+class _ImageLink extends StatelessWidget {
+  const _ImageLink({required this.uri, required this.label});
+  final Uri uri;
+  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final web = uri.isScheme('http') || uri.isScheme('https');
+    return GestureDetector(
+      onTap: web ? () => launchUrl(uri, mode: LaunchMode.externalApplication).ignore() : null,
+      child: Text.rich(TextSpan(children: [
+        WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.image_outlined, size: 15, color: web ? palette.accent : palette.text3)),
+        TextSpan(text: ' $label', style: TextStyle(color: web ? palette.accent : palette.text3)),
+      ])),
+    );
+  }
+}
+
+/// Code blocks scroll sideways inside their own box, in light text on a dark background.
+class _CodeBlock extends MarkdownElementBuilder {
+  _CodeBlock(this.palette);
+  final Palette palette;
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget? visitText(text, preferredStyle) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: palette.code, borderRadius: BorderRadius.circular(12)),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Text(text.text.replaceAll(RegExp(r'\n$'), ''), style: mono.copyWith(color: const Color(0xFFE3E7EF), backgroundColor: Colors.transparent)),
+        ),
+      );
+}
+
 // ── Files ──
 
 /// Opens a file as the App's file panel shows it: [load] reads the preview, [read] the whole file to save.
@@ -165,8 +259,8 @@ Future<void> openFile(BuildContext context, {required String name, required Futu
     required Future<({String name, Uint8List bytes})> Function() read}) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileView(name: name, load: load, read: read)));
 
-/// A file: an image (tap for full screen), text, or HTML as its source (nothing of it runs here; the desktop App can draw it);
-/// a binary file only named. 下载 saves it whole. A failure says so and still offers 下载.
+/// A file: an image (tap for full screen), text, Markdown rendered, or HTML as its source (nothing of it runs here; the desktop
+/// App can draw it); a binary file only named. 复制 copies text as-is; 下载 saves it whole. A failure says so and still offers 下载.
 class FileView extends StatefulWidget {
   const FileView({super.key, required this.name, required this.load, required this.read});
   final String name;
@@ -194,53 +288,75 @@ class _FileViewState extends State<FileView> {
     }
   }
 
+  Future<void> _copy(String content) async {
+    await Clipboard.setData(ClipboardData(text: content));
+    if (mounted) showMessage(context, '已复制');
+  }
+
+  Widget _body(BuildContext context, AsyncSnapshot<FilePreview> snapshot, Palette palette, TextStyle note) {
+    if (snapshot.hasError) {
+      final error = snapshot.error;
+      return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(
+          '读取失败：${error is BackendError ? error.message : error}。可以试试右上角的下载。', textAlign: TextAlign.center, style: note)));
+    }
+    final file = snapshot.data;
+    if (file == null) return const Center(child: CircularProgressIndicator.adaptive());
+    if (file.kind == 'image' && file.bytes != null) {
+      return GestureDetector(onTap: () => openImage(context, file.bytes!, name: widget.name),
+          child: Center(child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(file.bytes!))));
+    }
+    if (file.video != null) return VideoView(source: file.video!);
+    if (file.kind != 'text') {
+      return Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(padding: const EdgeInsets.all(24),
+          child: Text('这个文件不能在手机上预览，可以下载后用别的 App 打开。', textAlign: TextAlign.center, style: note)),
+      ));
+    }
+    final fileName = widget.name.isNotEmpty ? widget.name : file.name;
+    final html = RegExp(r'\.html?$', caseSensitive: false).hasMatch(fileName);
+    final markdown = RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(fileName);
+    return Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 820),
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        if (html) Padding(padding: const EdgeInsets.only(bottom: 10),
+            child: Text('这是网页的源码，这里不运行它。要看效果，在电脑上的 App 里预览，或下载后用浏览器打开。', style: note)),
+        if (markdown)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12)),
+            child: Answer(text: file.content, padding: EdgeInsets.zero),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+            child: SelectableText(file.content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
+          ),
+        if (file.truncated) Padding(padding: const EdgeInsets.only(top: 10), child: Text('只显示了前 512 KB。', style: note)),
+      ]),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final note = TextStyle(color: palette.text3, fontSize: 13);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
-        IconButton(tooltip: '下载', onPressed: saving ? null : _save,
-            icon: saving ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3)) : const Icon(Icons.download_rounded)),
-      ]),
-      body: FutureBuilder<FilePreview>(
-        future: preview,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            final error = snapshot.error;
-            return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(
-                '读取失败：${error is BackendError ? error.message : error}。可以试试右上角的下载。', textAlign: TextAlign.center, style: note)));
-          }
-          final file = snapshot.data;
-          if (file == null) return const Center(child: CircularProgressIndicator.adaptive());
-          if (file.kind == 'image' && file.bytes != null) {
-            return GestureDetector(onTap: () => openImage(context, file.bytes!, name: widget.name),
-                child: Center(child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(file.bytes!))));
-          }
-          if (file.video != null) return VideoView(source: file.video!);
-          if (file.kind != 'text') {
-            return Center(child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Padding(padding: const EdgeInsets.all(24),
-                child: Text('这个文件不能在手机上预览，可以下载后用别的 App 打开。', textAlign: TextAlign.center, style: note)),
-            ));
-          }
-          final html = RegExp(r'\.html?$', caseSensitive: false).hasMatch(widget.name);
-          return Center(child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: ListView(padding: const EdgeInsets.all(16), children: [
-              if (html) Padding(padding: const EdgeInsets.only(bottom: 10),
-                  child: Text('这是网页的源码，这里不运行它。要看效果，在电脑上的 App 里预览，或下载后用浏览器打开。', style: note)),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
-                child: SelectableText(file.content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
-              ),
-              if (file.truncated) Padding(padding: const EdgeInsets.only(top: 10), child: Text('只显示了前 512 KB。', style: note)),
-            ]),
-          ));
-        },
-      ),
+    return FutureBuilder<FilePreview>(
+      future: preview,
+      builder: (context, snapshot) {
+        final file = snapshot.data;
+        final textFile = file != null && file.kind == 'text';
+        return Scaffold(
+          appBar: AppBar(title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
+            if (textFile)
+              IconButton(tooltip: '复制', onPressed: () => _copy(file.content), icon: const Icon(Icons.copy_rounded)),
+            IconButton(tooltip: '下载', onPressed: saving ? null : _save,
+                icon: saving ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3)) : const Icon(Icons.download_rounded)),
+          ]),
+          body: _body(context, snapshot, palette, note),
+        );
+      },
     );
   }
 }
