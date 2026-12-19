@@ -39,6 +39,7 @@ extension _Settings on _WorkbenchState {
       group([
         row(Icons.alarm, '定时任务', widget.schedules),
         row(Icons.explore_outlined, '领航开关', lead),
+        row(Icons.notifications_outlined, '领航通知', notifications, note: '锁屏提醒 · ntfy'),
         row(Icons.alt_route, '调度规则', dispatch),
         row(Icons.computer, '机器助手', helper),
       ]),
@@ -50,6 +51,18 @@ extension _Settings on _WorkbenchState {
       ]),
     ];
   }
+
+  Future<void> notifications() => run(() async {
+    final client = api;
+    final current = asMap(await client.manage('GET', 'lead-notifications'));
+    if (!mounted || api != client) return;
+    await showAdaptiveSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => LeadNotificationSettings(client: client, current: current),
+    );
+  });
 
   Future<void> checkUpdates() => run(() async {
     final updates = Updates.fromJson(asMap(await api.manage('POST', 'updates/check')));
@@ -702,6 +715,101 @@ extension _Settings on _WorkbenchState {
             mutate('model-uses', method: 'PUT', body: {use: name});
           }),
       ],
+    );
+  }
+}
+
+class LeadNotificationSettings extends StatefulWidget {
+  const LeadNotificationSettings({super.key, required this.client, required this.current});
+  final BackendClient client;
+  final Json current;
+
+  @override
+  State<LeadNotificationSettings> createState() => _LeadNotificationSettingsState();
+}
+
+class _LeadNotificationSettingsState extends State<LeadNotificationSettings> {
+  late bool enabled = widget.current['enabled'] == true;
+  final url = TextEditingController();
+  final token = TextEditingController();
+  bool saving = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    url.dispose();
+    token.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    setState(() => saving = true);
+    try {
+      await widget.client.manage('PUT', 'lead-notifications', body: {
+        'enabled': enabled,
+        if (url.text.trim().isNotEmpty) 'url': url.text.trim(),
+        if (token.text.trim().isNotEmpty) 'token': token.text.trim(),
+      });
+      if (mounted) Navigator.pop(context);
+    } on BackendError catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = widget.current;
+    final configured = current['configured'] == true;
+    final hasToken = current['hasToken'] == true;
+    final status = [
+      configured ? '地址已保存' : '尚未配置',
+      if (configured) hasToken ? '已设令牌' : '未设令牌',
+      if (current['last'] != '') current['last'],
+    ].join(' · ');
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 8, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('领航通知', style: Theme.of(context).textTheme.titleLarge),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('通过 ntfy 接收锁屏提醒'),
+              subtitle: Text(status),
+              value: enabled,
+              onChanged: saving ? null : (value) => setState(() => enabled = value),
+            ),
+            const Text('在手机的 ntfy 应用订阅同一主题。待审批、验收、任务卡住或失败时发送简短提醒，审批仍在 CoderFleet 里处理。'),
+            const SizedBox(height: 18),
+            TextField(
+              controller: url,
+              enabled: !saving,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(labelText: '主题地址', hintText: configured ? '留空保留原地址' : 'HTTPS 地址，含主题名', border: const OutlineInputBorder()),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: token,
+              enabled: !saving,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(labelText: '访问令牌（可选）', hintText: hasToken ? '留空保留原令牌' : '只填令牌本身', border: const OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            Text('请使用私有或随机主题。地址和令牌只保存在后端，更换地址时需重填令牌。', style: TextStyle(color: context.palette.text2, fontSize: 13)),
+            if (error.isNotEmpty) Text(error, style: TextStyle(color: context.palette.red)),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: saving ? null : save, child: Text(saving ? '保存中…' : '保存')),
+          ],
+        ),
+      ),
     );
   }
 }

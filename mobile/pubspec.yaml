@@ -45,6 +45,9 @@ dependencies:
   shared_preferences: ^2.5.6
   file_picker: ^13.4.1
   flutter_local_notifications: ^23.0.4
+  # Check KeyguardManager in the notification engine, without a foreground Activity.
+  jni: ^1.2.1
+  jni_flutter: ^1.1.0
   url_launcher: ^6.3.3
   share_plus: ^13.3.1
   # The workspace's time zone (GET time-zone): times are shown on its clock, as on the desktop.
