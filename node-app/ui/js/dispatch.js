@@ -76,13 +76,13 @@
           h('span.badge.type-' + type.id, type.label),
           ranked && index === 0 ? h('span.dispatch-first', '首选') : null,
           h('span.dispatch-acts',
-            h('button.btn.ghost.small', { title: '上移', disabled: index === 0 || null, on: { click: event => move(list, index, -1, event.currentTarget) } }, '↑'),
-            h('button.btn.ghost.small', { title: '下移', disabled: index === list.length - 1 || null, on: { click: event => move(list, index, 1, event.currentTarget) } }, '↓'))))),
+            h('button.btn.ghost.small', { title: '上移', 'aria-label': '上移 ' + type.label, disabled: index === 0 || null, on: { click: event => move(list, index, -1, event.currentTarget) } }, '↑'),
+            h('button.btn.ghost.small', { title: '下移', 'aria-label': '下移 ' + type.label, disabled: index === list.length - 1 || null, on: { click: event => move(list, index, 1, event.currentTarget) } }, '↓'))))),
         ranked ? h('div.dispatch-reset', h('button.btn.ghost.small', { on: { click: event => save({ order: [], models: rules.models }, event.currentTarget) } }, '不按顺序，用项目常用的账号')) : null,
         h('div.dispatch-sub', '每一档用哪个模型', h('span', '空着就用账号自己的默认模型')),
-        h('table.dispatch-table',
+        h('div.dispatch-table-wrap', h('table.dispatch-table',
           h('thead', h('tr', h('th', ''), LEVELS.map(level => h('th', level)))),
-          h('tbody', list.map(type => h('tr', h('td', h('span.badge.type-' + type.id, type.label)), LEVELS.map((_, index) => h('td', cell(type, index))))))),
+          h('tbody', list.map(type => h('tr', h('td', h('span.badge.type-' + type.id, type.label)), LEVELS.map((_, index) => h('td', cell(type, index)))))))),
         ...list.filter(type => type.problem || !type.takes).map(type => h('p.dispatch-note', type.label + '：' + (type.takes ? type.problem + '；可以直接填模型名' : '不能指定模型，总用它自己的默认'))),
         h('div.dispatch-preview', ranked && first
           ? ['现在的设置下：', LEVELS.map((level, index) => h('span', level + ' → ' + first.label + ' · ' + name(first, index)))]

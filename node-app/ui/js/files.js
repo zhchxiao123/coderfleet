@@ -151,7 +151,7 @@
       if (entries === undefined) return [note(depth, '正在读取…')];
       if (typeof entries === 'string') return [note(depth, '读取失败：' + entries)];
       const shown = text ? entries.filter(entry => keeps(entry, text)) : entries;
-      if (!shown.length) return text && depth ? [] : [note(depth, text ? '没有匹配的文件。' : '空文件夹。')];
+      if (!shown.length) return text && depth ? [] : [note(depth, text ? '已展开目录中没有匹配的文件（先展开文件夹再筛选）。' : '空文件夹。')];
       return shown.flatMap(entry => {
         // With the filter on, a folder kept for what is inside it is shown open.
         const open = entry.isDir && (expanded.has(entry.path) || Boolean(text && !entry.name.toLowerCase().includes(text)));
@@ -212,10 +212,17 @@
     const name = path.split('/').pop() || path;
     const extension = /\.([A-Za-z0-9]{1,6})$/.exec(name)?.[1]?.toUpperCase() || '';
     const entry = { name, path, size: null };
-    const saveButton = h('button.btn.small', { title: '保存到本机', on: { click: event => { event.stopPropagation(); void CF.busy(saveButton, () => save(projectId, path)); } } }, CF.icon('download', 13), '下载');
-    return h('div.send-card', { role: 'button', tabIndex: 0, title: '预览 ' + path, on: { click: () => { if (!CF.dock?.openFile(projectId, path)) preview(projectId, entry); } } },
-      h('span.file-icon', CF.icon('file', 20), extension ? h('small', extension) : null),
-      h('span.send-meta', h('strong', name), h('small', path)), saveButton);
+    const openCard = () => { if (!CF.dock?.openFile(projectId, path)) preview(projectId, entry); };
+    const saveButton = h('button.btn.small', { type: 'button', title: '保存到本机', on: { click: event => { event.stopPropagation(); void CF.busy(saveButton, () => save(projectId, path)); } } }, CF.icon('download', 13), '下载');
+    return h('div.send-card', {
+      role: 'button', tabIndex: 0, title: '预览 ' + path,
+      on: {
+        click: openCard,
+        keydown: event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openCard(); } },
+      },
+    },
+    h('span.file-icon', CF.icon('file', 20), extension ? h('small', extension) : null),
+    h('span.send-meta', h('strong', name), h('small', path)), saveButton);
   }
 
   function sent(turn, path) {

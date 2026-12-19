@@ -224,24 +224,25 @@ extension _Settings on _WorkbenchState {
     );
   });
   Future<void> revoke(Json d) async {
-    if (!await confirmAction(context, '吊销设备', '吊销 ${d['name']} 的访问权限？', action: '吊销') || !mounted) return;
+    if (!await confirmAction(context, '吊销设备', '吊销 ${d['name']} 的访问权限？', action: '吊销', danger: true) || !mounted) return;
     await mutate("devices/${d['id']}", method: 'DELETE', message: '已吊销');
   }
 
   Future<void> addUrl(Json data) async {
-    final value = await edit(context, '已有服务地址', {'urlText': 'HTTPS 地址', 'label': '名称'});
+    final value = await edit(
+      context,
+      '已有服务地址',
+      {'urlText': 'HTTPS 地址', 'label': '名称'},
+      validate: (v) => !v['urlText'].toString().trim().startsWith('https://') ? '请填写以 https:// 开头的地址' : '',
+    );
     if (!mounted || value == null) return;
-    if (!value['urlText'].trim().startsWith('https://')) {
-      showMessage(context, '请填写 HTTPS 地址');
-      return;
-    }
     await mutate(
       'mobile',
       method: 'PUT',
       body: {
         'addresses': [
           ...records(data['extra']),
-          {'url': value['urlText'], 'label': value['label']},
+          {'url': value['urlText'].toString().trim(), 'label': value['label']},
         ],
       },
     );
@@ -269,6 +270,7 @@ extension _Settings on _WorkbenchState {
         (close) => [
           row(Icons.copy, '复制配对链接', () async {
             await Clipboard.setData(ClipboardData(text: result['link']));
+            if (mounted) showMessage(context, '已复制配对链接');
             close();
           }, note: value['access'] == 'full' ? '一次有效，10 分钟后过期。' : '含长期对话令牌，可在设备列表中吊销。'),
         ],
@@ -393,13 +395,24 @@ extension _Settings on _WorkbenchState {
         for (final item in entries)
           ListTile(
             title: SelectableText((asMap(item['args'])['argv'] as List?)?.join(' ') ?? item['tool'] ?? '', style: mono),
-            subtitle: Text(
-              "${elapsedLabel(item['time'])} · ${item['label'] ?? item['task'] ?? ''} · ${item['verdict'] == 'deny'
-                  ? '没有运行'
-                  : item['exit_code'] == null
-                  ? '已放行'
-                  : '退出码 ${item['exit_code']}'}",
-            ),
+            subtitle: Text.rich(TextSpan(children: [
+              TextSpan(text: "${elapsedLabel(item['time'])} · ${item['label'] ?? item['task'] ?? ''} · "),
+              TextSpan(
+                text: item['verdict'] == 'deny'
+                    ? '已拒绝'
+                    : item['exit_code'] == null
+                    ? '已放行'
+                    : '退出码 ${item['exit_code']}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: item['verdict'] == 'deny'
+                      ? context.palette.red
+                      : item['exit_code'] != null && item['exit_code'] != 0
+                      ? context.palette.amber
+                      : context.palette.green,
+                ),
+              ),
+            ])),
           ),
       ],
     );
@@ -493,18 +506,15 @@ extension _Settings on _WorkbenchState {
       showMessage(context, '还没有能对话的账号。');
       return;
     }
-    final order = List<String>.from(data['order']);
-    final sorted = pinnedFirst(types, order, (e) => e['id']);
-    final models = asMap(data['models']);
+    var order = List<String>.from(data['order']);
+    var sorted = pinnedFirst(types, order, (e) => e['id']);
+    var models = Map<String, dynamic>.from(asMap(data['models']));
     const levels = ['简单', '一般', '难'];
     Future<void> save(List<String> next, Json entries) async {
       await mutate('dispatch-rules', method: 'PUT', body: {'order': next, 'models': entries});
-    }
-
-    void move(int from, int to) {
-      final next = sorted.map((t) => t['id'] as String).toList();
-      next.insert(to, next.removeAt(from));
-      save(next, models);
+      order = List<String>.from(next);
+      sorted = pinnedFirst(types, order, (e) => e['id']);
+      models = Map<String, dynamic>.from(entries);
     }
 
     Future<void> setModels(Json type) async {
@@ -532,56 +542,77 @@ extension _Settings on _WorkbenchState {
       }
     }
 
-    menu(
-      '派活选模型',
-      (close) => [
-        ListTile(title: Text(order.isEmpty ? '新活先用项目常用的账号' : '优先使用排在前面的类型，额度用到 90% 时换下一个')),
-        for (final (i, type) in sorted.indexed)
-          ListTile(
-            title: Text(type['label']),
-            subtitle: Text(
-              type['takes'] != true
-                  ? '不能指定模型，总用自己的默认'
-                  : [for (final (j, level) in levels.indexed) "$level · ${modelLabel(type, models, j)}"].join('\n'),
-            ),
-            onTap: type['takes'] != true
-                ? null
-                : () {
-                    close();
-                    setModels(type);
-                  },
-            trailing: Row(
+    await showAdaptiveSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, update) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                IconButton(
-                  tooltip: '上移',
-                  onPressed: i == 0
-                      ? null
-                      : () {
-                          close();
-                          move(i, i - 1);
-                        },
-                  icon: const Icon(Icons.arrow_upward),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  child: Text('派活选模型', style: Theme.of(sheet).textTheme.titleMedium),
                 ),
-                IconButton(
-                  tooltip: '下移',
-                  onPressed: i == sorted.length - 1
-                      ? null
-                      : () {
-                          close();
-                          move(i, i + 1);
-                        },
-                  icon: const Icon(Icons.arrow_downward),
-                ),
+                ListTile(title: Text(order.isEmpty ? '新活先用项目常用的账号' : '优先使用排在前面的类型，额度用到 90% 时换下一个')),
+                for (final (i, type) in sorted.indexed)
+                  ListTile(
+                    title: Text(type['label']),
+                    subtitle: Text(
+                      type['takes'] != true
+                          ? '不能指定模型，总用自己的默认'
+                          : [for (final (j, level) in levels.indexed) "$level · ${modelLabel(type, models, j)}"].join('\n'),
+                    ),
+                    onTap: type['takes'] != true
+                        ? null
+                        : () {
+                            Navigator.pop(sheet);
+                            setModels(type);
+                          },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '上移',
+                          onPressed: i == 0 || busy
+                              ? null
+                              : () async {
+                                  final next = sorted.map((t) => t['id'] as String).toList();
+                                  next.insert(i - 1, next.removeAt(i));
+                                  await save(next, models);
+                                  if (sheet.mounted) update(() {});
+                                },
+                          icon: const Icon(Icons.arrow_upward),
+                        ),
+                        IconButton(
+                          tooltip: '下移',
+                          onPressed: i == sorted.length - 1 || busy
+                              ? null
+                              : () async {
+                                  final next = sorted.map((t) => t['id'] as String).toList();
+                                  next.insert(i + 1, next.removeAt(i));
+                                  await save(next, models);
+                                  if (sheet.mounted) update(() {});
+                                },
+                          icon: const Icon(Icons.arrow_downward),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (order.isNotEmpty)
+                  row(Icons.restore, '不按顺序，用项目常用的账号', () async {
+                    await save([], models);
+                    if (sheet.mounted) update(() {});
+                  }),
               ],
             ),
           ),
-        if (order.isNotEmpty)
-          row(Icons.restore, '不按顺序，用项目常用的账号', () {
-            close();
-            save([], models);
-          }),
-      ],
+        ),
+      ),
     );
   });
 

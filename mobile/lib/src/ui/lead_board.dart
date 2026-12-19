@@ -6,6 +6,7 @@ import '../clock.dart';
 import '../models.dart';
 import '../state.dart';
 import 'file_view.dart';
+import 'operation_screen.dart';
 import 'sidebar.dart';
 import 'theme.dart';
 
@@ -58,6 +59,7 @@ Future<String?> _prompt(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text(title),
+      scrollable: true,
       content: TextFormField(
         initialValue: initial,
         maxLength: limit,
@@ -247,13 +249,17 @@ class SoftTab extends StatelessWidget {
   final Widget child;
   final Key? inkKey;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? context.soft.raised : null,
-        shadows: selected ? [BoxShadow(color: context.soft.shadow, blurRadius: 3, offset: const Offset(0, 1))] : null),
-    child: Material(type: MaterialType.transparency, child: InkWell(
-      key: inkKey, customBorder: const StadiumBorder(), onTap: onTap,
-      child: SizedBox(height: 44, child: Center(child: child)),
-    )),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: DecoratedBox(
+      decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? context.soft.raised : null,
+          shadows: selected ? [BoxShadow(color: context.soft.shadow, blurRadius: 3, offset: const Offset(0, 1))] : null),
+      child: Material(type: MaterialType.transparency, child: InkWell(
+        key: inkKey, customBorder: const StadiumBorder(), onTap: onTap,
+        child: SizedBox(height: 44, child: Center(child: child)),
+      )),
+    ),
   );
 }
 
@@ -692,7 +698,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             if (r.conversation.isNotEmpty) TextSpan(text: '　打开复审对话', style: TextStyle(color: p.accent)),
           ]), style: small)),
         ),
-        if (d.merged case final m?) Padding(padding: const EdgeInsets.only(top: 4), child: Text('已合入 ${m.target}：提交 ${m.head.substring(0, 7)}，${m.target} 现在在 ${m.commit.substring(0, 7)}',
+        if (d.merged case final m?) Padding(padding: const EdgeInsets.only(top: 4), child: Text('已合入 ${m.target}：提交 ${m.head.length < 7 ? m.head : m.head.substring(0, 7)}，${m.target} 现在在 ${m.commit.length < 7 ? m.commit : m.commit.substring(0, 7)}',
             key: ValueKey('merged:${w.id}'), style: small.copyWith(color: p.green, fontWeight: FontWeight.w600))),
         if (landing != null) Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent), child: ExpansionTile(
           key: ValueKey('landing:${w.id}'), tilePadding: EdgeInsets.zero, childrenPadding: const EdgeInsets.only(bottom: 4), dense: true,
@@ -797,6 +803,9 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       if (mounted && id != null) await _act(t, 'move', {'channel': id});
     } else if (key == 'pause') {
       await _act(t, 'pause', {'paused': !t.paused});
+    } else if (key == 'stop') {
+      final sure = await confirmAction(context, '停下这件任务？', '正在运行中的对话也会被中断，需要时可以之后重新启动或继续。', action: '停下', danger: true);
+      if (mounted && sure) await _act(t, 'stop');
     } else {
       await _act(t, key);
     }
@@ -1184,22 +1193,25 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final area = areas.contains(_area) ? _area : '进展';
     final talk = t.active && area == '进展' ? _talk(t) : null;
     return Column(key: ValueKey(t.id), children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
+        child: Row(children: [
+          IconButton(tooltip: '返回列表', onPressed: () {
+              setState(() => detail = '');
+              widget.onSelectTask?.call('');
+            }, icon: const Icon(Icons.arrow_back)),
+          Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: context.palette.text2, fontWeight: FontWeight.w500))),
+          IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
+            icon: Icon(t.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 19)),
+          IconButton(tooltip: '手工操作', onPressed: busy ? null : () => _run(() => _options(t)), icon: const Icon(Icons.more_horiz)),
+        ]),
+      ),
       Expanded(child: ListView(
         key: ValueKey(area),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
         children: [
-          Row(children: [
-            IconButton(tooltip: '返回列表', onPressed: () {
-                setState(() => detail = '');
-                widget.onSelectTask?.call('');
-              }, icon: const Icon(Icons.arrow_back)),
-            Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: context.palette.text2))),
-            IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
-              icon: Icon(t.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 19)),
-            IconButton(tooltip: '手工操作', onPressed: busy ? null : () => _run(() => _options(t)), icon: const Icon(Icons.more_horiz)),
-          ]),
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
           Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
             StatusPill(label: t.label, colour: color, size: 13),
             if (t.active && t.paused && !t.stopped) ...[const SizedBox(width: 10), Text('自动推进已暂停', style: TextStyle(fontSize: 12, color: p.amber, fontWeight: FontWeight.w600))],
@@ -1250,23 +1262,28 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               if (t.active || later) ...[
                 const SizedBox(height: 16),
                 Text('设置', style: heading),
-                Row(children: [
-                  if (!editing) ...[
-                    Expanded(child: Text('预算 ${t.rounds} / ${t.budget} 轮${t.spent ? '，用完了' : ''}')),
-                    if (t.active) TextButton(onPressed: () => setState(() => _draft(budgetKey, '${t.budget}')), child: const Text('改预算')),
-                  ] else ...[
-                    Flexible(child: Text('已用 ${t.rounds} 轮，预算 ')),
-                    SizedBox(width: 64, child: TextField(key: const ValueKey('taskBudget'), controller: _drafts[budgetKey], keyboardType: TextInputType.number)),
-                    const Text(' 轮'),
-                    const Spacer(),
-                    TextButton(onPressed: () => setState(() => _drafts.remove(budgetKey)?.dispose()), child: const Text('取消')),
-                    _button('保存', () async {
-                      final value = _drafts[budgetKey]?.text.trim() ?? '';
-                      await _act(t, 'budget', {'budget': int.tryParse(value) ?? value});
-                      if (mounted) setState(() => _drafts.remove(budgetKey)?.dispose());
-                    }, primary: true),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (!editing) ...[
+                      Text('预算 ${t.rounds} / ${t.budget} 轮${t.spent ? '，用完了' : ''}'),
+                      if (t.active) TextButton(onPressed: () => setState(() => _draft(budgetKey, '${t.budget}')), child: const Text('改预算')),
+                    ] else ...[
+                      Text('已用 ${t.rounds} 轮，预算'),
+                      SizedBox(width: 68, child: TextField(key: const ValueKey('taskBudget'), controller: _drafts[budgetKey], keyboardType: TextInputType.number)),
+                      const Text('轮'),
+                      TextButton(onPressed: () => setState(() => _drafts.remove(budgetKey)?.dispose()), child: const Text('取消')),
+                      _button('保存', () async {
+                        final value = _drafts[budgetKey]?.text.trim() ?? '';
+                        await _act(t, 'budget', {'budget': int.tryParse(value) ?? value});
+                        if (mounted) setState(() => _drafts.remove(budgetKey)?.dispose());
+                      }, primary: true),
+                    ],
                   ],
-                ]),
+                ),
               ],
             ..._followUp(t),
           ] else ...[
@@ -1429,6 +1446,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       child: Column(children: [
         TextField(controller: goal, autofocus: goal.text.isEmpty, enabled: !busy, maxLines: 4, minLines: 1,
           decoration: const InputDecoration(hintText: '写下一件事…')),
+        const SizedBox(height: 8),
         Row(mainAxisAlignment:MainAxisAlignment.end,children:[
           _button('先记下', () => _create(false)),
           const SizedBox(width:6),
@@ -1642,11 +1660,14 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ],
         ),
         if (searching)
-          TextField(
-            controller: _search,
-            autofocus: true,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(hintText: '搜索任务'),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: TextField(
+              controller: _search,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(hintText: '搜索任务', prefixIcon: Icon(Icons.search, size: 19)),
+            ),
           ),
         if (_writing && !searching) _quick(),
         if (groups.isEmpty)
@@ -1692,26 +1713,46 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         Expanded(child:Text(selected.name,style:Theme.of(context).textTheme.titleLarge)),
         if(!selected.automatic) IconButton(tooltip:'编辑频道',icon:const Icon(Icons.edit_outlined),onPressed:()=>_run(()=>_channel(selected))),
       ]),
-      if(selected.purpose.isNotEmpty) Text(selected.purpose),
-      Text('关联项目 · ${selected.projects.join('、')}'),
+      if(selected.purpose.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(selected.purpose, style: TextStyle(color: context.palette.text2, height: 1.5))),
+      Padding(padding: const EdgeInsets.only(top: 6, bottom: 14), child: Text('关联项目 · ${selected.projects.isEmpty ? '未指定' : selected.projects.join('、')}', style: TextStyle(color: context.palette.text3, fontSize: 13))),
       FilledButton(onPressed:()=>widget.openChannel(selected.id),child:const Text('在此频道找领航')),
       const SizedBox(height:20),
-      const Text('关联任务'),
-      for(final t in tasks) ListTile(title:Text(t.title),subtitle:Text(t.label),onTap:()=>widget.showTask(t.id)),
-      if(tasks.isEmpty) const Text('这个频道还没有任务'),
+      Text('关联任务', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.palette.text3)),
+      const SizedBox(height: 8),
+      if (tasks.isNotEmpty)
+        _box([for (final t in tasks) ListTile(title: Text(t.title), subtitle: Text(t.label), trailing: const Icon(Icons.chevron_right, size: 18), onTap: () => widget.showTask(t.id))])
+      else
+        Text('这个频道还没有任务', style: TextStyle(color: context.palette.text3)),
     ]);
     }
-    return ListView(children:[
-      ListTile(leading:const Icon(Icons.layers_outlined),title:const Text('全部频道'),onTap:()=>widget.openChannel('')),
-      ListTile(title:const Text('自建频道'),trailing:IconButton(icon:const Icon(Icons.add),tooltip:'新建频道',onPressed:()=>_run(()=>_channel(null)))),
-      for(final c in board.channels.where((c)=>!c.automatic)) entry(c),
-      const Divider(),
-      const ListTile(title:Text('项目频道')),
-      for(final c in board.visibleProjects) entry(c),
-      ListTile(leading:const Icon(Icons.search),title:const Text('查看全部项目'),onTap:()async{
-        final id=await _chooseChannel(null,search:true);
-        if(mounted && id!=null) widget.onChannel(id);
-      }),
+    return ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 24), children:[
+      _box([
+        ListTile(leading:const Icon(Icons.layers_outlined),title:const Text('全部频道'),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>widget.openChannel('')),
+      ]),
+      const SizedBox(height: 14),
+      Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 4),
+        child: Row(children: [
+          Expanded(child: Text('自建频道', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.palette.text2))),
+          IconButton(icon:const Icon(Icons.add),tooltip:'新建频道',onPressed:()=>_run(()=>_channel(null))),
+        ]),
+      ),
+      if (board.channels.where((c)=>!c.automatic).isNotEmpty)
+        _box([for(final c in board.channels.where((c)=>!c.automatic)) entry(c)])
+      else
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6), child: Text('还没有自建频道', style: TextStyle(color: context.palette.text3, fontSize: 13))),
+      const SizedBox(height: 14),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+        child: Text('项目频道', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.palette.text2)),
+      ),
+      _box([
+        for(final c in board.visibleProjects) entry(c),
+        ListTile(leading:const Icon(Icons.search),title:const Text('查看全部项目'),trailing:const Icon(Icons.chevron_right,size:18),onTap:()async{
+          final id=await _chooseChannel(null,search:true);
+          if(mounted && id!=null) widget.onChannel(id);
+        }),
+      ]),
     ]);
   }
 

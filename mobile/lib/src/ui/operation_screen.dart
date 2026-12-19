@@ -8,7 +8,7 @@ import '../models.dart';
 import '../management.dart';
 import 'theme.dart';
 
-Future<bool> confirmAction(BuildContext context, String title, String message, {String action = '确认'}) async =>
+Future<bool> confirmAction(BuildContext context, String title, String message, {String action = '确认', bool danger = false}) async =>
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -16,7 +16,11 @@ Future<bool> confirmAction(BuildContext context, String title, String message, {
         content: Text(message),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+          FilledButton(
+            style: danger ? FilledButton.styleFrom(backgroundColor: ctx.palette.red, foregroundColor: Colors.white) : null,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action),
+          ),
         ],
       ),
     ) ??
@@ -84,23 +88,29 @@ class _OperationState extends State<OperationScreen> {
     return Scaffold(
       appBar: AppBar(title: Text('操作记录 · ${item?['target'] ?? ''}')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (error != null) ...[
-              Text(error!),
-              OutlinedButton(onPressed: poll, child: const Text('重新查询')),
-            ] else if (running) ...[
-              const LinearProgressIndicator(),
-              const SizedBox(height: 12),
-              const Text('正在执行，可返回后到「管理 → 操作记录」查看进度。'),
-            ] else if (item?['status'] == 'failed')
-              Text(item?['error'] ?? '操作失败', style: TextStyle(color: context.palette.red))
-            else
-              const Text('已完成'),
-            const SizedBox(height: 16),
-            SelectableText(item?['output'] ?? '', style: mono),
-          ],
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (error != null) ...[
+                  Text(error!),
+                  const SizedBox(height: 10),
+                  OutlinedButton(onPressed: poll, child: const Text('重新查询')),
+                ] else if (running) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 12),
+                  const Text('正在执行，可返回后到「设置 → 操作记录」查看进度。'),
+                ] else if (item?['status'] == 'failed')
+                  Text(item?['error'] ?? '操作失败', style: TextStyle(color: context.palette.red))
+                else
+                  const Text('已完成'),
+                const SizedBox(height: 16),
+                SelectableText(item?['output'] ?? '', style: mono),
+              ],
+            ),
+          ),
         ),
       ),
     );

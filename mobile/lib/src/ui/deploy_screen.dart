@@ -163,8 +163,11 @@ class _DeployState extends State<DeployScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('添加服务器')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
           children: [
             Text(checked ? '确认部署环境' : '连接 Linux 服务器', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 16),
@@ -309,6 +312,8 @@ class _DeployState extends State<DeployScreen> {
                 ),
             ],
           ],
+            ),
+          ),
         ),
       ),
     );

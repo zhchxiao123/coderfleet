@@ -810,39 +810,43 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         return false;
       }
     }
-    final saved = await showAdaptiveSheet<bool>(context: context, isScrollControlled: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
+    final saved = await showAdaptiveSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
       final palette = sheet.palette;
-      return Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(sheet).viewInsets.bottom),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(profile.name, style: Theme.of(sheet).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text('先试最上面的，不通就自动换下一个；用着的时候网络变了也会自动换。按住拖动可以调整顺序。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
-          const SizedBox(height: 8),
-          ReorderableListView(shrinkWrap: true, buildDefaultDragHandles: true, onReorderItem: (from, to) => setSheet(() {
-            addresses.insert(to, addresses.removeAt(from));
-          }), children: [
-            for (final address in addresses)
-              ListTile(key: ValueKey(address), dense: true, contentPadding: EdgeInsets.zero, title: Text(address, style: mono),
-                  subtitle: address == addresses.first || address == inUse
-                      ? Text([if (address == addresses.first) '优先', if (address == inUse) '正在用'].join(' · '), style: TextStyle(color: palette.text3, fontSize: 11.5))
-                      : null,
-                  trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: addresses.length > 1 ? () => setSheet(() => addresses.remove(address)) : null)),
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + (hasRail(sheet) ? 0 : MediaQuery.viewInsetsOf(sheet).bottom)),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(profile.name, style: Theme.of(sheet).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text('先试最上面的，不通就自动换下一个；用着的时候网络变了也会自动换。按住拖动可以调整顺序。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+            const SizedBox(height: 8),
+            ReorderableListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), buildDefaultDragHandles: true, onReorderItem: (from, to) => setSheet(() {
+              addresses.insert(to, addresses.removeAt(from));
+            }), children: [
+              for (final address in addresses)
+                ListTile(key: ValueKey(address), dense: true, contentPadding: EdgeInsets.zero, title: Text(address, style: mono),
+                    subtitle: address == addresses.first || address == inUse
+                        ? Text([if (address == addresses.first) '优先', if (address == inUse) '正在用'].join(' · '), style: TextStyle(color: palette.text3, fontSize: 11.5))
+                        : null,
+                    trailing: IconButton(tooltip: '移除地址', icon: const Icon(Icons.close, size: 18), onPressed: addresses.length > 1 ? () => setSheet(() => addresses.remove(address)) : null)),
+            ]),
+            Row(children: [
+              Expanded(child: TextField(controller: input, keyboardType: TextInputType.url, autocorrect: false, decoration: const InputDecoration(hintText: '添加地址'))),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: () => setSheet(take), child: const Text('添加')),
+            ]),
+            const SizedBox(height: 16),
+            // Typed but not yet added: saving takes it too, so a filled field is never dropped (as on the desktop).
+            FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
+            TextButton(onPressed: () async {
+              final ok = await confirmAction(sheet, '移除后端', '从手机移除 ${profile.name}？服务器和项目会保留。', action: '移除', danger: true);
+              if (!ok || !sheet.mounted) return;
+              Navigator.pop(sheet, false);
+              if (mounted && profile.id == widget.state.current?.id) _returnToChat();
+              await widget.state.remove(profile);
+            }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
           ]),
-          Row(children: [
-            Expanded(child: TextField(controller: input, keyboardType: TextInputType.url, autocorrect: false, decoration: const InputDecoration(hintText: '添加地址'))),
-            const SizedBox(width: 8),
-            OutlinedButton(onPressed: () => setSheet(take), child: const Text('添加')),
-          ]),
-          const SizedBox(height: 16),
-          // Typed but not yet added: saving takes it too, so a filled field is never dropped (as on the desktop).
-          FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
-          TextButton(onPressed: () async {
-            Navigator.pop(sheet, false);
-            if (mounted && profile.id == widget.state.current?.id) _returnToChat();
-            await widget.state.remove(profile);
-          }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
-        ]),
+        ),
       );
     }));
     if (saved == true && mounted) {
@@ -863,7 +867,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       builder: (sheet) {
         final p = sheet.palette;
         return Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          padding: EdgeInsets.only(bottom: hasRail(sheet) ? 0 : MediaQuery.viewInsetsOf(sheet).bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -992,33 +996,48 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Container(
-                      height: kToolbarHeight,
+                      constraints: const BoxConstraints(minHeight: kToolbarHeight),
                       padding: const EdgeInsets.only(left: 10, right: 4),
                       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                       child: Row(
                         children: [
-                          for (final label in ['全部', '领航派发', '我发起的'])
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => setState(() => _origin = label),
-                              child: Container(
-                                height: kToolbarHeight,
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(horizontal: 6),
-                                decoration: label == _origin
-                                    ? BoxDecoration(border: Border(bottom: BorderSide(color: p.accent, width: 2)))
-                                    : null,
-                                child: Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
-                                    color: label == _origin ? p.accent : p.text2,
+                          Expanded(
+                            child: Row(
+                              children: [
+                                for (final label in ['全部', '领航派发', '我发起的'])
+                                  Flexible(
+                                    child: Semantics(
+                                      button: true,
+                                      selected: label == _origin,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => setState(() => _origin = label),
+                                        child: Container(
+                                          constraints: const BoxConstraints(minHeight: kToolbarHeight),
+                                          alignment: Alignment.center,
+                                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                                          decoration: label == _origin
+                                              ? BoxDecoration(border: Border(bottom: BorderSide(color: p.accent, width: 2)))
+                                              : null,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              label,
+                                              maxLines: 1,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
+                                                color: label == _origin ? p.accent : p.text2,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
+                              ],
                             ),
-                          const Spacer(),
+                          ),
                           IconButton(
                             tooltip: '新对话',
                             icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
@@ -1153,6 +1172,25 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                               },
                             ),
                     ),
+                    if (current.client.canManage)
+                      InkWell(
+                        onTap: () {
+                          if (!WorkspaceLayout.chosenIn(ctx)) return;
+                          unawaited(_archive());
+                        },
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line, width: .5))),
+                          child: Row(
+                            children: [
+                              Icon(Icons.archive_outlined, size: 15, color: p.text2),
+                              const SizedBox(width: 8),
+                              Text('已归档对话', style: TextStyle(fontSize: 12.5, color: p.text2, fontWeight: FontWeight.w500)),
+                            ],
+                          ),
+                        ),
+                      ),
                   ],
                 );
               },
@@ -1398,11 +1436,31 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-                if (!searching) Row(children:[
-                  for(final label in ['全部','领航派发','我发起的'])
-                    Expanded(child: TextButton(onPressed:()=>setState(()=>_origin=label),
-                      child:Text(label,style:TextStyle(color:label==_origin?palette.accent:palette.text2)))),
-                ]),
+                if (!searching) Container(
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: palette.line, width: .5))),
+                  child: Row(children:[
+                    for(final label in ['全部','领航派发','我发起的'])
+                      Expanded(child: Semantics(
+                        button: true,
+                        selected: label == _origin,
+                        child: InkWell(
+                          onTap: () => setState(() => _origin = label),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 42),
+                            alignment: Alignment.center,
+                            decoration: label == _origin
+                                ? BoxDecoration(border: Border(bottom: BorderSide(color: palette.accent, width: 2.5)))
+                                : null,
+                            child: Text(label, style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
+                              color: label == _origin ? palette.accent : palette.text2,
+                            )),
+                          ),
+                        ),
+                      )),
+                  ]),
+                ),
                 // Only the history itself (or its empty page) is the list on screen: search results are not.
                 Expanded(child: searching && search != null && search!.query.isNotEmpty
                     ? _searchList(current, search!)

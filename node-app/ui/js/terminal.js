@@ -271,11 +271,18 @@
   const savedSize = () => Number(local(sizeKey())) || 0;
   /** Beside the page: the width the page and the column share (from the page's left edge to the window's right). */
   const shared = () => window.innerWidth - column.getBoundingClientRect().left;
-  const clampSize = px => (side === 'right'
-    ? Math.round(Math.max(MIN_WIDTH, Math.min(px, Math.max(MIN_WIDTH, shared() - PAGE_MIN_WIDTH))))
-    : Math.round(Math.max(MIN_HEIGHT, Math.min(px, Math.max(MIN_HEIGHT, column.clientHeight - PAGE_MIN)))));
+  const clampSize = px => {
+    if (side !== 'right') return Math.round(Math.max(MIN_HEIGHT, Math.min(px, Math.max(MIN_HEIGHT, column.clientHeight - PAGE_MIN))));
+    const avail = shared();
+    const maxW = Math.max(240, avail - PAGE_MIN_WIDTH);
+    const minW = Math.min(MIN_WIDTH, maxW);
+    return Math.round(Math.max(minW, Math.min(px, maxW)));
+  };
   // About two fifths of the room (beside the page) or a third of it (under the page) until the user drags it.
   const applySize = (px = savedSize() || (side === 'right' ? shared() * 0.4 : column.clientHeight * 0.35)) => {
+    if (open && !maximized && side === 'right' && window.innerWidth > 0 && shared() < 280 + PAGE_MIN_WIDTH) {
+      CF.app?.foldSidebar?.();
+    }
     const value = open && !maximized ? clampSize(px) + 'px' : '';
     dock.style.height = side === 'right' ? '' : value;
     dock.style.width = side === 'right' ? value : '';

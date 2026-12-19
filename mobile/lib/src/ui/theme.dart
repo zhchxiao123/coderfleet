@@ -16,12 +16,12 @@ class Palette extends ThemeExtension<Palette> {
 
   static const light = Palette(
     canvas: Color(0xFFF2F3F6), surface: Colors.white, fill: Color(0x0E263148), line: Color(0x17263148), text: Color(0xFF151A24),
-    text2: Color(0xFF4A5263), text3: Color(0xFF8A91A0), ink: Color(0xFF151A24), inkText: Colors.white, accent: Color(0xFF4A63E7),
-    green: Color(0xFF1F9D55), red: Color(0xFFD64545), amber: Color(0xFFC97A0A), code: Color(0xFF0F1115),
+    text2: Color(0xFF4A5263), text3: Color(0xFF5E6472), ink: Color(0xFF151A24), inkText: Colors.white, accent: Color(0xFF3E56DB),
+    green: Color(0xFF15803D), red: Color(0xFFC92A2F), amber: Color(0xFFB45309), code: Color(0xFF0F1115),
   );
   static const dark = Palette(
     canvas: Color(0xFF111318), surface: Color(0xFF1B1E25), fill: Color(0x12DCE4F5), line: Color(0x1FDCE4F5), text: Color(0xFFE8EBF2),
-    text2: Color(0xFFB4BAC6), text3: Color(0xFF7D8596), ink: Color(0xFFE8EBF2), inkText: Color(0xFF111318), accent: Color(0xFF8197FF),
+    text2: Color(0xFFB4BAC6), text3: Color(0xFF939BAE), ink: Color(0xFFE8EBF2), inkText: Color(0xFF111318), accent: Color(0xFF8197FF),
     green: Color(0xFF4CC38A), red: Color(0xFFF07070), amber: Color(0xFFE6A23C), code: Color(0xFF0B0D11),
   );
 
@@ -42,7 +42,25 @@ class Palette extends ThemeExtension<Palette> {
   @override
   Palette copyWith() => this;
   @override
-  Palette lerp(Palette? other, double t) => t < 0.5 ? this : (other ?? this);
+  Palette lerp(Palette? other, double t) {
+    if (other == null) return this;
+    return Palette(
+      canvas: Color.lerp(canvas, other.canvas, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      fill: Color.lerp(fill, other.fill, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      text2: Color.lerp(text2, other.text2, t)!,
+      text3: Color.lerp(text3, other.text3, t)!,
+      ink: Color.lerp(ink, other.ink, t)!,
+      inkText: Color.lerp(inkText, other.inkText, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      green: Color.lerp(green, other.green, t)!,
+      red: Color.lerp(red, other.red, t)!,
+      amber: Color.lerp(amber, other.amber, t)!,
+      code: Color.lerp(code, other.code, t)!,
+    );
+  }
 }
 
 extension PaletteOf on BuildContext {
@@ -71,7 +89,17 @@ class SoftLook extends ThemeExtension<SoftLook> {
   @override
   SoftLook copyWith() => this;
   @override
-  SoftLook lerp(SoftLook? other, double t) => t < 0.5 ? this : (other ?? this);
+  SoftLook lerp(SoftLook? other, double t) {
+    if (other == null) return this;
+    return SoftLook(
+      block: Color.lerp(block, other.block, t)!,
+      raised: Color.lerp(raised, other.raised, t)!,
+      ember: Color.lerp(ember, other.ember, t)!,
+      emberSoft: Color.lerp(emberSoft, other.emberSoft, t)!,
+      accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      shadow: Color.lerp(shadow, other.shadow, t)!,
+    );
+  }
 }
 
 /// The App's theme ([app]) with 柔卡 on it, for 领航's pages only: the same fonts, the soft palette, pill buttons, borderless
@@ -179,26 +207,33 @@ void showMessage(BuildContext context, String text) {
   final palette = context.palette;
   _toast?.remove();
   late final OverlayEntry entry;
+  void dismiss() {
+    if (_toast != entry) return;
+    _toast = null;
+    if (entry.mounted) entry.remove();
+  }
   entry = OverlayEntry(builder: (context) => Positioned(
     top: MediaQuery.of(context).padding.top + 8, left: 16, right: 16,
-    child: IgnorePointer(child: Material(
-      color: Colors.transparent,
-      child: Center(child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(color: palette.ink, borderRadius: BorderRadius.circular(12),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 16, offset: const Offset(0, 4))]),
-        child: Text(text, style: TextStyle(color: palette.inkText, fontSize: 14)),
-      )),
+    child: Center(child: Semantics(
+      liveRegion: true,
+      child: GestureDetector(
+        onTap: dismiss,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 460),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: palette.ink, borderRadius: BorderRadius.circular(12),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 16, offset: const Offset(0, 4))]),
+            child: Text(text, style: TextStyle(color: palette.inkText, fontSize: 14)),
+          ),
+        ),
+      ),
     )),
   ));
   _toast = entry;
   overlay.insert(entry);
-  Future<void>.delayed(const Duration(seconds: 3), () {
-    // (A newer message took this one away already: it is not removed twice.)
-    if (_toast != entry) return;
-    _toast = null;
-    if (entry.mounted) entry.remove();
-  });
+  Future<void>.delayed(const Duration(seconds: 3), dismiss);
 }
 
 /// "刚刚", "5 分钟前", "昨天", "11月3日".

@@ -22,6 +22,7 @@
   async function rules() {
     const holder = h('div', h('div.empty-note', '正在读取…'));
     const sheet = CF.sheet({ title: '机器助手 · 规则', subtitle: '默认什么命令都能运行；不想让它用的，在这里关掉。', wide: true }, () => holder);
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
     let answer;
     try { answer = await CF.get('helper/policy'); } catch (error) { holder.replaceChildren(); sheet.error(error); return; }
     if (answer.error) { holder.replaceChildren(h('div.empty-note', '规则文件有错，所有命令都会被拒绝：' + answer.error), h('div.hint', '文件：' + (answer.file || ''))); return; }
@@ -45,13 +46,14 @@
         const key = { program: rule.program, ...(rule.args_any ? { args_any: rule.args_any } : {}) };
         return h('div.rule', h('div.rule-name', h('span.mono', rule.program), rule.args_any ? h('span.hint', ' 带 ' + rule.args_any.join('、') + ' 时') : null),
           choice(rule.action, (value, node) => change({ set: { ...key, action: value } }, node)),
-          h('button.icon-btn', { title: '删除这条', on: { click: event => change({ remove: key }, event.currentTarget) } }, CF.icon('x', 14)));
+          h('button.icon-btn', { title: '删除这条', 'aria-label': '删除 ' + rule.program + ' 规则', on: { click: event => change({ remove: key }, event.currentTarget) } }, CF.icon('x', 14)));
       }) : [h('div.empty-note', '还没有单独设置的命令。')]));
     };
 
-    const program = h('input', { placeholder: '程序名，例如 rm', spellcheck: false });
-    const words = h('input', { placeholder: '只在带这些词时（可不填，用空格分开）', spellcheck: false });
+    const program = h('input', { placeholder: '程序名，例如 rm', 'aria-label': '程序名', spellcheck: false });
+    const words = h('input', { placeholder: '只在带这些词时（可不填，用空格分开）', 'aria-label': '参数关键词', spellcheck: false });
     const action = choice('deny', () => undefined);
+    action.setAttribute('aria-label', '处理方式');
     const add = h('button.btn.small.primary', { on: { click: async () => {
       const name = program.value.trim();
       if (!PROGRAM.test(name)) { sheet.error('程序名只写名字本身，不带路径和空格，例如 rm。'); program.focus(); return; }
@@ -78,14 +80,19 @@
   async function audit() {
     const holder = h('div', h('div.empty-note', '正在读取…'));
     const sheet = CF.sheet({ title: '机器助手 · 最近的操作', wide: true }, () => holder);
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
     let answer;
     try { answer = await CF.get('helper/audit?n=50'); } catch (error) { holder.replaceChildren(); sheet.error(error); return; }
     const records = (answer.records || []).slice().reverse();
-    holder.replaceChildren(records.length ? h('dl.kv', records.flatMap(item => [
-      h('dt', CF.relative(item.time)),
-      h('dd', h('span.mono', item.args?.argv ? item.args.argv.join(' ') : item.tool), ' · ' + (item.label || item.task) + ' · '
-        + (item.verdict === 'deny' ? '没有运行' : item.exit_code === undefined ? '已放行' : '退出码 ' + item.exit_code)),
-    ])) : h('div.empty-note', '还没有操作。'));
+    holder.replaceChildren(records.length ? h('dl.kv', records.flatMap(item => {
+      const bad = item.verdict === 'deny' || (item.exit_code !== undefined && item.exit_code !== 0);
+      const outcome = item.verdict === 'deny' ? '已拒绝' : item.exit_code === undefined ? '已放行' : '退出码 ' + item.exit_code;
+      return [
+        h('dt', { title: CF.fullTime(item.time) }, CF.relative(item.time)),
+        h('dd', h('span.mono', item.args?.argv ? item.args.argv.join(' ') : item.tool), ' · ' + (item.label || item.task) + ' · ',
+          h('span' + (bad ? '.badge.amber' : '.badge.green'), outcome)),
+      ];
+    })) : h('div.empty-note', '还没有操作。'));
   }
 
   CF.helperCard = () => {

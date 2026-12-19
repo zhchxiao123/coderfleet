@@ -87,7 +87,7 @@ mixin _ScheduleActions<T extends StatefulWidget> on State<T> {
   Future<void> reload({bool quiet = false});
 
   // A newer word replaces the one showing (正在检查… gives way to why it did not run), not queued behind it.
-  void say(String text) => ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(text)));
+  void say(String text) => showMessage(context, text);
 
   Future<void> act(Future<void> Function() action) async {
     try { await action(); } on BackendError catch (failure) { if (mounted) say(failure.message); }
@@ -98,7 +98,7 @@ mixin _ScheduleActions<T extends StatefulWidget> on State<T> {
 
   Future<void> edit({Schedule? item, SchedulePreset? preset}) async {
     final usable = projects.where((project) => project.canChat).toList();
-    if (usable.isEmpty) { say('先在电脑上新建一个能对话的项目'); return; }
+    if (usable.isEmpty) { say('先在「项目」里新建一个能对话的项目'); return; }
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(fullscreenDialog: true,
         builder: (_) => ScheduleEditor(client: client, projects: usable, item: item, preset: preset)));
     if (saved == true) await reload();
@@ -163,7 +163,11 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
       ),
       body: RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点开一个新对话去做，或接着某个对话发一条；时间按$zone。点一行看它的详情和每次运行。', style: TextStyle(color: palette.text3, fontSize: 13))),
-        if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))),
+        if (error != null) Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(error!, style: TextStyle(color: palette.red)),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: reload, child: const Text('重试')),
+        ])),
         if (list == null && error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator.adaptive())),
         if (list != null && list.isEmpty) _empty(palette),
         if (list != null)
@@ -206,13 +210,25 @@ class _Pip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final held = run.result == 'held';
+    final busy = run.dot == 'busy';
     final colour = held ? Colors.transparent
         : run.tone == 'bad' ? palette.red
         : run.result == 'skipped' || run.result == 'missed' || run.tone == 'warn' ? palette.amber
-        : run.dot == 'busy' ? palette.accent
+        : busy ? palette.accent
         : palette.green;
-    return Tooltip(message: '${nearTime(run.at)}${run.manual ? ' · 手动' : ''} · ${run.text}', child: Container(width: 10, height: 10,
-        decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(3), border: held ? Border.all(color: palette.text3, width: 1.5) : null)));
+    final label = '${nearTime(run.at)}${run.manual ? ' · 手动' : ''} · ${run.text}';
+    return Semantics(
+      label: label,
+      child: Tooltip(message: label, child: Container(
+        width: 10, height: 10,
+        decoration: BoxDecoration(
+          color: colour,
+          shape: busy ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: busy ? null : BorderRadius.circular(3),
+          border: held ? Border.all(color: palette.text3, width: 1.5) : null,
+        ),
+      )),
+    );
   }
 }
 
@@ -228,18 +244,19 @@ class _ScheduleRow extends StatelessWidget {
     final tag = [if (item.here) '接着对话', if (item.check.isNotEmpty) '先检查', if (item.job) '独立分支'].join(' · ');
     final where = item.here ? '「${item.conversationGone ? '对话已删除' : item.conversationName}」' : project + (item.account.isNotEmpty ? ' · ${item.account}' : '');
     final last = item.last;
-    return InkWell(onTap: onTap, child: Opacity(opacity: item.enabled ? 1 : 0.55, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
+    return InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(item.heading, maxLines: item.name.isNotEmpty ? 1 : 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: palette.text)),
+        Text(item.heading, maxLines: item.name.isNotEmpty ? 1 : 2, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: item.enabled ? palette.text : palette.text2)),
         // The prompt under the title, as body text: a short preview (the whole of it on the 定时's own screen).
         if (item.promptApart) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.prompt.replaceAll(RegExp(r'\s+'), ' '), key: const ValueKey('schedulePromptPreview'),
-            maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.4, color: palette.text2))),
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.4, color: item.enabled ? palette.text2 : palette.text3))),
         const SizedBox(height: 3),
         Text([where, if (tag.isNotEmpty) tag].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
         const SizedBox(height: 6),
         Text.rich(TextSpan(children: [
-          TextSpan(text: ruleText(item), style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
-          TextSpan(text: '  ${whenLine(item)}', style: TextStyle(color: palette.text3)),
+          TextSpan(text: ruleText(item), style: TextStyle(color: item.enabled ? palette.text : palette.text2, fontWeight: FontWeight.w600)),
+          TextSpan(text: '  ${whenLine(item)}', style: TextStyle(color: item.enabled ? palette.text3 : palette.text2, fontWeight: item.enabled ? FontWeight.w400 : FontWeight.w600)),
         ]), style: const TextStyle(fontSize: 13)),
         const SizedBox(height: 6),
         if (last == null) Text('还没有跑过', style: small) else ...[
@@ -251,7 +268,7 @@ class _ScheduleRow extends StatelessWidget {
         ],
       ])),
       Icon(Icons.chevron_right, color: palette.text3, size: 20),
-    ]))));
+    ])));
   }
 }
 
@@ -298,6 +315,7 @@ class ScheduleScreen extends StatefulWidget {
 class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
   Schedule? item;
   String? error;
+  bool _running = false;
   Timer? _timer;
 
   @override
@@ -346,10 +364,16 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
   }
 
   Future<void> _run(Schedule item) async {
+    if (_running) return;
     if (item.busy) { say('上一次还在做，等它结束再跑'); return; }
+    setState(() => _running = true);
     say(item.check.isNotEmpty ? '正在检查…' : item.here ? '正在发…' : '正在开始…');
     String opened = '';
-    await act(() async { opened = await widget.client.runSchedule(item.id); });
+    try {
+      await act(() async { opened = await widget.client.runSchedule(item.id); });
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
     if (opened.isNotEmpty && mounted) widget.onConversation(opened);
   }
 
@@ -370,7 +394,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
     return WorkspaceScaffold(
       appBar: (_) => AppBar(title: const Text('定时')),
       body: item == null
-          ? Center(child: error != null ? Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))) : const CircularProgressIndicator.adaptive())
+          ? Center(child: error != null
+              ? Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(error!, textAlign: TextAlign.center, style: TextStyle(color: palette.red)),
+                  const SizedBox(height: 12),
+                  OutlinedButton(onPressed: reload, child: const Text('重试')),
+                ]))
+              : const CircularProgressIndicator.adaptive())
           : RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
               SelectableText(item.heading, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, height: 1.4, color: palette.text)),
               const SizedBox(height: 8),
@@ -399,11 +429,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
                 children: [for (final line in item.summary) Padding(padding: const EdgeInsets.only(bottom: 3), child: Text('• $line', style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5)))],
               )),
               Row(children: [
-                Switch.adaptive(key: const ValueKey('scheduleSwitch'), value: item.enabled, onChanged: (on) => act(() => widget.client.switchSchedule(item.id, on))),
+                Semantics(
+                  label: item.enabled ? '关闭定时' : '开启定时',
+                  child: Switch.adaptive(key: const ValueKey('scheduleSwitch'), value: item.enabled, onChanged: (on) => act(() => widget.client.switchSchedule(item.id, on))),
+                ),
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton(key: const ValueKey('scheduleEdit'), onPressed: () => edit(item: item), child: const Text('编辑'))),
                 const SizedBox(width: 8),
-                Expanded(flex: 2, child: FilledButton(key: const ValueKey('scheduleRun'), onPressed: () => _run(item), child: Text(item.check.isNotEmpty ? '检查并跑一次' : item.here ? '现在就发' : '立即跑一次'))),
+                Expanded(flex: 2, child: FilledButton(key: const ValueKey('scheduleRun'), onPressed: _running ? null : () => _run(item), child: Text(_running ? '正在执行…' : item.check.isNotEmpty ? '检查并跑一次' : item.here ? '现在就发' : '立即跑一次'))),
                 PopupMenuButton<String>(key: const ValueKey('scheduleMore'), tooltip: '更多', onSelected: (_) => _delete(item), itemBuilder: (_) => [
                   PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: palette.red))),
                 ]),
@@ -732,7 +765,12 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
           // Four on a phone's width: tight padding keeps 每隔几小时 on one line.
           SegmentedButton<String>(key: const ValueKey('scheduleKind'), showSelectedIcon: false,
               style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)), visualDensity: VisualDensity.compact),
-              segments: const [ButtonSegment(value: 'once', label: Text('一次')), ButtonSegment(value: 'daily', label: Text('每天')), ButtonSegment(value: 'weekly', label: Text('每周')), ButtonSegment(value: 'every', label: Text('每隔几小时'))],
+              segments: const [
+                ButtonSegment(value: 'once', label: FittedBox(fit: BoxFit.scaleDown, child: Text('一次', maxLines: 1))),
+                ButtonSegment(value: 'daily', label: FittedBox(fit: BoxFit.scaleDown, child: Text('每天', maxLines: 1))),
+                ButtonSegment(value: 'weekly', label: FittedBox(fit: BoxFit.scaleDown, child: Text('每周', maxLines: 1))),
+                ButtonSegment(value: 'every', label: FittedBox(fit: BoxFit.scaleDown, child: Text('每隔几小时', maxLines: 1))),
+              ],
               selected: {kind}, onSelectionChanged: (value) { kind = value.first; _changed(); }),
           const SizedBox(height: 8),
           if (kind == 'once') ...[
@@ -748,10 +786,10 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
             for (final (day, name) in _weekdays) FilterChip(label: Text(name), selected: days.contains(day), onSelected: (on) { on ? days.add(day) : days.remove(day); _changed(); }),
           ]),
           if (kind == 'daily' || kind == 'weekly') OutlinedButton.icon(key: const ValueKey('scheduleTime'), onPressed: _pickTime, icon: const Icon(Icons.schedule, size: 18), label: Text(time)),
-          if (kind == 'every') Row(children: [
-            const Text('每隔 '),
+          if (kind == 'every') Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 6, children: [
+            const Text('每隔'),
             SizedBox(width: 72, child: TextField(controller: hours, keyboardType: TextInputType.number, textAlign: TextAlign.center, onChanged: (_) => _changed())),
-            const Text(' 小时，从保存时算起'),
+            const Text('小时，从保存时算起'),
           ]),
           if (nextAt != null)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text(key: const ValueKey('scheduleNext'),

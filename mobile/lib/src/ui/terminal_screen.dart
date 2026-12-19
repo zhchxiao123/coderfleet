@@ -61,6 +61,7 @@ class _TerminalState extends State<TerminalScreen> {
   }
 
   Future<void> start() async {
+    setState(() => error = null);
     try {
       final res = asMap(await widget.client.manage('POST', widget.path, body: {'cols': 44, 'rows': 24}));
       final session = res['terminalId'] as String;
@@ -142,7 +143,7 @@ class _TerminalState extends State<TerminalScreen> {
           if (error != null)
             ListTile(
               title: Text(error!),
-              trailing: id == null ? null : TextButton(onPressed: read, child: const Text('重连')),
+              trailing: TextButton(onPressed: id == null ? start : read, child: Text(id == null ? '重试' : '重连')),
             )
           else if (ended)
             const ListTile(title: Text('终端已结束'))
@@ -156,22 +157,24 @@ class _TerminalState extends State<TerminalScreen> {
               padding: const EdgeInsets.all(6),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final k in {
-                  'Esc': '\x1b',
-                  'Tab': '\t',
-                  'Ctrl+C': '\x03',
-                  'Ctrl+D': '\x04',
-                  '↑': '\x1b[A',
-                  '↓': '\x1b[B',
-                  '←': '\x1b[D',
-                  '→': '\x1b[C',
-                }.entries)
-                  TextButton(onPressed: () => term.onOutput?.call(k.value), child: Text(k.key)),
-              ],
+          ExcludeFocus(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final k in {
+                    'Esc': '\x1b',
+                    'Tab': '\t',
+                    'Ctrl+C': '\x03',
+                    'Ctrl+D': '\x04',
+                    '↑': '\x1b[A',
+                    '↓': '\x1b[B',
+                    '←': '\x1b[D',
+                    '→': '\x1b[C',
+                  }.entries)
+                    TextButton(onPressed: () => term.onOutput?.call(k.value), child: Text(k.key)),
+                ],
+              ),
             ),
           ),
         ],

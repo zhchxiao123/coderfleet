@@ -17,9 +17,15 @@ import 'video_view.dart';
 Future<bool> Function(String name, Uint8List bytes) saveSentFile =
     (name, bytes) async => await FilePicker.saveFile(fileName: name, bytes: bytes) != null;
 
+Rect? _shareOrigin;
+
 /// Hands a file to the system's share sheet (where an image can also be copied, as 拷贝 on iOS). Tests replace it.
 Future<void> Function(String name, Uint8List bytes, String mime) shareFile = (name, bytes, mime) async {
-  await SharePlus.instance.share(ShareParams(files: [XFile.fromData(bytes, mimeType: mime, name: name)], fileNameOverrides: [name]));
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile.fromData(bytes, mimeType: mime, name: name)],
+    fileNameOverrides: [name],
+    sharePositionOrigin: _shareOrigin,
+  ));
 };
 
 /// Saves [bytes] as [name] and says how it went.
@@ -70,7 +76,7 @@ class CopyButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
         icon: Icon(Icons.copy_rounded, size: inLine ? 14 : 15, color: context.palette.text3), tooltip: tooltip, visualDensity: VisualDensity.compact,
-        constraints: BoxConstraints(minWidth: 30, minHeight: inLine ? 16 : 26), padding: EdgeInsets.zero,
+        constraints: BoxConstraints(minWidth: 36, minHeight: inLine ? 28 : 36), padding: EdgeInsets.zero,
         style: inLine ? const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap) : null,
         onPressed: () async {
           await Clipboard.setData(ClipboardData(text: text));
@@ -125,11 +131,24 @@ class _ImageViewerState extends State<ImageViewer> {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, actions: [
-          IconButton(icon: const Icon(Icons.fit_screen_outlined), tooltip: '还原', onPressed: zoomed ? reset : null),
-          IconButton(icon: const Icon(Icons.ios_share), tooltip: '分享', onPressed: () => shareFile(widget.name, widget.bytes, _imageMime(widget.name))),
-          IconButton(icon: const Icon(Icons.download_rounded), tooltip: '保存', onPressed: () => saveBytes(context, widget.name, widget.bytes)),
-        ]),
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+          actions: [
+            IconButton(icon: const Icon(Icons.fit_screen_outlined), tooltip: '还原', onPressed: zoomed ? reset : null),
+            Builder(builder: (btnCtx) => IconButton(
+              icon: const Icon(Icons.ios_share),
+              tooltip: '分享',
+              onPressed: () {
+                final box = btnCtx.findRenderObject() as RenderBox?;
+                _shareOrigin = box != null && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+                shareFile(widget.name, widget.bytes, _imageMime(widget.name));
+              },
+            )),
+            IconButton(icon: const Icon(Icons.download_rounded), tooltip: '保存', onPressed: () => saveBytes(context, widget.name, widget.bytes)),
+          ],
+        ),
         body: GestureDetector(
           onDoubleTapDown: (details) => tapped = details.localPosition,
           onDoubleTap: toggle,
@@ -193,27 +212,33 @@ class _FileViewState extends State<FileView> {
                 '读取失败：${error is BackendError ? error.message : error}。可以试试右上角的下载。', textAlign: TextAlign.center, style: note)));
           }
           final file = snapshot.data;
-          if (file == null) return const Center(child: CircularProgressIndicator());
+          if (file == null) return const Center(child: CircularProgressIndicator.adaptive());
           if (file.kind == 'image' && file.bytes != null) {
             return GestureDetector(onTap: () => openImage(context, file.bytes!, name: widget.name),
                 child: Center(child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(file.bytes!))));
           }
           if (file.video != null) return VideoView(source: file.video!);
           if (file.kind != 'text') {
-            return Center(child: Padding(padding: const EdgeInsets.all(24),
-                child: Text('这个文件不能在手机上预览，可以下载后用别的 App 打开。', textAlign: TextAlign.center, style: note)));
+            return Center(child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Padding(padding: const EdgeInsets.all(24),
+                child: Text('这个文件不能在手机上预览，可以下载后用别的 App 打开。', textAlign: TextAlign.center, style: note)),
+            ));
           }
           final html = RegExp(r'\.html?$', caseSensitive: false).hasMatch(widget.name);
-          return ListView(padding: const EdgeInsets.all(16), children: [
-            if (html) Padding(padding: const EdgeInsets.only(bottom: 10),
-                child: Text('这是网页的源码，这里不运行它。要看效果，在电脑上的 App 里预览，或下载后用浏览器打开。', style: note)),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
-              child: SelectableText(file.content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
-            ),
-            if (file.truncated) Padding(padding: const EdgeInsets.only(top: 10), child: Text('只显示了前 512 KB。', style: note)),
-          ]);
+          return Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: ListView(padding: const EdgeInsets.all(16), children: [
+              if (html) Padding(padding: const EdgeInsets.only(bottom: 10),
+                  child: Text('这是网页的源码，这里不运行它。要看效果，在电脑上的 App 里预览，或下载后用浏览器打开。', style: note)),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+                child: SelectableText(file.content, style: mono.copyWith(color: palette.text, fontSize: 12.5)),
+              ),
+              if (file.truncated) Padding(padding: const EdgeInsets.only(top: 10), child: Text('只显示了前 512 KB。', style: note)),
+            ]),
+          ));
         },
       ),
     );

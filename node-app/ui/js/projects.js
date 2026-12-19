@@ -339,7 +339,7 @@
       try { await CF.api('PUT', 'projects/' + project.id + '/helper', { access: on ? 'off' : 'command' }); }
       catch (error) { CF.fail(error); return; }
       await CF.app.refreshProjects();
-      CF.toast(on ? '已关闭，正在运行的任务也用不了了' : '已允许。机器助手在「通用」里安装和启动');
+      CF.toast(on ? '已关闭，正在运行的任务也用不了了' : '已允许。机器助手在「设置」里安装和启动');
     },
 
     /**
@@ -481,12 +481,12 @@
           const operation = await CF.busy(event.currentTarget, () => CF.api('POST', 'projects/' + project.id + '/' + path));
           if (operation) void track(project.id, label, operation);
         };
-        const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
+        const menuButton = h('button.btn.ghost.icon.small', { title: '更多', 'aria-label': project.name + ' 更多操作', on: { click: () => CF.menu(menuButton, [
           project.chat ? { label: CF.pins.has(project.id) ? '取消置顶' : '置顶项目', icon: 'pin', run: () => CF.togglePin(project.id) } : null,
           running && !busy ? { label: '停止容器', icon: 'stop', run: () => act('stop', '停止')({ currentTarget: menuButton }) } : null,
           running && !busy ? { label: '重启容器', icon: 'restart', run: () => act('restart', '重启')({ currentTarget: menuButton }) } : null,
-          running ? { label: '打开终端', icon: 'terminal', run: () => CF.projects.terminal(project.id) } : null,
           ...(managed ? [
+            '-',
             project.accounts ? { label: '账号…', icon: 'user', run: () => CF.projects.accounts(project) } : null,
             { label: '环境变量…', icon: 'key', run: () => CF.projects.env(project) },
             { label: '挂载目录…', icon: 'folder', run: () => CF.projects.mounts(project) },
@@ -549,7 +549,8 @@
       };
       query.addEventListener('input', () => { filter.text = query.value; draw(); });
       draw();
-      const stat = (icon, tone, label, value, total, sub) => h('div.stat',
+      const stat = (icon, tone, label, value, total, sub, run) => h((run ? 'button' : 'div') + '.stat',
+        run ? { type: 'button', on: { click: run } } : {},
         h('div.stat-head', h('span.stat-icon' + (tone ? '.' + tone : ''), CF.icon(icon, 13)), label),
         h('div.stat-value', String(value), total === undefined ? null : h('small', '/ ' + total)), h('div.stat-sub', sub));
       container.replaceChildren(h('div.page', h('div.page-inner',
@@ -558,10 +559,16 @@
           h('button.btn.primary', { on: { click: () => CF.projects.create() } }, CF.icon('plus', 14), '新建项目')),
         CF.pythonNotice(CF.state.overview), banners,
         h('div.stats',
-          stat('box', 'green', '运行中', running, containers.length, '个项目容器'),
-          stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(CF.accounts.available).length + ' 个可用账号'),
-          stat('chat', 'neutral', '进行中', active, undefined, '个对话'),
-          stat('shield', 'amber', '等你确认', waiting, undefined, waiting ? '去对话里处理' : '没有待办')),
+          stat('box', 'green', '运行中', running, containers.length, '点击筛选运行中', () => { filter.state = filter.state === '运行中' ? '全部' : '运行中'; draw(); }),
+          stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(CF.accounts.available).length + ' 个可用账号', () => CF.app.go({ name: 'accounts' })),
+          stat('chat', 'neutral', '进行中', active, undefined, '个对话', () => {
+            const live = CF.state.conversations.find(item => ['starting', 'running'].includes(item.status));
+            CF.app.go(live ? { name: 'chat', conversationId: live.id, projectId: live.projectId } : { name: 'chat' });
+          }),
+          stat('shield', 'amber', '等你确认', waiting, undefined, waiting ? '点击去处理' : '没有待办', waiting ? () => {
+            const next = CF.state.conversations.find(item => item.turn === 'you');
+            if (next) CF.app.go({ name: 'chat', conversationId: next.id, projectId: next.projectId });
+          } : null)),
         attentionCard(CF.projects.attention({ projects, accounts: CF.state.accounts, operations: overview?.operations,
           containers: Boolean(overview?.docker && overview.initialized), busy: busyFor })),
         projects.length

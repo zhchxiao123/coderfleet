@@ -73,10 +73,14 @@ void main() {
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-8b-lead-sheet.png');
       // 其他回法 on the card that takes any words: that one whole, the others a line each.
+      await tester.ensureVisible(find.byKey(const ValueKey('other:a4')));
+      await settle(tester, 2);
       await tester.tap(find.byKey(const ValueKey('other:a4')));
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-10-lead-card.png');
       // 打字回它: the one box answers that card.
+      await tester.ensureVisible(find.text('打字回它'));
+      await settle(tester, 2);
       await tester.tap(find.text('打字回它'));
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-11-lead-replying.png');

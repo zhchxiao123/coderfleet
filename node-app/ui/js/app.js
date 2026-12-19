@@ -348,9 +348,15 @@
     // Held down, the key repeats: only the first press folds or opens the list.
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); if (!event.repeat) CF.app.toggleSidebar(); }
     if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); CF.app.go({ name: 'settings' }); }
-    if (event.key === 'Escape' && !['chat', 'lead'].includes(CF.state.view.name) && !document.querySelector('dialog[open], .menu')
-      && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) CF.app.closeSettings();
+    if (event.key === 'Escape' && CF.state.view.name === 'schedules' && CF.state.view.scheduleId && !document.querySelector('dialog[open], .menu')
+      && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) CF.app.go({ name: 'schedules' });
   });
+  CF.app.foldSidebar = () => {
+    if (!sidebarOpen()) return false;
+    setSidebar(false, { animate: false });
+    renderWinbar();
+    return true;
+  };
 
   /**
    * The strip across the top of the window (like Codex): the macOS window buttons sit at its
@@ -422,7 +428,9 @@
         else if (recent) CF.app.go({name:'chat',conversationId:recent.id,projectId:recent.projectId});
         else CF.app.closeSettings();
       }),
-      tasks, leadPage('hash','频道'), h('hr'),
+      tasks, leadPage('hash','频道'),
+      item('clock','定时',view.name==='schedules',()=>CF.app.go({name:'schedules'})),
+      h('hr'),
       item('container','项目',view.name==='projects',()=>CF.app.go({name:'projects'})),
       item('accounts','账号',view.name==='accounts',()=>CF.app.go({name:'accounts'})),
       settings,

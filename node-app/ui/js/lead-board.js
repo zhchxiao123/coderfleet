@@ -430,7 +430,10 @@
     function call(tool,body) {
       if (!tool.value) return;
       const [server,name]=JSON.parse(tool.value);
-      return {server,name,args:JSON.parse(body.value)};
+      let parsed;
+      try { parsed = JSON.parse(body.value); }
+      catch { throw new Error('参数 JSON 格式有误，请检查括号和引号（例如 {"thread_id":"$thread"}）'); }
+      return {server,name,args:parsed};
     }
     dialog('关联外部讨论',[field('来源',kind),github,other,field('回复工具 · 发送前逐次确认',writer),
       field('参数 JSON · 原线程 $thread、消息 $id、正文 $reply',args),
@@ -445,7 +448,7 @@
       const body=h('textarea',{rows:5,value:e.draft,maxLength:3000});
       const name=CF.state.lead.tools?.find(x=>x.id===e.preview.server)?.name;
       dialog('确认回复原线程',[h('p',e.text),h('p.lb-check',name+' · '+e.preview.name),
-        h('pre',JSON.stringify(e.preview.args,null,2)),field('仅发送以下正文',body)],'确认发送',
+        h('pre.lb-pre',JSON.stringify(e.preview.args,null,2)),field('仅发送以下正文',body)],'确认发送',
         ()=>invoke(s,'send',{event:e.key,version:e.version,reply:body.value,confirm:true}),s.label+' · '+e.thread);
     };
     return h('details',{dataset:{at:'sources-'+t.id}},h('summary','外部讨论 · '+t.sources.length),
@@ -478,7 +481,7 @@
         t.learning ? h('div.lb-check', h('b', t.learning.why), h('p', t.learning.text),
           h('details',h('summary','查看依据'),t.learning.sources.map(id=>ticket(id))),
           button('审阅建议',()=>editLesson(t,act,t.learning),'outline')) : null,
-        lessons.map(l => h('div.lb-check', h('b', l.text), l.stale ? h('p','已停用 · '+l.stale) : null, h('p', l.match ? [l.match, l.account, l.model].filter(Boolean).join(' · ') : null),
+        lessons.map(l => h('div.lb-check', h('b', l.text), l.stale ? h('p','已停用 · '+l.stale) : null, l.match ? h('p', [l.match, l.account, l.model].filter(Boolean).join(' · ')) : null,
           l.sources?.length ? h('details',h('summary','查看依据'),l.sources.map(id=>ticket(id))) : null,
           h('small', '来自 ' + (board().tasks.find(x => x.id === l.source)?.title || '历史任务')),
           row(button('编辑', () => editLesson(t, act, l)), button('删除', () => dialog('删除项目经验', [h('p', l.text)], '删除', () => act('lesson', { lesson: l.id, base: l.version, remove: true })))))),
@@ -534,7 +537,10 @@
           '仅归并未开工且分支无改动的尝试。保留原分支、记录和验收要求，不合并代码。不同分工请取消。');
       }},
       active && t.canVerify && {label:'再核对一次',run:()=>act('verify')},
-      active && !t.stopped && {label:'停下这件任务',hint:'正在跑的对话也停下',run:()=>act('stop')},
+      active && !t.stopped && {label:'停下这件任务',hint:'正在跑的对话也停下',danger:true,run:async()=>{
+        if (!await CF.confirm('停下「'+title+'」？','这会同时停下正在跑的执行对话，稍后仍可恢复。',{danger:true,label:'停下'})) return;
+        await act('stop');
+      }},
       active && {label:t.paused?'恢复自动推进':'暂停自动推进',hint:t.paused?'':'正在跑的对话照常做完',run:()=>act('pause',{paused:!t.paused})},
       (active || suggestion) && !t.running && !t.arranging && {label:suggestion?'先记下':'放到稍后',run:()=>act('later')},
       suggestion && {label:'忽略',run:()=>act('ignore')},
@@ -644,7 +650,8 @@
       : [h('div.lb-usage',meta),active || later ? h('div.pn-meta',budgetEdit(t,act)) : null,followUp(t,act)];
     return h('section.lb-detail.pn-detail',
       row(h('button.lb-back',{'aria-label':'返回任务列表',on:{click:()=>CF.app.go({name:'lead',section:'任务',channel})}},'‹ 返回任务列表'),h('span.lb-location',c?'# '+c.name:'未分类'),h('div.spacer'),
-        iconButton('pin',t.pinned?'取消置顶':'置顶',e=>CF.busy(e.currentTarget,()=>act('pin'))),iconButton('more','手工操作',options)),
+        (() => { const b = iconButton('pin',t.pinned?'取消置顶':'置顶',e=>CF.busy(e.currentTarget,()=>act('pin'))); b.setAttribute('aria-pressed', String(Boolean(t.pinned))); return b; })(),
+        iconButton('more','手工操作',options)),
       row(h('span.lb-kicker.lb-status'+kicker(t),statusText(t)),
         summary && summary!==statusText(t) ? h('small',summary) : null,
         active && t.paused && !t.stopped && t.activity!=='已暂停' ? h('small.pn-paused','自动推进已暂停') : null,

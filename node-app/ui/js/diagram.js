@@ -12,7 +12,8 @@
   /** Drawn diagrams by source (an SVG element, or the reason it could not be drawn); a reply being written is drawn again many times over. */
   const drawn = new Map();
   const waiting = new Map();
-  let loading = null, count = 0;
+  let loading = null, count = 0, activeTheme = '';
+  const currentTheme = () => (matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'default');
 
   const config = () => ({
     startOnLoad: false,
@@ -20,7 +21,7 @@
     suppressErrorRendering: true,
     htmlLabels: false,
     flowchart: { htmlLabels: false },
-    theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default',
+    theme: currentTheme(),
     fontFamily: getComputedStyle(document.body).fontFamily,
     maxTextSize: 50000,
     maxEdges: 500,
@@ -29,13 +30,17 @@
   });
 
   function load() {
-    if (window.mermaid) return Promise.resolve(window.mermaid);
+    const theme = currentTheme();
+    if (window.mermaid) {
+      if (activeTheme !== theme) { activeTheme = theme; window.mermaid.initialize(config()); }
+      return Promise.resolve(window.mermaid);
+    }
     return loading ??= new Promise((resolve, reject) => {
       const script = h('script', { src: 'vendor/mermaid/mermaid.min.js' });
       script.addEventListener('load', () => window.mermaid ? resolve(window.mermaid) : reject(new Error('Mermaid 没有加载')));
       script.addEventListener('error', () => { loading = null; reject(new Error('Mermaid 没有加载')); });
       document.head.append(script);
-    }).then(mermaid => { mermaid.initialize(config()); return mermaid; });
+    }).then(mermaid => { activeTheme = currentTheme(); mermaid.initialize(config()); return mermaid; });
   }
 
   const LOCAL = /^#[\w-]*$/;
@@ -70,14 +75,15 @@
   }
 
   function draw(source) {
-    let promise = waiting.get(source);
+    const key = currentTheme() + '\n' + source;
+    let promise = waiting.get(key);
     if (!promise) {
       promise = load()
         .then(mermaid => mermaid.render('cf-mermaid-' + (++count), source))
         .then(({ svg }) => clean(svg))
         .catch(error => String(error?.message ?? error).split('\n')[0] || '画不出来')
-        .then(result => { waiting.delete(source); if (drawn.size >= 100) drawn.clear(); drawn.set(source, result); return result; });
-      waiting.set(source, promise);
+        .then(result => { waiting.delete(key); if (drawn.size >= 100) drawn.clear(); drawn.set(key, result); return result; });
+      waiting.set(key, promise);
     }
     return promise;
   }
@@ -91,12 +97,22 @@
   /** A ```mermaid block: `code` is the block as code, shown until the picture is there and kept when it cannot be drawn. */
   window.CF.diagram = (source, code) => {
     const node = h('div.diagram', code);
-    const show = result => {
-      if (result instanceof Element) node.replaceChildren(result.cloneNode(true));
-      else failed(node, code, result);
+    node._cfDiagramSource = source;
+    node._cfDiagramCode = code;
+    const renderInto = () => {
+      const key = currentTheme() + '\n' + source;
+      const show = result => {
+        if (result instanceof Element) node.replaceChildren(result.cloneNode(true));
+        else failed(node, code, result);
+      };
+      if (drawn.has(key)) show(drawn.get(key));
+      else { node.classList.add('pending'); draw(source).then(result => { node.classList.remove('pending'); show(result); }); }
     };
-    if (drawn.has(source)) show(drawn.get(source));
-    else { node.classList.add('pending'); draw(source).then(result => { node.classList.remove('pending'); show(result); }); }
+    node._cfRedrawDiagram = renderInto;
+    renderInto();
     return node;
   };
+  matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', () => {
+    for (const node of document.querySelectorAll('.diagram')) node._cfRedrawDiagram?.();
+  });
 })();

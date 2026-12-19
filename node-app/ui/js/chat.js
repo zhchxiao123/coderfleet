@@ -202,16 +202,22 @@
         // A question without choices is answered in this box, so it is not optional there.
         const other = h('input', { placeholder: question.options.length ? '其他回答（可选）' : '请填写回答', hidden: machine, on: { input: () => sync() } });
         const buttons = question.options.map(option => h('button.option', {
+          type: 'button',
           title: option.description || '',
+          'aria-pressed': 'false',
           on: { click: event => {
             if (!question.multiSelect) picked.clear();
             picked.has(option.label) ? picked.delete(option.label) : picked.add(option.label);
-            for (const button of buttons) button.classList.toggle('on', picked.has(button.dataset.label));
+            for (const button of buttons) {
+              const on = picked.has(button.dataset.label);
+              button.classList.toggle('on', on);
+              button.setAttribute('aria-pressed', String(on));
+            }
             sync();
-            event.currentTarget.blur();
+            if (event.detail > 0) event.currentTarget.blur();
           } },
           dataset: { label: option.label },
-        }, option.label));
+        }, option.label, option.description ? h('span.option-desc', option.description) : null));
         const sync = () => {
           const values = [...picked];
           if (other.value.trim()) values.push(other.value.trim());

@@ -8,11 +8,21 @@
   function envEditor(existingKeys = []) {
     const rows = h('div.env-rows');
     const add = (key = '', placeholder = '值') => {
-      const keyInput = h('input.mono', { value: key, readonly: Boolean(key), placeholder: 'ANTHROPIC_API_KEY', spellcheck: false });
-      const valueInput = h('input.mono', { type: 'password', placeholder, autocomplete: 'off' });
-      const row = h('div.env-row', keyInput, valueInput, h('button.icon-btn', { title: '移除', type: 'button', on: { click: () => {
-        if (key) { const undo = row.dataset.removed; row.dataset.removed = undo ? '' : '1'; valueInput.disabled = !undo; row.style.opacity = undo ? '1' : '0.4'; row.querySelector('button').title = undo ? '移除' : '撤销'; } else row.remove();
-      } } }, CF.icon('x', 13)));
+      const keyInput = h('input.mono', { value: key, readonly: Boolean(key), placeholder: 'ANTHROPIC_API_KEY', 'aria-label': '变量名', spellcheck: false });
+      const valueInput = h('input.mono', { type: 'password', placeholder, 'aria-label': '变量值', autocomplete: 'off' });
+      const removeBtn = h('button.icon-btn', { title: '移除', 'aria-label': '移除变量', type: 'button', on: { click: () => {
+        if (key) {
+          const undo = Boolean(row.dataset.removed);
+          row.dataset.removed = undo ? '' : '1';
+          row.classList.toggle('removed', !undo);
+          valueInput.disabled = !undo;
+          valueInput.placeholder = undo ? placeholder : '保存时将移除';
+          removeBtn.title = undo ? '移除' : '撤销移除';
+          removeBtn.setAttribute('aria-label', undo ? '移除变量' : '撤销移除');
+          removeBtn.replaceChildren(CF.icon(undo ? 'x' : 'restart', 13));
+        } else row.remove();
+      } } }, CF.icon('x', 13));
+      const row = h('div.env-row', keyInput, valueInput, removeBtn);
       rows.append(row);
     };
     for (const key of existingKeys) add(key, '已设置，留空保持不变');
@@ -204,12 +214,12 @@
         return group;
       };
       const render = () => {
-        cards.replaceChildren(...types.map(item => h('button.type-card' + (item.id === type.id ? '.on' : ''), { type: 'button', on: { click: () => {
+        cards.replaceChildren(...types.map(item => h('button.type-card' + (item.id === type.id ? '.on' : ''), { type: 'button', 'aria-pressed': String(item.id === type.id), on: { click: () => {
           if (type.apiKeyEnv || !item.envAuth) auth = 'login';
           type = item;
           if (!nameTouched) name.value = suggest();
           render();
-        } } }, h('strong', item.label), h('small', item.chat ? '可在 App 里对话' : '可用终端'))));
+        } } }, h('strong', item.label), h('small', item.apiKeyEnv ? 'API Key / 提供商' : item.envAuth ? '登录或 API Key' : item.chat ? '登录账号' : '终端工具'))));
         custom = null;
         keyEditor = type.apiKeyEnv ? apiKeyEditor(type.apiKeyEnv) : null;
         if (keyEditor) {
@@ -330,14 +340,17 @@
         list.replaceChildren(...shown.map(row), shown.length ? null : h('li.empty-note', '没有异常账号'));
       };
       const row = account => {
-        const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
-          account.auth === 'env' ? { label: account.providers ? '模型提供商' : '编辑环境变量', icon: 'key', run: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
+        const menuButton = h('button.btn.ghost.icon.small', { title: '更多', 'aria-label': account.name + ' 更多操作', on: { click: () => CF.menu(menuButton, [
           account.usage ? { label: '刷新额度', icon: 'spark', run: () => refreshUsage(account) } : null,
+          account.auth === 'env' ? { label: account.providers ? '模型提供商' : '编辑环境变量', icon: 'key', run: () => account.providers ? CF.accounts.providers(account) : CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
           '-',
           { label: '删除账号', icon: 'trash', danger: true, run: async () => {
-            if (account.projects.length) { CF.toast('先解除项目绑定：' + account.projects.join('、'), { error: true }); return; }
+            if (account.projects.length) {
+              CF.toast('先解除项目绑定：' + account.projects.join('、'), { error: true, action: { label: '去项目', run: () => CF.app.go({ name: 'projects' }) } });
+              return;
+            }
             if (!await CF.confirm('删除账号 ' + account.name + '？', '只从配置里移除，登录数据会保留在工作区的 accounts 目录。', { danger: true, label: '删除' })) return;
-            await CF.busy(null, async () => { await CF.api('DELETE', 'accounts/' + account.name); await CF.app.refreshAccounts(); });
+            await CF.busy(null, async () => { await CF.api('DELETE', 'accounts/' + account.name); await CF.app.refreshAccounts(); CF.toast('已删除账号'); });
           } },
         ].filter(Boolean)) } }, CF.icon('more', 15));
         const authText = account.providers?.length ? account.providers.map(p => p.name).join('、') : account.auth === 'env'

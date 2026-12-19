@@ -158,7 +158,14 @@ class _TurnViewState extends State<TurnView> {
       Expanded(child: Text(failure == null
           ? '正在翻译成中文…${progress!.total > 1 ? ' ${progress!.done}/${progress!.total} 段' : ''}'
           : '翻译失败：$failure', style: style)),
-      if (failure != null) GestureDetector(onTap: _translate, child: Text('重试', style: style.copyWith(color: palette.accent, fontWeight: FontWeight.w600))),
+      if (failure != null) InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: _translate,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text('重试', style: style.copyWith(color: palette.accent, fontWeight: FontWeight.w600)),
+        ),
+      ),
     ]));
   }
 
@@ -168,7 +175,7 @@ class _TurnViewState extends State<TurnView> {
     final time = turn.finishedAt ?? turn.createdAt;
     Widget action(IconData icon, String label, VoidCallback? onTap, {bool on = false}) => IconButton(
           icon: Icon(icon, size: 17, color: on ? palette.accent : palette.text3), tooltip: label, onPressed: onTap,
-          visualDensity: VisualDensity.compact, constraints: const BoxConstraints(minWidth: 34, minHeight: 34), padding: EdgeInsets.zero);
+          visualDensity: VisualDensity.compact, constraints: const BoxConstraints(minWidth: 38, minHeight: 38), padding: EdgeInsets.zero);
     return Padding(padding: const EdgeInsets.only(top: 2), child: Row(children: [
       if (time != null) Padding(padding: const EdgeInsets.only(right: 4), child: Text(shortTime(time), style: TextStyle(color: palette.text3, fontSize: 12))),
       if (text.isNotEmpty) action(Icons.copy_rounded, '复制', () async {
@@ -662,7 +669,7 @@ class _ToolRowState extends State<ToolRow> {
     final row = InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: tool, turn: widget.turn, client: widget.client)),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: LayoutBuilder(builder: (_, box) => Row(children: [
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: LayoutBuilder(builder: (_, box) => Row(children: [
         ToolGlyph(status: tool.status),
         const SizedBox(width: 8),
         // Some agents put the whole command in the title: it is cut to the row, and next to a detail it keeps most of the row.
@@ -738,18 +745,34 @@ class SystemLine extends StatelessWidget {
 }
 
 /// A tool call's input and output, fetched when opened.
-class ToolSheet extends StatelessWidget {
+class ToolSheet extends StatefulWidget {
   const ToolSheet({super.key, required this.tool, required this.turn, required this.client});
   final Tool tool;
   final Turn turn;
   final BackendClient client;
   @override
+  State<ToolSheet> createState() => _ToolSheetState();
+}
+
+class _ToolSheetState extends State<ToolSheet> {
+  late Future<ToolDetail> _detail = widget.client.toolDetail(widget.turn.id, widget.tool.id);
+
+  @override
+  void didUpdateWidget(ToolSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.turn.id != widget.turn.id || oldWidget.tool.id != widget.tool.id || oldWidget.client != widget.client) {
+      _detail = widget.client.toolDetail(widget.turn.id, widget.tool.id);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final tool = widget.tool;
     return DraggableScrollableSheet(
       expand: false, initialChildSize: 0.6, maxChildSize: 0.92,
       builder: (context, scroll) => FutureBuilder<ToolDetail>(
-        future: client.toolDetail(turn.id, tool.id),
+        future: _detail,
         builder: (context, snapshot) {
           final detail = snapshot.data;
           final empty = switch (tool.status) {
@@ -767,7 +790,9 @@ class ToolSheet extends StatelessWidget {
               if (detail.input.isNotEmpty) ...[_label(palette, '输入'), InputView(input: detail.input), const SizedBox(height: 18)],
               _label(palette, tool.status == ToolStatus.failed ? '错误' : '输出'),
               // Images the tool returned (e.g. Read of a picture); tapping opens one full size.
-              for (final data in detail.images) Padding(padding: const EdgeInsets.only(bottom: 8), child: _ToolImage(bytes: base64Decode(data))),
+              for (final data in detail.images)
+                if (_tryDecode(data) case final bytes?)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: _ToolImage(bytes: bytes)),
               if (detail.output.isEmpty && detail.images.isEmpty) Text(empty, style: TextStyle(color: palette.text3)),
               if (detail.output.isNotEmpty) _Box(child: SelectableText(detail.output, style: mono.copyWith(color: tool.status == ToolStatus.failed ? palette.red : palette.text2))),
             ],
@@ -775,6 +800,14 @@ class ToolSheet extends StatelessWidget {
         },
       ),
     );
+  }
+
+  Uint8List? _tryDecode(String data) {
+    try {
+      return base64Decode(data);
+    } catch (_) {
+      return null;
+    }
   }
 
   Widget _label(Palette palette, String text) =>
@@ -852,8 +885,11 @@ class Diff extends StatelessWidget {
         all = [...all.take(maxLines!), '…'];
       }
       return [for (final line in all) Container(
-        width: double.infinity, color: color.withValues(alpha: 0.1), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
-        child: Text('$sign $line', style: mono.copyWith(color: color)),
+        width: double.infinity, color: color.withValues(alpha: 0.1), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 14, child: Text(sign, style: mono.copyWith(color: color, fontWeight: FontWeight.w600))),
+          Expanded(child: Text(line, style: mono.copyWith(color: color))),
+        ]),
       )];
     }
     return ClipRRect(borderRadius: BorderRadius.circular(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -918,6 +954,14 @@ class _QuestionCardState extends State<QuestionCard> {
   final Map<String, TextEditingController> other = {};
   bool busy = false;
 
+  @override
+  void dispose() {
+    for (final c in other.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
   Map<String, String> get answers {
     final result = <String, String>{};
     for (final question in widget.permission.questions!) {
@@ -951,7 +995,17 @@ class _QuestionCardState extends State<QuestionCard> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final option in question.options)
               ChoiceChip(
-                label: Text(option.label), tooltip: option.description.isEmpty ? null : option.description,
+                label: option.description.isEmpty
+                    ? Text(option.label)
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(option.label, style: const TextStyle(fontWeight: FontWeight.w500)),
+                          Text(option.description, style: TextStyle(fontSize: 11.5, color: palette.text3)),
+                        ],
+                      ),
+                tooltip: option.description.isEmpty ? null : option.description,
                 selected: picked[question.question]?.contains(option.label) ?? false,
                 onSelected: (selected) => setState(() {
                   final set = picked.putIfAbsent(question.question, () => {});
@@ -985,6 +1039,7 @@ class ActionCard extends StatelessWidget {
         margin: const EdgeInsets.only(top: 6, bottom: 8),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: palette.line, width: 0.75),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 18, offset: const Offset(0, 4))]),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [

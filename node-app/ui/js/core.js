@@ -138,14 +138,22 @@
   };
 
   CF.toast = (text, { error = false, action, timeout = 3800 } = {}) => {
-    const node = h('div.toast' + (error ? '.error' : ''), { role: 'status' }, h('span', text));
-    if (action) node.append(h('button', { on: { click: () => { action.run(); node.remove(); } } }, action.label));
+    const closeBtn = h('button.toast-close', { type: 'button', title: '关闭', 'aria-label': '关闭通知', on: { click: () => remove() } }, CF.icon('x', 12));
+    const node = h('div.toast' + (error ? '.error' : ''), { role: error ? 'alert' : 'status' }, h('span', text));
+    if (action) node.append(h('button', { type: 'button', on: { click: () => { action.run(); remove(); } } }, action.label));
+    node.append(closeBtn);
     // Over an open sheet or the image viewer, the notice goes inside it: anything outside a modal dialog is covered by it.
     const layer = CF.layer();
     const host = layer === document.body ? document.getElementById('toasts')
       : layer.querySelector(':scope > .toasts') || layer.appendChild(h('div.toasts', { 'aria-live': 'polite' }));
+    while (host.children.length >= 4) host.firstElementChild?.remove();
     host.append(node);
-    setTimeout(() => node.remove(), timeout);
+    let timer = null;
+    const remove = () => { if (timer) clearTimeout(timer); node.remove(); };
+    const start = () => { timer = setTimeout(remove, timeout); };
+    node.addEventListener('mouseenter', () => { if (timer) { clearTimeout(timer); timer = null; } });
+    node.addEventListener('mouseleave', () => { if (!timer && node.isConnected) start(); });
+    start();
   };
   CF.fail = error => CF.toast(CF.errorText(error), { error: true, timeout: 6000 });
 
@@ -158,6 +166,7 @@
   };
 
   let closeOpenMenu;
+  let justClosedAnchor;
   /** Where a menu goes: into the open modal dialog on top (a sheet, the image viewer), which covers everything else; else the page. */
   CF.layer = () => [...(document.querySelectorAll?.('dialog[open]') ?? [])].filter(dialog => dialog.matches(':modal')).at(-1) || document.body;
   /**
@@ -166,23 +175,53 @@
    * options.matchWidth: as wide as the anchor and aligned to it (account-style menus).
    */
   CF.menu = (anchor, items, options = {}) => {
+    if (justClosedAnchor && justClosedAnchor === anchor) { justClosedAnchor = null; return; }
     closeOpenMenu?.();
-    const menu = h('div.menu' + (options.matchWidth ? '.wide' : ''), { role: 'menu' });
+    const menu = h('div.menu' + (options.matchWidth ? '.wide' : ''), { role: 'menu', tabIndex: -1 });
+    let closed = false;
+    const cleanup = (restoreFocus = false) => {
+      if (closed) return;
+      closed = true;
+      menu.remove();
+      document.removeEventListener('click', onDocClick, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (closeOpenMenu === cleanup) closeOpenMenu = null;
+      if (restoreFocus) anchor?.focus?.();
+    };
+    const onDocClick = event => {
+      if (menu.contains(event.target)) return;
+      if (anchor && (event.target === anchor || anchor.contains?.(event.target))) {
+        justClosedAnchor = anchor;
+        queueMicrotask(() => { if (justClosedAnchor === anchor) justClosedAnchor = null; });
+      }
+      cleanup(false);
+    };
+    const onKeyDown = event => {
+      const buttons = [...menu.querySelectorAll('button[role="menuitem"]:not(:disabled)')];
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cleanup(true); return; }
+      if (!buttons.length) return;
+      const idx = buttons.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') { event.preventDefault(); buttons[(idx + 1) % buttons.length].focus(); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); buttons[(idx <= 0 ? buttons.length : idx) - 1].focus(); }
+      else if (event.key === 'Home') { event.preventDefault(); buttons[0].focus(); }
+      else if (event.key === 'End') { event.preventDefault(); buttons[buttons.length - 1].focus(); }
+      else if (event.key === 'Tab') { cleanup(false); }
+    };
     for (const item of items) {
       if (!item) continue;
       if (item === '-') { menu.append(h('hr')); continue; }
-      menu.append(h('button' + (item.danger ? '.danger' : '') + (item.checked ? '.checked' : ''), { role: 'menuitem', on: { click: () => { menu.remove(); item.run(); } } },
-        item.avatar ? h('span.menu-avatar', item.avatar) : item.icon ? CF.icon(item.icon, 14) : null,
-        item.hint ? h('span.menu-text', h('span', item.label), h('small', item.hint)) : h('span.menu-text', item.label),
-        item.trail ? h('span.menu-trail', item.trail) : null,
-        item.checked ? h('span.menu-check', CF.icon('check', 14)) : null));
+      menu.append(h('button' + (item.danger ? '.danger' : '') + (item.checked ? '.checked' : ''), {
+        role: 'menuitem', disabled: item.disabled || null,
+        on: { click: () => { cleanup(false); item.run(); } },
+      },
+      item.avatar ? h('span.menu-avatar', item.avatar) : item.icon ? CF.icon(item.icon, 14) : null,
+      item.hint ? h('span.menu-text', h('span', item.label), h('small', item.hint)) : h('span.menu-text', item.label),
+      item.trail ? h('span.menu-trail', item.trail) : null,
+      item.checked ? h('span.menu-check', CF.icon('check', 14)) : null));
     }
     CF.layer().append(menu);
     const rect = anchor.getBoundingClientRect();
     if (options.matchWidth) menu.style.width = rect.width + 'px';
-    // Room on each side, keeping 6px off the anchor and 8px off the window's edge. A menu taller than the side it
-    // goes on scrolls inside that side: shifting it to fit would cover the anchor and, at the top, run under the
-    // window bar, whose drag region takes the clicks meant for the first items (全部项目 in the project line).
     const below = window.innerHeight - rect.bottom - 14;
     const above = rect.top - 14;
     const down = menu.offsetHeight <= below || below >= above;
@@ -191,10 +230,9 @@
     const height = menu.offsetHeight;
     menu.style.top = (down ? rect.bottom + 6 : rect.top - 6 - height) + 'px';
     menu.style.left = Math.max(8, Math.min(options.matchWidth || options.alignStart ? rect.left : rect.right - width, window.innerWidth - width - 8)) + 'px';
-    closeOpenMenu = () => menu.remove();
-    setTimeout(() => document.addEventListener('click', function close(event) {
-      if (!menu.contains(event.target)) { menu.remove(); document.removeEventListener('click', close); }
-    }), 0);
+    closeOpenMenu = cleanup;
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('click', onDocClick, true);
   };
 
   /**
@@ -424,13 +462,19 @@
       if (scale <= 1 || event.button !== 0) return;
       const start = { px: event.clientX, py: event.clientY, x, y };
       stage.setPointerCapture?.(event.pointerId);
+      img.classList.add('dragging');
       const move = at => { moved = true; x = start.x + at.clientX - start.px; y = start.y + at.clientY - start.py; draw(); };
-      const up = () => { stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', up); };
+      const up = () => { img.classList.remove('dragging'); stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', up); };
       stage.addEventListener('pointermove', move);
       stage.addEventListener('pointerup', up);
     });
     const dialog = h('dialog.lightbox', { 'aria-label': title });
     const close = () => dialog.close();
+    dialog.addEventListener('keydown', event => {
+      if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom(scale * 1.25); }
+      else if (event.key === '-') { event.preventDefault(); zoom(scale / 1.25); }
+      else if (event.key === '0') { event.preventDefault(); reset(); }
+    });
     // A click beside the image (not the end of a drag) closes it, as in a photo viewer.
     stage.addEventListener('click', event => { if (event.target === stage && !moved) close(); });
     const button = (label, run, hint) => h('button.btn.small', { title: hint || label, 'aria-label': hint || label, on: { click: run } }, label);
@@ -528,6 +572,11 @@
       if (item.keep) { onPick(item); draw(); input.focus(); return; }
       close(); onPick(item);
     };
+    const markActive = nextIndex => {
+      index = Math.max(0, Math.min(nextIndex, shown.length - 1));
+      const buttons = list.querySelectorAll('.picker-item');
+      buttons.forEach((btn, pos) => btn.classList.toggle('active', pos === index));
+    };
     const draw = () => {
       shown = rows(input.value.trim().toLowerCase());
       index = Math.max(0, Math.min(index, shown.length - 1));
@@ -536,7 +585,7 @@
           ? h('div.picker-group', CF.typeBadge(item.group.type, item.group.label), item.group.hint ? h('span', item.group.hint) : null) : null,
         h('button.picker-item' + (position === index ? '.active' : '') + (item.selected ? '.selected' : '') + (item.muted ? '.muted' : '') + (item.group ? '.grouped' : ''), {
           role: 'option', 'aria-selected': String(Boolean(item.selected)),
-          on: { click: () => pick(item), mousemove: () => { if (index !== position) { index = position; draw(); } } },
+          on: { click: () => pick(item), mousemove: () => { if (index !== position) markActive(position); } },
         }, h('span.dot' + (item.dot ? '.' + item.dot : '')), h('span.name', item.label), item.hint ? h('span.hint', item.hint) : null,
           item.selected ? CF.icon('check', 13) : null),
       ].filter(Boolean)) : [h('div.picker-empty', empty)]));
@@ -544,8 +593,8 @@
     };
     input.addEventListener('input', () => { index = 0; draw(); });
     input.addEventListener('keydown', event => {
-      if (event.key === 'ArrowDown') { index = Math.min(index + 1, shown.length - 1); draw(); event.preventDefault(); }
-      else if (event.key === 'ArrowUp') { index = Math.max(index - 1, 0); draw(); event.preventDefault(); }
+      if (event.key === 'ArrowDown') { markActive(index + 1); list.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); event.preventDefault(); }
+      else if (event.key === 'ArrowUp') { markActive(index - 1); list.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); event.preventDefault(); }
       else if (event.key === 'Enter' && shown[index]) { pick(shown[index]); event.preventDefault(); }
       // Only the picker closes: the page's own Escape (leaving 设置 and the like) must not see it.
       else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); anchor.focus?.(); }
@@ -553,7 +602,7 @@
     const outside = event => { if (!pop.contains(event.target) && !anchor.contains(event.target)) close(); };
     index = Math.max(0, rows('').findIndex(item => item.selected));
     draw();
-    document.body.append(pop);
+    CF.layer().append(pop);
     const setAnchor = next => {
       anchor = next;
       const rect = anchor.getBoundingClientRect();
@@ -587,7 +636,7 @@
     };
     const body = h('div.sheet-body', build(sheet));
     dialog.append(
-      h('div.sheet-head', h('h2', title), h('button.icon-btn', { title: '关闭', on: { click: () => dialog.close() } }, CF.icon('x', 14))),
+      h('div.sheet-head', h('h2', title), h('button.icon-btn', { type: 'button', title: '关闭', 'aria-label': '关闭', on: { click: () => dialog.close() } }, CF.icon('x', 14))),
       subtitle ? h('div.sheet-sub', subtitle) : null, body, errorLine, foot,
     );
     if (!foot.children.length) foot.hidden = true;
@@ -1049,7 +1098,7 @@
     let joined = false;
     const sheet = CF.sheet({
       title: '连接另一台电脑',
-      subtitle: '在装着 CoderFleet 的那台电脑上打开「通用 → 手机和其他电脑 → 添加电脑」，把生成的链接粘贴到这里。',
+      subtitle: '在装着 CoderFleet 的那台电脑上打开「设置 → 手机和其他电脑 → 邀请管理设备」，把生成的链接粘贴到这里。',
       onClose: () => { if (!joined) resolve(undefined); },
     }, () => [
       h('label.field', h('span', '连接链接'), link),
@@ -1117,9 +1166,9 @@
   /** Form for adding (or reinstalling) a remote Docker host over SSH. */
   CF.addSshBackend = () => new Promise(resolve => {
     const name = h('input', { placeholder: '例如 构建服务器', maxLength: 100 });
-    const host = h('input', { placeholder: 'user@192.168.1.20 或 ~/.ssh/config 里的别名', spellcheck: false });
-    const port = h('input', { placeholder: '22', inputMode: 'numeric', style: 'width:90px' });
-    const identity = h('input', { placeholder: '默认使用 ~/.ssh 里的密钥和 ssh-agent', spellcheck: false });
+    const host = h('input', { placeholder: 'user@192.168.1.20 或 ~/.ssh/config 里的别名', spellcheck: false, 'aria-label': 'SSH 主机' });
+    const port = h('input', { placeholder: '22', inputMode: 'numeric', style: 'width:90px', 'aria-label': 'SSH 端口' });
+    const identity = h('input', { placeholder: '默认使用 ~/.ssh 里的密钥和 ssh-agent', spellcheck: false, 'aria-label': 'SSH 密钥文件' });
     const pick = CF.transport.pickFile ? h('button.btn', { type: 'button', on: { click: async () => {
       const chosen = await CF.transport.pickFile();
       if (chosen) identity.value = chosen;

@@ -1254,8 +1254,9 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final manage = widget.feed.client.canManage;
-    final pendingTasks = board?.tasks.where((t) => t.status == 'wait').length ?? 0;
+    final pendingTasks = board?.tasks.where((t) => t.needsDecision || t.status == 'wait').length ?? 0;
 
     return Material(
       color: railColor(context),
@@ -1336,9 +1337,9 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                                             alignment: Alignment.center,
                                             child: Text(
                                               badge > 9 ? '9+' : '$badge',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 9.5,
+                                              style: TextStyle(
+                                                color: dark ? const Color(0xFF141820) : Colors.white,
+                                                fontSize: 10.5,
                                                 fontWeight: FontWeight.w700,
                                                 height: 1.1,
                                               ),
@@ -1401,41 +1402,47 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                   ),
                   const SizedBox(height: 6),
                   Tooltip(
-                    message: '切换服务器 · ${widget.feed.client.profile.name}',
+                    message: '切换服务器 · ${widget.feed.client.profile.name}${offline ? '（离线）' : ''}',
                     child: Semantics(
                       button: true,
-                      label: '切换服务器',
+                      label: '切换服务器，${widget.feed.client.profile.name}，${offline ? '连接异常' : '在线'}',
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(11),
                         onTap: () => _choose(Destination.servers),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: p.surface,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: p.line, width: .8),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(avatar, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w700)),
-                            ),
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Container(
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                  color: offline ? p.amber : p.green,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: railColor(context), width: 1.8),
+                        child: SizedBox(
+                          width: 42,
+                          height: 42,
+                          child: Center(
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: p.surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: p.line, width: .8),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(avatar, style: TextStyle(color: p.text, fontSize: 13, fontWeight: FontWeight.w700)),
                                 ),
-                              ),
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      color: offline ? p.amber : p.green,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: railColor(context), width: 1.8),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -1509,7 +1516,8 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
       widget.select(to);
     }
 
-    final pending = data?.tasks.where((t) => t.status == 'wait').length ?? 0;
+    final pending = data?.tasks.where((t) => t.needsDecision || t.status == 'wait').length ?? 0;
+    final offline = feed.loaded && feed.error != null;
     final pins = data?.channels.where((c) => c.pinned).toList() ?? [];
     final selectedPin = active == Destination.lead && pins.any((c) => c.id == widget.channel);
     Widget link(IconData icon, String name, Destination to, {String? channel}) => ListTile(
@@ -1602,9 +1610,29 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
               contentPadding: const EdgeInsets.symmetric(horizontal: 18),
               minLeadingWidth: 24,
               horizontalTitleGap: 12,
-              leading: Icon(CupertinoIcons.rectangle_stack, color: p.text),
+              leading: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(CupertinoIcons.rectangle_stack, color: p.text),
+                  Positioned(
+                    right: -3,
+                    bottom: -2,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: offline ? p.amber : p.green,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(manage ? '完整管理' : '仅对话', style: TextStyle(color: p.text2, fontSize: 12)),
+              subtitle: Text(
+                '${manage ? '完整管理' : '仅对话'}${offline ? ' · 连接异常' : ''}',
+                style: TextStyle(color: offline ? p.amber : p.text2, fontSize: 12),
+              ),
               trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
               onTap: () => go(Destination.servers),
             ),

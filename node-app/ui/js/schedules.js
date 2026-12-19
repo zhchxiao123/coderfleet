@@ -14,6 +14,7 @@
   ];
   let items = null;
   let detail = null;
+  let loadError = '';
   let shownId = '';
   let host = null;
   let seen = '';
@@ -242,9 +243,10 @@
       return body;
     };
     let needsConfirm = true;
+    let previewTimer = null;
     const preview = async () => {
       const mine = ++asked;
-      let text; let lines = []; let changes = [];
+      let text; let lines = []; let changes = []; let failed = false;
       try {
         const result = await CF.api('POST', 'schedules/preview', item ? { id: item.id, ...fields(), ...(kind === 'once' && sameRule() ? {} : { rule: current() }) } : fields());
         // An unchanged rule is not sent: its own next time stands.
@@ -257,12 +259,17 @@
         needsConfirm = result.confirm !== false;
         // Left empty: how it will be shown (the backend's stand-in from the prompt).
         title.placeholder = result.name ? '不填就显示为「' + result.name + '」' : '例如：每日 PR 审查';
-      } catch (error) { text = CF.errorText(error); }
+      } catch (error) { failed = true; text = CF.errorText(error); }
       if (mine !== asked) return;
       next.textContent = text;
+      next.classList.toggle('error', failed);
       scope.replaceChildren(...lines.map(line => h('li', line)));
       changed.textContent = item && changes.length ? '改了' + changes.join('、') + '：保存前看一遍上面这些' : '';
       save.textContent = needsConfirm ? '确认并保存' : '保存';
+    };
+    const schedulePreview = () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => void preview(), 240);
     };
     const support = () => {
       jobHint.textContent = '';
@@ -273,7 +280,7 @@
       }).catch(() => undefined);
     };
     project.addEventListener('change', () => { support(); accounts(); void preview(); });
-    for (const input of [title, time, hours, prompt, check]) input.addEventListener('input', preview);
+    for (const input of [title, time, hours, prompt, check]) input.addEventListener('input', schedulePreview);
     for (const input of [account, job]) input.addEventListener('change', preview);
     const jobRow = h('label.check.schedule-opt', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做，做完停在分支上，你在那个对话里说合并或丢掉'), jobHint));
     const sheet = CF.sheet({ title: item ? '编辑定时' : '新建定时', subtitle: '到点开一个新对话去做，或接着某个对话发一条；可以只一次，也可以反复。' }, () => [
@@ -297,6 +304,7 @@
       try {
         await (item ? CF.api('PUT', 'schedules/' + item.id, body) : CF.api('POST', 'schedules', body));
         sheet.close();
+        CF.toast(item ? '已保存定时' : '已新建定时');
         await CF.schedules.refresh(true);
       } catch (error) { sheet.error(error); }
     }) } }, '确认并保存');
@@ -311,7 +319,7 @@
     const info = last?.outcome || {};
     return h('div.schedule-row' + (item.enabled || fired(item) ? '' : '.off'), {
       role: 'button', tabindex: 0, title: '看它的详情和每次运行',
-      on: { click: () => openSchedule(item.id), keydown: event => { if (event.key === 'Enter') openSchedule(item.id); } },
+      on: { click: () => openSchedule(item.id), keydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openSchedule(item.id); } } },
     },
     h('div.what', h('strong', item.name || item.prompt),
       // A backend older than titles gives no name: its prompt stands in the title's place, as before.
@@ -341,7 +349,9 @@
   function detailPage() {
     const item = detail;
     const back = h('button.back', { on: { click: () => CF.app.go({ name: 'schedules' }) } }, '‹ 定时');
-    if (!item) return h('div.page-inner', back, h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' })));
+    if (!item) return h('div.page-inner', back, loadError
+      ? h('div.empty', h('h3', '暂时读不到这个定时'), h('p', loadError), h('button.btn', { on: { click: () => void CF.schedules.refresh(true) } }, '重试'))
+      : h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' })));
     const more = h('button.btn.icon.ghost', { title: '更多', 'aria-label': '更多操作', on: { click: () => CF.menu(more, [
       { label: '删除', icon: 'x', danger: true, run: () => void remove(item) },
     ]) } }, CF.icon('more', 16));
@@ -383,7 +393,9 @@
 
   function listPage() {
     const create = h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时');
-    const body = items === null ? h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' }))
+    const body = items === null ? (loadError
+      ? h('div.card', h('div.empty', h('h3', '暂时读不到定时列表'), h('p', loadError), h('button.btn', { on: { click: () => void CF.schedules.refresh(true) } }, '重试')))
+      : h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' })))
       : items.length ? [
         h('div.card.schedule-list', items.map(row)),
         h('p.schedule-note', '后端没开着的时候到点不会跑；回来以后只补最近的一次，晚了超过一天就不补。上一次还没做完时，这一次会跳过。'),
@@ -410,7 +422,7 @@
       host = h('div.page');
       container.append(host);
       shownId = view.id || '';
-      items = null; detail = null; seen = ''; folds.clear();
+      items = null; detail = null; loadError = ''; seen = ''; folds.clear();
       render();
       void CF.schedules.refresh(true);
     },
@@ -423,10 +435,13 @@
       catch (error) {
         // Deleted elsewhere: back to the list, saying so.
         if (id && error?.status === 404) { CF.toast('这个定时已经不在了'); CF.app.go({ name: 'schedules' }); return; }
+        loadError = CF.errorText(error);
         if (force) CF.fail(error);
+        render();
         return;
       }
       if (id !== shownId) return;
+      loadError = '';
       const text = JSON.stringify(value);
       if (!force && text === seen) return;
       // An open ⋯ menu belongs to what a redraw would replace (folds are kept across it).

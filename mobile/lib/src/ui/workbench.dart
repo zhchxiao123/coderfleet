@@ -192,9 +192,10 @@ class _WorkbenchState extends State<Workbench> {
     Json? body,
     String? confirm,
     bool operation = false,
+    bool? danger,
     String message = '已保存',
   }) => run(() async {
-    if (confirm != null && !await confirmAction(context, '确认操作', confirm)) return;
+    if (confirm != null && !await confirmAction(context, '确认操作', confirm, danger: danger ?? method == 'DELETE')) return;
     final data = await api.manage(method, path, body: body);
     if (!mounted) return;
     final done = !operation || await trackOperation(context, api, asMap(data));
@@ -233,17 +234,21 @@ class _WorkbenchState extends State<Workbench> {
     ),
   );
   Future<void> menu(String title, List<Widget> Function(void Function() close) items) async {
-    await showModalBottomSheet<void>(
+    await showAdaptiveSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheet) => SafeArea(
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                child: Text(title, style: Theme.of(sheet).textTheme.titleMedium),
+              ),
               ...items(() => Navigator.pop(sheet)),
             ],
           ),
@@ -316,7 +321,7 @@ class _WorkbenchState extends State<Workbench> {
                 ],
               ),
             ),
-            if (MediaQuery.sizeOf(context).width >= 370) Image.asset('assets/server.png', width: 88),
+            if (MediaQuery.sizeOf(context).width >= 410) Image.asset('assets/server.png', width: 88),
           ],
         ),
       ),
@@ -384,28 +389,40 @@ class _WorkbenchState extends State<Workbench> {
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator.adaptive())
-          : RefreshIndicator.adaptive(
-              onRefresh: load,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  15,
-                  10 + (ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
-                  15,
-                  24 + MediaQuery.paddingOf(context).bottom,
+          : Column(
+              children: [
+                if (busy)
+                  Padding(
+                    padding: EdgeInsets.only(top: ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
+                    child: const LinearProgressIndicator(),
+                  ),
+                Expanded(
+                  child: RefreshIndicator.adaptive(
+                    edgeOffset: ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
+                    onRefresh: load,
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        15,
+                        10 + (ios && !rail && !busy ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
+                        15,
+                        24 + MediaQuery.paddingOf(context).bottom,
+                      ),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        if (error != null) ...[
+                          Text(error!, style: TextStyle(color: context.palette.red)),
+                          const SizedBox(height: 10),
+                          OutlinedButton(onPressed: load, child: const Text('重试')),
+                          TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
+                        ] else ...[
+                          if (!accountsTab) banner(),
+                          if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
-                  if (busy) const LinearProgressIndicator(),
-                  if (error != null) ...[
-                    Text(error!, style: TextStyle(color: context.palette.red)),
-                    OutlinedButton(onPressed: load, child: const Text('重试')),
-                    TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
-                  ] else ...[
-                    if (!accountsTab) banner(),
-                    if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
-                  ],
-                ],
-              ),
+              ],
             ),
     );
   }
@@ -437,7 +454,7 @@ Future<Json?> edit(
     if (directory != null && !named) fields['name']!.text = projectSlug(text);
   }
 
-  return showModalBottomSheet<Json>(
+  return showAdaptiveSheet<Json>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -446,12 +463,12 @@ Future<Json?> edit(
         canPop: !saving,
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(20, 4, 20, 18 + MediaQuery.viewInsetsOf(ctx).bottom),
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 18 + (hasRail(ctx) ? 0 : MediaQuery.viewInsetsOf(ctx).bottom)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(title, style: Theme.of(ctx).textTheme.titleLarge),
-                if (note != null) Text(note),
+                if (note != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(note, style: TextStyle(color: ctx.palette.text2, fontSize: 13.5, height: 1.45))),
                 for (final field in labels.entries)
                   if ((visible?.call(field.key, selected) ?? true) &&
                       (field.key != 'start' || selected['mode'] == 'existing') &&
@@ -516,8 +533,8 @@ Future<Json?> edit(
                               ),
                             ),
                     ),
-                if (extra != null) AbsorbPointer(absorbing: saving, child: extra(selected)),
-                if (problem.isNotEmpty) Text(problem, style: TextStyle(color: ctx.palette.red)),
+                if (extra != null) Padding(padding: const EdgeInsets.only(top: 12), child: AbsorbPointer(absorbing: saving, child: extra(selected))),
+                if (problem.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(problem, style: TextStyle(color: ctx.palette.red))),
                 const SizedBox(height: 18),
                 FilledButton(
                   onPressed: saving

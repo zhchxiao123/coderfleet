@@ -19,7 +19,11 @@ extension _Accounts on _WorkbenchState {
     return [
       filters(['全部 ${accounts.length}', '剩余额度', '异常 ${accounts.where((a) => !available(a)).length}']),
       const SizedBox(height: 12),
-      if (shown.isEmpty) Center(child: Text(accounts.isEmpty ? '点右上角的 + 添加第一个账号。' : '没有异常账号')),
+      if (shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 28),
+          child: Center(child: Text(accounts.isEmpty ? '点右上角的 + 添加第一个账号。' : '没有异常账号', style: TextStyle(color: p.text3))),
+        ),
       for (final a in shown)
         group([
           ListTile(
@@ -178,7 +182,7 @@ extension _Accounts on _WorkbenchState {
     final String url = existing?['baseURL'] ?? data['baseURL'].trim();
     final http = Uri.tryParse(url)?.scheme == 'http';
     if (existing == null && http && !await confirmAction(context, '使用 HTTP？', '密钥和对话内容将明文传输。只在可信网络中使用。')) {
-      throw Exception('请改用 HTTPS 或确认使用 HTTP');
+      throw BackendError('请改用 HTTPS 或确认使用 HTTP');
     }
     return {
       'name': data['providerName'].trim(),
@@ -325,16 +329,27 @@ extension _Accounts on _WorkbenchState {
   Future<void> addAccount() async {
     final types = records(overview['accountTypes']);
     if (types.isEmpty) return;
-    final type = await showModalBottomSheet<Json>(
+    final type = await showAdaptiveSheet<Json>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 12),
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text('选择账号类型', style: Theme.of(ctx).textTheme.titleMedium),
+            ),
             for (final type in types)
               ListTile(
                 title: Text(type['label']),
-                subtitle: Text(type['chat'] == true ? '可在 App 里对话' : '可用终端'),
+                subtitle: Text(
+                  type['chat'] == true
+                      ? (type['apiKeyEnv'] != null || type['envAuth'] == true ? '支持对话 · 可用 API Key 或登录' : '支持对话 · 终端登录')
+                      : '终端使用',
+                ),
                 onTap: () => Navigator.pop(ctx, type),
               ),
           ],

@@ -2822,12 +2822,12 @@ test('what 领航 said unasked is marked beside its name; its menu is one list, 
   assert.equal(open().find(item => item.label === '巡查').checked, false);
   // 简报时间: a time of day, or none.
   open().find(item => item.label.startsWith('简报时间')).run();
-  assert.deepEqual([sheet.options.title, sheet.body.value, sheet.buttons.map(button => button.textContent)], ['简报时间', '09:00', ['不发简报', '保存']]);
+  assert.deepEqual([sheet.options.title, sheet.body.value, sheet.buttons.map(button => button.textContent)], ['简报时间', '09:00', ['不发简报', '取消', '保存']]);
   sheet.body.value = '';
-  sheet.buttons[1].click();
+  sheet.buttons[2].click();
   assert.equal(sheet.said, '选一个时间');
   sheet.body.value = '18:30';
-  sheet.buttons[1].click();
+  sheet.buttons[2].click();
   await settle();
   assert.deepEqual([sent.at(-1), sheet.closed], [['PUT', 'lead/model', { briefAt: '18:30' }], true]);
   assert.ok(open().some(item => item.label === '简报时间 · 18:30'));

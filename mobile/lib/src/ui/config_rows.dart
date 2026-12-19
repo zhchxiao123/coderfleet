@@ -91,7 +91,13 @@ class VariableRows {
                 ],
               ),
               if (item.removed)
-                const Text('保存时移除此变量')
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('保存时移除此变量', style: TextStyle(color: context.palette.red, fontSize: 12.5)),
+                  ),
+                )
               else
                 TextFormField(
                   initialValue: item.value,
@@ -107,10 +113,10 @@ class VariableRows {
                         : item.stored
                         ? '已设置，留空保持不变'
                         : '值',
-                    suffixIcon: project == null
+                    suffixIcon: mounts != null
                         ? null
                         : IconButton(
-                            tooltip: '显示/隐藏',
+                            tooltip: item.revealed ? '隐藏' : '显示',
                             icon: Icon(item.revealed ? Icons.visibility_off : Icons.visibility),
                             onPressed: () => update(() => item.revealed = !item.revealed),
                           ),

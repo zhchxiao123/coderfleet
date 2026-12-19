@@ -69,10 +69,10 @@ function channel(request, finish) {
 // Pin every call, including late cleanup, to the backend that started this tab.
 export function browserView(host, backend, project, restart) {
   const { h, transport, errorText } = window.CF;
-  const screen = h('div.browser-screen', { 'aria-label': '容器中的 Chromium' });
+  const screen = h('div.browser-screen', { tabIndex: 0, 'aria-label': '容器中的 Chromium（点击或聚焦以输入）', on: { focus: () => focus() } });
   const input = h('textarea.browser-keyboard', { autocomplete: 'off', spellcheck: 'false', tabIndex: -1, 'aria-label': '向浏览器输入' });
   const hint = '容器内 Chromium';
-  const status = h('span', { role: 'status' }, '正在启动…');
+  const status = h('span', { role: 'status', title: '正在启动…' }, '正在启动…');
   const copy = h('button.btn.small.browser-copy', { disabled: true }, '复制所选文字');
   const paste = h('button.btn.small', { disabled: true }, '粘贴本机文字');
   host.replaceChildren(screen, input, h('div.browser-tools', status, copy, paste));
@@ -108,8 +108,9 @@ export function browserView(host, backend, project, restart) {
   function notice(text) {
     if (stopped) return;
     status.textContent = text;
+    status.title = text;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { status.textContent = hint; }, 2400);
+    noticeTimer = setTimeout(() => { status.textContent = hint; status.title = hint; }, 2400);
   }
 
   function controls(rfb) {

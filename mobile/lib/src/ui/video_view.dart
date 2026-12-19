@@ -17,9 +17,13 @@ class VideoView extends StatefulWidget {
 class _VideoViewState extends State<VideoView> {
   VideoSession? session;
   VideoPlayerController? player;
-  late final Future<void> ready = _load();
+  late Future<void> ready = _load();
 
   Future<void> _load() async {
+    player?.dispose();
+    player = null;
+    session?.close();
+    session = null;
     final stream = await widget.source.open();
     if (!mounted) return stream.close();
     session = stream;
@@ -27,6 +31,8 @@ class _VideoViewState extends State<VideoView> {
     player = controller;
     await controller.initialize().timeout(const Duration(seconds: 45));
   }
+
+  void _retry() => setState(() => ready = _load());
 
   @override
   void dispose() {
@@ -39,13 +45,17 @@ class _VideoViewState extends State<VideoView> {
 
   @override
   Widget build(BuildContext context) {
-    const failed = Center(child: Padding(
-      padding: EdgeInsets.all(24),
-      child: Text('视频无法播放，请检查连接或下载后用其他播放器打开。', textAlign: TextAlign.center),
+    final failed = Center(child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('视频无法播放，请检查连接或下载后用其他播放器打开。', textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        OutlinedButton(onPressed: _retry, child: const Text('重试')),
+      ]),
     ));
     return FutureBuilder<void>(future: ready, builder: (context, snapshot) {
       if (snapshot.hasError) return failed;
-      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator.adaptive());
       final controller = player!;
       return ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: controller,
@@ -53,10 +63,14 @@ class _VideoViewState extends State<VideoView> {
         builder: (context, value, video) {
           if (value.hasError) return failed;
           return ColoredBox(color: Colors.black, child: SafeArea(child: Column(children: [
-            Expanded(child: Stack(alignment: Alignment.center, children: [
-              Center(child: AspectRatio(aspectRatio: value.aspectRatio, child: video)),
-              if (value.isBuffering) const CircularProgressIndicator(color: Colors.white),
-            ])),
+            Expanded(child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: value.isPlaying ? controller.pause : controller.play,
+              child: Stack(alignment: Alignment.center, children: [
+                Center(child: AspectRatio(aspectRatio: value.aspectRatio, child: video)),
+                if (value.isBuffering) const CircularProgressIndicator.adaptive(),
+              ]),
+            )),
             Row(children: [
               IconButton(
                 tooltip: value.isPlaying ? '暂停' : '播放',
@@ -66,7 +80,7 @@ class _VideoViewState extends State<VideoView> {
               Expanded(child: VideoProgressIndicator(controller, allowScrubbing: true, padding: const EdgeInsets.symmetric(vertical: 20))),
               Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(
                 '${_time(value.position)} / ${_time(value.duration)}',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: const TextStyle(color: Colors.white, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
               )),
             ]),
           ])));

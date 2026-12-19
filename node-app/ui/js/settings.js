@@ -223,7 +223,9 @@
 
     async mount(container) {
       const { overview, profiles, backendId } = CF.state;
-      const page = h('div.page-inner.settings', h('div.page-head', h('h1', '通用')));
+      const nav = h('div.set-nav', { role: 'navigation', 'aria-label': '设置分组' });
+      const jump = (label, el) => h('button', { type: 'button', on: { click: () => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) } }, label);
+      const page = h('div.page-inner.settings', h('div.page-head', h('h1', '设置')), nav);
       container.replaceChildren(h('div.page', page));
       const notice = CF.pythonNotice(overview);
       if (notice) page.append(notice);
@@ -253,9 +255,9 @@
       try { const info = await CF.transport.bundle?.(); bundle = info?.version || ''; appVersion = info?.app || ''; } catch { /* no bundle in development */ }
       // An SSH backend installed by an older App lacks what this App expects (background tasks, the machine helper…).
       const older = profile => profile.kind === 'ssh' && profile.version && appVersion && CF.newerVersion(appVersion, profile.version);
-      const name = h('input', { placeholder: '名称', maxLength: 100 });
-      const url = h('input', { type: 'url', placeholder: 'https://coderfleet.example.com' });
-      const token = h('input', { type: 'password', placeholder: '服务令牌', autocomplete: 'off' });
+      const name = h('input', { placeholder: '名称', 'aria-label': '后端名称', maxLength: 100 });
+      const url = h('input', { type: 'url', placeholder: 'https://coderfleet.example.com', 'aria-label': '服务地址' });
+      const token = h('input', { type: 'password', placeholder: '服务令牌', 'aria-label': '服务令牌', autocomplete: 'off' });
       const addRemote = h('button.btn', { on: { click: () => CF.busy(addRemote, async () => {
         const id = await CF.transport.addRemote({ name: name.value, url: url.value, token: token.value });
         name.value = url.value = token.value = '';
@@ -279,7 +281,7 @@
         const result = await CF.followJob(jobId, (profile.version && bundle && profile.version !== bundle ? '升级' : '重新安装') + '远程后端', profile.host);
         if (result?.id) await CF.app.loadProfiles(result.id);
       };
-      page.append(section('后端连接', '这台电脑、通过 SSH 管理的远程 Linux 机器，或另一台电脑上的 CoderFleet。', [addLink, addSsh], h('div.card',
+      const connSec = section('后端连接', '这台电脑、通过 SSH 管理的远程 Linux 机器，或另一台电脑上的 CoderFleet。', [addLink, addSsh], h('div.card',
         h('ul.list', profiles.map(profile => h('li.row',
           h('div.row-lead',
             h('span.row-avatar', profile.kind === 'ssh' ? CF.icon('terminal', 16) : profile.kind === 'local' ? CF.icon('box', 16) : CF.icon('link', 16)),
@@ -298,7 +300,7 @@
               CF.toast('后端已重启');
             }) } }, CF.icon('restart', 13), '重启') : null,
             (() => {
-              const more = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(more, [
+              const more = h('button.btn.ghost.icon.small', { title: '更多', 'aria-label': profile.name + ' 更多操作', on: { click: () => CF.menu(more, [
                 profile.kind === 'ssh' ? { label: '重启 / 重新安装后端', icon: 'restart', run: () => reinstall(profile, more) } : null,
                 profile.linked && CF.transport.setUrls ? { label: '连接地址…', icon: 'link', run: async () => { if (await CF.editBackendUrls(profile)) await CF.app.loadProfiles(backendId); } } : null,
                 { label: '移除连接', icon: 'trash', danger: true, run: async () => {
@@ -312,7 +314,9 @@
         h('details.set-fold',
           h('summary', '用服务地址和令牌添加'),
           h('div.set-remote', name, url, token, addRemote),
-          h('p', '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。')))));
+          h('p', '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。'))));
+      page.append(connSec);
+      nav.append(jump('后端连接', connSec));
 
       // The workspace's one time zone (CONTAINER_TIMEZONE): what every page shows, what 定时 runs by, the containers' TZ.
       const zoneLabel = () => {
@@ -338,7 +342,7 @@
         }) });
       } } }, zoneLabel());
       const zoneRow = row('时区', '整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。', zoneButton);
-      page.append(section('显示', '', null, h('div.card', zoneRow,
+      const displaySec = section('显示', '', null, h('div.card', zoneRow,
         ...(CF.transport?.testNotification ? [
           row('通知', '发一条看看系统通知能不能弹出来。', h('button.btn.small', { on: { click: async () => {
             let result;
@@ -346,15 +350,23 @@
             if (result.ok) CF.toast('已发出，没看到的话请到系统设置的「通知」里允许 CoderFleet');
             else CF.toast('通知没有发出：' + result.error, { error: true, timeout: 8000 });
           } } }, '发一条测试通知')),
-        ] : []))));
+        ] : [])));
+      page.append(displaySec);
+      nav.append(jump('显示', displaySec));
 
-      if (!current || !overview) return;
+      if (!current || !overview) {
+        page.append(h('div.banner', { style: 'margin-top:20px' }, h('span.banner-icon', CF.icon('server', 16)),
+          h('div.text', h('strong', '当前后端未连接'), h('span', '连接并切到可用后端后，才能管理手机配对、模型、机器助手与高级设置。'))));
+        return;
+      }
 
       // Background operations of this backend: opened only from here (the sidebar still shows one while it runs).
       page.append(section('后台任务', '构建或下载镜像、启动和停止容器这类要等一会儿的操作，点开看进度和日志。', [CF.activityButton()]));
 
       // Phones
-      page.append(CF.mobileCard(current));
+      const mobileSec = CF.mobileCard(current);
+      page.append(mobileSec);
+      nav.append(jump('多端配对', mobileSec));
 
       // The settings file exists once the workspace is initialized.
       let values;
@@ -365,18 +377,29 @@
       }
 
       // Models: what 领航, translation and titles call, and which one each takes.
-      if (overview.initialized) page.append(modelsCard());
+      if (overview.initialized) {
+        const modelsSec = modelsCard();
+        page.append(modelsSec);
+        nav.append(jump('模型', modelsSec));
+      }
 
       // 派活选模型: which account type and model new work 领航 opens goes to.
-      if (overview.initialized) page.append(CF.dispatchCard());
+      if (overview.initialized) {
+        const dispatchSec = CF.dispatchCard();
+        page.append(dispatchSec);
+        nav.append(jump('派活规则', dispatchSec));
+      }
 
       // Machine helper: managed by the backend on its own machine.
-      page.append(CF.helperCard());
+      const helperSec = CF.helperCard();
+      page.append(helperSec);
+      nav.append(jump('机器助手', helperSec));
 
       // Advanced: what is set up once and then left alone. Open while something there still needs doing.
       const advanced = h('details.advanced', { open: !overview.initialized || !overview.docker || !overview.image?.exists },
         h('summary', h('strong', '高级'), h('span', '工作区、Docker、容器镜像和代理，一般不用改')));
       page.append(advanced);
+      nav.append(jump('高级', advanced));
 
       // Workspace & image
       let image = overview.image;
@@ -426,16 +449,19 @@
       const inputs = {};
       const fields = Object.entries(LABELS).map(([key, [label, hint]]) => {
         const value = values[key] ?? '';
-        inputs[key] = h('input', { value, spellcheck: false });
+        inputs[key] = h('input', { value, spellcheck: false, 'aria-label': label });
         return row(label, hint, inputs[key]);
       });
       syncPlatform = () => void CF.get('settings').then(next => { inputs.BUILD_PLATFORM.value = next.BUILD_PLATFORM; }).catch(() => undefined);
-      const save = h('button.btn.primary.small', { on: { click: () => CF.busy(save, async () => {
+      const saveProxy = button => CF.busy(button, async () => {
         await CF.api('PUT', 'settings', Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()])));
         CF.toast('已保存，重启项目后生效');
         await CF.app.refreshOverview();
-      }) } }, '保存');
-      advanced.append(section('代理与容器', '改完点保存，重启项目后生效。', save, h('div.card.set-inputs', fields)));
+      });
+      const save = h('button.btn.primary.small', { on: { click: () => saveProxy(save) } }, '保存');
+      const saveBottom = h('button.btn.primary.small', { on: { click: () => saveProxy(saveBottom) } }, '保存代理与容器设置');
+      advanced.append(section('代理与容器', '改完点保存，重启项目后生效。', save,
+        h('div.card.set-inputs', fields, h('div.set-block', { style: 'display:flex;justify-content:flex-end' }, saveBottom))));
     },
   };
 })();

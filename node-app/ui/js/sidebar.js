@@ -95,8 +95,13 @@
 
   /** How wide the sidebar may be dragged, and what it is until then. */
   const WIDTH = { key: 'cf.sidebarWidth', initial: 264, min: 220, max: 480, page: 420, rail: 52 };
+  const railWidth = () => {
+    const measured = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('rail')?.getBoundingClientRect?.().width : 0;
+    return measured > 0 ? measured : WIDTH.rail;
+  };
   /** `px` kept within the limits, leaving the page beside it its least width in a window `windowWidth` wide. */
-  const clampWidth = (px, windowWidth) => Math.round(Math.max(WIDTH.min, Math.min(px, WIDTH.max, windowWidth - WIDTH.rail - WIDTH.page)));
+  const clampWidth = (px, windowWidth) => Math.round(Math.max(WIDTH.min, Math.min(px, WIDTH.max, windowWidth - railWidth() - WIDTH.page)));
   const width = {
     initial: WIDTH.initial,
     clamp: clampWidth,
@@ -273,7 +278,7 @@
       : indexing ? h('div.sidebar-empty.small', '还在整理历史消息（' + indexing.done + '/' + indexing.total + '），结果可能不全。')
         : !results.length ? h('div.sidebar-empty.small', loading ? '正在搜…' : '没有匹配的对话或消息。') : null;
     return h('div.search-results', toggle, section('results', '搜索结果', results.length ? results : null, () => h('div.conv-rows', note, results.map(resultRow),
-      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, { more: true }) } }, loading ? '正在加载…' : '再看更多') : null), false));
+      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, { more: true }) } }, loading ? '正在加载…' : '再看更多') : null), folded().has('results')));
   }
 
   /** The list under the project line; while `filter` (the search text) is set, the search's results instead. */

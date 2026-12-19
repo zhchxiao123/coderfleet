@@ -47,7 +47,11 @@ extension _Projects on _WorkbenchState {
         '未运行 ${projects.where((e) => !running(e)).length}',
       ]),
       const SizedBox(height: 12),
-      if (shown.isEmpty) Center(child: Text(projects.isEmpty ? '还没有项目，点右上角的 + 创建。' : '没有匹配的项目')),
+      if (shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 28),
+          child: Center(child: Text(projects.isEmpty ? '还没有项目，点右上角的 + 创建。' : '没有匹配的项目', style: TextStyle(color: p.text3))),
+        ),
       for (final v in shown)
         group([
           ListTile(
@@ -166,7 +170,11 @@ extension _Projects on _WorkbenchState {
     menu(
       v['name'],
       (close) => [
-        SelectableText(v['path'] ?? '', style: mono),
+        if ((v['path'] ?? '').toString().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: SelectableText(v['path'] ?? '', style: mono.copyWith(color: context.palette.text3)),
+          ),
         if (v['chat'] == true)
           row(Icons.push_pin_outlined, pins.contains(v['id']) ? '取消置顶' : '置顶项目', () {
             close();
@@ -409,6 +417,7 @@ extension _Projects on _WorkbenchState {
 
   List<Json> get projectAccounts => accounts.where((a) => a['runtime'] == 'container').toList();
   Future<void> newProject() async {
+    if (busy) return;
     final options = projectAccounts;
     if (options.isEmpty) {
       widget.sidebar.select(Destination.accounts);
@@ -418,11 +427,13 @@ extension _Projects on _WorkbenchState {
     final chosen = <String>[(options.where(available).firstOrNull ?? options.first)['name']];
     Json? result;
     String location = '~/coderfleet-projects';
-    try {
-      location = asMap(await api.manage('GET', 'settings'))['PROJECTS_ROOT'] ?? location;
-    } on BackendError catch (_) {
-      location = '工作区配置的默认目录';
-    }
+    await run(() async {
+      try {
+        location = asMap(await api.manage('GET', 'settings'))['PROJECTS_ROOT'] ?? location;
+      } on BackendError catch (_) {
+        location = '工作区配置的默认目录';
+      }
+    });
     if (!mounted) return;
     final v = await edit(
       context,

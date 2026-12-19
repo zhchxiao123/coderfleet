@@ -41,11 +41,13 @@ class _ChatComposer extends StatelessWidget {
     required this.options,
     required this.onSend,
     this.sendLabel = '发送',
+    this.sending = false,
     this.stop,
     this.above = const [],
   });
   final TextEditingController input;
   final String hint, sendLabel;
+  final bool sending;
   final VoidCallback? onAttach, onSend;
   final Widget? stop;
   final List<Widget> options, above;
@@ -111,7 +113,7 @@ class _ChatComposer extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              stop ?? _round(palette, Icons.arrow_upward_rounded, sendLabel, onSend),
+              stop ?? _round(palette, Icons.arrow_upward_rounded, sending ? '发送中…' : sendLabel, onSend, loading: sending),
             ],
           ),
         ],
@@ -130,8 +132,8 @@ class _ChatComposer extends StatelessWidget {
 }
 
 Widget _chipBody(Palette palette, IconData icon, String label, bool on) => Container(
-  height: 30,
-  padding: const EdgeInsets.symmetric(horizontal: 10),
+  constraints: const BoxConstraints(minHeight: 30),
+  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
   decoration: BoxDecoration(
     color: on ? palette.amber.withValues(alpha: 0.14) : palette.fill,
     borderRadius: BorderRadius.circular(15),
@@ -140,7 +142,7 @@ Widget _chipBody(Palette palette, IconData icon, String label, bool on) => Conta
     mainAxisSize: MainAxisSize.min,
     children: [
       Icon(icon, size: 15, color: on ? palette.amber : palette.text3),
-      const SizedBox(width: 3),
+      const SizedBox(width: 4),
       Text(
         label,
         style: TextStyle(fontSize: 13, color: on ? palette.amber : palette.text2, fontWeight: FontWeight.w500),
@@ -156,18 +158,20 @@ Widget _chip(Palette palette, IconData icon, String label, bool on, VoidCallback
   child: GestureDetector(onTap: onTap, child: _chipBody(palette, icon, label, on)),
 );
 
-Widget _round(Palette palette, IconData icon, String tooltip, VoidCallback? onTap) => Tooltip(
+Widget _round(Palette palette, IconData icon, String tooltip, VoidCallback? onTap, {bool loading = false}) => Tooltip(
   message: tooltip,
   child: Material(
-    color: onTap == null ? palette.fill : palette.ink,
+    color: onTap == null && !loading ? palette.fill : palette.ink,
     shape: const CircleBorder(),
     child: InkWell(
       customBorder: const CircleBorder(),
-      onTap: onTap,
+      onTap: loading ? null : onTap,
       child: SizedBox(
         width: 36,
         height: 36,
-        child: Icon(icon, size: 20, color: onTap == null ? palette.text3 : palette.inkText),
+        child: loading
+            ? Center(child: SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: palette.inkText)))
+            : Icon(icon, size: 20, color: onTap == null ? palette.text3 : palette.inkText),
       ),
     ),
   ),

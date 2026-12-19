@@ -30,15 +30,19 @@
       h('label.field', h('span', '手机名称'), name)));
     const create = h('button.btn.primary', { on: { click: () => CF.busy(create, async () => {
       const result = await CF.api('POST', 'devices', { name: name.value, backendName: profile?.name || 'CoderFleet' });
-      const copy = h('button.btn', { on: { click: async () => {
-        await navigator.clipboard.writeText(result.link);
-        copy.textContent = '已复制';
-      } } }, '复制配对链接');
+      const copyBtn = (label, text, cls = 'button.btn') => {
+        const b = h(cls, { on: { click: async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            b.textContent = '已复制';
+            setTimeout(() => { if (b.isConnected) b.textContent = label; }, 2000);
+          } catch (error) { CF.fail(error); }
+        } } }, label);
+        return b;
+      };
+      const copy = copyBtn('复制配对链接', result.link);
       const deviceToken = new URL(result.link).searchParams.get('token');
-      const copyToken = h('button.btn.small', { on: { click: async () => {
-        await navigator.clipboard.writeText(deviceToken);
-        copyToken.textContent = '已复制';
-      } } }, '复制');
+      const copyToken = copyBtn('复制', deviceToken, 'button.btn.small');
       sheet.dialog.querySelector('.sheet-body').replaceChildren(h('div.pair',
         qrImage(result.link),
         h('p.pair-hint', '用 CoderFleet 手机 App 扫码。二维码里有令牌，关掉后不会再显示。'),
@@ -63,10 +67,13 @@
     const create = h('button.btn.primary', { on: { click: () => CF.busy(create, async () => {
       const result = await CF.api('POST', 'devices', { name: name.value, access: 'full', backendName: profile?.name || 'CoderFleet' });
       const copy = h('button.btn.primary', { on: { click: async () => {
-        await navigator.clipboard.writeText(result.link);
-        copy.textContent = '已复制';
+        try {
+          await navigator.clipboard.writeText(result.link);
+          copy.textContent = '已复制';
+          setTimeout(() => { if (copy.isConnected) copy.textContent = '复制链接'; }, 2000);
+        } catch (error) { CF.fail(error); }
       } } }, '复制链接');
-      const status = h('p.pair-hint', '等设备连上来…');
+      const status = h('p.pair-hint', { role: 'status', 'aria-live': 'polite' }, '等设备连上来…');
       sheet.dialog.querySelector('.sheet-body').replaceChildren(h('div.pair',
         h('textarea.pair-link', { readOnly: true, rows: 4, 'aria-label': '连接链接', on: { focus: event => event.currentTarget.select() } }, result.link),
         h('p.pair-hint', '在手机上点「粘贴配对链接」，或在电脑上选「连接另一台电脑」。链接只能用一次，10 分钟内有效。'),

@@ -346,7 +346,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       final target = _foundKey.currentContext;
       if (target != null && target.mounted) {
-        await Scrollable.ensureVisible(target, alignment: 0.9, duration: const Duration(milliseconds: 200));
+        final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200);
+        await Scrollable.ensureVisible(target, alignment: 0.9, duration: duration);
         break;
       }
       if (!scroller.hasClients) continue;
@@ -523,7 +524,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             : null,
         flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
         scrolledUnderElevation: 0,
-        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
+        shape: Border(bottom: BorderSide(color: palette.line, width: .5)),
         title: feed == null ? _heading() : ListenableBuilder(listenable: feed, builder: (_, _) => _heading()),
         actions: [
           if (widget.onCompose != null && !dockSidebar(context))
@@ -558,7 +559,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ? Padding(padding: EdgeInsets.only(top: inset), child: ChatWelcome(title: '在 ${project?.name ?? widget.projectId} 里做点什么？'))
             : ListenableBuilder(listenable: feed, builder: (context, _) {
                 if (!feed.loaded) {
-                  return Center(child: feed.error == null ? const CircularProgressIndicator.adaptive() : Text(feed.error!, style: TextStyle(color: palette.text3)));
+                  if (feed.error == null) return const Center(child: CircularProgressIndicator.adaptive());
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(feed.error!, textAlign: TextAlign.center, style: TextStyle(color: palette.text3)),
+                          const SizedBox(height: 12),
+                          OutlinedButton(onPressed: feed.poke, child: const Text('重试')),
+                        ],
+                      ),
+                    ),
+                  );
                 }
                 final turns = feed.turns.reversed.toList();
                 // Newest first: the gap row goes after the turns later than it.
@@ -603,11 +617,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     )),
                     Positioned(left: 0, right: 0, bottom: 8, child: Center(child: ValueListenableBuilder<bool>(
                       valueListenable: away,
-                      builder: (context, shown, child) => IgnorePointer(ignoring: !shown, child: AnimatedOpacity(opacity: shown ? 1 : 0, duration: const Duration(milliseconds: 150), child: child)),
+                      builder: (context, shown, child) => IgnorePointer(ignoring: !shown, child: AnimatedOpacity(opacity: shown ? 1 : 0, duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 150), child: child)),
                       child: Material(
                         color: palette.surface, shape: CircleBorder(side: BorderSide(color: palette.line)), elevation: 2, shadowColor: Colors.black26,
                         child: IconButton(icon: Icon(Icons.arrow_downward_rounded, size: 20, color: palette.text), tooltip: '回到底部', visualDensity: VisualDensity.compact,
-                            onPressed: () => scroller.animateTo(0, duration: const Duration(milliseconds: 260), curve: Curves.easeOut)),
+                            onPressed: () => MediaQuery.disableAnimationsOf(context)
+                                ? scroller.jumpTo(0)
+                                : scroller.animateTo(0, duration: const Duration(milliseconds: 260), curve: Curves.easeOut)),
                       ),
                     ))),
                   ])),
@@ -662,6 +678,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         hint: running == null ? '给 ${project?.name ?? widget.projectId} 发消息' : (running.takesMessages ? '插话：会进入当前这一轮' : '排队：这一轮结束后发出'),
         onAttach: _attach,
         onSend: canSend ? _send : null,
+        sending: sending,
         stop: running != null && input.text.trim().isEmpty && attachments.isEmpty ? _stopButton(palette, running) : null,
         above: [
           if (!attachments.isEmpty) AttachmentRow(attachments: attachments),

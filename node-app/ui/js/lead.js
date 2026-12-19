@@ -502,7 +502,7 @@
         question.header ? h('small.lead-q-head', question.header) : null,
         h('p', question.question),
         question.lean ? h('div.lead-q-lean', h('b', '我的建议'), ' ', question.lean) : null,
-        h('div.options', question.options.map((option, index) => h('button.option' + (labels.has(option.label) ? '.on' : ''), {
+        h('div.options', question.options.map((option, index) => h('button.option' + (labels.has(option.label) ? '.on' : '') + (question.lean && index === 0 ? '.rec' : ''), {
           title: option.description || '', disabled: Boolean(item.resolved) || null, on: { click: () => {
             const next = new Set(question.multiSelect ? labels : []);
             labels.has(option.label) ? next.delete(option.label) : next.add(option.label);
@@ -809,7 +809,7 @@
       if (result?.left?.length) CF.fail(new Error(result.left.length + ' 件没办成：' + result.left[0].error));
     }) } }, '这 ' + ready.length + ' 件都按建议办') : null;
   const drawerQueueRow = (item, active) => h('button.lead-dq-row' + (active ? '.on' : ''), { on: { click: () => openPending(item.id) } },
-    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : ''));
+    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), kindOf(item) ? h('span.kind', kindOf(item)) : null, h('span.when', item.at ? CF.relative(item.at) : ''));
 
   /** A part of a card kept folded until asked for. */
   function panelFold(item, key, title, body) {
@@ -829,16 +829,20 @@
     const submit = questions.length ? h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } },
       questions.length > 1 ? '提交回答（' + Object.keys(picked).length + '/' + questions.length + '）' : '就这样回它') : null;
     const given = item.kind === 'projectChoice' ? projectControls(item) : givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
+    const cardKind = kindOf(item);
+    const kindNode = item.dismissed ? h('span.kind.done', '已收起')
+      : item.kind === 'failed' ? h('span.kind.bad', cardKind || '失败了')
+      : cardKind ? h('span.kind.warn', cardKind) : null;
     const card = h('div.lead-panel-card',
       h('div.body',
-        h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', kindOf(item) || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
+        h('div.head', ref(item, item.conversation), kindNode, h('span.when', item.at ? CF.relative(item.at) : '')),
         // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
         toolSaid(item) ? h('div.headline', toolSaid(item)) : item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
         toolArgs(item, renderDrawer),
         grantSaid(item),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
-        item.lean ? h('p.why', h('b', '我的建议'), '：' + item.lean) : null,
+        item.lean ? h('p.why.lean', h('b', '我的建议'), '：' + item.lean) : null,
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
         item.title && !ownAsk(item) && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
@@ -891,23 +895,31 @@
   }
 
   /** A conversation that waits with no card to answer here (taken with 我去看, or not followed): it opens the conversation. */
-  const waitingThereRow = item => h('button.lead-waiting-row', { dataset: { id: item.id }, on: { click: () => { closeDrawer(); CF.app.go({ name: 'chat', projectId: item.projectId, conversationId: item.id }); } } },
-    h('span.name', item.name || '未命名对话'), h('span.says', item.says),
-    // 我知道了, on what the user took and has nothing more to do about (or what only told them something): it rests.
-    item.reminder ? h('span.lead-waiting-done', { role: 'button', tabIndex: 0, title: '不用再等我了', on: { click: async event => {
-      // Inside the row's own button: the click must not also open the conversation.
+  const waitingThereRow = item => {
+    const dismiss = async event => {
       event?.stopPropagation?.();
       await CF.api('POST', 'lead/dismiss', { conversation: item.id, reminder: item.reminder });
       await CF.lead.refresh();
       void CF.app.refreshConversations?.();
-    } } }, '我知道了') : null);
+    };
+    return h('button.lead-waiting-row', { dataset: { id: item.id }, on: { click: () => { closeDrawer(); CF.app.go({ name: 'chat', projectId: item.projectId, conversationId: item.id }); } } },
+      h('span.name', item.name || '未命名对话'), h('span.says', item.says),
+      // 我知道了, on what the user took and has nothing more to do about (or what only told them something): it rests.
+      item.reminder ? h('span.lead-waiting-done', { role: 'button', tabIndex: 0, title: '不用再等我了', on: {
+        click: dismiss,
+        keydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void dismiss(event); } },
+      } } , '我知道了') : null);
+  };
 
   function renderDrawer() {
     if (!parts?.drawer) return;
     drawDrawer();
     if (projectPicker?.root === parts.drawer) syncProjectPicker(projectPicker);
-    if (drawerMode && drawerMode !== 'ledger' && !projectPicker?.picker.node.contains(document.activeElement)
-        && !parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
+    if (drawerMode) {
+      parts.drawer.setAttribute('aria-label', drawerMode === 'ledger' ? '处理记录' : drawerMode === 'pending' ? '等你的事' : drawerMode === 'overview' ? (drawer === 'run' ? '在跑的对话' : '提醒') : '卡片详情');
+      if (!projectPicker?.picker.node.contains(document.activeElement)
+          && !parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
+    }
   }
 
   function drawDrawer() {
@@ -1206,7 +1218,10 @@
     if (!item.requestId && item.taskId) {
       const open = () => wholeSheet(item);
       const more = h('button.lead-link.lead-more-text', { type: 'button', hidden: true, 'aria-haspopup': 'dialog', on: { click: open } }, '展开全文');
-      const clamp = h('div.lead-clamp', { on: { click: event => { if (wrap.classList.contains('lead-clamped') && !event.target.closest('a,button')) open(); } } }, said);
+      const clamp = h('div.lead-clamp', { on: { click: event => {
+        if (window.getSelection?.()?.toString()) return;
+        if (wrap.classList.contains('lead-clamped') && !event.target.closest('a,button')) open();
+      } } }, said);
       const wrap = h('div.lead-foldable', clamp, more);
       foldByHeight(wrap, clamp, more);
       said = wrap;
@@ -1652,7 +1667,7 @@
   /** Under the rules: the merge rule, the projects where the user lets 领航 merge by itself (ticked on a merge card), each with 改回. */
   function limitsPart(state, close) {
     return [
-      (state.limits ?? []).length ? h('ul.lead-rules', state.limits.map(item => h('li.limit', '项目 ' + item.projectId + '：复审通过、不删文件、' + item.files + ' 个文件和 ' + item.lines + ' 行以内的，领航直接合',
+      (state.limits ?? []).length ? h('ul.lead-rules', state.limits.map(item => h('li.limit', '项目 ' + projectName(item.projectId) + '：复审通过、不删文件、' + item.files + ' 个文件和 ' + item.lines + ' 行以内的，领航直接合',
         h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { accept(await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId))); close(); render(true); }) } }, '改回：都先问我')))) : null,
     ];
   }
@@ -1839,12 +1854,17 @@
       { label: '回复中按 Enter · 插话', checked: state.busyEnter === 'steer', run: () => set({ busyEnter: 'steer' }) },
       { label: '回复中按 Enter · 排队', checked: state.busyEnter === 'queue', run: () => set({ busyEnter: 'queue' }) });
     const more = [...(spend ? [spend] : []), ...own];
-    const button = h('button.btn.ghost.small', { title: '领航的模型、思考量、每天花费上限、巡查和简报时间', on: { click: () => CF.menu(button, [
-      ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
-      ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
-      ...(more.length ? ['-', ...more] : []),
-      '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
-    ]) } }, CF.icon('spark', 13), state.board ? null : gone ? current + '（已删除）' : current);
+    const button = h('button.btn.ghost.small.lead-model-btn', {
+      title: '领航的模型、思考量、每天花费上限、巡查和简报时间',
+      'aria-label': '领航模型与设置' + (state.spend?.note ? '（' + state.spend.note + '）' : ''),
+      on: { click: () => CF.menu(button, [
+        ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
+        ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
+        ...(more.length ? ['-', ...more] : []),
+        '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
+      ]) },
+    }, CF.icon('spark', 13), state.board ? h('span', gone ? current + '（已删除）' : (current || '模型')) : (gone ? current + '（已删除）' : current),
+    state.spend?.note ? h('span.lead-spend-dot', { title: state.spend.note }) : null);
     return button;
   }
 
@@ -1858,7 +1878,8 @@
       render(true);
     };
     sheet.foot(
-      h('button.btn', { on: { click: save('') } }, '不发简报'),
+      h('button.btn.danger.ghost', { style: 'margin-right:auto', on: { click: save('') } }, '不发简报'),
+      h('button.btn', { on: { click: () => sheet.close() } }, '取消'),
       h('button.btn.primary', { on: { click: () => (time.value ? save(time.value)() : sheet.error('选一个时间')) } }, '保存'));
   }
 
@@ -1881,10 +1902,10 @@
     if (state.board) {
       const options = h('button.btn.ghost.icon.small', {title:'领航设置与记录','aria-label':'领航设置与记录',
         on:{click:()=>CF.menu(options,[
-          {label:'完整来往',checked:fullHistory,run:()=>{fullHistory=!fullHistory; render(true);}},
+          {label:'完整来往',icon:'list',checked:fullHistory,run:()=>{fullHistory=!fullHistory; render(true);}},
           {label:'处理记录',icon:'clock',run:openLedger},
           {label:'正在跟进的对话',icon:'chats',run:()=>openOverview('run')},
-          '-',{label:'规矩与记忆',icon:'bookmark',run:()=>rulesSheet()},
+          '-',{label:'规矩、记忆与工具',icon:'bookmark',run:()=>rulesSheet()},
           {label:'定时任务',icon:'alarm',run:()=>CF.app.go({name:'schedules'})},
         ])}},CF.icon('more',17));
       CF.app.setBar(h('div.topbar.lead-bar',
@@ -1988,7 +2009,8 @@
     if (!state) {
       projectPicker?.picker.close();
       host.replaceChildren(missing ? h('div.empty', h('h3', '这个后端还没有领航'), h('p', '把后端升级到和 App 一样的版本就有了。'))
-        : problem ? h('div.empty', h('h3', '暂时读不到领航'), h('p', problem + '。会自己再试。'))
+        : problem ? h('div.empty', h('h3', '暂时读不到领航'), h('p', problem + '。会自己再试。'),
+          h('button.btn', { on: { click: () => void CF.lead.refresh() } }, '立即重试'))
         : h('div.empty', h('div.spinner', { style: 'margin: 0 auto 12px' }), h('p', '正在读领航…')));
       return;
     }
@@ -2087,10 +2109,22 @@
     restore();
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
     // The words not read yet go last, right on top of the box they were typed in (a tray tucked under it).
-    notice.replaceChildren(strip, !state.configured
-      ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
+    const unconfiguredBanner = !state.configured
+      ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 设置 → 模型 里添加一个。')),
         h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
-      : null, unread.length ? unreadDock(unread, state) : null);
+      : null;
+    const spendCapped = Boolean(state.configured && state.spend?.cap > 0 && state.spend?.note && !String(state.spend.note).includes('管不到'));
+    const spendBanner = spendCapped
+      ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '今天的花费上限已用完'), h('span', state.spend.note)),
+        h('button.btn.small', { on: { click: () => spendSheet(state.spend) } }, '调整上限'))
+      : null;
+    if (parts.topNotice) {
+      const offChat = Boolean(parts.composerWrap?.hidden);
+      const alertNode = offChat ? (unconfiguredBanner || spendBanner) : null;
+      parts.topNotice.replaceChildren(...(alertNode ? [alertNode] : []));
+      parts.topNotice.hidden = !alertNode;
+    }
+    notice.replaceChildren(strip, unconfiguredBanner, spendBanner, unread.length ? unreadDock(unread, state) : null);
     textarea.disabled = !state.configured;
   }
 
@@ -2260,9 +2294,7 @@
         catch (error) { delete sendButton.dataset.stopping; render(true); CF.fail(error); }
         finally { updateSend(); }
       };
-      const attachButton = h('button.composer-icon', { title: '添加附件', 'aria-label': '添加附件', on: { click: () => CF.menu(attachButton, [
-        { icon: 'clip', label: '添加附件', hint: '图片、PDF 或任意文件，也可以粘贴或拖进来', run: attach.pick },
-      ], { alignStart: true }) } }, CF.icon('plus', 16));
+      const attachButton = h('button.composer-icon', { type: 'button', title: '添加附件（也可粘贴或拖入）', 'aria-label': '添加附件', on: { click: () => attach.pick() } }, CF.icon('clip', 16));
       const send = async () => {
         const text = textarea.value.trim();
         const attachments = attach.paths();
@@ -2317,15 +2349,24 @@
       const composer = h('div.composer', { on: attach.drop }, outbox, replyRow, attach.row, textarea, attach.input,
         h('div.composer-bar', attachButton, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
-      const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });
+      const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': '卡片详情', tabindex: '-1' });
+      const topNotice = h('div.lb-notice-bar', { hidden: true });
       const boardNode = h('div.lb-host'), composerWrap = h('div.composer-wrap', notice, composer);
-      const body = [watch, boardNode, transcript, composerWrap, mask, drawerNode];
+      const body = [watch, topNotice, boardNode, transcript, composerWrap, mask, drawerNode];
       host = h('div.chat.lead-chat', { on: { keydown: event => {
         if (event.key !== 'Escape' || !drawerMode) return;
         event.stopPropagation();
         closeDrawer();
       } } }, ...body);
-      parts = { boardNode, composerWrap, sendButton, remount: () => CF.lead.mount(container), transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
+      if (CF.lead._escHandler) document.removeEventListener?.('keydown', CF.lead._escHandler);
+      CF.lead._escHandler = event => {
+        if (event.key !== 'Escape' || !drawerMode || !host?.isConnected) return;
+        if (document.querySelector?.('dialog[open], .menu')) return;
+        event.preventDefault();
+        closeDrawer();
+      };
+      document.addEventListener?.('keydown', CF.lead._escHandler);
+      parts = { topNotice, boardNode, composerWrap, sendButton, remount: () => CF.lead.mount(container), transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
       fullHistory=false; shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
       for (const stream of writing.values()) stream.stop();

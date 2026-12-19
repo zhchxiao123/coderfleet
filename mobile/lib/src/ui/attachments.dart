@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models.dart';
 import 'file_view.dart';
+import 'sidebar.dart';
 import 'theme.dart';
 import 'turn_view.dart';
 
@@ -117,7 +118,7 @@ class Attachments extends ChangeNotifier {
 }
 
 /// Where to attach from: camera, photos or files.
-void showAttachMenu(BuildContext context, void Function(AttachFrom from) pick) => showModalBottomSheet<void>(context: context, builder: (sheet) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+void showAttachMenu(BuildContext context, void Function(AttachFrom from) pick) => showAdaptiveSheet<void>(context: context, builder: (sheet) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
       ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('拍照'), onTap: () { Navigator.pop(sheet); pick(AttachFrom.camera); }),
       ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('从相册选择'), onTap: () { Navigator.pop(sheet); pick(AttachFrom.photos); }),
       ListTile(leading: const Icon(Icons.insert_drive_file_outlined), title: const Text('选择文件'), onTap: () { Navigator.pop(sheet); pick(AttachFrom.files); }),
@@ -143,10 +144,21 @@ class AttachmentRow extends StatelessWidget {
                     opacity: AlwaysStoppedAnimation(item.path == null ? 0.45 : 1)))
                 : Opacity(opacity: item.path == null ? 0.45 : 1, child: FileChip(name: item.name, size: item.size, height: 60, maxWidth: 200, onTap: _preview(context, item))),
             if (item.path == null) const Positioned.fill(child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))),
-            Positioned(top: 2, right: 2, child: GestureDetector(
-              onTap: () => attachments.remove(item),
-              child: Container(width: 20, height: 20, decoration: const BoxDecoration(color: Color(0xB80F1115), shape: BoxShape.circle),
-                  child: const Icon(Icons.close, size: 12, color: Colors.white)),
+            Positioned(top: -6, right: -6, child: Semantics(
+              button: true,
+              label: '移除附件 ${item.name}',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => attachments.remove(item),
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Center(
+                    child: Container(width: 22, height: 22, decoration: const BoxDecoration(color: Color(0xCC0F1115), shape: BoxShape.circle),
+                        child: const Icon(Icons.close, size: 13, color: Colors.white)),
+                  ),
+                ),
+              ),
             )),
           ])),
       ]));

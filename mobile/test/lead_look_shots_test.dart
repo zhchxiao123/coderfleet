@@ -163,6 +163,92 @@ void main() {
       await screenshot(tester, '$out/$name-11-overview.png');
       await teardown(tester);
     });
+
+    testWidgets('领航 等你 sheet multi-wait & long-text ($name)', skip: out.isEmpty, (tester) async {
+      final b = _backend();
+      final at = currentTime().toUtc().toIso8601String();
+      b.conversations.clear();
+      final c1 = b.conversation('ai-workspace', '同时派给codex账号一起来调研一下', attention: true);
+      final c2 = b.conversation('coderfleet', '修登录页冷启动白屏与长标题换行', attention: true);
+      final c3 = b.conversation('coderfleet', '发布脚本检查', attention: true);
+      b.lead!['board']['channels'] = [
+        {'id': 'project:ai-workspace', 'name': 'ai-workspace', 'automatic': true, 'projects': ['ai-workspace']},
+        {'id': 'project:coderfleet', 'name': 'coderfleet', 'automatic': true, 'projects': ['coderfleet']},
+      ];
+      b.lead!['board']['tasks'] = [
+        {'id': 't1', 'title': 'CoderFleet UI 分析报告', 'channel': 'project:ai-workspace', 'status': 'wait', 'phase': 'ask', 'label': '等你决定', 'updated': at, 'conversations': [c1['id']]},
+      ];
+      b.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 'u1', 'type': 'user', 'text': '看一下报告', 'at': at},
+          {'id': 'l1', 'type': 'lead', 'text': '报告和另外两件都在「等你」里了。', 'at': at},
+          {
+            'id': 'w1', 'type': 'ask', 'kind': 'decide', 'conversationId': c1['id'], 'conversation': c1['name'],
+            'projectId': 'ai-workspace', 'turnId': 't-w1', 'at': at, 'advised': true, 'reminder': 'rem-w1',
+            'title': 'CoderFleet UI 分析报告：下一步改造批次与三项交互架构取舍',
+            'asked': 'CoderFleet UI 分析报告已经交回，需要你定下一步改造顺序和入口方案。',
+            'why': '', 'lean': '', 'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
+            'questions': [
+              {
+                'header': '下一步',
+                'question': '报告交回了，接下来要不要按它给的批次开始改代码？',
+                'lean': '建议先修 P0 五项：都是已复现、挡住主流程的断点，改完收益最直接，也不会引入新的交互回归风险。',
+                'multiSelect': false,
+                'options': [
+                  {'label': '先修 P0 五项', 'description': ''},
+                  {'label': '只修样式类', 'description': ''},
+                  {'label': '先不改，我看完报告再说', 'description': ''},
+                ],
+              },
+              {
+                'header': '定时入口',
+                'question': '定时任务要不要在两端都留一个固定的带文字入口？',
+                'lean': '建议两端都留带文字的稳定入口：现在入口分散在四处，找起来靠猜。',
+                'multiSelect': false,
+                'options': [
+                  {'label': '两端都留稳定入口', 'description': ''},
+                  {'label': '只保留情境入口', 'description': ''},
+                ],
+              },
+            ],
+          },
+          {
+            'id': 'w2', 'type': 'ask', 'kind': 'job', 'conversationId': c2['id'], 'conversation': c2['name'],
+            'projectId': 'coderfleet', 'turnId': 't-w2', 'at': at, 'advised': true, 'reminder': 'rem-w2',
+            'title': '「修登录页冷启动白屏与长标题换行」做完了（6 个文件，+148 −32），可以合并吗？',
+            'asked': '「修登录页冷启动白屏与长标题换行」做完了（6 个文件，+148 −32），可以合并吗？',
+            'why': '改了 6 个文件，涉及首屏启动时序，由你定是否直接合并。',
+            'lean': '收下并合并。复审通过，移动端和桌面端截图均已核对无溢出。',
+            'options': ['收下并合并', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
+          },
+          {
+            'id': 'w3', 'type': 'ask', 'kind': 'approval', 'conversationId': c3['id'], 'conversation': c3['name'],
+            'projectId': 'coderfleet', 'turnId': 't-w3', 'at': at,
+            'title': '允许运行生产环境发布前检查脚本并清理旧的构建缓存',
+            'asked': 'Bash: ./scripts/preflight.sh --clean-cache',
+            'why': '会修改本地构建缓存目录，按规矩需你本人批准',
+            'lean': '', 'options': ['批准', '拒绝', '我去看'], 'free': false, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
+          },
+        ]);
+      b.lead!['waiting'] = 3;
+      await _open(tester, b, mode);
+      await tester.tap(find.byKey(const ValueKey('leadInbox')));
+      await settle(tester, 4);
+      expect(find.byKey(const ValueKey('card:w1')), findsOneWidget);
+      await screenshot(tester, '$out/$name-wait-panel-top.png');
+      // Pick first option and scroll down to inspect footer, 我知道了, and folded queue rows.
+      await tester.tap(find.widgetWithText(ChoiceChip, '先修 P0 五项'));
+      await settle(tester, 2);
+      final sheetList = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
+      await tester.drag(sheetList, const Offset(0, -680));
+      await settle(tester, 3);
+      await screenshot(tester, '$out/$name-wait-panel-bottom.png');
+      await tester.drag(sheetList, const Offset(0, -520));
+      await settle(tester, 3);
+      await screenshot(tester, '$out/$name-wait-panel-queue.png');
+      await teardown(tester);
+    });
   }
 
   // The reply under a task is laid out after its page, not over it: read to the end, the page's last line and the 成果 and

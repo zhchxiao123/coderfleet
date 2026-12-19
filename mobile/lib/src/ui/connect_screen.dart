@@ -63,28 +63,62 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   Future<void> _manual() async {
     final address = TextEditingController(), token = TextEditingController(), name = TextEditingController(text: 'CoderFleet');
-    final result = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (context) => Padding(
-      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('手动填写', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 12),
-        TextField(controller: name, decoration: const InputDecoration(labelText: '名称')),
-        const SizedBox(height: 10),
-        TextField(controller: address, keyboardType: TextInputType.url, autocorrect: false,
-            decoration: const InputDecoration(labelText: '地址', hintText: 'https://cf.example.com 或 http://192.168.1.20:8877')),
-        const SizedBox(height: 10),
-        TextField(controller: token, autocorrect: false, obscureText: true, decoration: const InputDecoration(labelText: '设备令牌', hintText: 'cfd_…')),
-        const SizedBox(height: 8),
-        Text('设备令牌在电脑上「通用 → 手机和其他电脑 → 添加手机」里生成。', style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
-        const SizedBox(height: 16),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('连接')),
-      ]),
-    ));
-    if (result != true) return;
-    await _use(() {
-      if (!token.text.trim().startsWith('cfd_')) throw BackendError('设备令牌以 cfd_ 开头');
-      return Profile(id: newId(), name: name.text.trim().isEmpty ? 'CoderFleet' : name.text.trim(), token: token.text.trim(), addresses: [checkAddress(address.text)]);
-    });
+    String? formError;
+    final profile = await showModalBottomSheet<Profile>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, update) => SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + MediaQuery.viewInsetsOf(sheet).bottom),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('手动填写', style: Theme.of(sheet).textTheme.titleMedium),
+                const SizedBox(height: 12),
+                TextField(controller: name, decoration: const InputDecoration(labelText: '名称')),
+                const SizedBox(height: 10),
+                TextField(controller: address, keyboardType: TextInputType.url, autocorrect: false,
+                    decoration: const InputDecoration(labelText: '地址', hintText: 'https://cf.example.com 或 http://192.168.1.20:8877')),
+                const SizedBox(height: 10),
+                TextField(controller: token, autocorrect: false, obscureText: true, decoration: const InputDecoration(labelText: '设备令牌', hintText: 'cfd_…')),
+                const SizedBox(height: 8),
+                Text('设备令牌在电脑上「设置 → 手机和其他电脑 → 添加手机」里生成。', style: TextStyle(color: sheet.palette.text3, fontSize: 12.5)),
+                if (formError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(formError!, style: TextStyle(color: sheet.palette.red, fontSize: 13)),
+                ],
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () {
+                    final rawToken = token.text.trim();
+                    if (!rawToken.startsWith('cfd_')) {
+                      update(() => formError = '设备令牌以 cfd_ 开头');
+                      return;
+                    }
+                    try {
+                      final checked = checkAddress(address.text);
+                      Navigator.pop(sheet, Profile(
+                        id: newId(),
+                        name: name.text.trim().isEmpty ? 'CoderFleet' : name.text.trim(),
+                        token: rawToken,
+                        addresses: [checked],
+                      ));
+                    } on BackendError catch (e) {
+                      update(() => formError = e.message);
+                    }
+                  },
+                  child: const Text('连接'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (profile != null && mounted) await _use(() => profile);
   }
 
   @override
@@ -116,7 +150,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
           const SizedBox(height: 16),
           OutlinedButton.icon(onPressed: busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('扫码连接')),
           const SizedBox(height: 10),
-          OutlinedButton(onPressed: busy ? null : _paste, child: const Text('粘贴配对链接')),
+          OutlinedButton.icon(onPressed: busy ? null : _paste, icon: const Icon(Icons.link), label: const Text('粘贴配对链接')),
+          const SizedBox(height: 4),
           TextButton(onPressed: busy ? null : _manual, child: Text('手动填写地址和令牌', style: TextStyle(color: palette.text2))),
           if (busy) const Padding(padding: EdgeInsets.only(top: 16), child: Center(child: CircularProgressIndicator.adaptive())),
           if (error != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(error!, textAlign: TextAlign.center, style: TextStyle(color: palette.red))),
@@ -134,19 +169,72 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen> {
+  final _scanner = MobileScannerController();
   bool done = false;
+  bool torch = false;
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('扫描配对二维码', style: TextStyle(color: Colors.white))),
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+          title: const Text('扫描配对二维码', style: TextStyle(color: Colors.white)),
+          actions: [
+            IconButton(
+              tooltip: torch ? '关闭闪光灯' : '打开闪光灯',
+              icon: Icon(torch ? Icons.flash_on : Icons.flash_off, color: Colors.white),
+              onPressed: () async {
+                await _scanner.toggleTorch();
+                if (mounted) setState(() => torch = !torch);
+              },
+            ),
+          ],
+        ),
         body: Stack(children: [
-          MobileScanner(onDetect: (capture) {
-            final value = capture.barcodes.map((code) => code.rawValue ?? '').firstWhere((value) => value.startsWith('coderfleet://pair') || value.startsWith('coderfleet://connect'), orElse: () => '');
-            if (value.isEmpty || done) return;
-            done = true;
-            Navigator.of(context).pop(value);
-          }),
-          Center(child: Container(width: 240, height: 240, decoration: BoxDecoration(border: Border.all(color: Colors.white70, width: 2), borderRadius: BorderRadius.circular(20)))),
+          MobileScanner(
+            controller: _scanner,
+            errorBuilder: (context, error) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 42),
+                  const SizedBox(height: 12),
+                  const Text('无法打开相机，请在系统设置中允许相机权限，或返回粘贴配对链接。',
+                      textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 14, height: 1.5)),
+                  const SizedBox(height: 16),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('返回'),
+                  ),
+                ]),
+              ),
+            ),
+            onDetect: (capture) {
+              final value = capture.barcodes.map((code) => code.rawValue ?? '').firstWhere((value) => value.startsWith('coderfleet://pair') || value.startsWith('coderfleet://connect'), orElse: () => '');
+              if (value.isEmpty || done) return;
+              done = true;
+              Navigator.of(context).pop(value);
+            },
+          ),
+          Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 240, height: 240, decoration: BoxDecoration(border: Border.all(color: Colors.white70, width: 2), borderRadius: BorderRadius.circular(20))),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(99)),
+              child: const Text('将电脑端「设置 → 手机和其他电脑」中的二维码放入框内',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 12.5)),
+            ),
+          ])),
         ]),
       );
 }
