@@ -80,7 +80,7 @@ export interface Did extends Base, SendReceipt {
   readonly intent?: string;
 }
 /** What an intent is about, in the words its recheck card uses. */
-export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 'stop' | 'start' | 'card' | 'create';
+export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 'stop' | 'start' | 'card' | 'create' | 'tool';
 /**
  * Written before 领航 does anything that reaches a conversation, so that after a restart nothing is done twice and nothing done goes
  * unrecorded: an intent without its `did` (or, for a card, a `resolved` of that card), `failed` or recheck card is handed to the user.
@@ -230,7 +230,7 @@ export type LeadItem = (Base & { type: 'model_use'; requests: number }) | (Base 
    * A call of an outside tool (lead-mcp.ts), as the record of it: which server and tool, with what (clipped), whether it answered,
    * and how much; `by`: 可查 (it called by itself) or the user's 批准 on a card.
    */
-  | (Base & { readonly type: 'tool'; readonly progressId?: string; readonly server: string; readonly serverName: string; readonly tool: string; readonly args: string; readonly ok: boolean; readonly error?: string; readonly size: number; readonly by: 'read' | 'approved' })
+  | (Base & { readonly type: 'tool'; readonly intent?: string; readonly progressId?: string; readonly server: string; readonly serverName: string; readonly tool: string; readonly args: string; readonly ok: boolean; readonly error?: string; readonly size: number; readonly by: 'read' | 'approved' })
   /** The user kept or waved off a 记住？. */
   | (Base & { readonly type: 'remembered'; readonly remember: string; readonly done: 'saved' | 'skipped' });
 
@@ -251,7 +251,7 @@ export interface State {
   /** 我知道了: per conversation, the reminder the user waved off (`reminder`); a newer one shows again. */
   dismissed: Record<string, string>;
   /**
-   * The user's words (their thread line) not answered yet, oldest first; `started`: a run on them began. Kept so a
+   * The user's words or approved tool cards (their thread line IDs), oldest first; `started`: a run on them began. Kept so a
    * restart neither loses them nor carries out twice what a run had already done: waiting ones are taken up again,
    * a started one is said to be cut off.
    */
