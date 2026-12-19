@@ -21,6 +21,10 @@ export interface UsagePool extends UsageWindow {
   /** What the IDs of the family's models start with: `gemini`, `claude`, … */
   readonly id: string;
   readonly label: string;
+  /** Additional model ID prefixes sharing this pool (e.g. `['claude', 'gpt']` for 3P models). */
+  readonly prefixes?: readonly string[];
+  /** Weekly quota for the same model family, when reported by `retrieveUserQuotaSummary`. */
+  readonly sevenDay?: UsageWindow;
 }
 
 export interface AccountUsage {
@@ -79,23 +83,48 @@ if tokens.get("account_id"):
 req = urllib.request.Request("https://chatgpt.com/backend-api/wham/usage", headers=headers)
 ` + REQUEST;
 
-// The endpoint is the one agy itself asks (its default --cloud_code_endpoint); it is not a
-// published API. The access token lives an hour and only agy renews it.
+// The endpoints are the ones agy itself asks (its default --cloud_code_endpoint); they are not
+// published APIs. `retrieveUserQuotaSummary` needs the CLI User-Agent (`antigravity/cli/<ver>`)
+// to include the Gemini group alongside 3P models, and returns both 5h and weekly buckets;
+// `fetchAvailableModels` stays as fallback if the summary endpoint is unavailable or empty.
+// The access token lives an hour and only agy renews it.
 const ANTIGRAVITY_SCRIPT = `
-import json, sys, urllib.request, urllib.error
+import json, subprocess, sys, urllib.request, urllib.error
 try:
     with open("/home/byclaw/.gemini/antigravity-cli/antigravity-oauth-token") as f:
         token = json.load(f)["token"]["access_token"]
 except Exception:
     print(json.dumps({"error": "no_credentials"}))
     sys.exit(0)
-def request(method):
-    return urllib.request.Request("https://daily-cloudcode-pa.googleapis.com/v1internal:" + method, data=b"{}", headers={
-        "Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "antigravity"})
+try:
+    ver = subprocess.check_output(["agy", "--version"], text=True, timeout=5).strip().splitlines()[0].strip()
+except Exception:
+    ver = ""
+ua = "antigravity/cli/" + (ver or "1.5.15")
+def request(method, body=b"{}"):
+    return urllib.request.Request("https://daily-cloudcode-pa.googleapis.com/v1internal:" + method, data=body, headers={
+        "Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": ua})
+project = ""
 try:
     with urllib.request.urlopen(request("loadCodeAssist"), timeout=10) as resp:
         tiers = json.loads(resp.read().decode())
     print(json.dumps({"plan": (tiers.get("paidTier") or tiers.get("currentTier") or {}).get("name", "")}))
+    if isinstance(tiers.get("cloudaicompanionProject"), str):
+        project = tiers["cloudaicompanionProject"]
+except Exception:
+    pass
+summary_body = json.dumps({"project": project}).encode() if project else b"{}"
+try:
+    with urllib.request.urlopen(request("retrieveUserQuotaSummary", summary_body), timeout=15) as resp:
+        raw = resp.read().decode()
+        parsed = json.loads(raw)
+        if isinstance(parsed.get("groups"), list) and parsed["groups"]:
+            print(json.dumps({"status": resp.status, "body": raw}))
+            sys.exit(0)
+except urllib.error.HTTPError as e:
+    if e.code in (401, 429):
+        print(json.dumps({"status": e.code, "body": e.read().decode(errors="ignore")}))
+        sys.exit(0)
 except Exception:
     pass
 req = request("fetchAvailableModels")
@@ -126,6 +155,71 @@ function codexWindow(value: unknown): UsageWindow | undefined {
 
 const FAMILIES: Readonly<Record<string, string>> = { MODEL_PROVIDER_GOOGLE: 'Gemini', MODEL_PROVIDER_ANTHROPIC: 'Claude' };
 
+function validReset(used: number, raw: string): string {
+  if (used <= 0 || !raw) return '';
+  const at = Date.parse(raw);
+  return Number.isFinite(at) && at > 0 ? raw : '';
+}
+
+function summaryGroupIdentity(displayName: string, bucketIds: readonly string[]): { id: string; label: string; prefixes?: readonly string[] } {
+  const lower = displayName.toLowerCase();
+  if (bucketIds.some(id => id.startsWith('gemini-')) || lower.includes('gemini')) return { id: 'gemini', label: 'Gemini' };
+  if (bucketIds.some(id => id.startsWith('3p-')) || (lower.includes('claude') && lower.includes('gpt'))) {
+    return { id: 'claude', label: 'Claude / GPT', prefixes: ['claude', 'gpt'] };
+  }
+  if (lower.includes('claude')) return { id: 'claude', label: 'Claude' };
+  if (lower.includes('gpt') || lower.includes('openai')) return { id: 'gpt', label: 'GPT' };
+  const stripped = bucketIds.map(id => id.replace(/-(?:5h|weekly|daily)$/i, '')).find(Boolean);
+  const slug = stripped || lower.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'other';
+  return { id: slug, label: displayName || slug };
+}
+
+/**
+ * Antigravity's `retrieveUserQuotaSummary` returns one group per model family (Gemini, Claude/GPT),
+ * each with both a 5-hour bucket (`window: "5h"`) and a weekly bucket (`window: "weekly"`).
+ */
+export function antigravitySummaryPools(groups: unknown): UsagePool[] {
+  if (!Array.isArray(groups)) return [];
+  const pools: UsagePool[] = [];
+  for (const item of groups) {
+    const group = record(item);
+    const buckets = Array.isArray(group.buckets) ? group.buckets : [];
+    const ids: string[] = [];
+    let fiveHour: UsageWindow | undefined;
+    let sevenDay: UsageWindow | undefined;
+    for (const entry of buckets) {
+      const bucket = record(entry);
+      if (bucket.disabled === true) continue;
+      const bucketId = text(bucket.bucketId);
+      if (bucketId) ids.push(bucketId);
+      const remaining = bucket.remainingFraction;
+      if (typeof remaining !== 'number' || !Number.isFinite(remaining)) continue;
+      const used = Math.max(0, Math.min(100, (1 - remaining) * 100));
+      const win: UsageWindow = { used, resetsAt: validReset(used, text(bucket.resetTime)) };
+      const windowKind = (text(bucket.window) || text(bucket.refreshWindowLabel)).toLowerCase();
+      const name = text(bucket.displayName).toLowerCase();
+      const isWeekly = windowKind === 'weekly' || /-weekly$/i.test(bucketId) || name.includes('weekly');
+      const isFiveHour = windowKind === '5h' || /-5h$/i.test(bucketId) || /five\s*hour|5\s*h/.test(name);
+      if (isWeekly) { if (!sevenDay || win.used > sevenDay.used) sevenDay = win; }
+      else if (isFiveHour || !fiveHour) { if (!fiveHour || win.used > fiveHour.used) fiveHour = win; }
+    }
+    if (!fiveHour && !sevenDay) continue;
+    const identity = summaryGroupIdentity(text(group.displayName), ids);
+    if (fiveHour) {
+      pools.push({
+        id: identity.id, label: identity.label, ...(identity.prefixes ? { prefixes: identity.prefixes } : {}),
+        used: fiveHour.used, resetsAt: fiveHour.resetsAt, ...(sevenDay ? { sevenDay } : {}),
+      });
+    } else if (sevenDay) {
+      pools.push({
+        id: identity.id, label: identity.label + ' 本周', ...(identity.prefixes ? { prefixes: identity.prefixes } : {}),
+        used: sevenDay.used, resetsAt: sevenDay.resetsAt,
+      });
+    }
+  }
+  return pools.sort((a, b) => Number(b.id === 'gemini') - Number(a.id === 'gemini') || a.label.localeCompare(b.label));
+}
+
 /**
  * Antigravity reports a remaining fraction per model, the same one for every model of a
  * provider, so the models are folded into one pool per provider (the fullest model counts).
@@ -143,15 +237,38 @@ export function antigravityPools(models: unknown): UsagePool[] {
     const key = family ? family.toLowerCase() : id;
     const current = pools.get(key);
     // An untouched quota reports "five hours from now", which is not a reset anyone waits for.
-    if (!current || used > current.used) pools.set(key, { id: key, label: family ?? (text(model.displayName) || id), used, resetsAt: used > 0 ? text(quota.resetTime) : '' });
+    if (!current || used > current.used) pools.set(key, { id: key, label: family ?? (text(model.displayName) || id), used, resetsAt: validReset(used, text(quota.resetTime)) });
   }
   return [...pools.values()].sort((a, b) => Number(b.id === 'gemini') - Number(a.id === 'gemini') || a.label.localeCompare(b.label));
+}
+
+/** All active usage windows of an account, including each Antigravity pool's weekly window. */
+export function usageWindows(usage?: AccountUsage): UsageWindow[] {
+  if (!usage) return [];
+  return [
+    ...(usage.fiveHour ? [usage.fiveHour] : []),
+    ...(usage.sevenDay ? [usage.sevenDay] : []),
+    ...(usage.pools ?? []).flatMap(item => item.sevenDay ? [item, item.sevenDay] : [item]),
+  ];
+}
+
+function poolWindow(value: unknown): UsageWindow | undefined {
+  const raw = record(value);
+  const used = percent(raw.used);
+  return used === undefined ? undefined : { used, resetsAt: text(raw.resetsAt) };
 }
 
 function pool(value: unknown): UsagePool[] {
   const raw = record(value);
   const used = percent(raw.used);
-  return used === undefined || !text(raw.id) ? [] : [{ id: text(raw.id), label: text(raw.label) || text(raw.id), used, resetsAt: text(raw.resetsAt) }];
+  if (used === undefined || !text(raw.id)) return [];
+  const prefixes = Array.isArray(raw.prefixes) ? raw.prefixes.map(text).filter(Boolean) : [];
+  const sevenDay = poolWindow(raw.sevenDay);
+  return [{
+    id: text(raw.id), label: text(raw.label) || text(raw.id),
+    ...(prefixes.length ? { prefixes } : {}), used, resetsAt: text(raw.resetsAt),
+    ...(sevenDay ? { sevenDay } : {}),
+  }];
 }
 
 /** The probe prints one JSON object per line: the plan (Claude), then the response or an error. */
@@ -176,7 +293,10 @@ export function parseProbe(type: string, stdout: string, fetchedAt: string): Acc
   if (status !== 200) return failed('http_' + String(status));
   let data: Record<string, unknown>;
   try { data = record(JSON.parse(text(response.body))); } catch { return failed('invalid_json'); }
-  if (type === 'antigravity') return { pools: antigravityPools(data.models), plan, fetchedAt, error: '' };
+  if (type === 'antigravity') {
+    const summary = antigravitySummaryPools(data.groups);
+    return { pools: summary.length ? summary : antigravityPools(data.models), plan, fetchedAt, error: '' };
+  }
   if (type === 'codex') {
     const limits = record(data.rate_limit);
     return { fiveHour: codexWindow(limits.primary_window), sevenDay: codexWindow(limits.secondary_window), plan: text(data.plan_type), fetchedAt, error: '' };

@@ -60,6 +60,46 @@ void main() {
   check(chatWindows(pool, 'one-2').single['used'], 7);
   check(chatWindows(pool, '').single['used'], 78);
   check(chatWindows(accounts[1], '').length, 2);
+  final agyWeekly = {
+    'usage': {
+      'pools': [
+        {
+          'id': 'gemini',
+          'label': 'Gemini',
+          'used': 12,
+          'resetsAt': '2026-12-12T15:00:00Z',
+          'sevenDay': {'used': 88, 'resetsAt': '2026-12-15T07:18:00Z'},
+        },
+        {
+          'id': 'claude',
+          'label': 'Claude / GPT',
+          'prefixes': ['claude', 'gpt'],
+          'used': 5,
+          'resetsAt': '2026-12-12T16:00:00Z',
+          'sevenDay': {'used': 30, 'resetsAt': '2026-12-16T00:00:00Z'},
+        },
+      ],
+    },
+  };
+  check(windows(agyWeekly).map((w) => [w['label'], w['used']]).toList(), [
+    ['Gemini 5 小时', 12],
+    ['Gemini 本周', 88],
+    ['Claude / GPT 5 小时', 5],
+    ['Claude / GPT 本周', 30],
+  ]);
+  check(highestUsage(agyWeekly), 88);
+  check(chatWindows(agyWeekly, 'gemini-4-neon-high').map((w) => [w['label'], w['used']]).toList(), [
+    ['Gemini 5 小时', 12],
+    ['Gemini 本周', 88],
+  ]);
+  check(chatWindows(agyWeekly, 'gpt-oss-120b').map((w) => [w['label'], w['used']]).toList(), [
+    ['Claude / GPT 5 小时', 5],
+    ['Claude / GPT 本周', 30],
+  ]);
+  check(chatWindows(agyWeekly, '').map((w) => [w['label'], w['used']]).toList(), [
+    ['Gemini 5 小时', 12],
+    ['Gemini 本周', 88],
+  ]);
   check(resetLabel('2026-12-12T13:00:00Z'), '21:00 重置');
   check(resetLabel('2026-12-13T13:00:00Z'), '周日 21:00 重置');
   for (final error in ['unauthorized', 'no_credentials', 'no_running_container', 'token_stale']) {

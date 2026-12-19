@@ -137,8 +137,14 @@
   /** Trying again cannot help these: the account has to be started or signed in first. */
   const USAGE_NEEDS_ACTION = new Set(['unauthorized', 'no_credentials', 'no_running_container', 'token_stale']);
   const usageProblem = error => USAGE_ERRORS[error] || '额度没查到（' + (/^http_\d+$/.test(error) ? '额度接口返回 ' + error.slice(5) : error) + '）';
-  /** What an account's usage is measured in: Antigravity's pools (one per model family), else the two windows. */
-  const windows = usage => usage?.pools ? usage.pools.map(pool => [pool.label, pool])
+  const poolWindows = pool => pool.sevenDay
+    ? [[pool.label + ' 5 小时', pool], [pool.label + ' 本周', pool.sevenDay]]
+    : [[pool.label, pool]];
+  const poolMatches = (pool, model) => Boolean(model)
+    && (pool.prefixes?.length ? pool.prefixes : [pool.id]).some(prefix => model.startsWith(prefix));
+  const poolPeak = pool => Math.max(pool.used, pool.sevenDay?.used ?? -1);
+  /** What an account's usage is measured in: Antigravity's pools (5h + weekly per model family), else the two windows. */
+  const windows = usage => usage?.pools ? usage.pools.flatMap(poolWindows)
     : [['5 小时', usage?.fiveHour], ['本周', usage?.sevenDay]].filter(([, value]) => value);
 
   /** The account's subscription usage as a line of meters; null for accounts that have none (API key and others). */
@@ -174,15 +180,20 @@
     available,
     /**
      * A small pill for the chat top bar: the account's two windows, or, for an account with
-     * pools, the one `model` draws on (the fullest one while the model is the CLI's default).
+     * pools, the pool `model` draws on (its 5h and weekly windows; the fullest pool while the model is the CLI's default).
      */
     usagePill(name, model) {
       const usage = CF.state.accounts.find(item => item.name === name)?.usage;
       const all = windows(usage);
       if (!all.length) return null;
-      const worst = Math.max(...all.map(([, value]) => value.used));
-      const shown = !usage.pools ? all
-        : [all.find(([, pool]) => model && model.startsWith(pool.id)) || all.find(([, pool]) => pool.used === worst)];
+      let shown = all;
+      if (usage.pools) {
+        const picked = usage.pools.find(pool => poolMatches(pool, model))
+          || usage.pools.reduce((best, pool) => poolPeak(pool) > poolPeak(best) ? pool : best, usage.pools[0]);
+        shown = picked.sevenDay
+          ? [[picked.label + ' 5 小时', picked], ['本周', picked.sevenDay]]
+          : [[picked.label, picked]];
+      }
       return h('span.usage-pill' + level(Math.max(...shown.map(([, value]) => value.used))), {
         title: name + ' 的套餐额度\n' + all.map(([label, value]) => [label + ' 已用 ' + Math.round(value.used) + '%', resetText(value.resetsAt)].filter(Boolean).join('，')).join('\n'),
         on: { click: () => CF.app.go({ name: 'accounts' }) },

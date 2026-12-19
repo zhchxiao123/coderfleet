@@ -22,9 +22,36 @@ bool available(Json a) => a['auth'] == 'env'
     ? (a['envKeys'] as List? ?? []).isNotEmpty || records(a['providers']).isNotEmpty
     : a['hasLogin'] == true && !['unauthorized', 'no_credentials'].contains(asMap(a['usage'])['error']);
 
+List<Json> _poolWindows(Json pool) {
+  final rawLabel = pool['label'] as String? ?? '';
+  final label = rawLabel.isNotEmpty ? rawLabel : (pool['id'] as String? ?? '');
+  final weekly = asMap(pool['sevenDay']);
+  if (weekly.isEmpty || weekly['used'] is! num) return [pool];
+  return [
+    {...pool, 'label': '$label 5 小时'},
+    {'id': pool['id'], 'label': '$label 本周', 'used': weekly['used'], 'resetsAt': weekly['resetsAt'] ?? ''},
+  ];
+}
+
+bool _poolMatches(Json pool, String model) {
+  if (model.isEmpty) return false;
+  final raw = pool['prefixes'];
+  final prefixes = raw is List && raw.isNotEmpty
+      ? raw.whereType<String>().where((p) => p.isNotEmpty).toList()
+      : [if (pool['id'] is String && (pool['id'] as String).isNotEmpty) pool['id'] as String];
+  return prefixes.any(model.startsWith);
+}
+
+num _poolPeak(Json pool) {
+  final num base = pool['used'] is num ? pool['used'] as num : -1;
+  final weekly = asMap(pool['sevenDay']);
+  final num week = weekly['used'] is num ? weekly['used'] as num : -1;
+  return week > base ? week : base;
+}
+
 List<Json> windows(Json account) {
   final usage = asMap(account['usage']);
-  if (usage['pools'] != null) return records(usage['pools']);
+  if (usage['pools'] != null) return records(usage['pools']).expand(_poolWindows).toList();
   return [
     for (final e in {'fiveHour': '5 小时', 'sevenDay': '本周'}.entries)
       if (usage[e.key] != null) {...asMap(usage[e.key]), 'label': e.value},
@@ -163,8 +190,11 @@ String operationStatus(Json item) {
 }
 
 List<Json> chatWindows(Json account, String model) {
-  final all = windows(account);
-  if (all.isEmpty || asMap(account['usage'])['pools'] == null) return all;
-  final found = all.where((p) => model.isNotEmpty && p['id'] is String && model.startsWith(p['id'])).firstOrNull;
-  return [found ?? all.reduce((a, b) => a['used'] >= b['used'] ? a : b)];
+  final usage = asMap(account['usage']);
+  if (usage['pools'] == null) return windows(account);
+  final pools = records(usage['pools']);
+  if (pools.isEmpty) return [];
+  final picked = pools.where((p) => _poolMatches(p, model)).firstOrNull ??
+      pools.reduce((a, b) => _poolPeak(a) >= _poolPeak(b) ? a : b);
+  return _poolWindows(picked);
 }

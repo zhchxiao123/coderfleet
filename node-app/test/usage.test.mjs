@@ -41,10 +41,66 @@ test('subscription usage is asked from the account\'s own container', async () =
     const codex = (await env.post('accounts/codex-a/usage')).body;
     assert.deepEqual([codex.fiveHour, codex.sevenDay.used, codex.plan], [{ used: 7, resetsAt: new Date(1795550400000).toISOString() }, 91, 'pro']);
 
-    // Antigravity: one pool per model family, from the per-model fractions agy's own endpoint returns.
+    // Antigravity: `retrieveUserQuotaSummary` reports both 5h and weekly buckets per model family.
     await env.post('accounts', { name: 'google-a', type: 'antigravity' });
     const agy = await env.post('projects', { name: 'web', account: 'google-a', path: env.project });
     await until(() => env.get('operations/' + agy.body.operation.id), value => value.body.status !== 'running', 'start web');
+    process.env.FAKE_USAGE_AGY = '{"plan": "Google AI Pro"}\n' + response(200, {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { bucketId: 'gemini-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 0.12, resetTime: '2026-12-22T07:18:13Z' },
+            { bucketId: 'gemini-5h', displayName: 'Five Hour Limit Remaining', window: '5h', remainingFraction: 0.75, resetTime: '2026-12-19T15:53:09Z' },
+            { bucketId: 'gemini-disabled', displayName: 'Disabled', window: 'weekly', remainingFraction: 0, disabled: true },
+          ],
+        },
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            { bucketId: '3p-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 1, resetTime: '1970-01-01T00:00:00Z' },
+            { bucketId: '3p-5h', displayName: 'Five Hour Limit Remaining', window: '5h', remainingFraction: 1 },
+          ],
+        },
+      ],
+    });
+    const google = (await env.post('accounts/google-a/usage')).body;
+    assert.deepEqual([google.pools, google.plan, google.error], [[
+      {
+        id: 'gemini', label: 'Gemini', used: 25, resetsAt: '2026-12-19T15:53:09Z',
+        sevenDay: { used: 88, resetsAt: '2026-12-22T07:18:13Z' },
+      },
+      // Untouched: epoch-0 or missing resetTime becomes empty string.
+      {
+        id: 'claude', label: 'Claude / GPT', prefixes: ['claude', 'gpt'], used: 0, resetsAt: '',
+        sevenDay: { used: 0, resetsAt: '' },
+      },
+    ], 'Google AI Pro', '']);
+    assert.deepEqual((await usage('google-a')).pools, google.pools);
+    // Project account usage peak (`usedMost`) reflects weekly quota when weekly > 5h.
+    const webProject = (await env.get('projects')).body.find(item => item.name === 'web');
+    assert.equal(webProject.accounts[0].used, 88);
+
+    // Exhausted weekly bucket (`remainingFraction: 0`) reports 100% used and keeps its resetTime.
+    process.env.FAKE_USAGE_AGY = '{"plan": "Google AI Pro"}\n' + response(200, {
+      groups: [{
+        displayName: 'Gemini Models',
+        buckets: [
+          { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTime: '2026-12-19T15:53:09Z' },
+          { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0, resetTime: '2026-12-22T07:18:13Z' },
+        ],
+      }],
+    });
+    const exhausted = (await env.post('accounts/google-a/usage')).body;
+    assert.deepEqual(exhausted.pools[0].sevenDay, { used: 100, resetsAt: '2026-12-22T07:18:13Z' });
+    assert.equal((await env.get('projects')).body.find(item => item.name === 'web').accounts[0].used, 100);
+
+    // Its hourly token ran out: the next turn renews it, and the last numbers (including weekly) stay.
+    process.env.FAKE_USAGE_AGY = response(401, {});
+    const stale = (await env.post('accounts/google-a/usage')).body;
+    assert.deepEqual([stale.error, Math.round(stale.pools[0].used), stale.pools[0].sevenDay.used, stale.plan], ['token_stale', 10, 100, 'Google AI Pro']);
+
+    // Legacy fallback: `fetchAvailableModels` (no `groups`, only per-model `quotaInfo`) still parses into 5h pools.
     const quota = (remainingFraction, resetTime) => ({ quotaInfo: { remainingFraction, ...(resetTime ? { resetTime } : {}) } });
     process.env.FAKE_USAGE_AGY = '{"plan": "Google AI Pro"}\n' + response(200, { models: {
       'gemini-3-flash': { displayName: 'Gemini 3 Flash', modelProvider: 'MODEL_PROVIDER_GOOGLE', ...quota(0.75, '2026-11-27T12:18:59Z') },
@@ -53,18 +109,13 @@ test('subscription usage is asked from the account\'s own container', async () =
       'gpt-oss-120b-medium': { displayName: 'GPT-OSS 120B (Medium)', modelProvider: 'MODEL_PROVIDER_OPENAI', ...quota(1, '2026-11-27T12:36:30Z') },
       tab_flash_lite_preview: quota(1),
     } });
-    const google = (await env.post('accounts/google-a/usage')).body;
-    assert.deepEqual([google.pools, google.plan, google.error], [[
+    const legacy = (await env.post('accounts/google-a/usage')).body;
+    assert.deepEqual([legacy.pools, legacy.plan, legacy.error], [[
       { id: 'gemini', label: 'Gemini', used: 25, resetsAt: '2026-11-27T12:18:59Z' },
       // Untouched: the reset time it reports is only "five hours from now".
       { id: 'claude', label: 'Claude', used: 0, resetsAt: '' },
       { id: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium)', used: 0, resetsAt: '' },
     ], 'Google AI Pro', '']);
-    assert.deepEqual((await usage('google-a')).pools, google.pools);
-    // Its hourly token ran out: the next turn renews it, and the last numbers stay.
-    process.env.FAKE_USAGE_AGY = response(401, {});
-    const stale = (await env.post('accounts/google-a/usage')).body;
-    assert.deepEqual([stale.error, stale.pools[0].used, stale.plan], ['token_stale', 25, 'Google AI Pro']);
 
     // A failed probe keeps the last numbers next to the reason; a signed-out account has none.
     process.env.FAKE_USAGE = response(429, {});

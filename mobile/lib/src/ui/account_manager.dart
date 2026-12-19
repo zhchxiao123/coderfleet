@@ -63,7 +63,7 @@ extension _Accounts on _WorkbenchState {
                   Expanded(
                     child: Text(
                       usageLabel(a),
-                      style: TextStyle(color: asMap(a['usage'])['error'] != null ? p.amber : p.text3, fontSize: 12),
+                      style: TextStyle(color: (asMap(a['usage'])['error'] as String? ?? '').isNotEmpty ? p.amber : p.text3, fontSize: 12),
                     ),
                   ),
                   if (canRetryUsage(asMap(a['usage'])['error']))
