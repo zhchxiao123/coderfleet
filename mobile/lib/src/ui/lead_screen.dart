@@ -3402,8 +3402,8 @@ class _AskCardState extends State<_AskCard> {
   Widget build(BuildContext context) {
     final palette = context.palette, look = context.soft, item = widget.item;
     final old = _old(item);
-    // A task's budget card is 领航's own question, a failed 整体核对 its own finding: what each says is its words, said in the open.
-    final own = item.kind == 'budget' || item.own;
+    // Grant and budget cards are 领航's own questions, even on older records without the own flag.
+    final own = item.kind == 'grant' || item.kind == 'budget' || item.own;
     final isProject = item.kind == 'projectChoice';
     final projectLean = isProject ? _projectLeanOf(item) : '';
     final original = old ? item.asked : item.quote ?? '';
@@ -3563,7 +3563,10 @@ class _AskCardState extends State<_AskCard> {
       final answers = _answers(), count = item.questions.length;
       final given = item.options.where((option) => option != leadMine).toList();
       Widget fitText(String label) => FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1));
-      Widget plain(String label, VoidCallback run) => OutlinedButton(style: secondaryStyle, onPressed: busy ? null : run, child: fitText(label));
+      Widget action(Widget child, VoidCallback run, {required bool primary}) => primary
+          ? FilledButton(style: primaryStyle, onPressed: busy ? null : run, child: child)
+          : OutlinedButton(style: secondaryStyle, onPressed: busy ? null : run, child: child);
+      Widget plain(String label, VoidCallback run) => action(fitText(label), run, primary: false);
       // 领航's view is one of the answers: that one says so (建议), and there is no second button for it.
       final lean = _plain(item.lean);
       bool leansTo(String option) => lean.isNotEmpty && lean.startsWith(option);
@@ -3602,27 +3605,25 @@ class _AskCardState extends State<_AskCard> {
                 : OutlinedButton(style: secondaryStyle, onPressed: busy ? null : () => _answer(answers: {'project': id}),
                     child: fitText(id)),
           if (item.options.length > _projectInlineLimit)
-            FilledButton(
-              style: projectLean.isEmpty ? primaryStyle : secondaryStyle,
-              onPressed: busy ? null : () async {
+            action(
+              const FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.search, size: 15),
+                SizedBox(width: 5),
+                Text('选择项目', maxLines: 1),
+              ])),
+              () async {
                 final project = await _pickExecutionProject(context, item);
                 if (project != null && mounted) await _answer(answers: {'project': project});
               },
-              child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.search, size: 15),
-                const SizedBox(width: 5),
-                const Text('选择项目', maxLines: 1),
-              ])),
+              primary: projectLean.isEmpty,
             ),
           plain('取消', () => _answer(answer: '取消')),
         ] else for (final (index, option) in given.indexed)
-          index == 0 && count == 0
-              ? FilledButton(style: primaryStyle, onPressed: busy ? null : () => _answer(answer: option), child: label(option, primary: true))
-              : OutlinedButton(style: secondaryStyle, onPressed: busy ? null : () => _answer(answer: option), child: label(option, primary: false)),
+          action(label(option, primary: index == 0 && count == 0), () => _answer(answer: option), primary: index == 0 && count == 0),
         // 领航's own view carried out: by picking what it leans to, or by taking its view as the answer (`follow`).
         if (_leaning(item)) plain('都按你说的办', () => _answer(answers: _leanAnswers(item)))
         // 按建议办 only where the card gives no answer of its own but 我去看 (as the backend takes `follow`): where it does, the view is one of those.
-        else if (item.free && item.lean.isNotEmpty && count == 0 && given.isEmpty) OutlinedButton(style: primaryStyle, onPressed: busy ? null : _agree, child: fitText('按建议办')),
+        else if (item.free && item.lean.isNotEmpty && count == 0 && given.isEmpty) action(fitText('按建议办'), _agree, primary: true),
       ]);
       if (widget.onType != null) secondaryLinks.add(TextButton(style: linkStyle, onPressed: busy ? null : widget.onType, child: const Text('打字回它')));
       if (item.options.contains(leadMine)) secondaryLinks.add(TextButton(style: linkStyle, onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)));

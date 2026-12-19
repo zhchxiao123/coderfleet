@@ -1386,6 +1386,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final reply = _draft('reply:${t.id}');
     final open = _process.contains(t.id);
     final unconfirmed = t.assessment?.unconfirmed ?? '';
+    final evidence = t.assessment?.evidence.trim() ?? '';
+    final deliveries = current.where((w) => w.delivery != null);
     final areas = ['进展', if (!suggestion) ...['交付与验收', if (t.workers.isNotEmpty) '执行对话', '管理']];
     final area = areas.contains(_area) ? _area : '进展';
     final talk = t.active && area == '进展' ? _talk(t) : null;
@@ -1443,20 +1445,21 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             children: [for (final decision in t.decisions) Align(alignment: Alignment.centerLeft, child: Text(decision))],
           ),
           if (t.goal.isNotEmpty && t.goal != t.title && t.goal != t.outcome) _hint(t.goal),
-          if (t.workers.any((w) => !w.previous && w.delivery != null)) ...[
+          if (deliveries.isNotEmpty) ...[
             Text('交付', style: heading),
             const SizedBox(height: 8),
-            for (final w in t.workers.where((w) => !w.previous && w.delivery != null)) _delivery(w,t.resultOnly),
+            for (final w in deliveries) _delivery(w, t.resultOnly),
             const SizedBox(height: 10),
           ],
-          if (t.criteria.isEmpty && t.issues.isEmpty && !t.workers.any((w) => w.delivery != null))
-            _hint(t.assessment?.evidence ?? '还没有验收记录。'),
+          if (evidence.isNotEmpty) _hint(evidence)
+          else if (t.criteria.isEmpty && t.issues.isEmpty && t.outcome.isEmpty && deliveries.isEmpty && t.deliverables.isEmpty)
+            _hint('还没有可查看的交付记录。'),
           if (t.deliverables.isNotEmpty) _box([for (final file in t.deliverables) _deliverable(file)]),
           ] else if (area == '执行对话') ...[
             _box([for (final w in [...current, ...t.workers.where((w) => w.previous)]) _worker(t, w)]),
           ] else if (area == '管理') ...[
             _hint(meta),
-              if (t.active || later) ...[
+              if (!t.waitOnly && (t.active || later)) ...[
                 const SizedBox(height: 16),
                 Text('设置', style: heading),
                 const SizedBox(height: 6),
@@ -1488,7 +1491,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       for (final item in t.inbox)
         ListTile(
           contentPadding: EdgeInsets.zero,
-          title: Text(item['title']),
+          title: Text(item['title'] is String && item['title'].trim().isNotEmpty ? item['title'] : '处理决定'),
           subtitle: Text([item['label'],item['context']].whereType<String>().where((s)=>s.isNotEmpty).join(' · ')),
           onTap: () => widget.decide(item['id']),
         ),
