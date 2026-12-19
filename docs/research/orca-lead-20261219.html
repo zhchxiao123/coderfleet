@@ -1,0 +1,262 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca 源码调研 · 领航怎样把一件事跟到底</title>
+<style>
+:root{--ink:#172f36;--muted:#50666c;--sea:#006d63;--orange:#a24323;--paper:#f8f9f5;--rule:#d7e0db;--tint:#e5f3ed}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+main,header>div,nav>div{max-width:1060px;margin:auto;padding:0 38px}
+header{background:#102e36;color:#f0f9f6;position:relative;overflow:hidden}
+header>div{padding-top:44px;padding-bottom:47px;position:relative}
+svg{position:absolute;width:43%;right:-3%;top:4%;opacity:.75}
+.tag,.num,.meta,small,.local,.refs,button,nav{font-size:13px}
+.tag,.num{letter-spacing:.12em;font-weight:700;color:var(--sea)}header .tag{color:#83e1c0}
+h1,h2,h3,p{margin:0}h1{position:relative;font:700 clamp(30px,4.7vw,52px)/1.3 "Songti SC","Noto Serif CJK SC",serif;margin:24px 0 16px;letter-spacing:-.02em}
+header p{max-width:620px;font-size:17px;color:#d5e7e4;position:relative}.meta{color:#a3c6c6;margin-top:26px;position:relative}
+nav{background:white;border-bottom:1px solid var(--rule)}nav>div{display:flex;gap:24px;overflow:auto;white-space:nowrap;padding-top:14px;padding-bottom:14px}
+a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:4px}
+nav a{text-decoration:none;color:var(--ink);font-weight:600}nav a:hover{color:var(--sea)}
+section{padding:44px 0;border-bottom:1px solid var(--rule)}
+h2{font-size:clamp(23px,3vw,31px);line-height:1.42;letter-spacing:-.025em;margin:6px 0 15px}
+h3{font-size:18px;line-height:1.55;margin:22px 0 8px}
+p+p{margin-top:12px}b,strong{font-weight:650}.desc,small{color:var(--muted)}.desc{max-width:880px}
+.flow,.pair,.tri{display:grid;gap:12px;margin:20px 0}.flow{grid-template-columns:repeat(4,1fr);gap:3px}.pair{grid-template-columns:1fr 1fr}.tri{grid-template-columns:repeat(3,1fr)}
+.box,.lab,details,.flow>div{border:1px solid var(--rule);padding:20px;background:white;border-radius:12px;min-width:0}
+.box h3{margin:6px 0 10px}.box p,.flow>div{font-size:15px}
+.flow>div{padding:16px;border-radius:3px}.flow b{display:block;font-size:17px;color:var(--sea);margin-bottom:6px}
+.tint,.note{background:var(--tint)}.note{border-left:3px solid var(--sea);padding:15px 20px;margin-top:18px}
+.issue{background:#fbede4;border-color:var(--orange)}.bad{color:var(--orange);font-weight:650}.good{color:var(--sea);font-weight:650}
+.refs{display:flex;flex-wrap:wrap;gap:6px 17px;margin:12px 0 2px}.local{margin:8px 0 0;color:var(--muted)}
+details{margin:12px 0;padding:0 20px}details[open]{padding-bottom:18px}summary{cursor:pointer;font-weight:650;padding:14px 0;color:var(--ink)}summary::marker{color:var(--sea)}details p{font-size:15px}
+.lab{margin:22px 0}.choices{display:flex;gap:7px;flex-wrap:wrap}button{cursor:pointer;font:inherit;font-size:14px;background:white;color:var(--sea);border:1px solid #a7c3bc;border-radius:7px;padding:7px 13px}
+button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea)}button:hover{border-color:var(--sea)}
+.lane{margin:12px 0;display:grid;grid-template-columns:90px 1fr 20px 1fr 20px 1fr;gap:5px;align-items:center;font-size:14px}
+.lane i{text-align:center;color:#75908c}.lane span{padding:13px 6px;border-radius:6px;background:#f0f4f1;text-align:center}.lane span.bad{background:#fff0e7}.lane span.good{background:var(--tint)}
+.lab>p{margin-top:13px}.table{overflow:auto;margin:16px 0}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+th{background:#e8eeea;font-weight:650}td,th{padding:12px;vertical-align:top;border-bottom:1px solid var(--rule)}
+code,pre,.local{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{font-size:.91em}
+pre{background:#102e36;color:#d3efea;font-size:12px;padding:16px;border-radius:6px;overflow:auto;max-height:360px;white-space:pre}
+footer{padding:25px 0 50px;color:var(--muted);font-size:13px}li{margin-bottom:9px}ul,ol{padding-left:1.4em}
+@media(max-width:720px){main,header>div,nav>div{padding-left:19px;padding-right:19px}header>div{padding-top:31px;padding-bottom:30px}svg{opacity:.2;width:75%}section{padding:30px 0}.flow{grid-template-columns:1fr 1fr}.pair,.tri{grid-template-columns:1fr}.box,.lab{padding:15px}details{padding-left:14px;padding-right:14px}.lane{grid-template-columns:1fr 13px 1fr 13px 1fr;gap:3px;font-size:13px}.lane>b{grid-column:1/-1}.lane span{padding:9px 3px}th,td{padding:9px 6px;font-size:13px}.table table{min-width:525px}.flow>div{padding:12px}body{font-size:15px}nav>div{gap:6px 17px;flex-wrap:wrap}header .tag{font-size:11px;letter-spacing:.04em}.meta{font-size:12px}}
+@media print{body{background:white;font-size:11pt}header{background:white;color:var(--ink)}header p,.meta,header .tag{color:#355}nav,svg,button,.choices{display:none}section{padding:16px 0}details,.box,.flow,.lab,tr{break-inside:avoid}.scripts{display:none}a{text-decoration:none}main,header>div{padding:10px}}
+</style></head><body>
+<header><div><svg viewBox="0 0 430 340" fill="none" aria-hidden="true"><g stroke="#39747a"><circle cx="274" cy="164" r="54"/><circle cx="274" cy="164" r="101"/><circle cx="274" cy="164" r="148"/><path d="M80 164h350M274 0v330" stroke-dasharray="4 6"/></g><path d="M74 267C176 227 236 249 274 164S362 85 415 65" stroke="#7de5bd" stroke-width="2"/><path d="M274 164C235 179 200 139 152 122M274 164Q336 187 370 262" stroke="#78a6ae" stroke-dasharray="5 5"/><g fill="#7de5bd"><circle cx="274" cy="164" r="7"/><circle cx="152" cy="122" r="4"/><circle cx="370" cy="262" r="4"/><circle cx="354" cy="87" r="5"/></g></svg>
+<div class="tag">CODERFLEET　/　产品与工程研究　·　2026.12.19</div>
+<h1>领航怎样把一件事跟到底</h1>
+<p>读 Orca 的 Bots 和多智能体编排，再用 CoderFleet 做对照实验。最值得借的三件事是认准谁说了什么、记住在等什么、确认结果交到了哪里。</p>
+<div class="meta">stablyai/orca　41a7e52　　×　　CoderFleet　4d0fbd0c　　/　源码快照</div></div></header>
+<nav><div><a href="#decision">建议</a><a href="#model">Orca 的设计</a><a href="#source">转发实验</a><a href="#wait">等待实验</a><a href="#mechanisms">机制对照</a><a href="#path">落地与验收</a><a href="#lab">复现与出处</a></div></nav>
+<main><section id="decision"><div class="num">01　/　先做什么</div><h2>先修转发，再让领航接住“等结果”这类委托</h2>
+<div class="tri"><article class="box"><div class="tag bad">优先修复 · 已复现</div><h3>排队时保留只读要求</h3><p>同一句只读要求，直接发送会带上只读标记，排队启动却丢了。重启还会影响领航判断这句话是谁发的。</p><div class="refs"><a href="#source">看两组对照 ↓</a></div></article>
+<article class="box"><div class="tag">新增能力 · 建议试点</div><h3>等结果也可以只读</h3><p>用户说“等这版测试跑完告诉我，不要改代码”。领航要能可靠地等到结果，或在约定时间说清楚还差什么。</p><div class="refs"><a href="#wait">看五种情形 ↓</a></div></article>
+<article class="box"><div class="tag">独立改进 · 可并行</div><h3>把少打扰写进验收标准</h3><p>检查实际发了几条、派给谁、有没有多做。把“本该告诉我却没说”与重复提醒一起衡量。</p><div class="refs"><a href="#path">看验收表 ↓</a></div></article></div>
+<p class="desc">保留一条领航主线。用户只需看决定、可用的结果和真正的阻塞。任务仍管目标和交付，对话继续执行，分支只决定在哪里做。沿用现有账号隔离、合并规矩和双端共用后端的设计。</p></section>
+<section id="model"><div class="num">02　/　拆开看 Orca</div><h2>一个交付目标，背后有几种不同的记录</h2>
+<p>Orca 给人的入口是有长期身份的 Bot。它有自己的主对话、记忆和自动化，也能从其他对话或外部渠道接活。要理解它怎样持续跟进，先看 Bot 如何保存一件事，再看它如何驱动执行者。</p>
+<div class="flow"><div><b>Bot · 谁负责</b>主对话接目标，记忆保存长期偏好，其他对话承接具体工作。</div><div><b>Item · 交什么</b>写清完成标准，连接执行者、PR 和等待。可区分等人和等外部条件。</div><div><b>Dispatch · 谁在做</b>一个编排任务的一次执行尝试。报告要与任务、尝试和执行者相符。</div><div><b>Wait · 何时再看</b>等待指定事件或约定时间。唤醒后读取最新事实，再决定是否继续。</div></div>
+<small>图示为职责关系。Item 能关联多次执行和等待，简单问答可直接完成。编排的 Run 保存范围和收件箱，调度由协调者发起。</small>
+<h3>同一句话，在两层系统里分别意味着什么</h3>
+<p>假设用户说“查清移动端登录失败，给我能验证的结论”。Bot 层要记住交付的是原因和验证依据。编排层可以让两个执行者分别查客户端、服务端。一个执行者报告“已查完，确实能复现故障”，这次调查可以成功，产品问题仍然存在。最后仍由负责交付的一方判断目标是否达成。</p>
+<div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/bots/index.mdx">Bot 主对话和交接 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-preamble.ts#L65-L80">Item 指令 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L8-L96">编排对象与完成含义 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/runtime/orchestration/workers/lifecycle/lifecycle-reconciliation.ts#L199-L294">回报归属校验 ↗</a></div>
+<div class="note"><b>对 CoderFleet 的映射</b>　领航承接 Bot 的长期职责，现有任务最接近 Item。执行对话、具体回合和分支候选版本共同说明这次执行。直接复用它们，无须再建一套 Run、Item 或机器人列表。</div>
+<details><summary>与 12 月 1 日的调研相比，哪些判断要更新</summary>
+<p>旧调研以 Orca 761f527 和当时的 taskboard 为基线，重点是派发与停止。现在要从 LeadBoard、执行回合和交付版本重新判断。当前领航会汇集有变化的对话，约每 15 秒全量核对一次，已支持回合中提问、按任务聚合、局部依赖、只读巡查和按版本复审。继续按旧清单重建提问通道或全量改造调度，收益有限。</p>
+<p>Orca 的文档仍标明编排处于实验阶段，面板和开关暂不可用，旧的 run / coordinator-start 命令已退役。Bot 的说明与运行时代码可独立研究。这里不推断所有发行版都能从界面开启同样的编排流程。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L8-L25">实验状态与旧命令 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/shared/bot-items-ui.ts">Item 提示开关 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/skills/guides/orchestration.md">当前协调指南 ↗</a></div><div class="local">CoderFleet　docs/research/orca-for-coderfleet-20261201.md · docs/research/lead-duet-superagent-20261216.md · node-app/src/lead.ts 2764–2848、3334–3386 · lead-dependencies.ts</div></details></section>
+<section id="source"><div class="num">03　/　转发实验</div><h2>“也看看手机端，只给结论”经过排队后，少了什么</h2>
+<p class="desc">从同一个只读调研任务起步。对照组等第一轮结束再发，实验组在执行者刚启动、还不能插话时转发。后台、队列和启动规格走 CoderFleet 实际代码，Docker、Codex 和系统模型使用仓库的测试替身。</p>
+<div class="lab"><div class="tag">实验 A　/　截取两轮启动规格</div>
+<div class="lane"><b>直接发送</b><span>首轮只读</span><i>→</i><span>空闲时转发</span><i>→</i><span class="good">标记和提示都在</span></div>
+<div class="lane"><b>排队发送</b><span>首轮只读</span><i>→</i><span>忙时先排队</span><i>→</i><span class="bad">标记和提示都丢失</span></div>
+<small>两组各两轮均正常结束。直接发送的第二轮有 read_only=true 和只读提示。排队组的第二轮没有该字段，也没有只读提示。无需重启即可复现。</small></div>
+<p><b>丢失发生在入队时。</b> 后端从当前分工取到 <code>answerOnly</code>。空闲就直接传给启动函数；忙时只把文字、图片、模型、自动操作选项等写进 FollowUp。出队时补回了发送时间，却没有传回只读要求。</p>
+<div class="note issue"><b>影响边界</b>　这证明调研约束没有完整到达第二轮。没有让执行者尝试修改文件，不能据此断言发生了误写。Codex 路径原本也主要靠提示和限制 CoderFleet 工具表达只读，未建立文件系统级写保护。修复传递与加强隔离可以分别决定。</div>
+<div class="local">CoderFleet　node-app/src/server.ts 689–746、752–765、844–870、1001–1012 · follow-ups.ts 10–40 · tasks.ts 426–433 · codex-worker.ts 196–197、360–362 · claude-worker.ts 231</div>
+<h3>实验 B　重启还会改变对发信人的判断</h3>
+<p>这次只测 Lead 本身，用相同的消息内容、模拟执行回合与可重放的领航状态。先确认分工为只读，再比较第二轮出现后的记录。</p>
+<div class="table"><table><thead><tr><th>第二轮来源</th><th>重建 Lead</th><th>之后的只读分工</th><th>任务历史</th></tr></thead><tbody>
+<tr><td>领航排队转发</td><td>否</td><td class="good">保留</td><td>没有用户接手记录</td></tr>
+<tr><td>领航排队转发</td><td>是</td><td class="bad">解除</td><td>记成用户亲自在执行对话交代过</td></tr>
+<tr><td>领航直发</td><td>是</td><td class="good">保留</td><td>没有用户接手记录</td></tr>
+<tr><td>用户在执行对话直接输入</td><td>否</td><td>按现行规则解除</td><td>用户主动发话的对照组</td></tr></tbody></table></div>
+<p>直发有回合 ID，领航可从线程记录认出。排队时服务端给领航返回空字符串，它临时用消息文本匹配。重启后内存里的文本列表消失，来源无法匹配，<code>spokenIn</code> 会把这轮归到用户亲自输入，并把分工变化写回任务。实验 A 测的是本次启动，实验 B 测的是之后的任务状态，两处都要覆盖。</p>
+<div class="local">CoderFleet　node-app/src/lead.ts 1065–1076、1109–1121、2741–2755、3611–3619、5386–5394 · lead-board.ts 741–755 · test/lead-quiet.test.mjs 6–42</div>
+<details open><summary>从 Orca 借什么，怎样用最小改动修复</summary>
+<p>Orca 曾把用户亲自编辑的事项误标成其他智能体传来的记忆。修复后由宿主核对每项变更的作者，只有整批都来自本人，才给消息标记本人来源。它解决的是记忆归因。这里可借鉴的原则是由后端记录来源，避免靠文字反推身份。</p>
+<ol><li>复用现有 <code>FollowUp.id</code>。让领航拿到排队回执，队列项、真正启动的回合和领航转发记录都能用它对上。已有回合内插话仍按插话记录处理。</li>
+<li>后端记录发起位置和当时的只读限制。启动前复核任务、委托、工作目录和当前限制。只读转发不能因为排过队变成可写。用户直接接管和卡片上的明确决定仍走各自已有规则。</li>
+<li>升级前的队列没有可靠来源。能确认的正常恢复，无法确认时保留原限制，不能据此记为用户接手。若回合已落盘但队列尚未删除，按同一个 ID 识别，避免重复启动。</li></ol><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/pull/73077">Orca 修复 #73077 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/runtime/rpc/methods/bots-items-mail.ts#L214-L232">宿主核对作者 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/shared/bots/bot-item-owner.ts#L35-L56">整批消息判定 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/shared/bots/bot-memory-source.ts#L72-L86">记忆来源 ↗</a></div></details></section>
+<section id="wait"><div class="num">04　/　等待实验</div><h2>“盯到这版 CI 出结果”该不该给修复权限</h2>
+<p>建议单独支持只读等待。当前“只读关注”适合在任务进行中看变化，“允许修复”才会用指定分支的 CI 拦住自动完成。前者可能随交付结束，后者允许领航在条件满足时把失败交回原分支修正。用户需要的有时只是等到结果。</p>
+<div class="lab"><div class="tag">实验 C　/　切换查看五组实测记录</div>
+<noscript><ul><li>只读关注，CI 随后转绿。首次检查时任务已完成，只读取一次，最后记录仍为运行中。</li><li>允许修复，同版转绿。第二次检查后完成，合计读取两次。</li><li>允许修复，PR 关闭、提交换版、CI 未确认。三组均在第三次检查后仍显示等待 CI，各读三次。</li></ul></noscript><div class="choices" id="cases" style="margin:14px 0"></div><div aria-live="polite" id="trace"></div>
+<small>同一类只交分支任务，模拟整体核对通过。第一轮 CI 运行中，10 分钟后改变 PR 返回值，之后再把时钟推进 24 小时并扫描。读取数只对应这三个采样点。每组均未向执行者追加消息。</small></div>
+<p>其中最容易被忽略的是关闭和换版本。核对版本不符时阻止自动完成是正确的保护。用户还需要知道为什么继续等也解决不了，或者这次等待何时结束。“等待 CI”只是任务标签，巡查记录里仍可能有具体的变化提示。</p>
+<div class="local">CoderFleet　node-app/src/lead-watch.ts 9–42、106–132 · lead-board.ts 875–894、1186–1197 · lead.ts 2886、2919–2997 · test/lead-watch.test.mjs</div>
+<h3>Orca 怎样实现“稍后告诉我”</h3>
+<div class="flow"><div><b>1　只盯一个 PR</b>watch-pr 生成一次性自动化，限定仓库和 PR，包含 CI、评审、冲突、关闭等事件。</div><div><b>2　设截止时间</b>该命令默认两小时，也能指定截止时间。事件和到期都可以触发检查。</div><div><b>3　只认领一次</b>按自动化串行处理，认领前检查已有运行和启动重试状态，避免重复启动。</div><div><b>4　重读后行动</b>给模型的指令要求重查最新状态。需要继续等待时再建下一次，留下终止原因。</div></div>
+<p>前面三步有代码支撑。重查、最多修两轮等要求还依赖提示和评测，不能把它们当作硬性权限限制。Orca 的 GitHub 事件依赖连接服务，CoderFleet 可继续用现有公开 PR 只读接口，首版只覆盖已经能读取的事实。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/automations/automation-watch-pr.ts#L10-L96">生成一次性等待 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/automations/automation-trigger-runs.ts#L185-L207">事件到达 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/automations/automation-due-runs.ts#L132-L180">截止时间竞争 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-waits.ts">记录等待结果 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-preamble.ts#L76-L82">提示约定 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration-eval-wait-grading.ts">评测断言 ↗</a></div>
+<div class="note"><b>建议的对话</b><p>用户　“等这个 PR 这版测试跑完，最晚下午五点告诉我，不要改代码。”</p><p>领航　“我会查这版测试，最晚下午五点回你。只看结果。”</p><p>若换版　“原来那版还没出结果，PR 已更新。这次跟进到这里。要继续看新版吗？”</p><small>以上是产品建议。只有目标版本、截止时间和回报位置确已保存，才允许领航承诺回来。</small></div>
+<details><summary>试点边界与失败处理</summary>
+<p>沿用任务的 Watch，明确区分“提醒变化”和“等一个结果”。只对用户明确要求跟到底的任务，记录 PR、目标提交、截止时间与时区、回报到哪条任务消息、是否已回报。继续使用现有巡查，临近截止时安排一次到点复核。事实未变就只留记录，避免反复唤醒模型。</p>
+<p>同一提交通过或失败，回报一次，失败不派修复。PR 关闭、合并、换版本分别说明，合并不代表测试通过。到点未知说未确认，领航关闭或主机离线无法保证准点，恢复后补报并注明延迟。暂停期间不自动行动，撤销后丢弃迟到结果。</p>
+<p>只拦这次明确约定的自动收尾。已有任务上的普通关注保持原语义。回报完成与任务验收分别判断，沿用用户手动结束和停止权。能否接私有仓库、是否自动修复、是否合并分别授权。没有版本或时间约定时先弄清范围。</p></details></section>
+
+<section id="mechanisms"><div class="num">05　/　六处值得借鉴的机制</div><h2>领航可以更主动，同时少打扰人</h2>
+<p class="desc">下面按谁需要采取下一步行动来拆。每条都给出 Orca 依据、现有实现和适合 CoderFleet 的取舍。点击展开。</p>
+<details><summary>①　普通进度留记录，有新问题才叫醒领航</summary><p>Orca 的执行者可以用 task-update 写进度而不唤醒协调者。send 会唤醒收件人，ask 默认登记问题后立即返回。Bot 事项也有单独规则决定改状态要不要叫醒对话。例如无评论、已经在等待、再次写入等待时可以静默。若收尾时无法确定关联工作已停止，它会保守地继续通知。</p><p>领航当前已有变更集合、同任务聚合、代码直接处理和主线降噪。可在现有事件入口补两项回放统计，分别看多少次事件不需要调用模型、多少次调用最终没有带来新事实或行动。先统计，再决定哪些重复事件可以跳过。含新问题、授权变化或异常的事件不能只凭文本相似度丢掉。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L146-L177">进度与提问 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-item-passive-wake.ts#L24-L69">静默条件 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-look-around-prompt.ts#L69-L104">未响应建议记录 ↗</a></div><div class="local">CoderFleet　node-app/src/lead.ts 2764–2848、3334–3386、4402–4408 · lead-routing.ts threadRole · docs/plans/lead-quiet.md</div></details><details><summary>②　把“人还没回答”和“这一步不能走”分开</summary><p>Orca 运行中执行者的提问、操作许可、协调者对依赖任务设置的决策门各有不同用途。有受管执行者在运行的任务不能直接新建这种门。决策门只接受第一份答案，同答重放无副作用，冲突答案报错。最后一道门解除后仍检查前置依赖。</p><p>领航已有原生问题、授权卡、一次性推送批准和按分工等待。建议把待决定事项指向具体分工及动作。例如“是否推送”只卡住该提交的推送，测试、文档等独立工作照常。桌面和手机同时回答，要能认出同一问题、同一版本和已生效的答案。继续保留机器助手等必须由本人决定的边界。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/runtime/orchestration/db/decision-gates/decision-gate-store.ts#L44-L154">建门与解门 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L93-L116">权限与先答生效 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-item-answer-admission.ts#L76-L120">过期问题校验 ↗</a></div><div class="local">CoderFleet　node-app/src/lead-dependencies.ts · lead.ts 2704–2739、3555–3576、4360–4383 · test/lead-grant.test.mjs</div></details><details><summary>③　交接时带走还没办完的事，旧执行者不能替新版本交卷</summary><p>Orca 会在特定侧对话关闭或替换时把活跃 Run 和等待交回主对话。worker_done 会核对派发与发送者。关闭 Item 前还检查关联 PR、仍运行或状态未知的执行者、有效等待，确需例外可以说明原因强制关闭。</p><p>领航已有 retired、版本复审和任务统一交付。换执行者时，按目标列清还有哪些未答问题、等待和报告去向。跟随任务的等待保留，绑定旧分支版本的修复许可不继承。关联 PR 仍开放并不一定阻止交付，例如用户只要求做评审。只让原约定明确要求的事项影响自动收尾。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-side-chat-handover.ts">侧对话交接 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/runtime/orchestration/workers/lifecycle/lifecycle-reconciliation.ts#L231-L294">执行者校验 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-item-close-guard.ts#L118-L200">收尾检查 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/shared/bots/bot-item-open-work.ts">未结事项 ↗</a></div><div class="local">CoderFleet　node-app/src/lead-board.ts 337–348、717–738、1186–1197 · lead-review.ts · jobs.ts · docs/plans/task-one-owner.md</div></details><details><summary>④　内部消息可以补送，外部操作结果不明时先核对</summary><p>直接运行 Orca 的 sendOwedBotItemMailOnce，给它两页共四条合成消息。第一条抛错、第三条返回失败。第一轮仍尝试了 1、2、3、4，只剩 1、3 待送。第二轮只尝试 1、3，处理完毕。这验证了遍历与确认逻辑，没有验证真实数据库、断电或远端收件结果。</p><p>建议对尚未回报的任务结果复用已有事件 ID，逐个记录回报去向。一条投递失败不影响其他任务。重启时仅补能按 ID 去重的内部通知。对已经发出的推送、合并、外部回复，保留 intent、结果不明与人工核对。写入队列最多证明已排队，不能标为执行者已读。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-item-owed-mail.ts">实测函数 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L211-L225">收件语义 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/pull/72897">取消前误记已读 #72897 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/pull/72975">无状态终端滞留 #72975 ↗</a></div><div class="local">CoderFleet　node-app/src/lead-actions.ts · lead.ts 926–969 · lead-sources.ts SourceBook · test/lead-recheck.test.mjs</div></details><details><summary>⑤　接手已有工作前先确认，长期记忆不承担任务状态</summary><p>Orca 的主动查看提示会带上已开始、已忽略的建议，评测会检查有没有擅自接管工作区。Bot 能用已有线索建议下一步。记忆作为参考资料进入上下文，并注明外部来源。这些行为有的依赖提示与评测，不能全部视为系统强制的权限限制。</p><p>领航可以沿用已有巡查、建议任务、规矩、记忆和打法。用户说“看看这个对话”，先读并回答；说“替我问一句”，只回到对应消息展示去向；明确“这件事跟到交付”，才持续接手。记住偏好不能扩大操作权限。对同一项目中用户已经拒绝的建议，等证据或条件变化再提。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-look-around-prompt.ts">主动查看指引 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration-eval-adoption-grading.ts#L17-L34">接管评测 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-preamble.ts#L128-L136">记忆引用 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/bots/security.mdx">能力与权限边界 ↗</a></div><div class="local">CoderFleet　node-app/src/lead-board.ts delegated · lead.ts 2449–2519 · lead-lessons.ts changeLessons · lead-patrol.ts findings</div></details><details><summary>⑥　手机能接住同一个决定，账号能力决定能承诺什么</summary><p>Orca 手机端支持查看执行现场和交接工作区。Bot 还维护一份已验证能在后台工作完成后开启后续轮次的智能体清单。额度耗尽的等待文案只在全部活跃执行者都因此停止时成立。这里讨论的是特定后台唤醒能力，未列入清单不能推断该智能体完全不支持编排。</p><p>保留 CoderFleet 的账号类型顺序、难度选模型和容器隔离。转发时使用该轮实际申报的能力，能插话才插话，排队就显示已排队。若只有一个分工在等额度，主线不要让人误以为全任务停摆。桌面与手机读同一份后端事实，手机只需给出能做的决定与对应证据。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/mobile.mdx#L24-L47">手机交接 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-background-completion-wakeup.ts">后台能力 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/main/bots/bot-item-usage-limit-wait.ts#L1-L56">额度等待 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx#L113-L141">配对服务器选择 ↗</a></div><div class="local">CoderFleet　node-app/src/lead-work.ts planWork · server.ts 849–871 · lead-patrol.ts findings · lead.ts switchLimited · mobile/lib/src/ui/lead_screen.dart</div></details>
+</section><section id="path"><div class="num">06　/　实施与验收</div><h2>从一次转发到整件事交付，按行为验收</h2>
+<p>Orca 把一段委托做成场景，读取代理实际执行的写操作、派发方向和答复，再判是否达成目标。它也检查不该发生的操作，基础设施异常另计。部分断言用英文正则，移植时可以直接检查领航自己的结构化记录。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration-eval-grading.ts#L1-L64">按结果评分 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration-eval-wait-grading.ts">只建一次且范围正确 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration-eval-ideal-scenarios.ts#L126-L160">陌生请求场景 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/src/cli/bot-orchestration-eval/bot-orchestration.eval.ts#L20-L63">区分环境异常 ↗</a></div>
+<div class="table"><table><thead><tr><th style="width:21%">交付顺序</th><th style="width:35%">回放场景</th><th>通过条件</th></tr></thead><tbody>
+<tr><td>第一步　保留来源</td><td>直发、插话、排队、重启、相同文字、取消后用户恰好又发同一句</td><td>不靠文本认人。只读不因传输方式而改变。卡片上的明确改口继续有效。</td></tr>
+<tr><td>第一步　防重复</td><td>启动记录已写完，队列还没删就中断。随后接管或改派</td><td>同一排队 ID 最多启动一次。旧执行者不能确认新版本。结果不明的外部操作不自动重放。</td></tr>
+<tr><td>第二步　只读等待</td><td>CI 通过、失败、换版本、关闭、到期未知、撤销、事件与截止同时发生</td><td>只跟约定对象。有结论或到期时回报一次，撤销后不发。零修复、零推送、零合并。</td></tr>
+<tr><td>独立做　减少打扰</td><td>三个分工同时回报，一个等人、一个能继续、一个只是进度</td><td>只问一次必要决定。可做的工作继续。重复进度不多出卡片，关键结果不漏。</td></tr>
+<tr><td>独立做　多端确认</td><td>用户手机先答，桌面仍打开旧卡；原执行对话也收到新输入</td><td>同答不重复执行，冲突答案显示先前决定，过期授权不沿用。</td></tr></tbody></table></div>
+<p><b>怎么判断值得上线</b>　同一批固定场景比较每个交付目标需要用户出手的次数、应报未报数、每次委托的重复回报数、实际越界动作数。已有 <code>noise.perSaid</code> 可辅助看趋势，单独下降不能证明领航变好。安全和漏报用逐例断言，真实模型准确率另测。</p>
+<div class="note">暂缓引入独立 Bot 目录、全套消息数据库、跨机器派工和新的管理页。当前问题都能在已有转发队列、任务、巡查和领航线程中落地。若未来需要多个独立身份各自对外服务，再评价 Bot 体系的成本与收益。</div></section>
+<section id="lab"><div class="num">07　/　证据与复现</div><h2>研究范围与可复现实验</h2>
+<p>Orca 取 main 提交 <code>41a7e52</code>，阅读 Bots、自动化、编排、权限说明、场景评测及近期修复。局部运行一个原始 TypeScript 函数，未启动 Orca 桌面、云连接器、真实模型或跨机环境。源码能说明机制，不能说明实际使用频率和节省比例。</p>
+<p>CoderFleet 取 <code>4d0fbd0c</code> 的临时副本。Node 24.24.0 下，补齐测试运行需要的 vendor 文件后，八组领航测试 130 项、统一交付 9 项全部通过。上面的对照实验另计，覆盖现有套件尚未组合验证的情况。没有读取用户真实对话、调用付费模型或改动产品代码。</p><div class="refs"><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/tree/41a7e52f43db30701b39663fb5aca434958ccfac">Orca 快照 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/LICENSE">开源许可 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/bots/index.mdx">Bot 使用说明 ↗</a><a target="_blank" rel="noopener noreferrer" href="https://github.com/stablyai/orca/blob/41a7e52f43db30701b39663fb5aca434958ccfac/docs/site/content/docs/cli/orchestration.mdx">编排使用说明 ↗</a></div>
+<details class="scripts"><summary>复现方法和脚本 · 展开查看</summary><p>在独立的 Linux 测试副本中，使用上述提交的 node-app 和配套依赖，按项目方式构建。将下面三个 CoderFleet 脚本分别放在 node-app/test/。A 通过测试环境的 setsid 包装器延迟第一轮并记录两个字段，需要 /usr/bin/setsid。B 和 C 使用仓库的 lead-world.mjs。Orca 的脚本单独放在 Orca 检出目录根部，使用支持原生 TypeScript 的 Node 24 运行。</p>
+<pre>cd node-app
+npm run build
+node --test test/lead-{watch,lanes,recheck,quiet,grant,progress,board,patrol,delivery}.test.mjs
+node test/probe-launch.mjs direct
+node test/probe-launch.mjs queued
+node test/probe-source.mjs
+node test/probe.mjs
+# Orca 仓库根目录
+node orca-mail.mjs</pre>
+<p>实验 C 每次采样依次打印任务状态、标签、是否等 CI、最近 CI 结果、读 PR 次数、追加发送次数、是否待决定。脚本使用合成的项目名、PR 和本地模型服务。</p><details><summary>probe-launch.mjs</summary><pre>import { environment,systemModel,until } from &#x27;./helpers.mjs&#x27;;
+import { jobCodex } from &#x27;./fakes.mjs&#x27;;
+import { readFileSync,writeFileSync,existsSync } from &#x27;node:fs&#x27;;
+import {join} from &#x27;node:path&#x27;;
+const queue=process.argv[2]!==&#x27;direct&#x27;;
+let id=&#x27;&#x27;;
+const llm=await systemModel((prompt,results)=&gt;{
+  if(results)return &#x27;收到&#x27;;
+  if(!prompt.includes(&#x27;## 用户刚对你说&#x27;))return [[&#x27;nothing&#x27;,{}]];
+  return id?[[&#x27;send&#x27;,{conversation:id,text:&#x27;也看看手机端，只给结论&#x27;}]]:
+      [[&#x27;start_work&#x27;,{project:&#x27;web&#x27;,text:&#x27;查一下 CI 为什么慢，告诉我原因&#x27;,deliverable:&#x27;answer&#x27;}]];
+});
+const setsid=`#!/bin/sh
+node -e &#x27;const s=JSON.parse(require(&quot;fs&quot;).readFileSync(process.argv[1]));console.log(JSON.stringify({read_only:s.read_only??null,note:s.prompt.includes(&quot;不要修改项目里的文件&quot;),follow:s.prompt.includes(&quot;也看看手机端&quot;)}))&#x27; &quot;$5&quot; &gt;&gt; &quot;$FAKE_STATE/starts&quot;
+if [ ! -f &quot;$FAKE_STATE/first&quot; ]; then touch &quot;$FAKE_STATE/first&quot;; sleep 3; fi
+exec /usr/bin/setsid &quot;$@&quot;
+`;
+const env=await environment({accounts:&#x27;NAME=codex-a TYPE=codex\n&#x27;,projects:p=&gt;&#x27;NAME=web ACCOUNT=codex-a PATH=&#x27;+p+&#x27;\n&#x27;,containers:{&#x27;codex-web&#x27;:&#x27;running&#x27;},bins:{codex:jobCodex,setsid}});
+const get=async()=&gt; (await env.get(&#x27;lead&#x27;)).body.items;
+const say=async text=&gt;await env.post(&#x27;lead/messages&#x27;,{text});
+try{
+  writeFileSync(join(env.workspace,&#x27;models.conf&#x27;),&#x27;NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:&#x27;+llm.port+&#x27;\n&#x27;);
+  await env.put(&#x27;lead/settings&#x27;,{enabled:true});
+  await say(&#x27;CI 为什么慢？&#x27;);
+  id=(await until(get,rows=&gt;rows.some(row=&gt;row.type===&#x27;did&#x27;),&#x27;start&#x27;)).find(row=&gt;row.type===&#x27;did&#x27;).conversationId;
+  const turnsOf=async()=&gt; (await env.get(&#x27;conversations/&#x27;+id+&#x27;/turns&#x27;)).body;
+  if(!queue)await until(turnsOf,ts=&gt;ts[0]?.status===&#x27;done&#x27;,&#x27;first done&#x27;,300);
+  await say(&#x27;告诉它也看看手机端，只给结论&#x27;);
+  const q=join(env.root,&#x27;state/follow-ups.json&#x27;);
+  if(queue)await until(()=&gt;existsSync(q)&amp;&amp;JSON.parse(readFileSync(q))[id]?.length,x=&gt;x===1,&#x27;queued&#x27;,55);
+  if(queue)console.log(&#x27;follow-up keys&#x27;,Object.keys(JSON.parse(readFileSync(q))[id][0]));
+  const turns=await until(async()=&gt; (await env.get(&#x27;conversations/&#x27;+id+&#x27;/turns&#x27;)).body,ts=&gt;ts.length&gt;=2&amp;&amp;ts[1].status===&#x27;done&#x27;,&#x27;2 turns&#x27;,300);
+  console.log(&#x27;statuses&#x27;,turns.map(t=&gt;t.status));
+}finally{
+  if(existsSync(join(env.root,&#x27;starts&#x27;)))console.log(readFileSync(join(env.root,&#x27;starts&#x27;),&#x27;utf8&#x27;));
+  await env.close();await llm.close();
+}
+</pre></details><details><summary>probe-source.mjs</summary><pre>import {rig} from &#x27;./lead-world.mjs&#x27;;
+for(const how of [&#x27;queued&#x27;,&#x27;queued-restart&#x27;,&#x27;turn-restart&#x27;,&#x27;manual&#x27;]){
+  const r=await rig();
+  try {
+    let lead=r.lead();lead.setEnabled(true);
+    r.w.script=({results})=&gt;results?&#x27;已派&#x27;:[[&#x27;start_work&#x27;,{project:&#x27;app&#x27;,text:&#x27;调研切换动效，只给结论&#x27;,deliverable:&#x27;answer&#x27;}]];
+    lead.say(&#x27;调研一下切换动效&#x27;);await r.settle(lead);
+    const c=r.w.conversations[0], t=r.w.turns[c.id][0];
+    const initial=lead.assignmentOf(c.id).answerOnly;
+    const close=()=&gt;{c.status=t.status=&#x27;done&#x27;;c.last.finishedAt=t.finishedAt=new Date().toISOString()};
+    if(how===&#x27;turn-restart&#x27;)close();
+    if(how!==&#x27;manual&#x27;){
+      r.w.sendMode=how.startsWith(&#x27;queued&#x27;)?&#x27;queued&#x27;:&#x27;turn&#x27;;
+      r.w.script=({results,said})=&gt;!said.startsWith(&#x27;告诉&#x27;)||results?&#x27;已转告&#x27;:[[&#x27;send&#x27;,{conversation:c.id,text:&#x27;也看看手机端，只给结论&#x27;}]];
+      lead.say(&#x27;告诉它也看看手机端，只给结论&#x27;);await r.settle(lead);
+      if(!r.w.counts.send)throw Error(&#x27;send not reached&#x27;);
+    }
+    if(how.endsWith(&#x27;restart&#x27;))lead=r.lead();
+    if(how!==&#x27;turn-restart&#x27;){
+      close();
+      r.w.turn(c,{status:&#x27;running&#x27;,prompt:r.w.queued[0]?.text??&#x27;也看看手机端，只给结论&#x27;});
+    }
+    console.log(JSON.stringify({how,initial,queued:r.w.queued.length,after:lead.assignmentOf(c.id).answerOnly,
+      history:lead.view().board.tasks[0].history.map(n=&gt;n.text).filter(l=&gt;l.includes(&#x27;不要改文件&#x27;))}));
+  }finally{await r.close()}
+}
+</pre></details><details><summary>probe.mjs</summary><pre>import { rig } from &#x27;./lead-world.mjs&#x27;;
+const url=&#x27;https://github.com/owner/demo/pull/42&#x27;;
+for(const [mode,scenario] of [[&#x27;read&#x27;,&#x27;green&#x27;],[&#x27;repair&#x27;,&#x27;green&#x27;],[&#x27;repair&#x27;,&#x27;closed&#x27;],[&#x27;repair&#x27;,&#x27;moved&#x27;],[&#x27;repair&#x27;,&#x27;unknown&#x27;]]){
+  let now=Date.now()+30000, reads=0, result=&#x27;pending&#x27;;
+  const r=await rig({clock:()=&gt;now});
+  try{
+    r.host.timeZone=()=&gt; &#x27;UTC&#x27;;
+    const lead=r.lead(); lead.setEnabled(true);
+    r.w.script=({results})=&gt;results?&#x27;已派&#x27;:[[&#x27;start_work&#x27;,{project:&#x27;app&#x27;, text:&#x27;修正日历&#x27;,outcome:&#x27;保留分支&#x27;,resultOnly:true}]];
+    lead.say(&#x27;修正日历&#x27;); await r.settle(lead);
+    const task=lead.view().board.tasks[0], c=r.w.conversations[0];
+    const job=r.w.branch(c,{owner:{taskId:task.id}});
+    job.candidate=r.w.candidate(c.id);
+    r.host.readPull=async()=&gt;{
+      reads++;
+      return {state:result===&#x27;closed&#x27;?&#x27;closed&#x27;:&#x27;open&#x27;,
+        head:result===&#x27;moved&#x27;?&#x27;b&#x27;.repeat(40):job.candidate.head,
+        ci:result===&#x27;pending&#x27;||result===&#x27;unknown&#x27;?result:&#x27;passed&#x27;};
+    };
+    lead.boardAction({action:&#x27;watch&#x27;,id:task.id,mode,url});
+    const turn=r.w.turns[c.id][0];
+    c.status=turn.status=&#x27;done&#x27;;
+    c.last.finishedAt=turn.finishedAt=new Date(now-1).toISOString();
+    r.w.script=({prompt,results})=&gt;results?&#x27;&#x27;:prompt.includes(&#x27;现在要你做的事：整体核对&#x27;)?
+      [[&#x27;assess_task&#x27;,{verdict:&#x27;ready&#x27;,summary:&#x27;通过&#x27;,evidence:&#x27;测试 2/2&#x27;}]]:[[&#x27;nothing&#x27;,{}]];
+    const snap=()=&gt;{const t=lead.view().board.tasks[0];return [t.state,t.label,t.waitForCI,t.watch?.pull?.ci,reads,r.w.counts.send,t.needsDecision]};
+    await r.scans(lead,25);
+    const before=snap();
+    now+=600000; result=scenario;
+    await r.scans(lead,18);
+    const after=snap();
+    now+=86400000; await r.scans(lead,15);
+    console.log(JSON.stringify({mode,scenario,before,after,day:snap()}));
+  } finally {await r.close()}
+}
+</pre></details><details><summary>orca-mail.mjs</summary><pre>import { sendOwedBotItemMailOnce } from &#x27;./src/main/bots/bot-item-owed-mail.ts&#x27;;
+const pending=new Set([1,2,3,4]);
+const store={
+  owedMail: async after=&gt;{
+    const ids=[...pending].filter(id=&gt;id&gt;after).slice(0,2);
+    return {mails:ids.map(id=&gt;({id,changes:[{event:{id}}]})),through:ids.at(-1)??null};
+  }, markMailSent:async ids=&gt;ids.forEach(id=&gt;pending.delete(id))
+};
+for(let round=1;round&lt;=2;round++){
+  const tried=[],errors=[];
+  await sendOwedBotItemMailOnce(store,async m=&gt;{
+    tried.push(m.id);
+    if(round===1&amp;&amp;m.id===1)throw Error(&#x27;unavailable&#x27;);
+    if(round===1&amp;&amp;m.id===3)return false;
+    return true;
+  },e=&gt;errors.push(e.message));
+  console.log({round,tried,pending:[...pending],errors});
+}
+</pre></details></details></section><footer>CoderFleet　·　Orca 专项调研　/　设计建议与现有行为分别标注。文内 Orca 源码链接固定到研究提交，CoderFleet 行号以本次快照为准。</footer></main>
+<script>
+const data=[
+['只读 · 转绿','已完成','已完成','已完成','1 → 1 → 1','本地任务在 CI 运行时就完成了，后续不再读取。返回值虽已改成通过，任务里仍是上次的运行中。这符合普通关注的范围，不能用来承诺等到结果。'],
+['修复 · 转绿','等待 CI','已完成','已完成','1 → 2 → 2','指定提交的 CI 转绿后，自动收尾。该模式附带修复权限，本例没有触发修复。'],
+['修复 · PR 关闭','等待 CI','等待 CI','等待 CI','1 → 2 → 3','模拟同一提交的检查通过，PR 已关闭且未合并。没有自动完成，任务标签仍为等待 CI。建议明确说 PR 已关闭。'],
+['修复 · 换版本','等待 CI','等待 CI','等待 CI','1 → 2 → 3','新提交的检查通过，不能据此验收原候选。建议说明版本已变，旧授权不迁移。'],
+['修复 · 未确认','等待 CI','等待 CI','等待 CI','1 → 2 → 3','无法确认检查结果，没有误报通过。此次时钟跳转后仍等待，建议到约定时间告知用户尚未确认。']
+];
+const area=document.getElementById('trace'),cases=document.getElementById('cases');
+function display(i){
+ Array.from(cases.children).forEach((b,k)=>b.setAttribute('aria-pressed',k===i?'true':'false'));
+ const row=data[i];
+ area.innerHTML='<div class="lane"><b>任务标签</b>'+[1,2,3].map((k)=>'<span class="'+(i===0?'bad':i===1&&k>1?'good':'')+'"><small>'+['','初次','再过 10 分钟','再过 24 小时'][k]+'</small><br>'+row[k]+'</span>').join('<i>→</i>')+'</div><small>累计读取 PR 次数　'+row[4]+'</small><p>'+row[5]+'</p>';
+}
+data.forEach((row,i)=>{let b=document.createElement('button');b.textContent=row[0];b.onclick=()=>display(i);cases.append(b)});display(0);
+window.addEventListener('beforeprint',()=>document.querySelectorAll('details:not(.scripts):not(.scripts details)').forEach(d=>{if(!d.open){d.open=true;d.dataset.printed='1'}}));
+window.addEventListener('afterprint',()=>document.querySelectorAll('[data-printed]').forEach(d=>{d.open=false;delete d.dataset.printed}));
+</script></body></html>

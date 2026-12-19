@@ -21,6 +21,8 @@ export interface Watch {
   events?: WatchEvent[];
   failures?: string[];
   notified?: string;
+  repairHeld?: boolean;
+  notifiedEvents?: string[];
   attempted?: string[];
 }
 
@@ -118,15 +120,45 @@ export function watchReport(taskId:string, revision:number|undefined, watch:Watc
   const revoked = !!branch && branch.revision!==revision;
   if (revoked) add('local','交付要求已变化，请重新授权修复',revision);
   const failed = pull?.state==='open' && pull.ci==='failed' && !watch.problem;
-  const repair = failed && mode==='repair' && branch && !revoked && !watch.attempted?.includes(pull.head);
+  if (watch.repairHeld) add('local','自动修复已暂停，请确认只读范围或重新授权', 'repair-held');
+  const repair = failed && !watch.repairHeld && mode==='repair' && branch && !revoked && !watch.attempted?.includes(pull.head);
   if (watch.problem) add('github',watch.problem,[watch.url,watch.problem]);
   else if (pull) add('github',pullLine(pull),[watch.url,pull.head,pull.state,pull.ci],!!repair);
   const key=createHash('sha256').update(JSON.stringify(events.map(e=>e.key))).digest('hex');
   const failures=watch.failures ?? [];
   const eligible = mode!=='observe' && hour>=8 && hour<22;
-  const notify = eligible && key!==watch.notified ? events.filter(e=>!(failed && e.source==='github' && failures.includes(e.key))) : [];
+  // Compare with what was actually reported, not a silent overnight observation.
+  const shown = new Set(watch.notifiedEvents);
+  const notify = eligible && key!==watch.notified ? events.filter(e=>!shown.has(e.key) && !(failed && e.source==='github' && failures.includes(e.key))) : [];
   const record:Watch = {...watch,events,signals:events.map(e=>e.text),
     failures:[...failures,...notify.filter(e=>failed && e.source==='github').map(e=>e.key)],
+    notifiedEvents:eligible || !events.length ? events.map(e=>e.key) : watch.notifiedEvents,
     notified:eligible || !events.length ? key : watch.notified};
   return {record,notify:notify.map(e=>e.text),repair:repair ? branch : undefined};
+}
+
+/** One user request, bound to a single public head. Never an authorization to repair. */
+export interface CIWait {
+  id: string;
+  project: string;
+  channel: string;
+  url: string;
+  head: string;
+  deadline: number;
+  zone: string;
+  checked: number;
+  label: string;
+  status: 'waiting' | 'pending-report' | 'reported' | 'cancelled';
+  problem?: string;
+  result?: string;
+  passed?: boolean;
+}
+
+export const samePull = (a: string, b: string) => a.replace(/\/$/, '').toLowerCase() === b.replace(/\/$/, '').toLowerCase();
+export const outstanding = (w?: CIWait) => w?.status === 'waiting' || w?.status === 'pending-report';
+
+export function conclusion(p: PullState, head: string) {
+  if (p.head !== head) return '已换版，当前提交 ' + p.head.slice(0,10) + '，原版本未确认';
+  if (p.state !== 'open') return p.state === 'merged' ? '已合并，未据此判定测试通过' : '已关闭';
+  return p.ci === 'passed' ? 'CI 通过' : p.ci === 'failed' ? 'CI 失败' : '';
 }

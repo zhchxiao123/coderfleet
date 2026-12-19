@@ -368,6 +368,9 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
   return false;
 }
 
+/** A confirmed refusal is the only safe point to fall back to the queue. */
+export class MessageRefused extends Error {}
+
 export class TaskRunner {
   /** Turns being stopped: the last step taken and when. */
   private readonly signalled = new Map<string, { step: 'interrupt' | 'TERM' | 'KILL'; at: number }>();
@@ -623,14 +626,19 @@ export class TaskRunner {
     const mailbox = this.mailbox(project, turn);
     const id = mailbox.submit('message-' + randomBytes(8).toString('hex'), 'message' satisfies CommandKind, input);
     const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const reply = mailbox.reply(id);
-      if (reply) {
-        if (reply.status !== 'accepted') throw new Error(reply.error || 'The worker rejected this message');
-        await this.tick(turn);
-        return;
+    try {
+      while (Date.now() < deadline) {
+        const reply = mailbox.reply(id);
+        if (reply) {
+          if (reply.status !== 'accepted') throw new MessageRefused(reply.error || 'The worker rejected this message');
+          await this.tick(turn);
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
       }
-      await new Promise(resolve => setTimeout(resolve, 50));
+    } catch (error) {
+      if (error instanceof MessageRefused) throw error;
+      // Submission succeeded. A failed mailbox read cannot establish non-delivery.
     }
     throw new Error('The message was delivered but not confirmed yet. It will not be resent.');
   }

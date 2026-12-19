@@ -20,6 +20,91 @@ const _labels = {
   'done': '已完成',
 };
 
+Future<String?> _chooseExecutionProject(
+  BuildContext context,
+  List<String> projects,
+) {
+  if (projects.length <= 6) {
+    return _choose(context, '选择执行项目 · 请点选要在哪个项目开始', {
+      for (final p in projects) p: p,
+    });
+  }
+  var query = '';
+  return showAdaptiveSheet<String>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    maxWidth: 480,
+    maxHeight: 580,
+    builder: (sheet) {
+      final body = StatefulBuilder(
+        builder: (context, update) {
+          final palette = context.palette;
+          final shown = projects
+              .where((id) => id.toLowerCase().contains(query))
+              .toList();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Text(
+                  '选择执行项目',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  '这件任务还没指定执行项目，请点选要在哪个项目开始。',
+                  style: TextStyle(color: palette.text3, fontSize: 12.5),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  decoration: const InputDecoration(
+                    hintText: '搜索项目',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (value) =>
+                      update(() => query = value.trim().toLowerCase()),
+                ),
+              ),
+              Expanded(
+                child: shown.isEmpty
+                    ? const Center(child: Text('没有匹配的项目'))
+                    : ListView.builder(
+                        itemCount: shown.length,
+                        itemBuilder: (_, index) => ListTile(
+                          leading: Icon(
+                            Icons.folder_outlined,
+                            size: 18,
+                            color: palette.text3,
+                          ),
+                          title: Text(shown[index]),
+                          onTap: () => Navigator.pop(sheet, shown[index]),
+                        ),
+                      ),
+              ),
+            ],
+          );
+        },
+      );
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          child: hasRail(sheet)
+              ? body
+              : FractionallySizedBox(heightFactor: 0.68, child: body),
+        ),
+      );
+    },
+  );
+}
+
 Future<String?> _choose(
   BuildContext context,
   String title,
@@ -121,8 +206,8 @@ Future<void> connectLeadTask(
     });
     if (key == null || !context.mounted) return;
     final mode = await _choose(context, '开启自动推进后，按授权回复、审批和推进', {
-      'delegate': '交给领航跟到交付',
       'link': '仅关联，不自动回复',
+      'delegate': '交给领航跟到交付',
     });
     if (mode == null || !context.mounted) return;
     final result = await client.leadBoard({
@@ -549,7 +634,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       }
       project = projects.length == 1
           ? projects.first
-          : await _choose(context, '选择执行项目', {for (final p in projects) p: p});
+          : await _chooseExecutionProject(context, projects);
     }
     if (project != null && mounted) {
       await _act(t, 'start', {'project': project});
@@ -770,17 +855,18 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   /// 「⋯」: what the user does by hand, so a task never stays stuck on what goes by itself.
   Future<void> _options(LeadTask t) async {
     final done = t.status == 'done', suggestion = t.status == 'suggested';
+    final waiting = t.ciWait['status'] == 'waiting';
     final key = await _choose(context, '手工操作', {
-      if (t.canFinish && !suggestion && !done) 'done': '直接算完成',
+      if (t.canFinish && !suggestion && !done) 'done': waiting ? '直接算完成并取消等待' : '直接算完成',
       if (t.active && t.recoverVersion.isNotEmpty) 'recover': '归并失败重试',
       if (t.active && t.canVerify) 'verify': '再核对一次',
-      if (t.active && !t.stopped) 'stop': '停下这件任务（正在跑的对话也停下）',
+      if (!t.waitOnly && t.active && !t.stopped) 'stop': waiting ? '停下任务并取消测试等待' : '停下这件任务（正在跑的对话也停下）',
       if (t.active) 'pause': t.paused ? '恢复自动推进' : '暂停自动推进（正在跑的对话照常做完）',
-      if ((t.active || suggestion) && t.running == 0 && !t.arranging) 'later': suggestion ? '先记下' : '放到稍后',
+      if (!t.waitOnly && (t.active || suggestion) && t.running == 0 && !t.arranging) 'later': suggestion ? '先记下' : waiting ? '放到稍后并取消等待' : '放到稍后',
       if (suggestion) 'ignore': '忽略',
-      if (done) 'reopen': '重新打开',
+      if (done && !t.waitOnly) 'reopen': '重新打开',
       'rename': '改名',
-      'move': '移动到频道',
+      if (!t.waitOnly) 'move': '移动到频道',
     });
     if (!mounted || key == null) return;
     if (key == 'recover') {
@@ -1035,10 +1121,15 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final lessons = board.lessons?.where((l) => l['project'] == t.project).toList();
     if (lessons == null || t.project.isEmpty) return [];
     final watch = t.watch;
-    final kind = const {'observe': '仅记录', 'read': '只读', 'repair': '分支修复'}[watch['mode']];
+    final kind = watch['repairHeld'] == true ? '修复已暂停' : const {'observe': '仅记录', 'read': '只读', 'repair': '分支修复'}[watch['mode']];
     return [
       for(final source in t.sources) _discussion(t,source),
-      if (t.active) ...[
+      if (t.ciWait.isNotEmpty) ...[
+        _hint('只读跟进 · ${t.ciWait["result"] ?? t.ciWait["label"]}'),
+        if (t.active && t.ciWait['status'] == 'waiting')
+          _button('取消等待', () => _act(t, 'cancel-wait', {'wait': t.ciWait['id']})),
+      ],
+      if (t.active && !t.waitOnly) ...[
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [Text('任务巡查 · ${kind ?? "未设置"}'), _button('设置巡查', () => _watchTask(t))],
@@ -1175,6 +1266,9 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final action = t.primary ?? (t.phase=='ask' ? 'decide' : t.phase=='accept' && t.canFinish ? 'finish'
         : t.phase=='held' && t.paused ? 'resume' : t.phase=='held' && t.canVerify ? 'verify' : '');
     final List<Widget> actions = suggestion ? [_button('忽略', () => _act(t, 'ignore')), _button('交给领航', () => _start(t), primary: true)]
+      : t.waitOnly && done ? <Widget>[]
+      : t.waitOnly && !t.paused && t.ciWait['status'] == 'waiting'
+          ? [_button('取消等待', () => _act(t, 'cancel-wait', {'wait': t.ciWait['id']}))]
       : done ? [_button('重新打开', () => _act(t, 'reopen'))]
       : later ? [t.workers.isNotEmpty || t.summary.isNotEmpty ? _button('恢复跟进', () => _act(t, 'resume'), primary: true) : _button('交给领航', () => _start(t), primary: true)]
       : action=='decide' && t.inbox.isEmpty ? [if (ask != null) FilledButton(onPressed: () => widget.decide(ask.id), child: const Text('处理决定'))

@@ -150,7 +150,7 @@
     const goal = h('textarea', { rows:3, value:record.name });
     const description = field('任务目标', goal);
     const picker = select('选择任务', [['','转为新任务'], ...tasks.map(t => [t.id, '加入 · ' + t.title])], '', id => { description.hidden = !!id; });
-    const mode = select('跟进方式', [['delegate','交给领航跟到交付'],['link','仅关联，不自动回复']], 'delegate');
+    const mode = select('跟进方式', [['link','仅关联，不自动回复'],['delegate','交给领航跟到交付']], 'link');
     dialog('交给领航', [field('选择任务', picker), description,field('跟进方式',mode)], '确定', async () => {
       open(await mutate(picker.value ? 'link' : 'convert', {conversation:record.id, goal:goal.value, id:picker.value,delegate:mode.value==='delegate'}));
     }, '委托后，开启自动推进时领航可按授权回复、审批和继续工作。合并需单独授权。');
@@ -471,7 +471,9 @@
     const watch = t.watch;
     const drafts = (t.suggestions || []).filter(s => !lessons.some(l => l.text === s));
     return h('div.lb-followup',
-      enabled ? row(h('b', '任务巡查'), h('span', ({ observe: '仅记录', read: '只读', repair: '分支修复' })[watch?.mode] || '未设置'),
+      t.ciWait ? h('div.lb-check', h('b','只读跟进'), h('p',t.ciWait.result || t.ciWait.label),
+        enabled && t.ciWait.status === 'waiting' ? button('取消等待',()=>act('cancel-wait',{wait:t.ciWait.id}),'outline') : null) : null,
+      enabled && !t.waitOnly ? row(h('b', '任务巡查'), h('span', watch?.repairHeld ? '修复已暂停' : ({ observe: '仅记录', read: '只读', repair: '分支修复' })[watch?.mode] || '未设置'),
         h('div.spacer'), button('设置巡查', () => watchTask(t, act), 'outline')) : null,
       enabled && watch ? h('div', watch.url ? h('p', watch.url) : null,
         watch.events?.map(e=>h('div.lb-check',h('p',e.text),h('small',(e.source==='github'?'GitHub':'本地')+' · '+e.preview)))
@@ -518,6 +520,8 @@
     const action = t.primary ?? (t.phase==='ask' ? 'decide' : t.phase==='accept' && t.canFinish ? 'finish'
       : t.phase==='held' && t.paused ? 'resume' : t.phase==='held' && t.canVerify ? 'verify' : '');
     const main = suggestion ? [button('忽略',()=>act('ignore')),...start]
+      : t.waitOnly && done ? null
+      : t.waitOnly && t.ciWait?.status==='waiting' && !t.paused ? button('取消等待',()=>act('cancel-wait',{wait:t.ciWait.id}))
       : done ? button('重新打开',()=>act('reopen'))
       : later ? (t.workers.length || t.summary ? primary('恢复跟进',()=>act('resume')) : start)
       : action==='decide' && !cards.length && !inbox.length ? (workers.find(w=>w.attention) ? primary('查看执行对话',()=>openWorker(workers.find(w=>w.attention))) : null)
@@ -526,7 +530,7 @@
       : action==='verify' ? button('再核对一次',()=>act('verify'))
       : null;
     const options = event => CF.menu(event.currentTarget, [
-      t.canFinish && !suggestion && !done && {label:'直接算完成',run:()=>act('done')},
+      t.canFinish && !suggestion && !done && {label:t.ciWait?.status==='waiting'?'直接算完成并取消等待':'直接算完成',run:()=>act('done')},
       active && t.recoverVersion && {label:'归并失败重试',run:()=>{
         const failed = workers.filter(w=>w.failure);
         const kept = workers.find(w=>!w.failure);
@@ -537,20 +541,20 @@
           '仅归并未开工且分支无改动的尝试。保留原分支、记录和验收要求，不合并代码。不同分工请取消。');
       }},
       active && t.canVerify && {label:'再核对一次',run:()=>act('verify')},
-      active && !t.stopped && {label:'停下这件任务',hint:'正在跑的对话也停下',danger:true,run:async()=>{
-        if (!await CF.confirm('停下「'+title+'」？','这会同时停下正在跑的执行对话，稍后仍可恢复。',{danger:true,label:'停下'})) return;
+      active && !t.waitOnly && !t.stopped && {label:'停下这件任务',hint:'正在跑的对话也停下',danger:true,run:async()=>{
+        if (!await CF.confirm('停下「'+title+'」？',(t.ciWait?.status==='waiting'?'本次测试等待将取消。':'')+'这会同时停下正在跑的执行对话，稍后仍可恢复。',{danger:true,label:'停下'})) return;
         await act('stop');
       }},
       active && {label:t.paused?'恢复自动推进':'暂停自动推进',hint:t.paused?'':'正在跑的对话照常做完',run:()=>act('pause',{paused:!t.paused})},
-      (active || suggestion) && !t.running && !t.arranging && {label:suggestion?'先记下':'放到稍后',run:()=>act('later')},
+      !t.waitOnly && (active || suggestion) && !t.running && !t.arranging && {label:suggestion?'先记下':t.ciWait?.status==='waiting'?'放到稍后并取消等待':'放到稍后',run:()=>act('later')},
       suggestion && {label:'忽略',run:()=>act('ignore')},
-      done && {label:'重新打开',run:()=>act('reopen')},
+      done && !t.waitOnly && {label:'重新打开',run:()=>act('reopen')},
       '-',
       {label:'改名',icon:'edit',run:()=>{
         const name = h('input', {value:t.title,maxLength:120});
         dialog('修改任务名称',[name],'保存',()=>act('rename',{title:name.value}));
       }},
-      {label:'移动到频道',run:()=>{
+      !t.waitOnly && {label:'移动到频道',run:()=>{
         const dest = select('目标频道',channels(),t.channel);
         dialog('移动到频道',[dest],'移动',()=>act('move',{channel:dest.value}),'只改变任务归属，已有对话仍在原项目执行。');
       }},
@@ -647,7 +651,7 @@
     }
     const content = section==='进展' ? progress() : section==='交付与验收' ? evidence()
       : section==='执行对话' ? h('div.lb-items',[...t.workers].sort((a,b)=>Number(a.previous)-Number(b.previous)).map(w=>worker(t,w,act)))
-      : [h('div.lb-usage',meta),active || later ? h('div.pn-meta',budgetEdit(t,act)) : null,followUp(t,act)];
+      : [h('div.lb-usage',meta),!t.waitOnly && (active || later) ? h('div.pn-meta',budgetEdit(t,act)) : null,followUp(t,act)];
     return h('section.lb-detail.pn-detail',
       row(h('button.lb-back',{'aria-label':'返回任务列表',on:{click:()=>CF.app.go({name:'lead',section:'任务',channel})}},'‹ 返回任务列表'),h('span.lb-location',c?'# '+c.name:'未分类'),h('div.spacer'),
         (() => { const b = iconButton('pin',t.pinned?'取消置顶':'置顶',e=>CF.busy(e.currentTarget,()=>act('pin'))); b.setAttribute('aria-pressed', String(Boolean(t.pinned))); return b; })(),

@@ -485,9 +485,11 @@ const leadAllow = '批准', leadDeny = '拒绝';
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
 /// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a line it offers to add to
 /// 记忆 or 规矩, [target]) or `tool` (an outside tool it called, [tool]).
+typedef LeadRelay = ({String conversationId, String conversation, String label, String turnId});
+
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.impact = '', this.ciStatus = '', this.relays = const [], this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.permissionId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -495,6 +497,12 @@ class LeadItem {
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
+        impact: _text(json['impact']),
+        ciStatus: _text(json['ciStatus']),
+        relays: _maps(json['relays']).map((row) => (
+          conversationId: _text(row['conversationId']), conversation: _text(row['conversation']),
+          label: _text(row['label']), turnId: _text(row['turnId']),
+        )).toList(),
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
         requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']), alert: _text(json['alert']),
         progressId: _text(json['progressId']),
@@ -528,6 +536,8 @@ class LeadItem {
   /// (The user's words.) Taken back before anything read them: the line stays, empty, and is never shown.
   final bool withdrawn;
   /// (The user's words.) What the run on them did, step by step: each as it comes while the run goes on.
+  final String ciStatus, impact;
+  final List<LeadRelay> relays;
   final List<LeadStep> progress;
   /// What the run that wrote this line did (an event's run: a turn that ended, an approval, a job, a joint check), on the first
   /// line that run wrote. Shown folded under the line.
@@ -772,7 +782,7 @@ class LeadTask {
         dependencies = data.containsKey('dependencies') ? _maps(data['dependencies']) : null,
         criteria = _maps(data['criteria']), issues = _maps(data['issues']), inbox = _maps(data['inbox']),
         risk = _strings(data['risk']), suggestions = _strings(data['suggestions']),
-        finishedToday = data['finishedToday']==true, watch = _map(data['watch']), resultOnly = data['resultOnly'] == true,
+        finishedToday = data['finishedToday']==true, ciWait = _map(data['ciWait']), waitOnly = data['waitOnly'] == true, watch = _map(data['watch']), resultOnly = data['resultOnly'] == true,
         activity = _text(data['activity']), deliveryStatus = _text(data['deliveryStatus']), needsDecision = data['needsDecision'] == true,
         outcome = _text(data['outcome']), decisions = _maps(data['decisions']).map((d) => _text(d['text'])).toList(),
         status = _text(data['status']), phase = _text(data['phase']), stands = _text(data['label']), guide = _text(data['guide']),
@@ -797,7 +807,8 @@ class LeadTask {
   final List<Map<String,dynamic>>? dependencies;
   final List<Map<String,dynamic>> criteria, issues, inbox, sources;
   final List<String> risk, suggestions;
-  final Map<String,dynamic> watch, learning;
+  final bool waitOnly;
+  final Map<String,dynamic> watch, learning, ciWait;
   final bool resultOnly, finishedToday;
   final String activity, deliveryStatus, outcome, recoverVersion;
   final bool needsDecision;

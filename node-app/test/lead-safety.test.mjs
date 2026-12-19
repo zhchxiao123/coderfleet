@@ -312,8 +312,11 @@ test('two answers to one card at once: the conversation gets one', { timeout: 60
     await r.settle(lead);
     const [card] = open(lead);
     const results = await Promise.allSettled([lead.answerAsk(card.id, { answer: ALLOW }), lead.answerAsk(card.id, { answer: ALLOW })]);
-    assert.deepEqual(results.map(result => result.status), ['fulfilled', 'rejected']);
-    assert.match(results[1].reason.message, /已经处理过了/);
+    assert.deepEqual(results.map(result => result.status), ['fulfilled', 'fulfilled']);
+    const next = r.lead();
+    await next.answerAsk(card.id, {answer: ALLOW});
+    await assert.rejects(next.answerAsk(card.id, {answer: '拒绝'}), /已处理.*批准.*\d{4}-/);
+    assert.equal(r.lines().filter(item=>item.type==='resolved' && item.ask===card.id).length,1);
     assert.equal(r.w.counts.answer, 1);
   } finally { await r.close(); }
 });

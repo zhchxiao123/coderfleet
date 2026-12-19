@@ -132,11 +132,11 @@ export function hostOf(w, port) {
       return candidate;
     },
     answer: (turnId, input) => w.gate('answer', () => { const turn = w.find(turnId); delete turn.permission; turn.decided = input; }),
-    send: (id, text) => w.gate('send', () => {
+    send: (id, text, attachments, source = 'lead') => w.gate('send', () => {
       const conversation = w.byId(id);
-      if (w.sendMode === 'message') { const turn = w.turns[id].findLast(item => item.status === 'running'); turn.blocks.push({ kind: 'user', text }); return turn.id; }
-      if (w.sendMode === 'queued') { w.queued.push({ id, text }); return ''; }
-      return w.turn(conversation, { prompt: text, status: 'running' }).id;
+      if (w.sendMode === 'message') { const turn = w.turns[id].findLast(item => item.status === 'running'); turn.blocks.push({ kind: 'user', text }); return { turnId:turn.id, toolId:'message' }; }
+      if (w.sendMode === 'queued') { const followUp = {id:w.id('q'),createdAt:later()}; w.queued.push({ id, text, followUp, source }); return {turnId:'',followUp}; }
+      return { turnId:w.turn(conversation, { prompt: text, status: 'running', instruction:{source} }).id };
     }),
     // The task's one merge decision: recorded on the job, and a turn that merges it (server.ts mergeJob).
     accept: (id, automatic, binding) => w.gate('accept', () => {

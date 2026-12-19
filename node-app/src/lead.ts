@@ -50,6 +50,7 @@ import { WORKSPACE_HOME, WORKSPACE_TOOLS, projectPath, type LeadWorkspace } from
 import { priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
 import { LeadSteps, STEP_SUMMARY, stepTarget, stepTitle, type LeadStep, type StepNames } from './lead-steps.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
+import { matchMentionedProjects, resolveProjectInput, type MatchableProject } from './project-match.js';
 import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
@@ -71,7 +72,8 @@ import { SourceBook, type Call as SourceCall } from './lead-sources.js';
 import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
 import { preferred, suggestions } from './lead-lessons.js';
-import { githubPull, localSignals, watchReport, type Watch } from './lead-watch.js';
+import { ciIntent, deadlineText, dueTime, publicPull } from './lead-ci.js';
+import { type PullState, githubPull, conclusion, pullLine, outstanding, samePull, localSignals, watchReport, type Watch } from './lead-watch.js';
 import { zonedParts, shortZonedTime, systemTimeZone } from './timezone.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -94,6 +96,8 @@ const DEFAULT_SOUL = `# 领航的工作原则
 const typed = (here: (turn: Turn) => boolean) => (turn: Turn): boolean => !turn.role && !turn.checkRound && !here(turn) && !progressOnly(turn.prompt);
 
 const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'tool', 'budget', 'decide', 'projectChoice']);
+/** Window within which a just-used project in the same scope counts as context for continuing work or suggesting a default. */
+const RECENT_PROJECT_MS = 2 * 60 * 60 * 1000;
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
 
@@ -171,7 +175,7 @@ const THREAD_SHOWN = 200;
 const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', projectChoice: '等你 · 选择执行项目', schedule: '等你 · 定时要你确认', tool: '等你 · 批一次外部工具调用', budget: '等你 · 任务预算用完了', decide: '等你 · 有件事要你定' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
-const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'outbound', 'failed', 'unsettled', 'remembered', 'routed', 'granted']);
+const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['model_use', 'relayEnd', 'intent', 'outbound', 'failed', 'unsettled', 'remembered', 'routed', 'granted']);
 /**
  * Lines an older version wrote that nothing reads any more: `delivered` (a result handed back to a task), and the user lines
  * it wrote itself (`from`) to hand a task over. Still in a thread file, they are neither shown nor in the model's material.
@@ -611,7 +615,7 @@ export class Lead {
     if (action === 'handoff') {
       const id = text(input.id), from = text(input.conversation);
       if (this.pendingTasks().has(id) || this.paused(from)) throw new LeadError('请先处理进行中的工作或核对卡片');
-      const info = this.board.transfer(id,from);
+      const info = this.transferable(id,from);
       const t = this.board.task(id)!;
       const account = text(input.account) || info.account;
       if (!account || !this.host.projects().find(p => p.id === info.project)?.accounts.some(a => a.name === account)) throw new LeadError('请选择原项目里的可用账号');
@@ -700,7 +704,7 @@ export class Lead {
   private readonly items: LeadItem[] = [];
   private readonly open = new Map<string, Ask>();
   /** Open cards whose answer is being carried out right now (`answerAsk`). */
-  private readonly claimed = new Set<string>();
+  private readonly claimed = new Map<string, {receipt:string; done:Promise<void>}>();
   /** Cards the user closed with 我去看 whose subject still waits: that conversation waits for the user, as if handed over. */
   private readonly mine = new Map<string, Ask>();
   /** Turns 领航 started, tool calls it approved and messages it sent into a running turn: shown as its own in the conversation. */
@@ -714,9 +718,11 @@ export class Lead {
    * Turns started from here and not typed by the user in that conversation: an answer given on a card, 按建议办, words 领航
    * passed on. Mostly in memory (a passed-on line keeps it in the thread); `fromHere` tells by it what the user typed there themselves after a card (what they did otherwise, `overruled`).
    */
+  private readonly relays = new Map<string, Did[]>();
+  private readonly withdrawals = new Map<string, string>();
   private readonly sentHere = new Set<string>();
   /** Words sent from here that were queued (no turn yet), per conversation: the turn that starts with them is claimed by its prompt. */
-  private readonly queuedHere = new Map<string, string[]>();
+
   /** `decide` cards the user answered whose answer the task's session was not told yet, by card: told once (`handled` keeps `a:<card>`). */
   private readonly answers = new Map<string, Ask>();
   /** When each event that waits was noticed, by `clock`: a task's events are gathered from the first of them (`gather`). */
@@ -1049,6 +1055,7 @@ export class Lead {
     this.items.push(item);
     if (item.type === 'resolved') this.resolutions.set(item.ask,item);
     else if (item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item)) this.lines.push(item);
+    if (item.type === 'lead' && item.waitId) this.reported.set(item.waitId,item.deliveryVersion ?? '');
     if (item.type === 'user') this.board.indexMessage(item, item.at);
     if (item.type === 'ask') {
       this.open.set(item.id, item);
@@ -1066,7 +1073,9 @@ export class Lead {
     else if (item.type === 'amended') this.amended.set(item.did, item.text);
     else if (item.type === 'seen') this.touched.set(item.turnId, 'seen');
     else if (item.type === 'remembered') this.remembered.set(item.remember, item);
+    else if (item.type === 'relayEnd') this.withdrawals.set(item.conversationId + '/' + item.queueId, item.reason);
     else if (item.type === 'did') {
+      if (item.relayFor) this.relays.set(item.relayFor, [...this.relays.get(item.relayFor) ?? [], item]);
       // What the user had passed on stays theirs: neither the turn's note in the list, nor 领航's turn, nor its message. Nor typed there.
       if (item.action === 'send') { if (item.turnId) this.sentHere.add(item.turnId); return; }
       if (item.turnId) this.touched.set(item.turnId, item.action);
@@ -1079,6 +1088,10 @@ export class Lead {
 
   /** `own` false: not a line of the run of the model going on (what a project creation writes when it ends). */
   private append<T extends LeadItem>(written: T, own = true): T {
+    if (written.type === 'resolved' && written.by !== 'elsewhere') {
+      const claim = this.claimed.get(written.ask);
+      if (claim) written = {...written,receipt:claim.receipt};
+    }
     const modelRun = own ? this.modelRun : undefined;
     const scope = own ? this.scope() : undefined;
     if (scope) written = { ...written, ...scope };
@@ -1105,6 +1118,26 @@ export class Lead {
 
   /** Whether 领航 handles anything at all: started by the user, with a system model to think with. */
   public on(): boolean { return this.read().enabled && configured(this.host.llm()); }
+
+  public relayEnded(conversationId: string, queueId: string, reason: string) {
+    if (this.items.some(item => item.type === 'did' && item.followUp?.id === queueId && item.conversationId === conversationId))
+      this.append({ ...this.stamp(), type: 'relayEnd', conversationId, queueId, reason }, false);
+  }
+
+  public relayScope(id: string) {
+    const task = this.board.linked(id);
+    return { task: task?.id, managed: this.following(id), readOnly: this.assignmentOf(id)?.answerOnly };
+  }
+
+  public checkRelay(id: string, origin: NonNullable<Turn['instruction']>): 'hold' | 'invalid' | 'ready' {
+    const t = this.board.linked(id);
+    if (t?.id !== origin.task || t?.stopped) return 'invalid';
+    if (origin.managed && this.read().manual.includes(id)) return 'invalid';
+    if (t && (t.paused || t.state !== 'active' || this.board.waitingOn(id))) return 'hold';
+    if (origin.managed && !this.on()) return 'hold';
+    if (origin.managed && !this.following(id)) return 'invalid';
+    return 'ready';
+  }
 
   public assignmentOf(id: string) { this.spokenIn(id); return this.board.linked(id)?.assignments?.[id]; }
   /**
@@ -1343,6 +1376,28 @@ export class Lead {
     // A line names its conversation as it is called now: the name kept with the line is the one it had then (a new
     // conversation's is only the start of its task until its title is written). Gone from the list: the name it had.
     const names = new Map(listed.map(item => [item.id, item.name] as const));
+    // Build the lookup once per visible destination, never infer a receipt from text or recency.
+    const destinations = new Map<string, { turns: Map<string, Turn>; queue: Set<string> }>();
+    const transfer = (did: Did) => {
+      const id = did.conversationId, key = did.followUp?.id;
+      let dest = destinations.get(id);
+      if (!dest) {
+        const turns = new Map<string, Turn>();
+        if (names.has(id) || archived.has(id)) for (const t of this.host.turns(id)) {
+          turns.set(t.id, t);
+          if (t.instruction?.queueId) turns.set('q/' + t.instruction.queueId, t);
+        }
+        dest = { turns, queue: new Set(this.host.queued?.(id).map(q => q.id)) };
+        destinations.set(id, dest);
+      }
+      const turn = dest.turns.get(key ? 'q/' + key : did.turnId);
+      const label = !turn ? (key && dest.queue.has(key) ? '已排队' : (key && this.withdrawals.get(id + '/' + key)) || '找不到这次转发')
+        : turn.status === 'cancelled' ? '已停止' : turn.status === 'failed' ? '失败'
+        : turn.status === 'done' ? (turn.answer.trim() ? '已交回' : '已结束未见回复')
+        : turn.permission ? '等你决定' : did.toolId === 'message' ? '已转发到当前回合' : '执行中';
+      return { conversationId: id, conversation: names.get(id) || did.conversation, turnId: turn?.id,
+        label: label + (did.toolId === 'message' ? '（结果可能包含转发前的工作）' : '') };
+    };
     const named = (item: LeadItem): LeadItem => {
       if (!('conversation' in item) || !item.conversationId) return item;
       const now = names.get(item.conversationId);
@@ -1363,12 +1418,24 @@ export class Lead {
       stepped.add(item.run);
       return { ...item, steps: found };
     };
+    const waits = new Map(this.board.waits().map(t => [t.ciWait!.id, t.ciWait!.label]));
+    const impact = (ask: Ask) => {
+      const task = this.board.task(ask.taskId ?? '') ?? this.board.linked(ask.conversationId);
+      if (!task || task.conversations.filter(id=>!task.retired?.includes(id)).length < 2 || resolved.has(ask.id)) return {};
+      const worker = ask.grant?.conversationId || ask.conversationId;
+      if (!worker || ['budget','project','projectChoice','recheck'].includes(ask.kind)) return {impact:'涉及整个任务'};
+      const action = ask.kind === 'job' ? '合并' : ask.grant ? '推送' : '下一步';
+      const running = listed.filter(c=>task.conversations.includes(c.id) && !task.retired?.includes(c.id) &&
+        !this.blocksWorker(ask,task.id,c.id) && c.status==='running' && !c.attention);
+      return {impact:(names.get(worker) ?? ask.conversation) + '的' + action + '等你决定' +
+        (running.length ? '，' + running.map(c=>c.name).join('、') + '继续执行' : '')};
+    };
     const presented = lines.map(named).map(steps).map(item =>
-      item.type === 'user' ? { ...item, ...(queued.has(item.id) ? { queued: true } : {}), ...(steering.has(item.id) ? { steering: true } : {}), ...(item.into && alone.has(item.id) ? { into: undefined } : {}),
+      item.type === 'user' ? { ...item, ...(waits.has(item.id) ? {ciStatus:waits.get(item.id)} : {}), ...(this.relays.has(item.id) ? { relays: this.relays.get(item.id)!.map(transfer) } : {}), ...(queued.has(item.id) ? { queued: true } : {}), ...(steering.has(item.id) ? { steering: true } : {}), ...(item.into && alone.has(item.id) ? { into: undefined } : {}),
         ...(((progress) => progress ? { progress } : {})(this.steps.of(item.id))) } :
       item.type === 'tool' ? { ...item, args: '', error: undefined } :
       item.type === 'remember' ? this.rememberView(item) :
-      item.type === 'ask' ? { ...item, ...(item.pendingStart ? { pendingStart: undefined } : {}), ...this.closedView(item, resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+      item.type === 'ask' ? { ...item, ...impact(item), ...(item.pendingStart ? { pendingStart: undefined } : {}), ...this.closedView(item, resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
         ...(tappable.has(item.id) ? { reminder: item.key } : {}),
         // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
@@ -1771,7 +1838,8 @@ export class Lead {
     }
     if (task && !scope.taskId) scope = {...scope, taskId:task.id, channel:task.channel};
     const message = interpret(subject, !!attachments.length, APPROVE_WORDS.test(bare(words)) || bare(words) === ACCEPT);
-    const halt = !special && !attachments.length && haltCommand(subject);
+    const ci = !special && !attachments.length && ciIntent(words,!!task?.ciWait);
+    const halt = !ci && !special && !attachments.length && haltCommand(subject);
     if (halt) {
       const item=this.append({...this.stamp(),type:'user',...scope,text:words},false);
       const tell=(answer:string)=>{
@@ -1796,10 +1864,10 @@ export class Lead {
       return item;
     }
     this.usable();
-    const inquiry = !special && message.query;
+    const inquiry = !ci && !special && message.query;
     const going = this.going.get(this.sessionName(scope));
     const early = !task && going?.event.type === 'user' && restriction(going.event.text,words);
-    const plain = Boolean(words) && !special && !inquiry && !separate(words,scope) && (early || (!message.resultOnly && !message.confirm && !message.additions.length))
+    const plain = Boolean(words) && !ci && !special && !inquiry && !separate(words,scope) && (early || (!message.resultOnly && !message.confirm && !message.additions.length))
       && this.read().busyEnter !== 'queue'
       && !attachments.length && !instruction(words) && !this.queue.some(event => event.type === 'user' && this.laneOf(event) === this.sessionName(scope));
     const into = plain && going?.event.type === 'user' && !going.event.inquiry && !going.event.call && !going.event.recovery
@@ -1807,7 +1875,7 @@ export class Lead {
         !instruction(going.event.text) && !going.event.scope?.verify && !going.event.scope?.transfer && !going.event.scope?.targetProject)
       ? going.event.key.slice(2) : '';
     const item = this.append({ ...this.stamp(), type: 'user', ...scope, text: words, inquiry, ...(attachments.length ? { attachments: [...attachments] } : {}), ...(into ? { into } : {}) }, false);
-    if (task && !special && !inquiry) {
+    if (task && !ci && !special && !inquiry) {
       if (message.change) this.board.receive(task.id, item.id, message, words || '用户补充了附件');
       else this.board.reply(task.id, words, 'you');
     }
@@ -1936,13 +2004,24 @@ export class Lead {
   }
 
   /** An answer to a card goes to the conversation that was waiting; `by` says whose it is (the user's on the card, or 领航's passing on theirs). */
-  public async answerAsk(id: string, input: AskAnswer, by: Answerer = 'user'): Promise<void> {
+  public async answerAsk(id: string, input: AskAnswer, by: Answerer = 'user'): Promise<'processed' | void> {
+    const receipt = createHash('sha256').update(JSON.stringify([id,by,input.answer?.trim() || '',
+      Object.entries(input.answers ?? {}).sort(([a],[b])=>a.localeCompare(b)),input.attachments ?? [],!!input.follow,!!input.rule])).digest('hex');
+    const claim = this.claimed.get(id);
+    if (claim?.receipt === receipt) { await claim.done; return 'processed'; }
+    if (claim) await claim.done.catch(() => {});
+    const prior = this.resolutions.get(id);
+    if (prior?.receipt === receipt) return 'processed';
+    if (prior) throw new LeadError('这张卡片已处理过了 · ' + (prior.by === 'elsewhere' ? '原对话已处理或已失效' : clip(prior.answer,80)) + ' · ' + prior.at);
     const ask = this.open.get(id);
-    if (!ask || this.claimed.has(id)) throw new LeadError('这张卡片已经处理过了');
-    // Taken before anything is awaited: a second answer that comes meanwhile (the other App, a second tap) is refused, so the
-    // conversation never gets it twice. Given back however this one ends: answered, the card is closed by then.
-    this.claimed.add(id);
-    try { await this.answerOpen(ask, input, by); } finally { this.claimed.delete(id); }
+    if (!ask || claim || this.claimed.has(id)) throw new LeadError('这张卡片已经处理过了');
+    // Reserve synchronously, including for answers that settle before their first await.
+    const done = Promise.resolve().then(() => {
+      if (this.open.get(id) !== ask) throw new LeadError('这张卡片已经处理过了');
+      return this.answerOpen(ask,input,by);
+    });
+    this.claimed.set(id,{receipt,done});
+    try { await done; } finally { this.claimed.delete(id); }
   }
 
   private async answerOpen(ask: Ask, input: AskAnswer, by: Answerer): Promise<void> {
@@ -2001,7 +2080,8 @@ export class Lead {
         const words = picked.map(([question, value]) => question + '：' + value).join('\n');
         // (The user's own answer reaching the conversation: an answer-only part is theirs to widen, `LeadBoard.opens`.)
         if (by === 'user') this.board.opens(ask.conversationId);
-        this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
+        const receipt = await this.host.send(ask.conversationId, words, input.attachments, by === 'user' ? 'card' : 'lead');
+        if (receipt.turnId && !receipt.toolId) this.sentHere.add(receipt.turnId);
         this.answered(ask, picked.map(([, value]) => value).join('；'), by, picked);
         keep();
         return;
@@ -2010,7 +2090,8 @@ export class Lead {
         if (by !== 'user') throw new LeadError('继续返工要用户在卡片上决定');
         if (answer === ACCEPT || answer === CLOSE_ONLY) throw new LeadError('这个版本复审未通过，不能合并或归档');
         const words = await this.repairReply(ask, answer);
-        this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
+        const receipt = await this.host.send(ask.conversationId, words, input.attachments, by === 'user' ? 'card' : 'lead');
+        if (receipt.turnId && !receipt.toolId) this.sentHere.add(receipt.turnId);
       } else if (ask.kind === 'job' && answer === RETAIN && ask.delivery) {
         if (by !== 'user' || !ask.options.includes(RETAIN)) throw new LeadError('仅用户可以在交付卡上选择保留分支');
         const id = ask.conversationId;
@@ -2034,7 +2115,8 @@ export class Lead {
       else {
         const words = ask.kind === 'failed' && answer === RETRY ? '继续' : answer;
         if (by === 'user' && words === answer) this.board.opens(ask.conversationId);
-        this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
+        const receipt = await this.host.send(ask.conversationId, words, input.attachments, by === 'user' ? 'card' : 'lead');
+        if (receipt.turnId && !receipt.toolId) this.sentHere.add(receipt.turnId);
       }
     } catch (error) {
       if (error instanceof LeadError) throw error;
@@ -2525,6 +2607,39 @@ export class Lead {
       + (all.map(item => '- ' + item.title).join('\n') || '（还没有）');
   }
 
+  /** Eligible projects with their verifiable aliases (host aliases + single-project custom channel names). */
+  private matchableProjects(projects: readonly LeadProject[]): MatchableProject[] {
+    const channelAliases = this.board.channelAliases();
+    return projects.map(p => {
+      const extra = channelAliases.get(p.id) ?? [];
+      const aliases = [...(p.aliases ?? []), ...extra];
+      return aliases.length ? { id: p.id, aliases } : { id: p.id };
+    });
+  }
+
+  /** Most recently used eligible project in this scope within RECENT_PROJECT_MS, or ''. */
+  private recentProject(scope: Scope, eligible: readonly string[]): string {
+    if (!eligible.length) return '';
+    const allowed = new Set(eligible);
+    const inChannel = this.channelFilter(scope.channel);
+    const now = Date.now();
+    const askKinds = new Map<string, AskKind>();
+    for (const item of this.items) if (item.type === 'ask') askKinds.set(item.id, item.kind);
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const item = this.items[i]!;
+      const at = Date.parse(item.at);
+      if (Number.isFinite(at) && now - at > RECENT_PROJECT_MS) break;
+      if (!inChannel(item)) continue;
+      if (item.type === 'did' && (item.action === 'start' || item.action === 'send') && item.projectId && allowed.has(item.projectId)) {
+        return item.projectId;
+      }
+      if (item.type === 'resolved' && askKinds.get(item.ask) === 'projectChoice' && allowed.has(item.answer)) {
+        return item.answer;
+      }
+    }
+    return this.board.recentProject(scope.channel || '', eligible, RECENT_PROJECT_MS, now);
+  }
+
   private async answerProjectChoice(ask: Ask, input: AskAnswer, by: Answerer): Promise<void> {
     if (by !== 'user') throw new LeadError('请用户本人选择执行项目');
     if (input.answer === CANCEL && !input.answers?.project) { this.resolve(ask, CANCEL, by); return; }
@@ -2738,21 +2853,10 @@ export class Lead {
     return turns.slice(since + 1).find(typed(turn => this.fromHere(turn)));
   }
 
-  /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
-  private noteSent(conversationId: string, words: string, turnId: string): void {
-    if (turnId) { this.sentHere.add(turnId); return; }
-    this.queuedHere.set(conversationId, [...this.queuedHere.get(conversationId) ?? [], words].slice(-20));
-  }
-
-  /** Whether a turn came from here or from 领航: started by it, sent from 领航's page, or queued from there and now begun. */
+  /** Never promote a delayed or unattributed instruction to a user takeover. */
   private fromHere(turn: Turn): boolean {
-    if (this.started.has(turn.id) || this.sentHere.has(turn.id)) return true;
-    const queued = this.queuedHere.get(turn.conversationId) ?? [];
-    const index = queued.indexOf(turn.prompt);
-    if (index < 0) return false;
-    queued.splice(index, 1);
-    this.sentHere.add(turn.id);
-    return true;
+    if (turn.instruction) return turn.instruction.source !== 'user';
+    return this.started.has(turn.id) || this.sentHere.has(turn.id) || !!turn.sentAt;
   }
 
   private dirty = new Set<string>();
@@ -2797,6 +2901,8 @@ export class Lead {
       const at = Date.parse(alarm.at);
       if (at > now) this.nextAlarm = Math.min(this.nextAlarm,at);
     }
+    this.board.recordRetired(ids);
+    if (state.patrol) this.checkWaits(now);
     const affected = ids && this.board.affected(ids);
     const seen = new Set([...state.handled, ...this.queue.map(event => event.key), ...[...this.going.values()].flatMap(run => run.event.type === 'task' ? run.event.events.map(item => item.key) : [run.event.key])]);
     const follows = this.follows();
@@ -2874,6 +2980,16 @@ export class Lead {
    * back with nothing pending, none of it still to be taken up, and not checked yet as they stand. (A task without a
    * conversation is 领航's own work: the run that does it hands it over itself, deliver_task.)
    */
+  private automaticDelivery(task: ReturnType<LeadBoard['view']>['tasks'][number], facts: BoardFacts) {
+    if (task.state === 'active' && !task.paused && !task.waitForCI && task.outcome && !task.confirm && task.ready && task.canFinish
+          && task.assessment?.verdict === 'ready' && !task.assessment.unconfirmed && task.assessment.evidence
+          && !this.pendingTasks().has(task.id) && !this.going.has(keptName('task',task.id))
+          && !this.queue.some(event => this.taskOf(event) === task.id)
+          && !this.handedOver().some(card => card.taskId === task.id || task.conversations.includes(card.conversationId))
+          && task.workers.filter(worker=>!worker.previous).every(w => w.delegated && !facts.attending.has(w.id) && !this.paused(w.id))) return '「' + task.title + '」已交付。' + task.assessment.summary;
+    return '';
+  }
+
   private checksDue(listed = this.host.conversations(), only?:ReadonlySet<string>): { id: string; version: string; channel: string; conversationId: string }[] {
     const facts = this.taskFacts(listed);
     return this.board.view(listed, facts, only).tasks.flatMap(task => {
@@ -2883,15 +2999,12 @@ export class Lead {
         this.attemptedRecovery.set(task.id,task.version);
         void this.recoverAttempts(task.id,task.version,false).catch(error => console.warn('Cannot verify empty retry:',message(error)));
       }
-      if (task.state === 'active' && !task.paused && !task.waitForCI && task.outcome && !task.confirm && task.ready && task.canFinish
-          && task.assessment?.verdict === 'ready' && !task.assessment.unconfirmed && task.assessment.evidence
-          && !this.pendingTasks().has(task.id) && !this.going.has(keptName('task',task.id))
-          && !this.queue.some(event => this.taskOf(event) === task.id)
-          && !this.handedOver().some(card => card.taskId === task.id || task.conversations.includes(card.conversationId))
-          && current.every(w => w.delegated && !facts.attending.has(w.id) && !this.paused(w.id))) {
+      const delivery = this.automaticDelivery(task,facts);
+      if (delivery) {
         this.board.change({ action: 'done', id: task.id }, new Set(), task.version);
         this.shelve(task.id);
-        this.append({ ...this.stamp(), type: 'lead', taskId: task.id, channel: task.channel, text: '「' + task.title + '」已交付。' + task.assessment.summary });
+        if (!task.ciWait || this.reported.get(task.ciWait.id) !== task.version)
+          this.append({ ...this.stamp(), type: 'lead', taskId: task.id, channel: task.channel, text: delivery });
         return [];
       }
       if (task.state !== 'active' || task.paused || !task.canVerify || task.assessment || !current.length || current.length > WORKER_LIMIT) return [];
@@ -2916,9 +3029,139 @@ export class Lead {
 
   private readonly reading = new Set<string>();
 
+  private readonly pulls = new Map<string, ReturnType<typeof githubPull>>();
+
+  private readPublic(url: string) {
+    const key = url.toLowerCase().replace(/\/$/, '');
+    const pending = this.pulls.get(key);
+    if (pending) return pending;
+    const reading = (this.host.readPull ?? githubPull)(url).finally(() => this.pulls.delete(key));
+    this.pulls.set(key, reading);
+    return reading;
+  }
+
+  /** Only a direct user message can reach here. No worker, model or alarm is needed. */
+  private async requestCI(words: string, id: string, scope: Scope, intent: 'check' | 'wait' | 'cancel') {
+    const t = this.board.task(scope.taskId || '');
+    const old = t?.ciWait;
+    if (scope.taskId && !t) throw new LeadError('目标任务已移除。');
+    if (intent === 'cancel') {
+      if (!old || !t || !outstanding(old) || !samePull(old.url,publicPull(words,old.url)))
+        return '请在对应的任务中取消正在等待的 PR。';
+      this.boardAction({action:'cancel-wait',id:t.id,wait:old.id});
+      return '已取消等待，不再回报 ' + old.url;
+    }
+    const prior = this.board.waits().find(row=>row.ciWait?.id===id);
+    if (prior?.ciWait) return prior.ciWait.label;
+    if (intent === 'wait' && (!this.on() || !this.read().patrol)) return '请先开启领航和巡查。没有登记等待。';
+    if (t && (t.paused || t.state !== 'active')) return '任务已暂停或结束，没有登记等待。';
+    const url = publicPull(words, old?.url || t?.watch?.url);
+    const named = this.host.projects().filter(p => words.replace(url,'').split(/[^a-zA-Z0-9_.-]+/).includes(p.id));
+    if (named.length > 1 || (t && named.length && named[0]?.id !== t.project)) return '请在对应项目里指定一个 PR。';
+    const project = t?.project || named[0]?.id || (scope.channel ? this.board.target(scope.channel,'',false) : '');
+    if (!project && intent === 'wait') return '请在明确的项目里指定公开 PR 和截止时间，例如在项目频道说「只等这个 PR 的测试，明天 17:00 告诉我」，并附完整链接。';
+    if (project) this.board.target(scope.channel || '',project,true);
+    if (intent === 'wait' && this.board.repairConflict(url)) {
+      if (/别改|不要改|不改|只读|只等|只看/.test(words)) {
+        this.board.holdRepairs(url);
+        return '已暂停这个 PR 的自动修复。请确认原任务改为只读关注还是重新授权修复，目前没有登记等待。';
+      }
+      return '已有修复授权，请先确认是否关闭该 PR 的自动修复。没有登记等待。';
+    }
+    const zone = this.zone();
+    const deadline = intent === 'wait' ? dueTime(words.replace(url,''),this.clock(),zone) : 0;
+    if (outstanding(old) && old && intent === 'wait' && !/替换|换成|改期|改到|改为/.test(words))
+      return samePull(old.url,url) ? old.label : '已经在等待 ' + old.url + '。请明确是否替换。';
+    const version = t && this.board.version(t.id);
+    const pull = await this.readPublic(url).catch(() => undefined);
+    if (!pull || !/^[a-f0-9]{40}$/.test(pull.head)) return '无法确认公开 PR 和提交版本，没有登记等待。';
+    const current = t && this.board.task(t.id);
+    if (intent === 'wait' && (this.halt?.signal.aborted || !this.on() || !this.read().patrol ||
+        (t && (!current || current.paused || current.state !== 'active' || this.board.version(t.id) !== version ||
+          current.ciWait?.id !== old?.id || current.ciWait?.status !== old?.status))))
+      return '等待条件已经变化，没有登记新的等待。';
+    if (intent === 'check') return url + ' · ' + pullLine(pull);
+    const requested = words.replace(url,'').match(/\b[a-f\d]{7,40}\b/i)?.[0]?.toLowerCase();
+    if ((requested && !pull.head.startsWith(requested)) || (old && outstanding(old) && samePull(old.url,url) && old.head !== pull.head && !/换成|替换/.test(words)))
+      return '版本已变化，当前为 ' + pull.head + '，没有改动已有等待。';
+    const terminal = conclusion(pull,pull.head);
+    if (terminal && t && old && outstanding(old)) {
+      this.boardAction({action:'cancel-wait',id:t.id,wait:old.id});
+      return '原等待已取消。' + url + ' · ' + pull.head + ' · ' + terminal;
+    }
+    if (terminal) return url + ' · ' + pull.head + ' · ' + terminal + '。只读查询已结束。';
+    if (!this.on() || !this.read().patrol || this.halt?.signal.aborted || this.clock() >= deadline || this.board.repairConflict(url))
+      return '截止时间或巡查条件已变化，没有登记等待。';
+    this.board.target(scope.channel || '', project, true);
+    const label = '只读等待 ' + url + ' · ' + pull.head.slice(0,10) + ' · 最晚 ' + deadlineText(deadline,zone);
+    this.board.registerWait(t?.id, {id,project,channel:t?.channel || scope.channel || '',url,head:pull.head,zone,deadline,
+      checked:this.clock(),status:'waiting',label,problem:pull.ci==='pending'?'检查仍在运行':'检查缺失或不完整'},old?.id);
+    this.changed();
+    return label;
+  }
+
+  private readonly reported = new Map<string,string>();
+  private readonly readingWait = new Set<string>();
+
+  private publishWait(taskId: string) {
+    const t = this.board.task(taskId), w = t?.ciWait;
+    if (!t || t.state !== 'active' || t.paused || w?.status !== 'pending-report' || !w.result) return;
+    if (!this.reported.has(w.id)) {
+      // A missing original destination is never redirected to another project.
+      const available = !w.channel || this.board.channels().some(c => c.id === w.channel && (!c.projects.length || c.projects.includes(w.project)));
+      if (available && this.host.projects().some(p => p.id === w.project)) {
+        const listed = this.host.conversations(), facts = this.taskFacts(listed);
+        const after = !t.waitOnly && this.board.view(listed,facts,new Set([taskId]),w.id).tasks.find(row=>row.id===taskId);
+        const delivery = after && this.automaticDelivery(after,facts);
+        const hour = zonedParts(new Date(this.clock()),this.zone()).hour;
+        this.append({...this.stamp(),type:'lead',channel:w.channel,taskId,waitId:w.id,
+          ...(hour >= 8 && hour < 22 ? {proactive:'patrol' as const} : {}),
+          ...(delivery && after ? {deliveryVersion:after.version} : {}), text:w.result + (delivery ? '\n' + delivery : '')},false);
+      }
+    }
+    this.board.updateWait(taskId,w.id,'pending-report',{...w,status:'reported'});
+    this.changedChat();
+  }
+
+  private settleWait(taskId: string, id: string, pull?: PullState) {
+    const t = this.board.task(taskId), w = t?.ciWait;
+    if (!this.on() || !this.read().patrol || !t || t.paused || t.state !== 'active' ||
+        !w || w.id !== id || w.status !== 'waiting' || w.project !== t.project) return;
+    const now = this.clock();
+    const last = pull?.ci === 'pending' ? '检查仍在运行' : pull ? '检查缺失或不完整' : '无法读取公开 PR 或检查结果';
+    const expired = now >= w.deadline;
+    const label = expired ? '截至约定时间未确认' + (now-w.deadline > 15000 ? '（恢复后补报）' : '') + ' · ' + (w.problem || '未取得确定结果')
+      : pull ? conclusion(pull,w.head) : '';
+    if (!label) {
+      this.board.updateWait(taskId,id,'waiting',{...w,checked:now,problem:last});
+      return;
+    }
+    const result = w.url + ' · ' + w.head.slice(0,10) + ' · ' + label + '。约定时间 ' + deadlineText(w.deadline,w.zone) + '。仅做了只读检查。';
+    if (this.board.updateWait(taskId,id,'waiting',{...w,status:'pending-report',result,label,passed:label==='CI 通过'}))
+      this.publishWait(taskId);
+  }
+
+  private checkWaits(now: number) {
+    for (const t of this.board.waits()) {
+      const w = t.ciWait!;
+      if (!outstanding(w) || t.state !== 'active' || t.paused) continue;
+      try {
+        if (w.status === 'pending-report') { this.publishWait(t.id); continue; }
+        if (now >= w.deadline) { this.settleWait(t.id,w.id); continue; }
+        const lastCheck = w.deadline - 30000;
+        const due = Math.min(w.checked + PATROL_EVERY_MS, w.checked < lastCheck ? lastCheck : w.deadline);
+        this.nextAlarm = Math.min(this.nextAlarm,w.deadline,due > now ? due : Infinity);
+        if (now < due || this.readingWait.has(w.id)) continue;
+        this.readingWait.add(w.id);
+        void this.readPublic(w.url).then(p => this.settleWait(t.id,w.id,p), () => this.settleWait(t.id,w.id))
+          .catch(() => console.error('领航无法保存测试结果')).finally(() => { this.readingWait.delete(w.id); this.changed(); });
+      } catch { console.error('领航无法保存等待结果'); }
+    }
+  }
+
   private observe(now: number) {
     if (!this.board.hasWatches()) return;
-    const reads = new Map<string, ReturnType<typeof githubPull>>();
+
     const tasks = this.taskView().tasks.map(t => ({
       ...t, files: t.state === 'active' ? t.conversations.flatMap(id => this.host.job(id)?.job.candidate?.landing.files.map(f => f.path) ?? []) : []
     }));
@@ -2932,6 +3175,9 @@ export class Lead {
         const hour = zonedParts(new Date(this.clock()), this.zone()).hour;
         const {record,notify,repair} = watchReport(t.id,latest.revision,data,signals,hour);
         if (!this.board.updateWatch(t.id, record)) return;
+        const shared = latest.ciWait && samePull(latest.ciWait.url,watch.url) &&
+          (outstanding(latest.ciWait) || latest.ciWait.status === 'reported' && latest.ciWait.head === data.pull?.head && latest.ciWait.label === conclusion(data.pull,latest.ciWait.head));
+        if (shared) notify.splice(0,notify.length,...notify.filter(line=>signals.includes(line)));
         if (notify.length) this.append({
           ...this.stamp(), type: 'lead', channel: t.channel, taskId: t.id, proactive: 'patrol',
           text: '巡查「' + t.title + '」\n' + notify.join('\n')
@@ -2952,8 +3198,7 @@ export class Lead {
       if (watch.mode === 'observe') { publish({ ...watch, checked: now }); continue; }
       if (watch.checked && now - watch.checked < PATROL_EVERY_MS) { publish(watch); continue; }
       this.reading.add(t.id);
-      const read = reads.get(watch.url) ?? (this.host.readPull ?? githubPull)(watch.url);
-      reads.set(watch.url, read);
+      const read = this.readPublic(watch.url);
       void read.then(
         pull => publish({ ...watch, pull, checked: now, problem: undefined }),
         () => publish({ ...watch, pull: undefined, checked: now, problem: '无法读取公开 PR 或检查结果，稍后重试' })
@@ -2966,7 +3211,7 @@ export class Lead {
     const t = this.board.task(event.scope.taskId);
     const w = t?.watch, pull = w?.pull, branch = w?.branch;
     if (this.halt?.signal.aborted || !t || !this.on() || !this.read().patrol || t.paused || t.state !== 'active' || !t.resultOnly || !branch
-      || w.mode !== 'repair' || w.problem || pull?.state !== 'open' || pull.ci !== 'failed' || w.project !== t.project
+      || w.mode !== 'repair' || w.repairHeld || w.problem || pull?.state !== 'open' || pull.ci !== 'failed' || w.project !== t.project
       || w.attempted?.includes(pull.head) || branch.revision !== t.revision || this.clock() - (w.checked ?? 0) > PATROL_EVERY_MS
       || event.key !== 'ci:' + w.id + ':' + pull.head || !this.following(branch.worker) || this.paused(branch.worker)) return;
     // Refresh the worktree before dispatch. A changed head, a new decision or withdrawal during that read cancels the action.
@@ -2984,7 +3229,7 @@ export class Lead {
     const last = this.host.turns(branch.worker).at(-1);
     if (!c || c.projectId !== t.project || c.attention || !last || last.status !== 'done' || job?.id !== branch.job ||
       job.owner?.taskId !== t.id || job.approved || job.candidate?.key !== fresh.key || job.candidate.head !== pull.head || job.candidate.pending.length
-      || this.runningReview(branch.worker) || this.handedOver().some(a => a.taskId === t.id || a.conversationId === branch.worker)) return;
+      || this.runningReview(branch.worker) || this.handedOver().some(a => this.blocksWorker(a,t.id,branch.worker))) return;
     const step = this.reviewStepOf(branch.worker, job, job.candidate);
     if (step.next !== 'go' || step.review && step.review.state !== 'pass') return;
     if (!this.round(t.id, '跟进 CI 失败')) return;
@@ -3055,7 +3300,7 @@ export class Lead {
     const cards = new Set(this.handedOver().map(ask => ask.conversationId));
     const projects = new Map(this.host.projects().map(item => [item.id, item] as const));
     const waiting = new Set(this.queue.map(event => this.laneOf(event)));
-    return this.taskView(listed).tasks.filter(task => task.state === 'active' && !task.paused && (!own || task.id === own)).map(task => ({
+    return this.taskView(listed).tasks.filter(task => !task.waitOnly && task.state === 'active' && !task.paused && (!own || task.id === own)).map(task => ({
       id: task.id, title: task.title,
       busy: !own && (task.arranging || this.going.has(keptName('task', task.id)) || waiting.has(keptName('task', task.id))),
       // (Checked: an assessment for how it stands, or 领航 has read every conversation's last turn: seen, or acted on.)
@@ -3331,6 +3576,12 @@ export class Lead {
    * task's budget. What code settles without the model (`codeSettles`: the user's card at once) does not wait for either;
    * anything else waits while either is used up.
    */
+  private blocksWorker(ask: Ask, taskId: string, worker: string) {
+    if (ask.conversationId === worker || ask.grant?.conversationId === worker) return true;
+    if (ask.taskId !== taskId) return false;
+    return !ask.conversationId || ['budget','project','projectChoice','recheck'].includes(ask.kind);
+  }
+
   private gather(taskId: string, capped: boolean): Batch | undefined {
     if (this.going.has(keptName('task', taskId))) return undefined;
     const task = this.board.task(taskId);
@@ -3774,7 +4025,7 @@ export class Lead {
       const now = this.host.job(conversation.id)?.job;
       if (!now || now.candidate?.key !== candidate.key || this.jobKey(conversation.id, now, last.id) !== event.key) return;
       // (A card of the session's waiting on the user about this task: the merge waits for their word too.)
-      if ([...this.open.values()].some(ask => ask.conversationId === conversation.id || (ask.kind === 'decide' && linked && ask.taskId === linked.id))) { decide('有事在等你回，这次合不合也由你定'); return; }
+      if ([...this.open.values()].some(ask => ask.conversationId === conversation.id || (ask.kind === 'decide' && linked && this.blocksWorker(ask,linked.id,conversation.id)))) { decide('有事在等你回，这次合不合也由你定'); return; }
       if (linked && !this.board.round(linked.id, event.key, '按合并规矩直接合「' + clip(job.title, 40) + '」进 ' + target)) { decide('这件任务的预算用完了，这次合不合由你定'); return; }
       try {
         await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
@@ -4167,11 +4418,8 @@ export class Lead {
           // The user's own answer, word for word: it reaches the conversation as their message would (an answer-only part is theirs to widen).
           this.board.opens(conversation.id);
           await this.carry(batch.key, 'send', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: '', said: words }, async key => {
-            const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
-            const turnId = await this.host.send(conversation.id, words, sent);
-            if (!turnId) this.noteSent(conversation.id, words, '');
-            // (Recorded as passed on: the conversation keeps the words as the user's, `index`.)
-            this.did(conversation, { action: 'send', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked: '', said: words, ...(sent.length ? { attachments: sent } : {}), reason: text(input.reason), evidence: [], undo: '', intent: key });
+            const receipt = await this.host.send(conversation.id, words, sent, 'card');
+            this.did(conversation, { action: 'send', ...receipt, asked: '', said: words, ...(sent.length ? { attachments: sent } : {}), reason: text(input.reason), evidence: [], undo: '', intent: key });
           });
           this.board.reply(task.id, '把你的回答转给了「' + conversation.name + '」');
           return true;
@@ -4267,7 +4515,6 @@ export class Lead {
         this.permissionCard(named, turn, turn.permission, question, lean, [...evidence], words);
         return '卡片出了：用户在卡片上批准或回答，结果直接到那个对话。不用等，别的事接着办。';
       }
-      if ([...this.open.values()].some(item => item.kind === 'decide' && item.taskId === task.id && item.asked === question)) throw new LeadError('这件事已经有一张卡片在等用户了，不用再问');
       const title = clip(words.title.trim(), 200);
       // (About a conversation: its latest turn, whose files the card shows.)
       const about = named ? this.host.turns(named.id).at(-1)?.id ?? '' : '';
@@ -4293,6 +4540,10 @@ export class Lead {
         const head = await this.headOf(pusher);
         if (head) grant = { conversationId: pusher.id, ...head, question: asked.question, option: option.label };
       }
+      const duplicate = [...this.open.values()].some(item => item.kind === 'decide' && item.taskId === task.id &&
+        item.conversationId === (named?.id ?? '') && item.turnId === about && item.asked === question &&
+        JSON.stringify(item.grant) === JSON.stringify(grant) && JSON.stringify(item.questions ?? []) === JSON.stringify(questions ?? []));
+      if (duplicate) return '这件事已经有一张卡片在等用户了，不用再问。';
       const grants = grant ? '选「' + grant.option + '」就等于批准把提交 ' + grant.commit.slice(0, 8) + ' 推到 ' + grant.remote + '/' + grant.branch + '：只这一个提交、只这一次，' + Math.round(GRANT_MS / 60_000) + ' 分钟内有效' : '';
       const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: about,
         asked: question, ...(title ? { title } : {}), why: grants, lean, options: [], free: true, evidence: [...evidence], ...asking(questions), ...(grant ? { grant } : {}), ...(named && about ? this.filesOf(named.id, about) : handedBack()),
@@ -4425,12 +4676,8 @@ export class Lead {
     const turns = this.host.turns(conversation.id);
     if (turns.at(-1)?.id !== about || turns.some(active)) return false;
     await this.carry(origin, 'reply', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: about, said: words }, async key => {
-      const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
-      const turnId = await this.host.send(conversation.id, sent, attachments);
-      // Queued: the turn that starts with these words is 领航's when it comes.
-      if (!turnId) this.noteSent(conversation.id, sent, '');
-      // Into a running turn it shows as a message of that turn; a new turn is 领航's as a whole.
-      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, sentAs: sent, ...(attachments.length ? { attachments: [...attachments] } : {}), reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key });
+      const receipt = await this.host.send(conversation.id, sent, attachments, 'lead');
+      this.did(conversation, { action: 'reply', ...receipt, asked, said: words, sentAs: sent, ...(attachments.length ? { attachments: [...attachments] } : {}), reason: why, evidence, undo: receipt.turnId && !receipt.toolId ? 'stop' : '', intent: key });
     });
     return true;
   }
@@ -4733,7 +4980,14 @@ export class Lead {
     const event = this.busy;
     const about = event ? this.taskOf(event) : '';
     const result = await run({
-      llm, directory: join(this.directory, 'engine'), onUsage: usage => this.account(usage, llm, (event ? this.taskOf(event) : '') || about), thinking: this.read().thinking, ...(kept ? { session: kept.session } : {}),
+      llm, directory: join(this.directory, 'engine'), onUsage: usage => {
+        const taskId = (event ? this.taskOf(event) : '') || about;
+        this.account(usage, llm, taskId);
+        if (taskId && event?.type === 'task' && usage.requests) {
+          try { this.append({...this.stamp(),type:'model_use',run:modelRun.id,taskId,requests:usage.requests},false); }
+          catch { console.error('领航未能记录调用次数'); }
+        }
+      }, thinking: this.read().thinking, ...(kept ? { session: kept.session } : {}),
       // A kept conversation: how things stand now is said here, afresh each time, and never piles up in what was said.
       system: (includeSoul ? SYSTEM + '\n\n# 工作原则（不改变固定规则或权限）\n' + this.soul() : SYSTEM) + (room ? '\n\n' + room.note : '') + (kept ? '\n\n' + kept.now : ''), prompt, images, tools: given, toolImages: given.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
       ...(room?.run ? { workspace: room.run } : {}),
@@ -5023,18 +5277,27 @@ export class Lead {
   }
 
   /** Handoffs are explicit. They never copy an account session or switch projects. */
+  private transferable(id: string, from: string) {
+    const info = this.board.transfer(id,from);
+    if (this.runningReview(from) || [...this.open.values()].some(ask =>
+      (ask.conversationId === from || ask.grant?.conversationId === from) &&
+      (this.claimed.has(ask.id) || ['question','approval','decide','recheck','job'].includes(ask.kind))))
+      throw new LeadError('原分工还有复审或待回答的决定，请先处理');
+    return info;
+  }
+
   private async handoff(scope: Scope, origin: string, automatic=false) {
     const {from,account,turn} = scope.transfer!;
     if (this.taskPaused(scope.taskId!)) throw new LeadError('请先恢复任务');
     const id = scope.taskId!;
     this.spokenIn(from);
-    const info = this.board.transfer(id,from);
+    const info = this.transferable(id,from);
     if (this.paused(from) || info.turn !== turn || info.checkout !== scope.transfer!.checkout) throw new LeadError('原对话有变化，请重新确认交接');
     const project = this.host.projects().find(p => p.id === info.project);
     if (!project) throw new LeadError('原项目已不存在');
     const pick = planWork(project,{account,difficulty:'一般'},this.host.dispatchRules?.() ?? NO_RULES).first;
     await this.checkModel(project.id,pick);
-    const fresh = this.board.transfer(id,from);
+    const fresh = this.transferable(id,from);
     if (this.taskPaused(id) || this.paused(from) || fresh.turn !== turn || info.checkout !== fresh.checkout) throw new LeadError('原对话有变化，请重新确认交接');
     const mode = workMode({deliverable:fresh.part?.answerOnly ? 'answer' : 'change'});
     const job = !!fresh.checkout || (!fresh.part?.answerOnly && mode.job);
@@ -5044,7 +5307,10 @@ export class Lead {
     const delivery = job && !fresh.checkout && this.host.target ? await this.host.target(project.id, requested) : undefined;
     if (automatic && (!this.on() || !this.following(from) || this.halt?.signal.aborted ||
         !this.host.projects().find(p=>p.id===info.project)?.accounts.some(a=>a.name===account && !a.paid && a.used!==null && a.used<90))) throw new LeadError('委托或可用账号已变化');
-    await this.carry(origin,'start',{conversationId:'',conversation:'',projectId:project.id,turnId:'',said:fresh.message},async key => {
+    const current = this.transferable(id,from);
+    if (this.taskPaused(id) || this.paused(from) || this.halt?.signal.aborted || current.turn !== turn ||
+        current.checkout !== fresh.checkout || current.message !== fresh.message) throw new LeadError('交接条件有变化，请重新确认');
+    await this.carry(origin,'start',{conversationId:from,conversation:info.snapshot.name,projectId:project.id,turnId:turn ?? '',said:fresh.message},async key => {
       const started = await this.host.start(project.id,account,fresh.message,[],{
         ...mode, taskId:id, job,
         answer:!fresh.checkout && !!fresh.part?.answerOnly,
@@ -5053,7 +5319,11 @@ export class Lead {
       },pick.model);
       const opened = this.host.conversations().find(c => c.id === started.conversationId) ??
         {id:started.conversationId, projectId:project.id, name:'交接', account, job:'', status:'running', attention:false};
-      this.board.opened(scope,origin,this.board.task(id)!.goal,opened,fresh.part || assignment(this.board.task(id)!.goal,{}),fresh.snapshot);
+      try {
+        this.board.opened(scope,origin,this.board.task(id)!.goal,opened,fresh.part || assignment(this.board.task(id)!.goal,{}),fresh.snapshot);
+        const grant = this.grants.get(from);
+        if (grant) this.append({...this.stamp(),type:'granted',ask:grant.ask,conversationId:from,used:'handoff'},false);
+      } catch { throw new Error('handoff delivered but not confirmed yet'); }
       const route = started.delivery ? '；分支 ' + started.delivery.branch + ' 从 ' + started.delivery.start + '@' + started.delivery.base.slice(0, 7) + ' 起，交付到 ' + started.delivery.target + '（' + TARGET_FROM[started.delivery.from] + '）' : '';
       this.did(opened,{action:'start', turnId:started.turnId, asked:'', said:fresh.message, reason:(automatic?'额度受限 · ':'用户确认交接 · ') + account + route, evidence:[], undo:'stop', intent:key});
       for (const ask of this.open.values()) if (ask.conversationId === from && ask.turnId === turn && !STANDING.has(ask.kind)) this.resolve(ask,'','elsewhere','auto');
@@ -5101,7 +5371,7 @@ export class Lead {
    * going on to the next step, not on words the user just said: then never straight in a project's directory (`workMode`).
    * `ready`: called once everything is checked, right before anything is started.
    */
-  private async dispatch(origin: string, input: Record<string, unknown>, project: LeadProject, at: { scope: Scope; key: string; said: string; sent: readonly string[]; own: boolean; ready?: () => void }): Promise<void> {
+  private async dispatch(origin: string, input: Record<string, unknown>, project: LeadProject, at: { scope: Scope; key: string; said: string; sent: readonly string[]; own: boolean; projectNote?: string; ready?: () => void }): Promise<void> {
     const rules = this.host.dispatchRules?.() ?? NO_RULES;
     const words = text(input.text).trim();
     if (!words) throw new LeadError('text 不能为空');
@@ -5158,7 +5428,7 @@ export class Lead {
       const route = started.delivery ? '分支 ' + started.delivery.branch + ' 从 ' + started.delivery.start + '@' + started.delivery.base.slice(0, 7)
         + (this.board.task(at.key)?.resultOnly ? ' 起，只交本地分支，不合并' : ' 起，交付到 ' + started.delivery.target + '（' + TARGET_FROM[started.delivery.from] + '）')
         + (started.delivery.checkout && started.delivery.checkout !== started.delivery.target ? '，项目当前检出的 ' + started.delivery.checkout + ' 不受影响' : '') : '';
-      this.did(opened, { ...at.scope, action: 'start', turnId: started.turnId, asked: '', said: words, ...(at.sent.length ? { attachments: [...at.sent] } : {}), reason: [mode.why, pickProject!==project?'按已保存的项目偏好选择账号和模型':'', route, playbook ? '按打法「' + playbook.title + '」' : '', ...workReason(pick, text(input.difficulty).trim(), retried)].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
+      this.did(opened, { ...at.scope, action: 'start', turnId: started.turnId, asked: '', said: words, ...(at.sent.length ? { attachments: [...at.sent] } : {}), reason: [at.projectNote || '', mode.why, pickProject!==project?'按已保存的项目偏好选择账号和模型':'', route, playbook ? '按打法「' + playbook.title + '」' : '', ...workReason(pick, text(input.difficulty).trim(), retried)].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
       if (launching?.stopDispatch || this.board.task(at.key)?.stopped) {
         try { await this.stopTask(at.key); }
         catch(error) { this.append({...this.stamp(),type:'note',taskId:at.key,text:'停止新执行对话未确认 · '+clip(message(error),200)}); }
@@ -5172,6 +5442,16 @@ export class Lead {
     // The user's line these words are from (for 记住？ and 打法 offers): the event's own, or, going on after a tool, the earlier one.
     const from = fromLine ?? origin.slice(2);
     const scope = this.busy?.type === 'user' ? this.busy.scope ?? {} : {};
+    const ci = !material && !attachments.length && !scope.transfer && !scope.verify && !scope.targetProject && ciIntent(words,!!this.board.task(scope.taskId || '')?.ciWait);
+    if (ci) {
+      const answer = await this.requestCI(words,from,scope,ci).catch(error => message(error));
+      this.append({...this.stamp(),type:'lead',requestId:from,text:answer});
+      return;
+    }
+    if (scope.taskId && this.board.task(scope.taskId)?.waitOnly) {
+      this.append({...this.stamp(),type:'lead',requestId:from,text:'这件任务只跟进测试。' + (this.board.task(scope.taskId)?.ciWait?.label ?? '')});
+      return;
+    }
     // Everything the user said that this run is for: the words it began on, and those it took in meanwhile (once its model read
     // them). What is read out of the user's words (which project, what to check, whether a review is due) is read out of all.
     const mine = this.current;
@@ -5270,12 +5550,12 @@ export class Lead {
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
       ...TASK_LOOK, UPDATE_TASK, ...(scope.taskId ? [] : [OPEN_TASK]), DELIVER_TASK,
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
-        task: str, project: { ...str, description: '用户在这条消息中明确选择的项目，没说就留空' },
+        task: str, project: { ...str, description: '目标项目名（用户点名、提到别名，或接着刚用过的项目时填写；不明确时留空让用户点选）' },
       }, ['task']),
       tool('save_task', '用户要求先记下，不执行', { goal: str, title: TASK_TITLE }, ['goal']),
       SUGGEST,
       tool('start_work', '开一个新对话去做一件事。项目不明确时 project 留空，让用户点选。复审不要用它另开普通对话：分支交回时系统按规则自动排，用户要再复审某个分支就填 review_of。', {
-        project: { ...str, description: '用户指定的项目名，不明确时留空' }, ...workSpec(rules), ...carry }, ['text', ...workRequired(rules)]),
+        project: { ...str, description: '目标项目名（用户点名、提到别名，或接着刚用过的项目时填写；拿不准时留空让用户点选）' }, ...workSpec(rules), ...carry }, ['text', ...workRequired(rules)]),
       READ_PLAYBOOK,
       tool('write_playbook', '存一套新打法，或提议改一套已有的（同名就是改，写改完的全文；改已有的不会直接换掉，会出一行「存成打法？」给用户点）。只有用户这句话让你存或改打法时才用；你自己看出来的做法先问用户要不要存。打法只是做法，不给任何权限。', {
         name: { ...str, description: '打法名，几个字，如「修 bug」「发版前检查」' },
@@ -5314,8 +5594,15 @@ export class Lead {
     // projects' conversations) stays out of another's, as the thread shown is kept apart by channel.
     // Read-only questions work from the current scoped snapshot. Never give two writers the same session file.
     const { session, since } = statusOnly || mine?.lane.startsWith('isolated:') ? {session:'',since:''} : this.keptFor(this.sessionName(scope), source?.at);
+    const promptProjects = this.matchableProjects(projects);
+    const promptRecent = this.recentProject(scope, projects.map(p => p.id));
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material(undefined, since)
-      + '\n\n## 项目\n' + (projects.map(item => '- ' + item.id + '（账号：' + item.accounts.map(entry => entry.name + (entry.used === null ? '' : ' ' + entry.used + '%')).join('、') + '）').join('\n') || '（还没有项目）')
+      + '\n\n## 项目\n' + (projects.map((item, i) => {
+        const aliases = promptProjects[i]?.aliases;
+        return '- ' + item.id + (aliases?.length ? '（别名：' + aliases.join('、') + '；账号：' : '（账号：')
+          + item.accounts.map(entry => entry.name + (entry.used === null ? '' : ' ' + entry.used + '%')).join('、') + '）';
+      }).join('\n') || '（还没有项目）')
+      + (promptRecent ? '\n最近刚用过的项目：' + promptRecent + '（用户接着聊这个项目但没重提项目名时，可直接传 project: "' + promptRecent + '"；若换了话题或不确定，project 留空让用户点选）。' : '')
       + rulesText(rules) + context + this.cardsText(scope.taskId) + this.playbooksText()
       + (creation ? '\n\n## 能建项目用的账号\n' + (creation.accounts().map(item => '- ' + item.name + '（' + item.type + '，' + (item.proxy === 'off' ? '直连' : '走 relay') + '）').join('\n') || '（没有）') : '')
       + '\n\n## 怎么办用户的话\n能直接解答的问答直接回复，无需建任务。需要派发时优先一个对话完成相互依赖的工作，不为简单工作增加额外报告、复审或审批。一句话里可能同时回了几张还没回的卡片：每张各调用一次 answer_card；分不清说的是哪张就问用户，不要猜。办完用一两句话告诉用户结果；只是问话就直接回答。'
@@ -5359,7 +5646,7 @@ export class Lead {
           if (recovery && !this.waiting(card)) throw new LeadError('决定已失效，未重新执行');
           const files = handed(input.attachments);
           await this.carry(origin, 'card', { conversationId: card.conversationId, conversation: card.conversation, projectId: card.projectId, turnId: card.turnId, card: card.id, said: answer },
-            () => this.answerAsk(card.id, { answer, attachments: files }, 'lead'), {card:card.id,answer,attachments:files});
+            async () => { await this.answerAsk(card.id, { answer, attachments: files }, 'lead'); }, {card:card.id,answer,attachments:files});
           return true;
         }
         if (call.name === 'close_card' && scope.taskId) {
@@ -5385,11 +5672,8 @@ export class Lead {
             this.board.receive(linked.id, from, interpret(words, !!attachments.length), words || '用户补充了附件');
           }
           await this.carry(origin, 'send', { ...where(target), turnId: '', said }, async key => {
-            const before = new Set(this.host.turns(target.id).map(turn => turn.id));
-            const turnId = await this.host.send(target.id, said, sent);
-            if (!turnId) this.noteSent(target.id, said, '');
-            // Recorded so the thread shows it was passed on; the conversation keeps it as the user's (index()).
-            this.did(target, { action: 'send', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked: '', said, ...(sent.length ? { attachments: sent } : {}), reason: '', evidence: [], undo: '', intent: key });
+            const receipt = await this.host.send(target.id, said, sent, 'relay');
+            this.did(target, { action: 'send', ...receipt, relayFor: this.requestId(), asked: '', said, ...(sent.length ? { attachments: sent } : {}), reason: '', evidence: [], undo: '', intent: key });
           }, {conversation:target.id,text:said,attachments:sent});
           return true;
         }
@@ -5419,23 +5703,44 @@ export class Lead {
           const saved = call.name === 'start_saved_task' ? this.board.task(text(input.task)) : undefined;
           if (call.name === 'start_saved_task' && (scope.taskId || !saved || saved.state !== 'later' || saved.conversations.length ||
               (scope.channel && saved.channel !== scope.channel))) throw new LeadError('请选择当前范围内尚未开工的稍后任务');
-          const preferred = saved?.project || task?.project || this.board.target(saved?.channel || scope.channel || '', '');
-          const target = text(input.project) || scope.targetProject || preferred;
+          const ownerChannel = saved?.channel || scope.channel || '';
+          const ownerAllowed = this.board.channel(ownerChannel)?.projects;
+          const eligibleProjects = projects.filter(p => !ownerAllowed?.length || ownerAllowed.includes(p.id));
+          const matchable = this.matchableProjects(eligibleProjects);
+          const preferred = saved?.project || task?.project || this.board.target(ownerChannel, '');
+          const rawProject = text(input.project).trim();
+          const resolvedInput = rawProject ? resolveProjectInput(rawProject, matchable) : '';
+          if (rawProject && !resolvedInput) throw new LeadError('没有这个项目：' + rawProject);
+          const mentioned = matchMentionedProjects(everything(), matchable);
+          const mentionedIds = mentioned.map(m => m.id);
+          const recent = this.recentProject(scope, eligibleProjects.map(p => p.id));
+          const singleMention = !this.board.task(from) && mentionedIds.length === 1 ? mentionedIds[0]! : '';
+          const target = resolvedInput || scope.targetProject || preferred || singleMention;
           if (scope.targetProject && target !== scope.targetProject) throw new LeadError('请选择任务指定的执行项目');
           const project = projects.find(item => item.id === target);
           if (!projects.length || (target && !project)) throw new LeadError(target ? '没有这个项目：' + target : '没有可用项目');
-          const mentioned = everything().match(/[A-Za-z0-9_.-]+/g) ?? [];
-          const line = saved ? { id: from, words } : lineFor(project && (scope.targetProject || mentioned.some(name => name === target) || target === preferred) ? target : '');
-          if (!project || (!scope.targetProject && !mentioned.some(name => name === target) && target !== preferred)) {
+          const mentionedTarget = mentioned.find(m => m.id === target);
+          const recentHit = Boolean(resolvedInput && !scope.targetProject && target !== preferred && target === recent && mentionedIds.length === 0);
+          const confirmed = Boolean(project && (scope.targetProject || mentionedTarget || target === preferred || recentHit));
+          const line = saved ? { id: from, words } : lineFor(confirmed ? target : '');
+          if (!project || !confirmed) {
             if (recovery) throw new LeadError('项目需要重新确认，未重新派发');
             // Only what the answer can take (`answerProjectChoice`): the projects of the channel of the task the work would join.
             const owner = saved || this.board.task(scope.taskId || line.id);
             const allowed = this.board.channel(owner?.channel || scope.channel || '')?.projects;
             const options = this.board.projectOptions(projects.map(p => p.id).filter(id => !allowed?.length || allowed.includes(id)));
             if (!options.length) throw new LeadError('没有可用项目');
+            const lean = mentionedIds.length <= 1 && recent && options.includes(recent) ? recent : '';
+            const why = saved
+              ? (lean ? '这件稍后任务还没指定项目；刚用过 ' + lean + '，可直接按它开始或另选其他项目。' : '这件稍后任务还没指定执行项目，请直接点选要在哪个项目开始。')
+              : mentionedIds.length > 1
+                ? '这句话同时提到了多个项目（' + mentionedIds.join('、') + '），请确认要在哪个项目执行。'
+                : lean
+                  ? '这句话没指明用哪个项目；刚用过 ' + lean + '，可直接按它执行或点选其他项目。'
+                  : '这句话没指明用哪个项目，请直接点选要在哪个项目执行。';
             this.append({ ...this.stamp(), type: 'ask', kind: 'projectChoice', key: 'pc:' + short(),
               conversationId: '', conversation: saved?.title || task?.title || '领航', projectId: '', turnId: '',
-              asked: '在哪个项目执行？', why: '', lean: '', options, free: false, evidence: [],
+              asked: '在哪个项目执行？', why, lean, options, free: false, evidence: [],
               pendingStart: { from: line.id, words: line.words, input, attachments: handed(input.attachments), ...(saved ? { saved: saved.id } : {}) } });
             choosingProject = true;
             return 'end';
@@ -5444,7 +5749,12 @@ export class Lead {
             this.boardAction({action:'start', id:saved.id, project:target});
             return true;
           }
-          await this.dispatch(origin, input, project, { scope, key: scope.taskId || line.id, said: line.words, sent: handed(input.attachments), own: false });
+          const projectNote = recentHit
+            ? '按 ' + project.id + ' 项目（沿用刚用过的项目）'
+            : mentionedTarget && mentionedTarget.matched.toLowerCase() !== project.id.toLowerCase()
+              ? '按 ' + project.id + ' 项目（匹配「' + mentionedTarget.matched + '」）'
+              : '';
+          await this.dispatch(origin, input, project, { scope, key: scope.taskId || line.id, said: line.words, sent: handed(input.attachments), own: false, projectNote });
           return true;
         }
         if (call.name === 'propose_project' && creation) {

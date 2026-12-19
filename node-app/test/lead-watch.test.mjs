@@ -197,3 +197,14 @@ test('CI incident identity uses the full head and survives fluctuating checks, r
   assert.equal(failures().length,2);
   assert.equal(r.w.counts.send,0);
 });
+
+test('a new local signal leaves unchanged CI out, a version change still reports it', async () => {
+  const {watchReport}=await import('../dist/lead-watch.js');
+  const watch={mode:'read',project:'app',id:'w',url,pull:{state:'open',head:'a'.repeat(40),ci:'passed'}};
+  const first=watchReport('t',0,watch,[],10);
+  const second=watchReport('t',0,first.record,['前置任务已完成'],10);
+  assert.deepEqual(second.notify,['前置任务已完成']);
+  const changed=watchReport('t',0,{...second.record,pull:{...watch.pull,head:'b'.repeat(40)}},['前置任务已完成'],10);
+  assert.equal(changed.notify.length,1);
+  assert.match(changed.notify[0],/bbbbbbbbbb/);
+});

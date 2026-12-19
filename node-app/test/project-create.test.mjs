@@ -323,7 +323,8 @@ test('领航 proposes a project on a card; nothing changes until the user taps �
     assert.ok((await env.get('projects')).body.some(item => item.id === 'fresh'));
     assert.equal((await env.post('conversations', { projectId: 'fresh' })).status, 201);
     // Tapped again: already handled.
-    assert.equal((await env.post('lead/asks/' + card.id, { answer: CREATE })).status, 409);
+    assert.deepEqual((await env.post('lead/asks/' + card.id, { answer: CREATE })).body, { accepted:true, alreadyProcessed:true });
+    assert.equal((await env.get('projects')).body.filter(item=>item.id==='fresh').length,1);
 
     // A name taken is refused before a card; 取消 changes nothing.
     assert.match(await say('重名的'), /没办成：.*已存在/);

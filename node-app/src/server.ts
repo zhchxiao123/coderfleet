@@ -16,7 +16,8 @@ import { imageName, projectMounts } from './compose.js';
 import { catalog, harnessModels, harnessSelection, removeProvider, saveProvider, setDefaultProvider } from './dsh.js';
 import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
-import { FollowUps, type FollowUp } from './follow-ups.js';
+import { MessageRefused } from './tasks.js';
+import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
@@ -31,6 +32,7 @@ import { BRIEF_SAID, briefTime } from './lead-patrol.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { projectAliases } from './project-match.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
@@ -46,7 +48,7 @@ import { WorkspaceStore } from './store.js';
 import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { ProjectBrowsers } from './project-browser.js';
 import { Terminals } from './terminal.js';
-import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
+import { NoContainerError, UsageTracker, usageSupported, usageWindows } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
 import { Updates } from './updates.js';
 
@@ -268,7 +270,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** How full the account's fullest subscription window is, in percent; null when it has none or none was read yet. */
   const usedMost = (item: Account): number | null => {
     const known = usageSupported(item) ? usage.cached(item.name) : undefined;
-    const all = [known?.fiveHour, known?.sevenDay, ...(known?.pools ?? [])].flatMap(window => window ? [window.used] : []);
+    const all = usageWindows(known).map(window => window.used);
     return all.length ? Math.round(Math.max(...all)) : null;
   };
   /** An account that can hold conversations. */
@@ -686,6 +688,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const authorSession = (conversation: Conversation, turns: readonly Turn[]): string =>
     conversation.nativeSessionId || turns.findLast(turn => turn.sessionId && turn.role !== 'review')?.sessionId || '';
   /** Starts a new turn in a conversation that has none running. */
+  class ObsoleteInstruction extends LeadError {}
+  class HoldInstruction extends LeadError {}
+
+  // Check again after container startup. Queue contents and delegation can both change during an await.
+  function instructionFor(c: Conversation, input: Pick<FollowUp, 'instruction'>, job?: Job) {
+    const source = input.instruction;
+    if (!source || source.source === 'user' || source.source === 'system') return source;
+    if (source.source === 'legacy' || source.source === 'schedule') {
+      if (lead.assignmentOf(c.id)?.answerOnly) return { ...source, readOnly: true };
+      return source;
+    }
+    const current = store.conversation(c.id);
+    const validity = lead.checkRelay(c.id, source);
+    if (validity === 'invalid' || !current || current.projectId !== source.project ||
+        conversationProject(current).account.name !== source.account || (job?.id ?? '') !== source.checkout)
+      throw new ObsoleteInstruction('原任务、账号或执行目录已变，这次转发已停止');
+    if (validity === 'hold') throw new HoldInstruction('原任务暂未恢复');
+    return { ...source, readOnly: source.readOnly || lead.assignmentOf(c.id)?.answerOnly };
+  }
+
   const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean; automaticMerge?: string; review?: string } = {}): Promise<Turn> => {
     const system = Boolean(by.role || by.review);
     const target = conversationProject(conversation);
@@ -721,7 +743,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
       else { resume = fork.source_session_id; forkAt = { sessionId: fork.target_session_id, messageId: fork.message_uuid }; }
     }
+    const queueId = input.instruction?.queueId;
+    if (queueId && (followUps.list(conversation.id)[0]?.id !== queueId || turns.some(t => t.instruction?.queueId === queueId)))
+      throw new ObsoleteInstruction('排队消息已处理或已撤回');
+    const instruction = instructionFor(conversation, input, job) ?? { source: 'system' as const };
+    const readOnly = instruction.readOnly || by.answer;
+    if (readOnly && slash) throw new ObsoleteInstruction('只读分工不能通过斜杠命令执行');
     const turn: Turn = {
+      instruction,
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
       requestedModel: target.account.type === 'dsh' ? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
@@ -743,7 +772,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const suggestions = !system;
     // A branch the user opened may be closed by its agent on the user's word (close_branch); 领航's are the task's.
     // A branch's reviewer (复审): a conversation of its own, read-only in that branch's worktree, without CoderFleet's tools.
-    await runner.launch(turn, by.review ? { cwd: by.review, readOnly: true } : job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions, closeBranch: !job.owner } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, readOnly:true, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
+    await runner.launch(turn, by.review ? { cwd: by.review, readOnly: true } : readOnly ? { ...(job ? { cwd: job.directory } : {}), preamble: ANSWER_NOTE, readOnly:true, suggestions } : job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions, closeBranch: !job.owner } : slash ? { suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     return turn;
   };
 
@@ -760,9 +789,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued')) continue;
         const next = followUps.list(conversationId)[0];
         if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) continue;
-        // Removed only once its turn exists, so a stopped container never loses it.
-        try { await startTurn(conversation, { ...next, sentAt: next.createdAt }); followUps.remove(conversationId, next.id); retryAt.delete(next.id); }
-        catch (error) { retryAt.set(next.id, Date.now()); console.error('Follow-up not started:', conversationId, message(error)); }
+        const instruction = { ...next.instruction ?? { source: 'legacy' as const }, queueId: next.id };
+        try {
+          if (!turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) {
+            const job = jobs.get(conversationId);
+            instructionFor(conversation, { instruction }, job && jobOpen(job) ? job : undefined);
+            await startTurn(conversation, { ...next, instruction, sentAt: next.createdAt });
+          }
+        } catch (error) {
+          if (error instanceof HoldInstruction) continue;
+          if (!(error instanceof ObsoleteInstruction)) {
+            retryAt.set(next.id, Date.now());
+            console.error('Follow-up not started:', conversationId, message(error));
+            continue;
+          }
+          if (followUps.list(conversationId).some(entry => entry.id === next.id) && !turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) lead.relayEnded(conversationId, next.id, error.message);
+        }
+        followUps.remove(conversationId, next.id);
+        retryAt.delete(next.id);
+        invalidate();
+        turnFeed.change();
       }
     } finally { draining = false; }
   };
@@ -828,7 +874,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude, Codex, Antigravity, Grok); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; owner?: TaskWork; target?: string }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; source?: 'lead' | 'card' | 'relay'; owner?: TaskWork; target?: string }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
@@ -840,12 +886,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const effort = input.effort ?? '';
     if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
     if (effort && sender.type !== 'claude') throw new HttpError(400, '这个账号不能选思考强度');
-    const message_ = { text: prompt, images, auto: input.auto, model: selected, ...(effort ? { effort } : {}) };
+    const last = jobs.get(conversation.id);
+    const instruction: NonNullable<Turn['instruction']> = input.source
+      ? { source: input.source, project: conversation.projectId, account: sender.name,
+        checkout: last && jobOpen(last) ? last.id : '', ...lead.relayScope(conversation.id) }
+      : { source: input.owner ? 'system' : 'user', task:input.owner?.taskId, readOnly: input.answer };
+    const message_ = { text: prompt, images, instruction, auto: input.auto, model: selected, ...(effort ? { effort } : {}) };
     const running = turnsOf(conversation.id).find(active);
     // { job: true }: 做完为止. This message opens a worktree and branch for the conversation,
     // new or already going (its agent session is resumed there), also after an earlier job of
     // it was closed. While a job is open the message just goes to it.
-    const last = jobs.get(conversation.id);
     const jobStart = input.job && !(last && jobOpen(last));
     // Claude Code's slash commands: refused here, for every sender, when Claude Code would not run it as one.
     const slash = SLASH_TYPES.has(conversationProject(conversation).account.type) && Boolean(slashName(prompt));
@@ -860,14 +910,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
     // A slash command is never put into a running answer: it waits and runs as a turn of its own.
-    if (!slash && running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
+    if ((!instruction.readOnly || running.instruction?.readOnly) && !slash && running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
       try {
         await runner.message(running, { text: prompt, images });
         titles.observeMessage(running, prompt, randomUUID());
         return { delivered: 'message', turn: publicTurn(running) };
-      } catch { /* the run is finishing: queue it as the next turn instead */ }
+      } catch (error) {
+        if (!(error instanceof MessageRefused)) throw error;
+      }
     }
-    try { return { delivered: 'queued', followUp: followUps.add(conversation.id, message_) }; }
+    try {
+      const followUp = followUps.add(conversation.id, message_);
+      turnFeed.change();
+      return { delivered: 'queued', followUp: publicFollowUp(followUp) };
+    }
     catch (error) { throw new HttpError(409, message(error)); }
   };
   /** The answer to what a turn waits for: an approval, the agent's question, or the machine helper's card. */
@@ -998,7 +1054,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
       await answerPermission(turn, input);
     },
-    send: async (id, words, attachments = []) => {
+    send: async (id, words, attachments = [], source = 'lead') => {
       const conversation = leadConversation(id);
       // As the conversation's own last message was sent: the same model, tools asked for or not.
       const last = turnsOf(id).findLast(turn => !turn.checkRound && !turn.role);
@@ -1008,8 +1064,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (part?.environment && (!checkout || !jobOpen(checkout) || checkout.id !== part.environment.id))
         throw new LeadError('任务的独立工作目录已关闭，请重新安排开发');
       const images = handOver(conversation.projectId, attachments);
-      const sent = await sendMessage(conversation, { prompt: words, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false, answer: part?.answerOnly });
-      return sent.delivered === 'queued' ? '' : text(sent.turn.id);
+      const sent = await sendMessage(conversation, { prompt: words, source, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false, answer: part?.answerOnly });
+      return sent.delivered === 'queued'
+        ? { turnId: '', followUp: { id: sent.followUp.id, createdAt: sent.followUp.createdAt } }
+        : { turnId: text(sent.turn.id), ...(sent.delivered === 'message' ? { toolId: 'message' } : {}) };
     },
     accept: async (id, automatic, binding) => (await mergeJob(id, automatic ?? false, binding)).id,
     target: async (projectId, requested) => {
@@ -1078,7 +1136,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return target;
     },
     projects: () => readWorkspace(workspace).projects.map(item => ({
-      id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',
+      id: item.name, aliases: projectAliases(item.path, item.name, item.record), defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
     dispatchRules: () => readDispatch(workspace),
@@ -1251,7 +1309,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * queue, shown over its composer and cancellable there, and is sent when it can be. Only a conversation that is gone fails it.
    */
   const runOnConversation = async (item: Schedule, at: string): Promise<void> => {
-    const message_ = { text: item.prompt, images: [] as string[], auto: true, model: '' };
+    const message_ = { text: item.prompt, images: [] as string[], auto: true, model: '', instruction: { source: 'schedule' as const } };
     const conversation = store.conversation(item.conversationId);
     try {
       if (!conversation) throw new Error('它接着的对话已经不在了');
@@ -2022,7 +2080,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const sequence = turnSequence(conversationId);
         const earlier = last ? Math.max(0, sequence.length - last) : 0;
         const turns = publicTurns(sequence.slice(earlier));
-        const queued = followUps.list(conversationId);
+        const queued = followUps.list(conversationId).map(publicFollowUp);
         const hashes = new Map(turns.map(turn => [String(turn.id), digest(turn)]));
         const etag = digest(last ? [[...hashes], queued, earlier] : [[...hashes], queued]);
         if (etag === since) return undefined;
@@ -2153,9 +2211,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { conversationId, item } = await runScheduleNow(id as string);
       return { conversationId, schedule: scheduleView(item) };
     }],
-    ['GET', /^conversations\/([\w-]+)\/follow-ups$/, async (_request, [id]) => followUps.list(identifier(id))],
+    ['GET', /^conversations\/([\w-]+)\/follow-ups$/, async (_request, [id]) => followUps.list(identifier(id)).map(publicFollowUp)],
     ['DELETE', /^conversations\/([\w-]+)\/follow-ups\/([\w-]+)$/, async (_request, [id, item]) => {
-      if (!followUps.remove(identifier(id), identifier(item))) throw new HttpError(404, '这条消息已经发出');
+      const key = identifier(id), queueId = identifier(item);
+      if (turnsOf(key).some(t => t.instruction?.queueId === queueId)) throw new HttpError(409, '这条消息已经开始执行');
+      if (!followUps.remove(key, queueId)) throw new HttpError(404, '这条消息已经发出');
+      lead.relayEnded(key, queueId, '已撤回');
+      turnFeed.change();
+      invalidate();
       return { removed: true };
     }],
     // Files for a message, saved in the project like the Python service (.coderfleet-uploads).
@@ -2255,8 +2318,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
-      await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });
-      return { accepted: true };
+      const result = await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });
+      return { accepted: true, ...(result === 'processed' ? {alreadyProcessed:true} : {}) };
     })],
     // { conversation, reminder }: 我知道了 on a reminder the list showed (its `reminder`); refused when it no longer is the current one.
     ['POST', /^lead\/dismiss$/, async request => leadCall(async () => {
@@ -2464,7 +2527,7 @@ function previewLine(markdown: string): string {
 
 function publicTurn(turn: Turn): Record<string, unknown> {
   const { resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
-    heldMessages, messageStarted: _started, ...visible } = turn;
+    heldMessages, instruction: _instruction, messageStarted: _started, ...visible } = turn;
   return {
     ...visible,
     // A message sent mid-turn shows at the end until the agent's next message starts.

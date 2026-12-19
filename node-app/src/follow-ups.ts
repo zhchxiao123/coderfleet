@@ -1,14 +1,17 @@
 // Messages sent while a turn runs on an agent that cannot take them mid-turn
-// (everything but Claude). They wait here, in the backend's own state
+// (including workers still starting). They wait here, in the backend's own state
 // directory, and each becomes the conversation's next turn once the current
 // one ends. Kept out of the workspace's tasks/ so the Python scheduler never
 // sees them as pending tasks.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicJSON, entries, record, text } from './state.js';
+import { atomicJSON, entries, messageOrigin, record, text } from './state.js';
+
+export function publicFollowUp({ instruction: _, ...visible }: FollowUp) { return visible; }
 
 export interface FollowUp {
+  readonly instruction?: import('./state.js').MessageOrigin;
   readonly id: string;
   readonly text: string;
   readonly images: string[];
@@ -33,6 +36,7 @@ export class FollowUps {
     try {
       const raw = record(JSON.parse(readFileSync(this.path, 'utf8')));
       return Object.fromEntries(Object.entries(raw).map(([conversation, items]) => [conversation, entries(items).map(item => ({
+        ...(item.instruction ? { instruction: messageOrigin(item.instruction) } : {}),
         id: text(item.id), text: text(item.text), images: Array.isArray(item.images) ? item.images.filter((value): value is string => typeof value === 'string') : [],
         auto: item.auto === true, model: text(item.model), ...(text(item.effort) ? { effort: text(item.effort) } : {}), createdAt: text(item.createdAt),
       }))]));

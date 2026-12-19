@@ -48,3 +48,15 @@ test('noise counts what reaches the main thread for what the user said, and how 
   assert.doesNotMatch(JSON.stringify(noise), /private/);
   assert.equal(measureNoise(lines, at(25)).said, 0);
 });
+
+test('per-task counters compare duplicate dispatches, missing waits and idle model calls without message data', () => {
+  const tasks=[{id:'task',state:'active',conversations:['c'],ciWait:{id:'w',status:'pending-report',result:'private'}}];
+  const lines=[{type:'model_use',taskId:'task',run:'r',requests:3},
+    {type:'model_use',taskId:'task',run:'empty',requests:2},
+    ...[1,2].map(()=>({type:'did',conversationId:'c',run:'r',intent:'same',said:'private'}))];
+  const report=measureTasks(tasks,lines);
+  assert.equal(report.tasks[0].duplicateDispatches,1);
+  assert.equal(report.tasks[0].missingReports,1);
+  assert.equal(report.tasks[0].noActionCalls,2);
+  assert.doesNotMatch(JSON.stringify(report),/private/);
+});

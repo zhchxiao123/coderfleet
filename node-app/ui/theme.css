@@ -1599,6 +1599,9 @@ input[type=time], input[type=number] {
 .lead-filter-banner { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: var(--soft-r-row); background: var(--accent-soft); color: var(--accent); font-size: 12.5px; }
 .lead-filter-banner button { margin-left: auto; background: var(--soft-raised); color: var(--text-2); }
 .lead-reason { margin: -2px 0 0; font-size: 12.5px; color: var(--ember-ink); overflow-wrap: anywhere; }
+.lead-project-hint { margin: -2px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.45; }
+.lead-project-opt { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.lead-project-opt.rec .lead-q-mine { background: color-mix(in srgb, var(--ink-text, #fff) 20%, transparent); color: inherit; }
 .lead-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* Unified right drawer: handles both 等你 N pending queue and resolved card history details. */
 .lead-mask { position: absolute; inset: 0; z-index: 20; background: rgba(20, 28, 45, 0.14); }

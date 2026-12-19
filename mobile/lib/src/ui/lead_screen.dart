@@ -703,7 +703,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   }
 
   /// Opens a conversation 领航 names: from the list when it is there, otherwise from what 领航 knows of it.
-  void openConversation(String id) {
+  void openConversation(String id, {String turnId = ''}) {
     if (id.isEmpty) {
       showMessage(context, '这件没有对应的对话，到对话列表里看一眼');
       return;
@@ -734,6 +734,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (route) => ChatScreen(
           client: widget.client, feed: widget.feed, conversation: conversation, projectId: conversation!.projectId,
+          revealTurn: turnId.isEmpty ? null : turnId,
           linkedTask:task, onTask: (id) => Navigator.of(route).pop(id),
         )))
         .then((target) async {
@@ -1912,6 +1913,11 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // (柔卡: the user's bubble is a white card on the grey canvas.)
           Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '插话' : null)),
+          if (item.ciStatus.isNotEmpty)
+            Text(item.ciStatus, style: TextStyle(color: context.palette.text2, fontSize: 13)),
+          for (final row in item.relays)
+            TextButton(onPressed: () => openConversation(row.conversationId, turnId: row.turnId),
+              child: Text('${row.conversation} · ${row.label}')),
           ..._progress(item),
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
@@ -1950,6 +1956,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           onAnswer: (answer) async {
             final done = await act(() => widget.client.leadAnswer(item.id, answer: answer));
             if (done && mounted && answer == leadMine && item.conversationId.isNotEmpty) openConversation(item.conversationId);
+          },
+          onPickProject: (project) async {
+            await act(() => widget.client.leadAnswer(item.id, answers: {'project': project}));
           },
           // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
           flash: _flash == item.id, onOpen: () => item.archived ? openConversation(item.conversationId) : _openPanel(item.id))),
@@ -2346,11 +2355,17 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         ? FilledButton(key: ValueKey('quick:${item.id}$key'), style: style(true), onPressed: run, child: Text(label))
         : OutlinedButton(key: ValueKey('quick:${item.id}$key'), style: style(false), onPressed: run, child: Text(label));
     if (item.kind == 'projectChoice') {
+      final projectLean = _projectLeanOf(item);
+      final ordered = _projectOrder(item);
+      final visible = ordered.take(_projectInlineLimit).toList();
       return [
-        button('选择项目', true, () async {
-          final project = await _pickExecutionProject(sheet, item);
-          if (project != null && sheet.mounted) await _answerCard(item, answers: {'project': project}, sheet: sheet);
-        }),
+        for (final id in visible)
+          button(id == projectLean ? '按 $id 项目' : id, id == projectLean, () => _answerCard(item, answers: {'project': id}, sheet: sheet), key: ':p:$id'),
+        if (ordered.length > _projectInlineLimit)
+          button('选择项目', projectLean.isEmpty, () async {
+            final project = await _pickExecutionProject(sheet, item);
+            if (project != null && sheet.mounted) await _answerCard(item, answers: {'project': project}, sheet: sheet);
+          }),
         button('取消', false, () => _answerCard(item, answer: '取消', sheet: sheet), key: ':cancel'),
       ];
     }
@@ -3255,29 +3270,77 @@ class _Evidence extends StatelessWidget {
 
 typedef LeadAnswer = Future<bool> Function({String? answer, Map<String, String>? answers});
 
+const _projectInlineLimit = 6;
+const _projectWhyFallback = '这句话没指明用哪个项目，请直接点选要在哪个项目执行。';
+
+String _projectWhyOf(LeadItem item) {
+  final why = _old(item) ? '' : item.why;
+  if (why.isNotEmpty) return why;
+  return item.kind == 'projectChoice' ? _projectWhyFallback : '';
+}
+
+String _projectLeanOf(LeadItem item) {
+  final lean = _plain(item.lean);
+  return lean.isNotEmpty && item.options.contains(lean) ? lean : '';
+}
+
+List<String> _projectOrder(LeadItem item) {
+  final lean = _projectLeanOf(item);
+  if (lean.isEmpty) return item.options;
+  return [lean, for (final id in item.options) if (id != lean) id];
+}
+
 Future<String?> _pickExecutionProject(BuildContext context, LeadItem item) {
   var query = '';
-  return showModalBottomSheet<String>(
+  final ordered = _projectOrder(item);
+  final lean = _projectLeanOf(item);
+  final why = _projectWhyOf(item);
+  return showAdaptiveSheet<String>(
     context: context, useSafeArea: true, isScrollControlled: true, showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-        child: FractionallySizedBox(heightFactor: 0.68, child: StatefulBuilder(builder: (context, update) {
-          final projects = item.options.where((id) => id.toLowerCase().contains(query)).toList();
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(item.asked, style: Theme.of(context).textTheme.titleMedium)),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(decoration: const InputDecoration(hintText: '搜索项目', prefixIcon: Icon(Icons.search)),
-                onChanged: (value) => update(() => query = value.trim().toLowerCase()))),
-            Expanded(child: projects.isEmpty ? const Center(child: Text('没有匹配的项目')) : ListView.builder(
-              key: const ValueKey('executionProjects'), itemCount: projects.length,
-              itemBuilder: (_, index) => ListTile(title: Text(projects[index]), onTap: () => Navigator.pop(sheet, projects[index])))),
-          ]);
-        })),
-      ),
-    ),
+    maxWidth: 480, maxHeight: 580,
+    builder: (sheet) {
+      final body = StatefulBuilder(builder: (context, update) {
+        final palette = context.palette;
+        final projects = ordered.where((id) => id.toLowerCase().contains(query)).toList();
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(item.asked, style: Theme.of(context).textTheme.titleMedium)),
+          if (why.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(why, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.4))),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(decoration: const InputDecoration(hintText: '搜索项目', prefixIcon: Icon(Icons.search)),
+              onChanged: (value) => update(() => query = value.trim().toLowerCase()))),
+          Expanded(child: projects.isEmpty ? const Center(child: Text('没有匹配的项目')) : ListView.builder(
+            key: const ValueKey('executionProjects'), itemCount: projects.length,
+            itemBuilder: (_, index) {
+              final id = projects[index];
+              final isLean = id == lean;
+              return ListTile(
+                leading: Icon(Icons.folder_outlined, size: 18, color: isLean ? palette.ink : palette.text3),
+                title: Row(children: [
+                  Flexible(child: Text(id, overflow: TextOverflow.ellipsis)),
+                  if (isLean) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(4)),
+                      child: Text('建议', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: palette.text2)),
+                    ),
+                  ],
+                ]),
+                onTap: () => Navigator.pop(sheet, id),
+              );
+            })),
+        ]);
+      });
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          child: hasRail(sheet) ? body : FractionallySizedBox(heightFactor: 0.68, child: body),
+        ),
+      );
+    },
   );
 }
 
@@ -3341,8 +3404,10 @@ class _AskCardState extends State<_AskCard> {
     final old = _old(item);
     // A task's budget card is 领航's own question, a failed 整体核对 its own finding: what each says is its words, said in the open.
     final own = item.kind == 'budget' || item.own;
+    final isProject = item.kind == 'projectChoice';
+    final projectLean = isProject ? _projectLeanOf(item) : '';
     final original = old ? item.asked : item.quote ?? '';
-    final why = old ? '' : item.why;
+    final why = isProject ? _projectWhyOf(item) : (old ? '' : item.why);
     final waits = item.open && !item.dismissed;
     final badgeText = item.open && item.dismissed ? '已收起' : _badges[item.kind];
     final badgeIsError = waits && item.kind == 'failed';
@@ -3437,7 +3502,12 @@ class _AskCardState extends State<_AskCard> {
       if (own && item.title.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(_askedOf(item), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.55))),
       if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 10), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
-      if (item.lean.isNotEmpty) leanNote('我的建议：', item.lean),
+      if (item.impact.isNotEmpty) leanNote('影响范围：', item.impact),
+      if (item.lean.isNotEmpty && projectLean.isEmpty) leanNote('我的建议：', item.lean),
+      if (isProject && item.open && item.options.length > _projectInlineLimit)
+        Padding(padding: const EdgeInsets.only(top: 8),
+          child: Text('共 ${item.options.length} 个可选项目，点「选择项目」可搜索全部',
+            style: TextStyle(color: palette.text3, fontSize: 12, height: 1.4))),
       if (item.open && item.questions.isNotEmpty) ..._questions(palette, look),
       // What the tick offers, whole: recorded only when the user gives the answer it belongs to with it ticked.
       if (item.tick case final tick? when item.open && widget.onRule != null)
@@ -3517,10 +3587,33 @@ class _AskCardState extends State<_AskCard> {
               child: fitText(count > 1 ? '提交回答（${answers.length}/$count）' : '就这样回它')),
         // The first answer the card gives leads, unless its questions do; 我去看 never does.
         if (item.kind == 'projectChoice') ...[
-          FilledButton(style: primaryStyle, onPressed: busy ? null : () async {
-            final project = await _pickExecutionProject(context, item);
-            if (project != null && mounted) await _answer(answers: {'project': project});
-          }, child: fitText('选择项目')),
+          for (final id in _projectOrder(item).take(_projectInlineLimit))
+            id == projectLean
+                ? FilledButton(style: primaryStyle, onPressed: busy ? null : () => _answer(answers: {'project': id}),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text('按 $id 项目', maxLines: 1),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(color: palette.inkText.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(4)),
+                        child: Text('建议', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.inkText)),
+                      ),
+                    ])))
+                : OutlinedButton(style: secondaryStyle, onPressed: busy ? null : () => _answer(answers: {'project': id}),
+                    child: fitText(id)),
+          if (item.options.length > _projectInlineLimit)
+            FilledButton(
+              style: projectLean.isEmpty ? primaryStyle : secondaryStyle,
+              onPressed: busy ? null : () async {
+                final project = await _pickExecutionProject(context, item);
+                if (project != null && mounted) await _answer(answers: {'project': project});
+              },
+              child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.search, size: 15),
+                const SizedBox(width: 5),
+                const Text('选择项目', maxLines: 1),
+              ])),
+            ),
           plain('取消', () => _answer(answer: '取消')),
         ] else for (final (index, option) in given.indexed)
           index == 0 && count == 0
@@ -3860,7 +3953,7 @@ class _LeadMark extends StatelessWidget {
 /// so a button never squeezes them. A plain choice (批准 / 拒绝, 再给 12 轮 / 先停下 …) is answered right here ([onAnswer]); anything
 /// that needs more (several questions, a rule to tick, typed words) opens 等你's sheet with 处理. Once settled it is a [_ResolvedRow].
 class _AskLine extends StatefulWidget {
-  const _AskLine({super.key, required this.item, required this.colour, required this.onOpen, this.onAnswer, this.flash = false, this.files, this.fromLead = false});
+  const _AskLine({super.key, required this.item, required this.colour, required this.onOpen, this.onAnswer, this.onPickProject, this.flash = false, this.files, this.fromLead = false});
   final LeadItem item;
   /// The files of the turn it is about.
   final Widget? files;
@@ -3872,6 +3965,8 @@ class _AskLine extends StatefulWidget {
   final VoidCallback onOpen;
   /// Answers with one of the card's own options; null when the card is answered only in the sheet.
   final Future<void> Function(String answer)? onAnswer;
+  /// Answers a projectChoice card directly with the picked project ID.
+  final Future<void> Function(String project)? onPickProject;
 
   static const _marks = {'projectChoice': Icons.folder_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
@@ -3903,18 +3998,28 @@ class _AskLineState extends State<_AskLine> {
     try { await widget.onAnswer!(option); } finally { if (mounted) setState(() => _sending = false); }
   }
 
+  Future<void> _pickProject(String project) async {
+    if (_sending) return;
+    setState(() => _sending = true);
+    try { await widget.onPickProject!(project); } finally { if (mounted) setState(() => _sending = false); }
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item, fromLead = widget.fromLead, colour = widget.colour, onOpen = widget.onOpen, files = widget.files, flash = widget.flash;
     final palette = context.palette, look = context.soft;
-    final why = _old(item) ? '' : item.why;
     final resting = item.archived || item.dismissed;
+    final isProject = item.kind == 'projectChoice' && !resting && widget.onPickProject != null;
+    final why = item.kind == 'projectChoice' ? _projectWhyOf(item) : (_old(item) ? '' : item.why);
     final mark = resting ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final kind = item.archived ? '对话已归档' : item.dismissed ? '已收起' : _kindOf(item) ?? '等你';
     final from = fromLead ? _lead : item.conversation;
     final answers = widget.onAnswer != null && _AskLine.inline(item) && !resting;
     // The one filled: what 领航 suggests, else the first.
     final lean = _plain(item.lean);
+    final projectLean = isProject ? _projectLeanOf(item) : '';
+    final orderedProjects = isProject ? _projectOrder(item) : const <String>[];
+    final hasMoreProjects = orderedProjects.length > _projectInlineLimit;
     final leanAt = item.options.indexWhere((option) => lean.isNotEmpty && lean.startsWith(option));
     final primary = leanAt < 0 ? 0 : leanAt;
     // The words: 领航's own line (title) or what was asked, once; the conversation's name is in the head, not again here.
@@ -3932,14 +4037,76 @@ class _AskLineState extends State<_AskLine> {
     ]);
     final compact = _compactOf(context);
     final buttons = <Widget>[
-      if (answers)
-        for (final (index, option) in item.options.indexed)
-          index == primary
-              ? FilledButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option))
-              : OutlinedButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option)),
-      answers
-          ? TextButton(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact.copyWith(foregroundColor: WidgetStatePropertyAll(palette.text2)), child: const Text('详情'))
-          : FilledButton.tonal(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact, child: Text(item.archived ? '打开对话' : '处理')),
+      if (isProject) ...[
+        for (final id in orderedProjects.take(_projectInlineLimit))
+          id == projectLean
+              ? FilledButton(
+                  key: ValueKey('project:${item.id}:$id'),
+                  onPressed: _sending ? null : () => _pickProject(id),
+                  style: compact,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('按 $id 项目'),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(color: palette.inkText.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(4)),
+                      child: Text('建议', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.inkText)),
+                    ),
+                  ]),
+                )
+              : OutlinedButton(
+                  key: ValueKey('project:${item.id}:$id'),
+                  onPressed: _sending ? null : () => _pickProject(id),
+                  style: compact,
+                  child: Text(id),
+                ),
+        if (hasMoreProjects)
+          projectLean.isEmpty
+              ? FilledButton(
+                  key: ValueKey('pickProject:${item.id}'),
+                  onPressed: _sending ? null : () async {
+                    final picked = await _pickExecutionProject(context, item);
+                    if (picked != null && mounted) await _pickProject(picked);
+                  },
+                  style: compact,
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.search, size: 15),
+                    SizedBox(width: 5),
+                    Text('选择项目'),
+                    Icon(Icons.keyboard_arrow_down, size: 16),
+                  ]),
+                )
+              : OutlinedButton(
+                  key: ValueKey('pickProject:${item.id}'),
+                  onPressed: _sending ? null : () async {
+                    final picked = await _pickExecutionProject(context, item);
+                    if (picked != null && mounted) await _pickProject(picked);
+                  },
+                  style: compact,
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.search, size: 15),
+                    SizedBox(width: 5),
+                    Text('选择项目'),
+                    Icon(Icons.keyboard_arrow_down, size: 16),
+                  ]),
+                ),
+        if (widget.onAnswer != null)
+          TextButton(
+            key: ValueKey('cancel:${item.id}'),
+            onPressed: _sending ? null : () => _answer('取消'),
+            style: compact.copyWith(foregroundColor: WidgetStatePropertyAll(palette.text2)),
+            child: const Text('取消'),
+          ),
+      ] else ...[
+        if (answers)
+          for (final (index, option) in item.options.indexed)
+            index == primary
+                ? FilledButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option))
+                : OutlinedButton(key: ValueKey('answer:${item.id}:$option'), onPressed: _sending ? null : () => _answer(option), style: compact, child: Text(option)),
+        answers
+            ? TextButton(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact.copyWith(foregroundColor: WidgetStatePropertyAll(palette.text2)), child: const Text('详情'))
+            : FilledButton.tonal(key: ValueKey('open:${item.id}'), onPressed: onOpen, style: compact, child: Text(item.archived ? '打开对话' : '处理')),
+      ],
     ];
     return AnimatedContainer(duration: _motion(context, 250), margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(color: flash ? Color.alphaBlend(look.emberSoft, palette.surface) : palette.surface, borderRadius: BorderRadius.circular(SoftLook.blockRadius),
@@ -3954,8 +4121,11 @@ class _AskLineState extends State<_AskLine> {
               style: TextStyle(color: resting ? palette.text2 : palette.text, fontSize: 15, height: 1.5)),
           if (answers && item.title.isNotEmpty && _askedOf(item).trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2),
               child: Text(_askedOf(item).trim(), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
-          if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), maxLines: 2, overflow: TextOverflow.ellipsis,
+          if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), maxLines: isProject ? 3 : 2, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
+          if (isProject && hasMoreProjects) Padding(padding: const EdgeInsets.only(top: 3), child: Text('共 ${orderedProjects.length} 个可选项目，点「选择项目」可搜索全部',
+              style: TextStyle(color: palette.text3, fontSize: 12, height: 1.4))),
+          if (item.impact.isNotEmpty) Text(item.impact, style: TextStyle(color: context.palette.text2, fontSize: 13)),
           if (item.lean.isNotEmpty && answers) Padding(padding: const EdgeInsets.only(top: 2), child: Text('建议：${_clip(item.lean, 80)}', maxLines: 2, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
           if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),

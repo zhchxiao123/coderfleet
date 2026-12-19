@@ -37,6 +37,19 @@ Finder _in(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey
 Finder get _thread => find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
 
 void main() {
+  testWidgets('the original message names the exact relay result', (tester) async {
+    await _open(tester, background: false, edit: (b) {
+      b.leadItems..clear()..add({
+        'id': 'u', 'type': 'user', 'text': '告诉它也看看手机端',
+        'ciStatus': 'CI 通过',
+        'relays': [{'conversation': '手机', 'conversationId': 'phone', 'label': '已交回'}],
+      });
+    });
+    expect(find.text('CI 通过'), findsOneWidget);
+    expect(find.text('手机 · 已交回'), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('the main thread is quiet: closed cards and record-only words are gone, an approval nobody answered stays and says it did not run, a decision is one faint line under its task', (tester) async {
     final b = await _open(tester, background: false, edit: (b) {
       seedQuietAfternoon(b);
@@ -434,7 +447,10 @@ void main() {
     for (var i = 0; i < 2; i++) {
       final more = find.byKey(const ValueKey('earlier'));
       await tester.scrollUntilVisible(more, 370, scrollable: _thread);
-      await tester.ensureVisible(more);
+      // Let the scroll settle before hitting the page button under the pinned header.
+      await settle(tester, 3);
+      await Scrollable.ensureVisible(tester.element(more), alignment: .5);
+      await tester.pump();
       await tester.tap(more);
       await settle(tester, 3);
     }
@@ -468,7 +484,10 @@ void main() {
     for (var i = 0; i < 2; i++) {
       final more = find.byKey(const ValueKey('earlier'));
       await tester.scrollUntilVisible(more, 370, scrollable: _thread);
-      await tester.ensureVisible(more);
+      // Let the scroll settle before hitting the page button under the pinned header.
+      await settle(tester, 3);
+      await Scrollable.ensureVisible(tester.element(more), alignment: .5);
+      await tester.pump();
       await tester.tap(more);
       await settle(tester, 3);
     }

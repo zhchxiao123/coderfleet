@@ -248,7 +248,7 @@ test('an unasked report is folded by the room it takes as laid out: four short p
     const report = '已完成这轮回归，电脑端和手机端都跑过一遍，可以验收。\n\n登录和退出都已通过，切换账号后会回到上次的对话，历史消息也都在。\n\n断线重连后草稿仍在，已发送的消息只出现一次，重新打开窗口也能看到。\n\n修改保留在独立分支，等待你确认后再合并。';
     const at = '2026-12-16T01:00:00Z';
     const state = { configured: true, enabled: true, waiting: 0, rest: 0, watching: [], items: [
-      { id: 'u0', type: 'user', text: '看看回归', at },
+      { id: 'u0', type: 'user', text: '看看回归', relays:[{conversation:'手机',conversationId:'phone',label:'已交回'}], at },
       { id: 'r1', type: 'lead', taskId: 't1', text: report, at },
       { id: 'r2', type: 'lead', taskId: 't2', text: '读完现有步骤了，一共 6 步。', at },
       { id: 'r3', type: 'lead', taskId: 't3', requestId: 'u0', text: report, at },
@@ -269,7 +269,7 @@ test('an unasked report is folded by the room it takes as laid out: four short p
       const tall = foldable.find(node => node.textContent.includes('已完成这轮回归'));
       const short = foldable.find(node => node.textContent.includes('一共 6 步'));
       const more = tall?.querySelector('.lead-more-text');
-      const before = { count: foldable.length, folded: tall?.classList.contains('lead-clamped'), height: tall?.querySelector('.lead-clamp').getBoundingClientRect().height,
+      const before = { relay: pane.querySelector('.lead-request .lead-link')?.textContent, count: foldable.length, folded: tall?.classList.contains('lead-clamped'), height: tall?.querySelector('.lead-clamp').getBoundingClientRect().height,
         natural: tall?.querySelector('.lead-clamp').scrollHeight, moreShown: !!more && !more.hidden, short: short?.classList.contains('lead-clamped'),
         // The answer to the user's own words: not foldable at all.
         asked: [...pane.querySelectorAll('.lead-clamped')].length };
@@ -287,6 +287,7 @@ test('an unasked report is folded by the room it takes as laid out: four short p
   });
   assert.equal(result.crash, undefined, result.crash);
   const { before } = result;
+  assert.equal(before.relay, '手机 · 已交回');
   assert.equal(before.count, 2, 'the two unasked reports can fold, the answer to the user cannot');
   assert.equal(before.folded, true, JSON.stringify(before));
   assert.equal(before.moreShown, true);
@@ -904,6 +905,90 @@ test('desktop project question searches and scrolls through all 64 candidates, c
       for (const stage of ['before', 'filter', 'selected']) {
         execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-' + stage + '.png'), url + '#' + stage], { timeout: 30000, stdio: 'ignore' });
       }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function projectChoiceInlinePage() {
+  const { CF } = window;
+  const stage = location.hash.slice(1) || 'suggested';
+  const many = stage === 'many';
+  const options = many
+    ? Array.from({ length: 12 }, (_, i) => 'project-' + String(i + 1).padStart(2, '0'))
+    : ['web-portal', 'ai-workspace', 'docs'];
+  const card = {
+    type: 'ask', kind: 'projectChoice', id: 'pick-inline', conversation: '领航', conversationId: '', projectId: '', turnId: '',
+    asked: '在哪个项目执行？',
+    why: many
+      ? '这句话没指明用哪个项目，请直接点选要在哪个项目执行。'
+      : '这句话没指明用哪个项目；刚用过 ai-workspace，可直接按它执行或点选其他项目。',
+    lean: many ? '' : 'ai-workspace',
+    options, free: false, evidence: [],
+    at: '2026-12-19T10:06:00.000Z',
+  };
+  const state = {
+    configured: true, enabled: true, waiting: 1, rest: 0, watching: [],
+    board: { channels: [], tasks: [], projects: options, accounts: {} },
+    items: [
+      { type: 'user', id: 'u1', text: many ? '核对登录页的回归结果' : '把任务里文件打开 md 没渲染的问题修一下', at: '2026-12-19T10:02:00.000Z' },
+      card,
+    ],
+  };
+  CF.state.backendId = 'local';
+  CF.state.lead = state;
+  CF.getWithStatus = async () => state;
+  CF.app = { setBar() {}, rerender() {} };
+  CF.chat = { sync() {} };
+  const posts = [];
+  CF.api = async (method, path, body) => {
+    posts.push({ method, path, body });
+    card.resolved = { by: 'user', answer: body.answers?.project || body.answer, at: '2026-12-19T10:07:00.000Z' };
+    state.waiting = 0;
+  };
+  const out = document.getElementById('out');
+  out.style.cssText = 'display:flex;height:100vh';
+  const pane = CF.h('div.pane', { style: 'width:100%;height:100%;display:flex;flex-direction:column' });
+  out.append(pane);
+  CF.lead.mount(pane);
+  const inlineCard = pane.querySelector('.lead-pending-card[data-ask="pick-inline"]');
+  const buttons = [...(inlineCard?.querySelectorAll('.lead-actions button') ?? [])].map(el => el.textContent);
+  const reason = inlineCard?.querySelector('.lead-reason')?.textContent ?? '';
+  const hint = inlineCard?.querySelector('.lead-project-hint')?.textContent ?? '';
+  if (stage === 'shot-suggested' || stage === 'many') {
+    document.getElementById('result').textContent = JSON.stringify({ hasCard: Boolean(inlineCard), reason, hint, buttons });
+    return;
+  }
+  inlineCard.querySelector('[data-project-option="ai-workspace"]').click();
+  setTimeout(() => {
+    document.getElementById('result').textContent = JSON.stringify({ hasCard: Boolean(inlineCard), reason, hint, buttons, posts });
+  }, 30);
+}
+
+test('desktop inline project card explains why, lists candidate projects with default suggestion, and submits in one click', { skip: !binary }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-project-inline-'));
+  try {
+    const url = pathToFileURL(page(dir, projectChoiceInlinePage)).href;
+    const args = ['--headless', '--user-data-dir=' + join(dir, 'profile'), '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=920,680', '--virtual-time-budget=1200'];
+    const dom = execFileSync(binary, [...args, '--dump-dom', url + '#suggested'], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const result = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
+    assert.equal(result.hasCard, true);
+    assert.match(result.reason, /刚用过 ai-workspace/);
+    assert.equal(result.hint, '');
+    assert.deepEqual(result.buttons, ['按 ai-workspace 项目建议', 'web-portal', 'docs', '取消']);
+    assert.deepEqual(result.posts, [{ method: 'POST', path: 'lead/asks/pick-inline', body: { answers: { project: 'ai-workspace' } } }]);
+
+    const manyDom = execFileSync(binary, [...args, '--dump-dom', url + '#many'], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const manyResult = JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(manyDom)[1]);
+    assert.equal(manyResult.hasCard, true);
+    assert.match(manyResult.reason, /这句话没指明用哪个项目/);
+    assert.match(manyResult.hint, /共 12 个可选项目/);
+    assert.deepEqual(manyResult.buttons, ['project-01', 'project-02', 'project-03', 'project-04', 'project-05', 'project-06', '选择项目', '取消']);
+
+    if (process.env.CF_PROJECT_SHOTS) {
+      execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-inline-suggested.png'), url + '#shot-suggested'], { timeout: 30000, stdio: 'ignore' });
+      execFileSync(binary, [...args, '--screenshot=' + join(process.env.CF_PROJECT_SHOTS, 'desktop-inline-many.png'), url + '#many'], { timeout: 30000, stdio: 'ignore' });
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

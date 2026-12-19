@@ -109,7 +109,9 @@ test('a project card survives restart, lists every eligible project, and dispatc
   await assert.rejects(resumed.answerAsk(second.id, { answer: ids[0] }, 'lead'), /本人/);
   const choice = { answers: { project: ids[52] } };
   const both = await Promise.allSettled([resumed.answerAsk(second.id, choice), resumed.answerAsk(second.id, choice)]);
-  assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
+  assert.deepEqual(both.map(r => r.status), ['fulfilled', 'fulfilled']);
+  assert.equal(both[1].value, 'processed');
+  assert.equal(await r.lead().answerAsk(second.id, choice), 'processed');
   assert.deepEqual(started, [[ids[52], 'a', '核对登录页']]);
   assert.equal(resumed.view().items.find(item => item.id === second.id).resolved.answer, ids[52]);
 });

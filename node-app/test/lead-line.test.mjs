@@ -458,3 +458,19 @@ test('a card about a conversation closes when the user answers there themselves;
     assert.equal(again.view().waiting, 0);
   } finally { await r.close(); }
 });
+
+test('three workers: identical questions are separate across workers, repeated on one worker only once', async t=>{
+  const r=await rig(); t.after(r.close); r.seed(null,on);
+  const lead=r.lead();
+  const [a,b,c]=['部署','签名','回归测试'].map(name=>r.w.conv(name));
+  const id=handed(lead,a);
+  for(const worker of [b,c]) lead.boardAction({action:'link',id,conversation:worker.id,delegate:true});
+  for(const worker of [a,b]) ended(r,worker,'需要选择环境');
+  r.w.turn(c,{status:'running'});
+  r.w.script=({results})=>results?'':[a,a,b].map(worker=>['ask_user',{conversation:worker.id,question:'用哪个环境？',lean:'测试环境'}]);
+  await r.settle(lead);
+  const cards=asks(lead).filter(item=>!item.resolved);
+  assert.deepEqual(cards.map(row=>row.conversationId),[a.id,b.id]);
+  for(const card of cards) assert.match(card.impact,/回归测试继续执行/);
+  assert.equal(r.w.counts.stop,0);
+});

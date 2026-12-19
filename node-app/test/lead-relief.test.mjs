@@ -378,7 +378,7 @@ test('what was sent from 领航\'s page or its sessions is taken up as any turn:
     lead.say('告诉队列');
     await r.settle(lead);
     r.w.sendMode = 'turn';
-    r.w.turn(d, { status: 'running', prompt: '先别动迁移' });
+    r.w.turn(d, { status: 'running', prompt: '先别动迁移', instruction: {source:'relay', queueId:r.w.queued.at(-1).followUp.id} });
     done(d, '好的，先不动。还有别的吗？');
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
     await r.settle(lead);

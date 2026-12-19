@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeLog } from './history.js';
-import { record, text, type Conversation, type ConversationFork, type RecordValue, type Status, type Turn } from './state.js';
+import { messageOrigin, record, text, type Conversation, type ConversationFork, type RecordValue, type Status, type Turn } from './state.js';
 import { applyEvent, releaseHeld } from './tasks.js';
 
 type Raw = RecordValue;
@@ -34,6 +34,7 @@ const TO_PYTHON: Readonly<Record<Status, string>> = {
 
 /** Node-only Task fields, kept under the Task's "node" key. */
 interface NodeFields {
+  instruction?: Turn['instruction'];
   launchedAt?: string; controlReady?: boolean; logOffset?: number; cancelRequested?: boolean; error?: string; requestedModel?: string; requestedEffort?: string; checkRound?: number; role?: 'review' | 'review-feedback' | 'accept'; sentAt?: string;
   /** Turn.asked: when each wait began, by its request id. */
   asked?: Record<string, string>;
@@ -220,7 +221,7 @@ export class WorkspaceStore {
       controlToken: text(raw.sdk_control_token) || undefined, controlReady: node.controlReady,
       logOffset: node.logOffset ?? Number(raw.sdk_source_offset ?? 0), launchedAt: node.launchedAt, cancelRequested: node.cancelRequested,
       ...(node.requestedEffort ? { requestedEffort: node.requestedEffort } : {}),
-      ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
+      ...(node.checkRound ? { checkRound: node.checkRound } : {}), ...(node.role ? { role: node.role } : {}), ...(node.instruction ? { instruction: messageOrigin(node.instruction) } : {}), ...(node.sentAt ? { sentAt: node.sentAt } : {}),
       ...(node.asked && typeof node.asked === 'object' ? { asked: openWaits(node.asked) } : {}),
     };
     let content = '';
@@ -320,7 +321,7 @@ export class WorkspaceStore {
     try { logSize = statSync(this.logPath(turn.id)).size; } catch { /* no log yet */ }
     const node: NodeFields = {
       launchedAt: turn.launchedAt, controlReady: turn.controlReady, logOffset: turn.logOffset, cancelRequested: turn.cancelRequested,
-      error: turn.error, requestedModel: turn.requestedModel, requestedEffort: turn.requestedEffort, checkRound: turn.checkRound, role: turn.role, sentAt: turn.sentAt,
+      error: turn.error, requestedModel: turn.requestedModel, requestedEffort: turn.requestedEffort, checkRound: turn.checkRound, role: turn.role, sentAt: turn.sentAt, instruction: turn.instruction,
       asked: turn.asked,
     };
     const finished = turn.status === 'done' || turn.status === 'failed' || turn.status === 'cancelled';

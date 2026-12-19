@@ -50,7 +50,13 @@ export type LeadQuestion = Question & { readonly lean?: string };
 export interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
 /** One thing 领航 looked at itself to check something: a command it ran in its 工作间 (or what it read, listed, searched there) and what that showed; `screenshot`: a picture a conversation sent, opened with read_file. */
 export interface Evidence { readonly screenshot?: string; readonly command: string; readonly output: string }
-export interface Did extends Base {
+export interface SendReceipt {
+  turnId: string;
+  toolId?: string;
+  followUp?: { id: string; createdAt: string };
+}
+export interface Did extends Base, SendReceipt {
+  readonly relayFor?: string;
   readonly type: 'did';
   /** `send`: words the user had 领航 pass on; the conversation shows them as the user's. */
   /** `skip`: only on lines an older version wrote (an offer of the conversation's it left alone); shown as history. */
@@ -167,7 +173,7 @@ export interface Ask extends Base {
 /** What 领航 comes to the user with by itself. */
 export type Proactive = 'brief' | 'patrol' | 'alarm';
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string;
+export type LeadItem = (Base & { type: 'model_use'; requests: number }) | (Base & { type: 'relayEnd'; conversationId: string; queueId: string; reason: string }) | (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string;
     /** (`lead`.) For the task's record only: nothing to decide, no result to use, not stuck. Kept in the thread, shown in 完整来往 and on the task, never in the main thread. */
     readonly quiet?: true; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
@@ -175,7 +181,7 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
     /** (A user's line.) Taken back before anything read it (`routed`): its words are gone, and neither App shows it. */
     readonly withdrawn?: true;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
-    readonly proactive?: Proactive })
+    readonly waitId?: string; readonly deliveryVersion?: string; readonly proactive?: Proactive })
   | Did | Ask | Intent
   | (Base & {readonly type: 'outbound'; readonly key: string})
   /**
@@ -192,7 +198,7 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    * said to it (answer_card); `elsewhere`: answered in the conversation itself, or no longer waiting. Lines written before `lead`
    * was kept say `user` for both.
    */
-  | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere';
+  | (Base & { readonly type: 'resolved'; readonly receipt?: string; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere';
     /** (`elsewhere`.) How the card came to need no answer: see `ClosedHow`. None on lines an older version wrote. */
     readonly how?: ClosedHow;
     /** (A `decide` card.) Files of the user's given with the answer: the task's session may hand them on with what it says. */
@@ -290,6 +296,8 @@ export interface LeadConversation {
 }
 export interface LeadProject {
   readonly id: string;
+  /** Verifiable aliases for the project (configured alias, README heading, package/repo/dir name). */
+  readonly aliases?: readonly string[];
   /**
    * Accounts that can hold a conversation here, with how full each one's fullest usage window is (null: unknown).
    * `paid`: signed in with keys from the environment, maybe billed by use: new work never moves to it on its own.
@@ -322,7 +330,7 @@ export interface LeadHost {
   readonly untouchedBranch?: (id: string, jobId: string) => Promise<boolean>;
   answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
   /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
-  send(conversationId: string, text: string, attachments?: readonly string[]): Promise<string>;
+  send(conversationId: string, text: string, attachments?: readonly string[], source?: 'relay' | 'card' | 'lead'): Promise<SendReceipt>;
   /**
    * Accepts a job: its agent merges it. A delivery job (jobs.ts `delivers`) needs the decision it is accepted on (`binding`:
    * its target, candidate commit and range), checked against how it stands now: anything changed throws `StaleDelivery`.

@@ -13,9 +13,10 @@ import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
 import { changeLessons, experience, type Lesson } from './lead-lessons.js';
-import { newWatch, type Watch } from './lead-watch.js';
+import { newWatch, outstanding, samePull, type CIWait, type Watch } from './lead-watch.js';
 import { riskLevel, branchStand, delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
 import { checkDependency, dependencies } from './lead-dependencies.js';
+import { masked } from './fixed-rules.js';
 import { address } from './lead-routing.js';
 import { acknowledge, humanStep, checklist, currentCriteria, revise, type TaskInput, decideItem, evaluate, requirements, revisionOf, taskGoal, type Agreement } from './lead-agreement.js';
 import { archived, archiveRoot } from './lead-archive.js';
@@ -67,6 +68,9 @@ type NoteKind = 'you' | 'lead' | 'check';
 interface Task extends Progress, Agreement {
   waits?: Record<string,string>;
   watch?:Watch;
+  ciWait?: CIWait;
+  waitOnly?: boolean;
+  lateTurns?: Record<string,string>;
   // Keep delivery receipts even when the watch is disabled and enabled again.
   watchReceipts?: { project:string; failures:string[]; repairs:string[] };
   createdAt?: string;
@@ -202,6 +206,11 @@ function create(goal: string, channel: string, project: string, key = id(), titl
     state: 'later', conversations: [], history: [], pinned: false, updated: '' };
 }
 
+function blocksCompletion(t: Task) {
+  return outstanding(t.ciWait) || (t.ciWait?.status === 'reported' && !t.ciWait.passed &&
+    /(?:CI|持续集成|测试).{0,12}(?:通过|全绿|成功)/i.test([t.outcome, JSON.stringify(t.criteria)].join(' ')));
+}
+
 export class LeadBoard {
   private data: Data;
   private readonly file: string;
@@ -299,6 +308,53 @@ export class LeadBoard {
     return this.learned.result;
   }
   lessons(project:string) { return this.insights().lessons.filter(l=>!l.stale && l.project===project); }
+  waits() { return this.data.tasks.filter(t => t.ciWait); }
+
+  // No automatic repair may race an explicit read-only request for this PR.
+  repairConflict(url: string) {
+    return this.data.tasks.some(t => t.state === 'active' && t.watch?.mode === 'repair' && samePull(url,t.watch.url));
+  }
+
+  holdRepairs(url: string) {
+    const data = structuredClone(this.data);
+    for (const t of data.tasks) {
+      if (t.state !== 'active' || t.watch?.mode !== 'repair' || !samePull(url,t.watch.url) || t.watch.repairHeld) continue;
+      t.watch = {...t.watch,id:randomUUID(),repairHeld:true};
+      log(t,'用户要求只读，已暂停此 PR 的自动修复。请重新选择巡查方式。',undefined,'you');
+    }
+    this.write(data);
+  }
+
+  registerWait(taskId: string | undefined, wait: CIWait, previous?: string) {
+    const data = structuredClone(this.data);
+    const current = data.tasks.find(t => t.id === taskId);
+    if (taskId && (!current || current.state !== 'active' || current.paused || current.project !== wait.project ||
+        current.channel !== wait.channel || current.ciWait?.id !== previous)) throw new BoardError('目标任务或等待已变化，请重新确认。');
+    const t = current ?? create('只读跟进 ' + wait.url, wait.channel || projectChannel(wait.project), wait.project, id(), '等待 PR #' + wait.url.split('/').at(-1) + ' 测试');
+    if (!current) {
+      t.state = 'active';
+      t.waitOnly = true;
+      data.tasks.push(t);
+    }
+    t.ciWait = wait;
+    log(t, wait.label, undefined, 'you');
+    this.write(data);
+    return t.id;
+  }
+
+  updateWait(taskId: string, id: string, expected: CIWait['status'], next: CIWait) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(item => item.id === taskId);
+    if (!t || t.paused || t.state !== 'active' || t.ciWait?.id !== id || t.ciWait.status !== expected || t.project !== next.project) return false;
+    t.ciWait = next;
+    if (next.status === 'reported') {
+      log(t,next.result!,undefined,'lead');
+      if (t.waitOnly) { t.state = 'done'; t.completedAt = new Date().toISOString(); }
+    }
+    this.write(data);
+    return true;
+  }
+
   hasWatches() { return this.data.tasks.some(t=>t.state==='active' && t.watch && !t.paused); }
   updateWatch(key:string, watch:Watch) {
     const data=structuredClone(this.data);
@@ -346,6 +402,35 @@ export class LeadBoard {
   linked(conversation: string) {
     return this.data.tasks.find(t => t.conversations.includes(conversation) && !t.retired?.includes(conversation) && t.state !== 'done');
   }
+  /** Custom single-project channel names as user-authored aliases for their project. */
+  channelAliases(): ReadonlyMap<string, readonly string[]> {
+    const map = new Map<string, string[]>();
+    for (const c of this.data.channels) {
+      if (c.projects.length !== 1 || !c.name.trim()) continue;
+      const id = c.projects[0]!;
+      if (c.name.trim().toLowerCase() === id.toLowerCase()) continue;
+      let list = map.get(id);
+      if (!list) { list = []; map.set(id, list); }
+      list.push(c.name.trim());
+    }
+    return map;
+  }
+  /** Most recently used eligible project from recent tasks in this channel (within `withinMs`), or ''. */
+  recentProject(channel: string, eligible: readonly string[], withinMs: number, now = Date.now()): string {
+    const allowed = new Set(eligible);
+    let best = '';
+    let bestAt = -Infinity;
+    for (const t of this.data.tasks) {
+      if (!t.project || !allowed.has(t.project)) continue;
+      if (channel && t.channel !== channel) continue;
+      if (t.state === 'suggested' || (t.state === 'later' && !t.conversations.length)) continue;
+      const at = Date.parse(t.updated || t.createdAt || '');
+      if (!Number.isFinite(at) || now - at > withinMs || at < bestAt) continue;
+      bestAt = at;
+      best = t.project;
+    }
+    return best;
+  }
   /** Candidate IDs for a project question, pinned projects first, retaining the host's order within each group. */
   projectOptions(ids: readonly string[]): string[] {
     const pinned = new Set(this.data.pinnedProjects);
@@ -384,6 +469,11 @@ export class LeadBoard {
       if (t.waits?.[replace.id]) {
         t.waits[conversation.id] = t.waits[replace.id]!;
         delete t.waits[replace.id];
+      }
+      if (t.watch?.branch?.worker === replace.id) {
+        t.watch = {...t.watch,mode:'read',branch:undefined,id:randomUUID()};
+        t.confirm = true;
+        log(t,'旧分支的修复授权已结束，仅保留只读关注。',undefined,'lead');
       }
       (t.retired ??= []).push(replace.id);
       (t.handedOff ??= {})[replace.id] = {...replace, previous:true, canHandoff:false};
@@ -724,10 +814,30 @@ export class LeadBoard {
     this.write(data);
     return after.failed;
   }
+  // A new user conversation on a retired thread is unrelated. Only record late
+  // receipts explicitly stamped for this task. Keep their content out of the new worker.
+  recordRetired(ids?: ReadonlySet<string>) {
+    let data: Data | undefined;
+    for (const task of this.data.tasks) for (const key of task.retired ?? []) {
+      if (task.state !== 'active' || (ids && !ids.has(key))) continue;
+      const turn = this.host.turns(key).findLast(t => t.instruction?.task === task.id && !active(t) && t.instruction.source !== 'user');
+      if (!turn || turn.id === task.handedOff?.[key]?.turn || task.lateTurns?.[key] === turn.id) continue;
+      const history = this.host.turns(key);
+      if (history.findIndex(t=>t.id===turn.id) <= history.findIndex(t=>t.id===task.handedOff?.[key]?.turn)) continue;
+      data ??= structuredClone(this.data);
+      const current = data.tasks.find(t=>t.id===task.id)!;
+      (current.lateTurns ??= {})[key]=turn.id;
+      log(current,'「'+(task.handedOff?.[key]?.name || '原对话')+'」迟到的报告仅存原对话，分工已交接，未计入验收。',undefined,'lead');
+    }
+    if (data) this.write(data);
+  }
+
   transfer(id: string, conversation: string) {
     const t = this.task(id);
     const c = this.host.conversations().find(c => c.id === conversation);
     if (!t || t.state !== 'active' || !c || this.linked(conversation)?.id !== id) throw new BoardError('请选择当前任务的执行对话');
+    if (this.host.queued?.(conversation).length) throw new BoardError('原对话有排队消息，请先处理后再交接');
+    if (this.host.turns(conversation).some(t=>active(t) || t.permission)) throw new BoardError('请先处理原对话的执行或审批');
     const output = this.output(c);
     const checkout = this.checkout(t,c.id);
     if (output.running || output.permission || (this.host.job(c.id) && !checkout) || c.attention) throw new BoardError('请先处理执行、审批或分支');
@@ -735,7 +845,11 @@ export class LeadBoard {
     const step = this.stepOf(t,conversation,this.host.job(conversation)?.job);
     const findings = step?.next === 'changes' && step.review ? '\n' + reviewEvidence(step.review) : '';
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
-      message:handoff([t.goal, requirements(t)].filter(Boolean).join('\n'),t.assignments?.[conversation],output.result,output.files) + findings };
+      message:masked(handoff([t.goal, requirements(t)].filter(Boolean).join('\n'),t.assignments?.[conversation],output.result,output.files,{
+        head:this.host.job(c.id)?.job.candidate?.head, remaining:t.steps?.filter(s=>!s.done && s.by===conversation).map(s=>s.text),
+        wait:t.ciWait && outstanding(t.ciWait) ? t.ciWait.label : undefined, next:t.next,
+        dependency:this.waitingOn(c.id)?.reason, task:t.title,
+      }) + findings) };
   }
   /**
    * A part dispatched for an answer only (its turns read-only) whose conversation the user's own words have since reached: typed
@@ -822,12 +936,16 @@ export class LeadBoard {
       this.write(data);
       return t.id;
     }
-    if (pending.has(t.id) && !['pin', 'pause', 'stop', 'budget','watch','criterion'].includes(action)) throw new BoardError('领航还在处理这件事');
+    if (pending.has(t.id) && !['pin', 'pause', 'stop', 'budget','watch','criterion','cancel-wait'].includes(action)) throw new BoardError('领航还在处理这件事');
     const workers = currentIds(t);
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status)
       || (this.host.job(c.id) && !(action === 'done' && this.kept(t, c.id)))));
     let note = '';
+    if (t.waitOnly && !['pin','rename','pause','cancel-wait','stop','done'].includes(action)) throw new BoardError('只读跟进任务不能派工或修改范围');
     switch (action) {
+      case 'cancel-wait':
+        if (!t.ciWait || t.ciWait.id !== input.wait || !outstanding(t.ciWait)) throw new BoardError('本次等待已结束或已变更');
+        break;
       case 'convert': case 'link':
         if (!conv || t.state === 'done' || t.state === 'suggested') throw new BoardError('请选择未完成任务和已有对话');
         if (t.retired?.includes(conv.id)) throw new BoardError('该对话已交接，请选择接手的对话');
@@ -883,6 +1001,8 @@ export class LeadBoard {
           try { checkDependency(data.tasks,t,dependency); }
           catch (error) { throw new BoardError((error as Error).message); }
         }
+        if (input.mode === 'repair' && this.waits().some(other => outstanding(other.ciWait) && samePull(text(input.url),other.ciWait!.url)))
+          throw new BoardError('该 PR 正在只读等待，请先明确取消等待');
         const previous = t.watch;
         try { t.watch = newWatch(input, t.project, branch); }
         catch (error) { throw new BoardError((error as Error).message); }
@@ -920,6 +1040,7 @@ export class LeadBoard {
         if (t.state === 'suggested' || busy()) throw new BoardError('请先处理执行中的对话、审批或分支');
         t.snapshot = this.workers(t, new Map(this.host.conversations().map(c => [c.id,c])), new Map());
         if (t.snapshot.some(w => w.running)) throw new BoardError('请先处理执行中的对话');
+        if (verified && blocksCompletion(t)) throw new BoardError('约定的测试结果尚未满足');
         if (verified && (this.version(t.id) !== verified || t.confirm || !t.outcome || t.paused)) throw new BoardError('交付要求已变化');
         if (!verified) acknowledge(t, this.version(t.id), t.overall);
         t.completedAt = new Date().toISOString();
@@ -941,6 +1062,11 @@ export class LeadBoard {
         t.project = this.target(t.channel, text(input.project) || t.project, true);
         t.state = 'active'; t.paused = false; delete t.stopped; note = '交给领航 · ' + t.project; break;
       default: throw new BoardError('未知任务操作');
+    }
+    if (['cancel-wait','done','stop','later'].includes(action) && t.ciWait && outstanding(t.ciWait)) {
+      t.ciWait = {...t.ciWait, status:'cancelled', label:'已取消等待'};
+      if (t.waitOnly) { t.state = 'done'; t.completedAt = new Date().toISOString(); }
+      note = (note ? note + ' · ' : '') + '已取消等待，不再回报本次测试';
     }
     if (note) log(t, note, action === 'suggest' ? text(input.source).trim().slice(0, 300) || undefined : undefined, action === 'suggest' || verified ? 'lead' : 'you');
     this.write(data);
@@ -1016,7 +1142,7 @@ export class LeadBoard {
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : job ? 'wait' : c.status === 'done' ? 'review' : 'wait';
       return {id, branchPending, ...(reviewing && branchStand(job as Job, this.host.turns(id).at(-1)) === 'back' ? { reviewing: true } : {}), delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous,
-        canHandoff: !previous && !t.paused && !output.running && !permission && !c.attention && (!job || !!this.checkout(t,id)),
+        canHandoff: !previous && !t.paused && !output.running && !this.host.queued?.(id).length && !permission && !c.attention && (!job || !!this.checkout(t,id)),
         attention: c.attention || permission,
         name:c.name, project:c.projectId, account:c.account, state, question, ...output, ...(mark ? { mark } : {}), ...(delivery ? { delivery } : {})};
     });
@@ -1134,14 +1260,14 @@ export class LeadBoard {
       .map(t => t.id));
   }
 
-  view(list: LeadConversation[], facts: BoardFacts = NO_FACTS, only?: ReadonlySet<string>) {
+  view(list: LeadConversation[], facts: BoardFacts = NO_FACTS, only?: ReadonlySet<string>, reporting?: string) {
     this.deciding = facts.deciding ?? new Set();
     const byId = new Map(list.map(c => [c.id,c]));
     const last = new Map(this.lastMessage);
     const unfinished = new Set<string>();
     const written = this.written();
     const tasks = this.data.tasks.filter(t=>!only || only.has(t.id)).map(t => {
-      const {snapshot,handedOff,branchReviews,assignments,roundFor,retried,retired,overall,watchReceipts,waits,steps:planned,...fields} = t;
+      const {snapshot,handedOff,lateTurns,branchReviews,assignments,roundFor,retried,retired,overall,watchReceipts,waits,steps:planned,...fields} = t;
       const links = dependencies(this.data.tasks,t);
       const waiting = t.state === 'active' && links.find(d=>d.blocked);
       // (An older version's note for the task: carried into 记忆, no longer the task's.)
@@ -1185,11 +1311,12 @@ export class LeadBoard {
         || (!current.length ? '现在没有在推进的事' : !checks && branch ? '分支已交回，尚未合并' : facts.noCheck(t.id, version));
       const watched=t.watch?.mode==='repair' && t.watch.branch;
       const candidate=watched && this.host.job(watched.worker)?.job.candidate;
-      const waitForCI=!!(active && watched && (watched.revision!==t.revision || !candidate ||
+      const after = reporting && t.ciWait?.id === reporting ? {...t,ciWait:{...t.ciWait,status:'reported' as const}} : t;
+      const waitForCI=(active && blocksCompletion(after)) || !!(active && watched && (watched.revision!==t.revision || !candidate ||
         t.watch?.pull?.head!==candidate.head || t.watch.pull.ci!=='passed' || t.watch.pull.state==='closed'));
       const phaseBeforeCI: Phase | '' = active ? phaseOf({ card: !!asked, running: running > 0, arranging, attending, back, checked: assessment?.verdict ?? '', branch, stalled }) : '';
       const stopped = active && !!t.stopped;
-      const awaitingCI = !stopped && waitForCI && phaseBeforeCI==='accept';
+      const awaitingCI = !stopped && !t.paused && waitForCI && (t.waitOnly || phaseBeforeCI==='accept');
       const waitingOnly = waiting && !asked && !running && !arranging && !attending && !t.paused;
       const phase = stopped || awaitingCI || waitingOnly ? 'held' : phaseBeforeCI;
       const needsDecision = active && !!asked;
@@ -1211,7 +1338,7 @@ export class LeadBoard {
         : assessment && assessment.verdict !== 'ready' ? '核对没过：' + assessment.summary
         : assessment && branch ? '核对过了，分支还没合并' : current.some(w => w.state === 'missing') ? '有关联对话不可用' : stalled || '对话停下了，没有在推进';
       const guide = stopped ? (cancelling ? '已请求停止，仍有执行没有结束，请查看执行对话。' : '已停止。恢复自动推进后才会继续核对或交付。')
-        : waitingOnly ? waiting.reason : awaitingCI ? '等待当前分支的 CI 通过。若只需本地结果，可在设置巡查中关闭分支修复。'
+        : waitingOnly ? waiting.reason : awaitingCI && t.ciWait ? t.ciWait.label : awaitingCI ? '等待当前分支的 CI 通过。若只需本地结果，可在设置巡查中关闭分支修复。'
         : t.state === 'suggested' ? '这是领航的建议，你点了才开工。'
         : t.state === 'done' ? '已完成，随时可以回看成果。'
         : t.state === 'later' ? (t.conversations.length ? '放在稍后了，恢复后接着推进。' : '只是记下了，还没开工。')
@@ -1265,7 +1392,7 @@ export class LeadBoard {
       const line = stopped || awaitingCI || waitingOnly ? guide :(phase === 'ask' ? asked : phase === 'held' ? why : reviewing?.delivery?.stageLabel) || next || summary || t.history[0]?.text || '';
       // (As the `done` action holds it: nothing running, no approval pending, no branch left open.)
       const busy = !snapshot && current.some(w => w.attention || w.running || (w.state !== 'missing' && !!this.host.job(w.id) && !this.kept(t, w.id)));
-      const canVerify = active && !waiting && !stopped && back && !arranging && !facts.checking.has(t.id) && (current.length > 0 || !!t.summary || deliverables.length > 0);
+      const canVerify = active && !t.waitOnly && !waiting && !stopped && back && !arranging && !facts.checking.has(t.id) && (current.length > 0 || !!t.summary || deliverables.length > 0);
       const canFinish = !waiting && !t.stopped && (active || t.state === 'later') && !arranging && !busy;
       // Primary task action is derived from the same facts used by both clients.
       // The command handler still rechecks the task version and permissions.

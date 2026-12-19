@@ -106,10 +106,10 @@
     return item ?? null;
   };
   const clip = (text, size) => text.length > size ? text.slice(0, size) + '…' : text;
-  const openConversation = item => {
+  const openConversation = (item, turnId) => {
     const found = CF.findConversation(item.conversationId);
     if (!found) { CF.toast('这个对话已经不在了', { error: true }); return; }
-    CF.app.go({ name: 'chat', conversationId: found.id, projectId: found.projectId });
+    CF.app.go({ name: 'chat', conversationId: found.id, projectId: found.projectId, ...(turnId ? {turnId} : {}) });
   };
   const link = (text, run) => h('button.lead-link', { on: { click: event => CF.busy(event.currentTarget, run) } }, text);
   const evidence = list => list.map(item => h('dd', h('code', item.command), h('pre', item.output || '（没有输出）')));
@@ -514,21 +514,50 @@
   }
 
   // ── Actions shared by inline cards and drawer cards ──
+  const PROJECT_INLINE_LIMIT = 6;
+  const PROJECT_WHY_FALLBACK = '这句话没指明用哪个项目，请直接点选要在哪个项目执行。';
+  const projectWhyOf = item => whyOf(item) || (item.kind === 'projectChoice' ? PROJECT_WHY_FALLBACK : '');
+  const projectLeanOf = item => {
+    const lean = plain(item.lean ?? '');
+    return lean && item.options?.includes(lean) ? lean : '';
+  };
+  const projectOrder = item => {
+    const options = item.options ?? [];
+    const lean = projectLeanOf(item);
+    return lean ? [lean, ...options.filter(id => id !== lean)] : options;
+  };
+  const projectHint = item => item.kind === 'projectChoice' && (item.options?.length ?? 0) > PROJECT_INLINE_LIMIT
+    ? h('p.lead-project-hint', '共 ' + item.options.length + ' 个可选项目，点「选择项目」可搜索全部') : null;
+
   function projectControls(item) {
     const backend = CF.state.backendId;
-    const choose = h('button.btn.primary.small', { 'aria-haspopup': 'listbox', dataset: { projectAsk: item.id }, on: { click: () => {
+    const lean = projectLeanOf(item);
+    const ordered = projectOrder(item);
+    const visible = ordered.slice(0, PROJECT_INLINE_LIMIT);
+    const hasMore = ordered.length > PROJECT_INLINE_LIMIT;
+    const direct = visible.map(id => id === lean
+      ? h('button.btn.primary.small.lead-project-opt.rec', {
+        dataset: { projectOption: id },
+        on: { click: event => answer(event.currentTarget, item, { answers: { project: id } }) },
+      }, '按 ' + id + ' 项目', h('span.lead-q-mine', '建议'))
+      : h('button.btn.small.lead-project-opt', {
+        dataset: { projectOption: id },
+        on: { click: event => answer(event.currentTarget, item, { answers: { project: id } }) },
+      }, id));
+    const choose = hasMore ? h('button.btn.' + (lean ? 'soft' : 'primary') + '.small', { 'aria-haspopup': 'listbox', dataset: { projectAsk: item.id }, on: { click: () => {
       const root = choose.closest('.lead-drawer, .transcript, .lb-host') ?? choose.parentElement;
       const current = { choose, backend, root };
       current.picker = CF.picker(choose, {
-        items: item.options.map(id => ({ id, label: id })), title: item.asked, className: '.lead-project-picker',
+        items: ordered.map(id => ({ id, label: id, ...(id === lean ? { hint: '建议', selected: true } : {}) })), title: item.asked, className: '.lead-project-picker',
         placeholder: '搜索项目', empty: '没有匹配的项目', onPick: option => {
           if (backend === CF.state.backendId) void answer(current.choose, item, { answers: { project: option.id } });
         },
         onClose: () => { if (projectPicker === current) projectPicker = null; },
       });
       projectPicker = current;
-    } } }, CF.icon('folder', 14), '选择项目', CF.icon('down', 12));
-    return [choose, h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: '取消' }) } }, '取消')];
+    } } }, CF.icon('search', 13), '选择项目', CF.icon('down', 12)) : null;
+    const cancel = h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: '取消' }) } }, '取消');
+    return [...direct, ...(choose ? [choose] : []), cancel];
   }
 
   // Keep the search field and its list in place while their card is drawn again.
@@ -625,19 +654,21 @@
    * was asked), 领航's view, why the user is asked, what can be done about it, and what the conversation itself wanted, folded.
    */
   function pendingAskNode(item) {
-    const why = whyOf(item);
+    const isProject = item.kind === 'projectChoice';
+    const why = isProject ? projectWhyOf(item) : whyOf(item);
     const simple = item.kind === 'question' && compactView();
     const questions = item.questions ?? [];
     const options = givenOptions(item);
     const lean = plain(item.lean ?? '');
-    const quick = item.kind === 'projectChoice' ? projectControls(item) : !questions.length
+    const projectLean = isProject ? projectLeanOf(item) : '';
+    const quick = isProject ? projectControls(item) : !questions.length
       ? options.map((option, index) => optionButton(item, option, index, index === 0))
       : questions.length === 1 && !questions[0].multiSelect
         ? questions[0].options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [questions[0].question]: option.label } }) } }, option.label, questions[0].lean && index === 0 ? h('span.lead-q-mine', '建议') : null))
         : [];
     const follow = followButton(item);
     if (follow && !quick.length && questions.length <= 1) follow.classList.add('primary');
-    const details = h('button.btn.' + (questions.length > 1 ? 'primary' : 'soft') + '.small', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, questions.length > 1 ? '逐件定（' + questions.length + ' 件）' : '看详情');
+    const details = isProject ? null : h('button.btn.' + (questions.length > 1 ? 'primary' : 'soft') + '.small', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, questions.length > 1 ? '逐件定（' + questions.length + ' 件）' : '看详情');
     const typeBtn = item.free ? h('button.btn.ghost.small.type', { on: { click: () => startReply(item) } }, '打字回它') : null;
     const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
     const rule = ruleTick(item);
@@ -651,9 +682,11 @@
       // A 定时 card is confirmed on what it says: all of it, not clipped.
       item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', toolSaid(item) || item.title || (simple ? '' : LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
       toolArgs(item, () => card.replaceWith(pendingAskNode(item))),
-      item.lean && !(simple && !questions.length && options.includes(lean)) ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
+      item.impact ? h('p.lead-reason',item.impact) : null,
+      item.lean && !projectLean && !(simple && !questions.length && options.includes(lean)) ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
       grantSaid(item),
-      why ? h('p.lead-reason', (item.lean && !simple ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
+      why ? h('p.lead-reason', (item.lean && !simple && !isProject ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
+      projectHint(item),
       turnFiles(item),
       rule,
       h('div.lead-actions', quick, follow, details, typeBtn, mine, knownButton(item)),
@@ -670,12 +703,13 @@
   const compactView = () => view()?.board && !fullHistory && !onlyConv;
   /**
    * Whether a waiting card is answered right where it came up (as on the phone, lead_screen.dart `_AskLine.inline`): a question (its box
-   * is on the card here), or what to do next in work already allowed (停下来等你定 / 这一轮失败了) as a plain choice with nothing to tick.
-   * Anything that grants something (批准 an operation, a project or a schedule with its account and rights, a grant, more budget, a tool,
-   * a merge) stays one line that opens the card whole, with its evidence and version-bound controls together.
+   * is on the card here), projectChoice (pick directly on the card), or what to do next in work already allowed (停下来等你定 / 这一轮失败了)
+   * as a plain choice with nothing to tick. Anything that grants something (批准 an operation, a project or a schedule with its account and
+   * rights, a grant, more budget, a tool, a merge) stays one line that opens the card whole, with its evidence and version-bound controls together.
    */
   const INLINE_KINDS = new Set(['finished', 'failed']);
   const answersInline = item => !item.archived && !item.dismissed && !item.delivery && !item.tool && (item.kind === 'question'
+    || item.kind === 'projectChoice'
     || (INLINE_KINDS.has(item.kind) && !item.questions?.length && !item.tick
       && item.options?.length > 0 && item.options.length <= 3 && item.options.every(option => option.length <= 8)
       // Only 我去看 offered: the answer is words, so it is one line that opens the card.
@@ -685,7 +719,7 @@
   }
   function askNode(item) {
     if (item.resolved) return item.alert ? alertRow(item) : waitLines && compactView() ? decidedLine(item) : resolvedRow(item);
-    return !waitLines ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
+    return !waitLines || (item.kind === 'projectChoice' && !item.archived && !item.dismissed) ? pendingAskNode(item) : view()?.board ? inlineAsk(item) : waitingRow(item);
   }
 
   /**
@@ -821,14 +855,16 @@
 
   /** A waiting card unfolded inside the unified drawer. */
   function panelCard(item) {
-    const why = whyOf(item);
+    const isProject = item.kind === 'projectChoice';
+    const why = isProject ? projectWhyOf(item) : whyOf(item);
+    const projectLean = isProject ? projectLeanOf(item) : '';
     const quote = quoteOf(item);
     const questions = item.questions ?? [];
     const picked = pickedAnswers(item);
     const ready = Object.keys(picked).length === questions.length;
     const submit = questions.length ? h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } },
       questions.length > 1 ? '提交回答（' + Object.keys(picked).length + '/' + questions.length + '）' : '就这样回它') : null;
-    const given = item.kind === 'projectChoice' ? projectControls(item) : givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
+    const given = isProject ? projectControls(item) : givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const cardKind = kindOf(item);
     const kindNode = item.dismissed ? h('span.kind.done', '已收起')
       : item.kind === 'failed' ? h('span.kind.bad', cardKind || '失败了')
@@ -842,7 +878,8 @@
         grantSaid(item),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
-        item.lean ? h('p.why.lean', h('b', '我的建议'), '：' + item.lean) : null,
+        item.lean && !projectLean ? h('p.why.lean', h('b', '我的建议'), '：' + item.lean) : null,
+        projectHint(item),
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
         item.title && !ownAsk(item) && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
@@ -867,7 +904,7 @@
   /** A resolved (or standalone) card whole in the unified drawer. */
   function drawerBody(item) {
     const resolved = item.resolved;
-    const why = whyOf(item);
+    const why = item.kind === 'projectChoice' ? projectWhyOf(item) : whyOf(item);
     const quote = quoteOf(item);
     const pendingCount = waitingAsks(view()).length;
     const section = (title, ...body) => h('section', h('h4', title), body);
@@ -882,6 +919,7 @@
       h('div.db',
         item.kind === 'tool' ? section('参数', toolArgs(item)) : ownAsk(item) ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
+        item.impact ? section('影响范围', h('p',item.impact)) : null,
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
@@ -1349,8 +1387,11 @@
         })}}, '停止') : null;
       if (time && stop) time.append(stop);
       const message = h('div.user-msg', origin ? h('div.lead-origin',origin) : null, attachmentList(item.attachments), item.text ? CF.userWords(item.text, time) : null, time ?? stop);
-      if (!item.progress?.length) return message;
-      return h('div.lead-request', { dataset: { message: item.id } }, message, progressOf(item));
+      if (!item.progress?.length && !item.relays?.length && !item.ciStatus) return message;
+      return h('div.lead-request', { dataset: { message: item.id } }, message,
+        item.ciStatus ? h('small',item.ciStatus) : null,
+        (item.relays || []).map(row => link(row.conversation + ' · ' + row.label, () => openConversation(row,row.turnId))),
+        item.progress?.length ? progressOf(item) : null);
     }
     if (item.type === 'thinking') return h('div.running-status.lead-thinking', {role:'status'},
       h('span.lead-compass', CF.icon('leadCompass',18)), '思考中…');

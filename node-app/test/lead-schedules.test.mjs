@@ -67,7 +67,8 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     id = made.id;
     assert.deepEqual([made.projectId, made.account, made.job, 'merge' in made, made.label, made.title, made.prompt], ['web', 'codex-a', true, false, '每天 12:00', '每日 PR 审查', '审查打开的 PR，列出问题']);
     assert.ok((await items()).some(item => item.type === 'note' && /建好了定时「每日 PR 审查」：每天 12:00/.test(item.text)));
-    assert.equal((await env.post('lead/asks/' + card.id, { answer: CONFIRM })).status, 409);
+    assert.deepEqual((await env.post('lead/asks/' + card.id, { answer: CONFIRM })).body, { accepted:true, alreadyProcessed:true });
+    assert.equal((await list()).length, 1);
 
     // It sees them; a new time and on/off are done without a card.
     assert.match(await say('列出定时'), new RegExp('好了：- ' + id + '「每日 PR 审查」【web · codex-a】每天 12:00，下次 .*独立分支（领航不合并）：审查打开的 PR'));

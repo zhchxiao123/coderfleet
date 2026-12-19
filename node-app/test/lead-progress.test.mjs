@@ -520,3 +520,32 @@ test('test scope is visible evidence context, never a substitute for evidence or
   assert.equal(review(turn,{...input,ui:'unconfirmed'},[]).unconfirmed,'界面尚未验证');
   assert.equal(review(turn,{...input,unconfirmed:'约定的真机测试缺失'},[],['phone.png']).unconfirmed,'约定的真机测试缺失');
 });
+
+test('handoff checks the queue, retains a pinned wait, masks secrets and records late work once',async t=>{
+  const {r,lead,id,c,finish,task}=await launched(t);
+  r.host.readPull=async()=>({state:'open',head:'b'.repeat(40),ci:'pending'});
+  lead.say('只等 https://github.com/example/demo/pull/3 的 CI，30 分钟后告诉我',[],{taskId:id});
+  await r.settle(lead);
+  const wait = task().ciWait;
+  assert.equal(wait.status,'waiting');
+  const move={action:'handoff',id,conversation:c.id};
+  finish('已查到复现步骤\nDB_PASSWORD=hunter2hunter2');
+  r.w.waiting = {[c.id]:[{id:'not-started'}]};
+  assert.throws(()=>lead.boardAction(move),/排队/);
+  r.w.waiting = {};
+  lead.boardAction(move);
+  await r.settle(lead);
+  const worker=task().conversations[0];
+  const prompt=r.w.turns[worker][0].prompt;
+  assert.doesNotMatch(prompt,/hunter2/);
+  assert.match(prompt,/bbbbbbbbbb/);
+  assert.match(prompt,/回报/);
+  assert.equal(task().ciWait.id,wait.id);
+  r.w.turn(c,{answer:'旧分工的迟到报告',instruction:{task:id,source:'lead'}});
+  const next=r.lead();
+  await r.scans(next,3);
+  const current=next.view().board.tasks[0];
+  assert.equal(current.history.filter(line=>line.text.includes('迟到')).length,1);
+  assert.equal(current.workers[0].previous,true);
+  assert.equal(current.workers[1].running,true);
+});

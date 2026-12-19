@@ -141,7 +141,29 @@ export type Decision = 'allow' | 'deny';
 export type Status = 'queued' | 'starting' | 'running' | 'done' | 'failed' | 'cancelled';
 /** How a wait of a turn (an approval, a question) ended. */
 export type PermissionEnd = 'approved' | 'answered' | 'denied' | 'timed_out' | 'cancelled';
+// Written only by the backend. A queued instruction retains the limits of its original sender.
+export interface MessageOrigin {
+  source: 'user' | 'lead' | 'relay' | 'card' | 'schedule' | 'system' | 'legacy';
+  readOnly?: boolean;
+  task?: string;
+  managed?: boolean;
+  project?: string;
+  account?: string;
+  checkout?: string;
+  queueId?: string;
+}
+export function messageOrigin(value: unknown): MessageOrigin {
+  const row = record(value);
+  const source = row.source;
+  if (source !== 'user' && source !== 'lead' && source !== 'relay' && source !== 'card' &&
+      source !== 'schedule' && source !== 'system' && source !== 'legacy') return {source:'legacy',readOnly:true};
+  return {source, readOnly: row.readOnly === true, managed: row.managed === true,
+    project: text(row.project) || undefined, task: text(row.task) || undefined,
+    account: text(row.account) || undefined, checkout: text(row.checkout), queueId: text(row.queueId) || undefined};
+}
+
 export interface Turn {
+  readonly instruction?: MessageOrigin;
   readonly id: string;
   /** `node`: launched by this service; `python`: a Python task, shown read-only. */
   origin?: 'node' | 'python';

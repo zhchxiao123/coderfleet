@@ -237,11 +237,8 @@ void main() {
     expect(line((t) => t.startsWith('「把项目页的列表去重」')), findsNothing);
     final rows = Platform.environment['CF_DELIVERY_SHOTS'] ?? '';
     if (rows.isNotEmpty) {
-      // The sheet opens half way; pull it up, then scroll its list to the two job rows.
-      await tester.drag(find.textContaining('要你定的事').first, const Offset(0, -500));
-      await settle(tester, 2);
-      await tester.dragUntilVisible(line((t) => t.startsWith('核对还有没确认的部分')).first, find.byType(Scrollable).last, const Offset(0, -200));
-      await settle(tester, 2);
+      // Position the actual row independently of the sheet's heading and opening height.
+      await reveal(tester, line((t) => t.startsWith('核对还有没确认的部分')).first);
       await screenshot(tester, '$rows/phone-08-waiting-rows-titles.png');
     }
     // A card that offers no merge says to look, not 要你定合并.
@@ -278,12 +275,15 @@ void main() {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
+    String stageTitle(FakeBackend b) => (b.lead!['board']['tasks'] as List).first['title'] as String;
     Future<void> taskPage(FakeBackend b, String shot, {bool scroll = true}) async {
       await pumpApp(tester, b);
       await workspacePage(tester, '任务');
-      await tester.tap(find.text(title).first);
+      await tester.tap(find.text(stageTitle(b)).first);
       await settle(tester);
       await screenshot(tester, '$shots/$shot-top.png');
+      await tester.tap(find.text('交付与验收'));
+      await settle(tester);
       if (scroll) {
         if (find.text('成果').evaluate().isNotEmpty) await reveal(tester, find.text('成果').first);
         await screenshot(tester, '$shots/$shot.png');
@@ -297,9 +297,11 @@ void main() {
     b = await stage('04-decide');
     await pumpApp(tester, b);
     await workspacePage(tester, '任务');
-    await tester.tap(find.text(title).first);
+    await tester.tap(find.text(stageTitle(b)).first);
     await settle(tester);
-    await tester.tap(find.text('分支交付').first);
+    final decision = find.widgetWithText(ListTile, (b.lead!['board']['tasks'] as List).first['inbox'].first['title'] as String);
+    await reveal(tester, decision);
+    await tester.tap(decision);
     await settle(tester);
     final other = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('other:'));
     if (other.evaluate().isNotEmpty) { await tester.tap(other.first); await settle(tester); }
