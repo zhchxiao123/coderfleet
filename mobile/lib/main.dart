@@ -9,13 +9,15 @@ import 'src/state.dart';
 import 'src/ui/connect_screen.dart';
 import 'src/ui/conversations_screen.dart';
 import 'src/ui/theme.dart';
+import 'src/ui/window_controls.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   if (defaultTargetPlatform == TargetPlatform.iOS) listenForTransparencyChanges();
   final state = AppState(store: SecureProfileStore());
   state.load();
-  runApp(CoderFleetApp(state: state, notifier: LocalNotifier()));
+  final app = CoderFleetApp(state: state, notifier: LocalNotifier());
+  runApp(defaultTargetPlatform == TargetPlatform.iOS ? WindowControls.watch(app) : app);
 }
 
 class CoderFleetApp extends StatelessWidget {

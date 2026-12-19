@@ -472,6 +472,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.2"
+  ios_window_control_layout:
+    dependency: "direct main"
+    description:
+      name: ios_window_control_layout
+      sha256: "7ba7add276e8218bc4d98d711c53cffba065113b57e0c336e06a78c7f410acb2"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.6.0"
   jni:
     dependency: transitive
     description:

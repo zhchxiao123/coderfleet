@@ -10,6 +10,7 @@ import '../models.dart';
 import '../ssh.dart';
 import '../version.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 
 class DeployScreen extends StatefulWidget {
   const DeployScreen({super.key, required this.id});
@@ -161,7 +162,7 @@ class _DeployState extends State<DeployScreen> {
   Widget build(BuildContext context) {
     final checked = verified != null, busy = status != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('添加服务器')),
+      appBar: WindowAppBar(context, AppBar(title: const Text('添加服务器'))),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

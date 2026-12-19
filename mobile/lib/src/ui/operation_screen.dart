@@ -7,6 +7,7 @@ import '../backend.dart';
 import '../models.dart';
 import '../management.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 
 Future<bool> confirmAction(BuildContext context, String title, String message, {String action = '确认', bool danger = false}) async =>
     await showDialog<bool>(
@@ -86,7 +87,7 @@ class _OperationState extends State<OperationScreen> {
   Widget build(BuildContext context) {
     final running = item == null || item?['status'] == 'running';
     return Scaffold(
-      appBar: AppBar(title: Text('操作记录 · ${item?['target'] ?? ''}')),
+      appBar: WindowAppBar(context, AppBar(title: Text('操作记录 · ${item?['target'] ?? ''}'))),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

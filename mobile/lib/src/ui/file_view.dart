@@ -15,6 +15,7 @@ import '../backend.dart';
 import '../models.dart';
 import 'html_view.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 import 'video_view.dart';
 
 export 'html_view.dart' show HtmlPreview, allowHtmlNavigation, htmlFramePolicy, htmlPreviewBuilder, sandboxHtml;
@@ -137,7 +138,7 @@ class _ImageViewerState extends State<ImageViewer> {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
+        appBar: WindowAppBar(context, AppBar(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
           systemOverlayStyle: SystemUiOverlayStyle.light,
@@ -154,7 +155,7 @@ class _ImageViewerState extends State<ImageViewer> {
             )),
             IconButton(icon: const Icon(Icons.download_rounded), tooltip: '保存', onPressed: () => saveBytes(context, widget.name, widget.bytes)),
           ],
-        ),
+        )),
         body: GestureDetector(
           onDoubleTapDown: (details) => tapped = details.localPosition,
           onDoubleTap: toggle,
@@ -405,12 +406,12 @@ class _FileViewState extends State<FileView> {
         final file = snapshot.data;
         final textFile = file != null && file.kind == 'text';
         return Scaffold(
-          appBar: AppBar(title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
+          appBar: WindowAppBar(context, AppBar(title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
             if (textFile)
               IconButton(tooltip: '复制', onPressed: () => _copy(file.content), icon: const Icon(Icons.copy_rounded)),
             IconButton(tooltip: '下载', onPressed: saving ? null : _save,
                 icon: saving ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3)) : const Icon(Icons.download_rounded)),
-          ]),
+          ])),
           body: _body(context, snapshot, palette, note),
         );
       },

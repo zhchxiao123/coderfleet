@@ -16,6 +16,7 @@ import 'file_view.dart';
 import 'operation_screen.dart';
 import 'terminal_screen.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 import 'glass.dart';
 import 'sidebar.dart';
 

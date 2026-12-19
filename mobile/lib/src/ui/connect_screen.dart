@@ -12,6 +12,7 @@ import '../backend.dart';
 import '../state.dart';
 import 'deploy_screen.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 
 String newId() => List.generate(12, (_) => Random.secure().nextInt(16).toRadixString(16)).join();
 
@@ -125,7 +126,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Scaffold(
-      appBar: widget.canClose ? AppBar(title: const Text('添加后端')) : null,
+      appBar: widget.canClose ? WindowAppBar(context, AppBar(title: const Text('添加后端'))) : null,
       body: SafeArea(child: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(28), child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -182,7 +183,7 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
+        appBar: WindowAppBar(context, AppBar(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
           systemOverlayStyle: SystemUiOverlayStyle.light,
@@ -197,7 +198,7 @@ class _ScanScreenState extends State<ScanScreen> {
               },
             ),
           ],
-        ),
+        )),
         body: Stack(children: [
           MobileScanner(
             controller: _scanner,

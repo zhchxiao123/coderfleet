@@ -279,7 +279,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             child: Column(children: [
               Container(
                 height: kToolbarHeight,
-                padding: const EdgeInsets.only(left: 14, right: 6),
+                padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 14), right: 6),
                 decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                 child: Row(children: [
                   Expanded(child: Text('领航频道', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
@@ -358,7 +358,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             child: Column(children: [
               Container(
                 height: kToolbarHeight,
-                padding: const EdgeInsets.only(left: 14, right: 6),
+                padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 14), right: 6),
                 decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                 child: Row(children: [
                   Expanded(child: Text('任务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),

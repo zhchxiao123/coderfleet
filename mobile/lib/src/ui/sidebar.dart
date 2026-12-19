@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
@@ -13,6 +14,7 @@ import '../models.dart';
 import '../state.dart';
 import 'glass.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 
 enum Destination {
   compose,
@@ -30,6 +32,13 @@ enum Destination {
 }
 
 enum LayoutClass { compact, medium, expanded }
+
+const _railWidth = 54.0;
+
+// The slide-over has its own toolbar row above the list header.
+double dockHeaderLeft(BuildContext context, double normal) => dockSidebar(context)
+    ? max(normal, WindowControls.of(context).width - _railWidth)
+    : normal;
 
 /// Only the available window matters, including when the app shares the screen.
 LayoutClass layoutClassOf(BuildContext context) {
@@ -726,7 +735,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           offstage: !showRail,
           child: ExcludeFocus(
             excluding: !showRail,
-            child: SizedBox(width: 54, child: showRail ? widget.rail : null),
+            child: SizedBox(width: _railWidth, child: showRail ? widget.rail : null),
           ),
         ),
         // The docked list narrows into the rail's edge while the main pane widens with it; the list keeps
@@ -880,7 +889,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
               // scrim and the list: it closes what it opened, and turns a slide around mid-way.
               if (hasOverlay && _overlayShown)
                 Positioned(
-                  left: 0,
+                  left: max(MediaQuery.paddingOf(context).left, WindowControls.of(context).width - _railWidth),
                   top: MediaQuery.paddingOf(context).top,
                   width: kToolbarHeight,
                   height: kToolbarHeight,
@@ -1172,6 +1181,7 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> {
     if (closing) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.closeDrawer());
     }
+    final header = WindowAppBar(context, widget.appBar(rail));
     return Scaffold(
       key: _scaffold,
       backgroundColor: widget.backgroundColor,
@@ -1187,9 +1197,11 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> {
         widget.onDrawerChanged?.call(open);
       },
       extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
-      appBar: widget.appBar(rail),
+      appBar: header,
       body: Padding(
-        padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width >= 600 ? 20 : 0),
+        padding: EdgeInsets.symmetric(horizontal: hasRail(context) ? 20 : 0).copyWith(
+          top: widget.extendBodyBehindAppBar ? header.drop : 0,
+        ),
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
@@ -1256,6 +1268,8 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
     final p = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final manage = widget.feed.client.canManage;
+    final corner = WindowControls.of(context);
+    final safeTop = MediaQuery.paddingOf(context).top;
     final pendingTasks = board?.tasks.where((t) => t.needsDecision || t.status == 'wait').length ?? 0;
 
     return Material(
@@ -1282,7 +1296,7 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                   duration: motionOf(context, const Duration(milliseconds: 160)),
                   curve: Curves.easeOut,
                   builder: (context, on, _) => SizedBox(
-                    width: 54,
+                    width: _railWidth,
                     height: 44,
                     child: Stack(
                       alignment: Alignment.center,
@@ -1366,18 +1380,23 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
 
               return Column(
                 children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(10)),
-                    alignment: Alignment.center,
-                    child: Text(
-                      'CF',
-                      style: TextStyle(color: p.inkText, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                  // Let the window buttons take the brand's slot without losing navigation space.
+                  if (corner.width > 0)
+                    SizedBox(height: max(48, corner.height - safeTop))
+                  else ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(10)),
+                      alignment: Alignment.center,
+                      child: Text(
+                        'CF',
+                        style: TextStyle(color: p.inkText, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
+                    const SizedBox(height: 6),
+                  ],
                   railItem(CupertinoIcons.search, '搜索对话', Destination.search),
                   divider(),
                   Expanded(
@@ -1551,7 +1570,10 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              padding: EdgeInsets.only(
+                top: 4, bottom: 4,
+                left: max(0, WindowControls.of(context).width - MediaQuery.paddingOf(context).left - 4),
+              ),
               child: Row(
                 children: [
                   const SidebarButton(close: true),

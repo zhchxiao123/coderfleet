@@ -997,7 +997,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                   children: [
                     Container(
                       constraints: const BoxConstraints(minHeight: kToolbarHeight),
-                      padding: const EdgeInsets.only(left: 10, right: 4),
+                      padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 10), right: 4),
                       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                       child: Row(
                         children: [

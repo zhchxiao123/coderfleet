@@ -12,6 +12,7 @@ import '../models.dart';
 import '../management.dart';
 import 'operation_screen.dart';
 import 'theme.dart';
+import 'window_controls.dart';
 
 class TerminalScreen extends StatefulWidget {
   const TerminalScreen({super.key, required this.client, required this.path, required this.title});
@@ -130,13 +131,13 @@ class _TerminalState extends State<TerminalScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+    appBar: WindowAppBar(context, AppBar(
       title: Text(widget.title),
       actions: [
         IconButton(onPressed: copy, tooltip: '复制选中内容', icon: const Icon(Icons.copy)),
         IconButton(onPressed: paste, tooltip: '粘贴', icon: const Icon(Icons.paste)),
       ],
-    ),
+    )),
     body: SafeArea(
       child: Column(
         children: [
