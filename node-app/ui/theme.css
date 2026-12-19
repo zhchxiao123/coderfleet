@@ -1780,7 +1780,7 @@ input[type=time], input[type=number] {
 .lead-seg.lead-wait, .lead-seg { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .lead-seg.lead-wait::before { content: none; }
 .lead-seg:hover { background: var(--hover); }
-.lead-seg b { font-weight: 650; color: var(--ember-ink); }
+.lead-seg b { font-weight: 650; color: var(--ember-ink); font-variant-numeric: tabular-nums; }
 .lead-seg .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ember); }
 .lead-seg.zero, .lead-seg.lead-wait.zero { background: none; color: var(--text-3); font-weight: 500; }
 .lead-seg.zero b { color: var(--text-3); font-weight: 500; }

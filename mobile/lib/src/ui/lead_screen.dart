@@ -1365,15 +1365,25 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           actions: [
             if (view != null) ...[
               if (board != null)
-                // What waits for the user: a quiet icon when nothing does, an amber 等你 N capsule when something does.
+                // What waits for the user: a quiet icon when nothing does; plain ● 等你 N (ember dot + ink words + ember count, no fill) when something does.
                 view.countIn(_channel) > 0
-                    ? Center(child: Tooltip(message: '待办 ${view.countIn(_channel)}', excludeFromSemantics: true, child: Semantics(container: true, button: true, label: '待办 ${view.countIn(_channel)}', onTap: _openPanel, excludeSemantics: true,
-                        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Material(color: context.soft.emberSoft, shape: const StadiumBorder(), child: InkWell(
-                          key: const ValueKey('leadInbox'), customBorder: const StadiumBorder(), onTap: () => _openPanel(),
-                          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 34, minWidth: 44), child: Padding(padding: EdgeInsets.symmetric(horizontal: _tightBar(context) ? 8 : 12),
-                            // Where the bar is tight, the count alone (a screen reader still hears 待办 N): the channel keeps its room.
-                            child: Center(widthFactor: 1, heightFactor: 1, child: Text(_tightBar(context) ? '${view.countIn(_channel)}' : '等你 ${view.countIn(_channel)}',
-                                key: const ValueKey('leadInboxCount'), style: TextStyle(color: palette.amber, fontSize: 13.5, fontWeight: FontWeight.w700)))))))))))
+                    ? () {
+                        final count = view.countIn(_channel);
+                        final tight = _tightBar(context);
+                        return Center(child: Tooltip(message: '待办 $count', excludeFromSemantics: true, child: Semantics(container: true, button: true, label: '待办 $count', onTap: _openPanel, excludeSemantics: true,
+                          child: Material(type: MaterialType.transparency, child: InkWell(
+                            key: const ValueKey('leadInbox'), borderRadius: BorderRadius.circular(10), onTap: () => _openPanel(),
+                            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44, minWidth: 44), child: Padding(padding: EdgeInsets.symmetric(horizontal: tight ? 8 : 10),
+                              // Where the bar is tight, the dot and count alone (a screen reader still hears 待办 N): the channel keeps its room.
+                              child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+                                Container(width: 7, height: 7, decoration: BoxDecoration(color: context.soft.ember, shape: BoxShape.circle)),
+                                SizedBox(width: tight ? 5 : 6),
+                                Text.rich(TextSpan(children: [
+                                  if (!tight) const TextSpan(text: '等你 '),
+                                  TextSpan(text: '$count', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w700, fontFeatures: const [FontFeature.tabularFigures()])),
+                                ]), key: const ValueKey('leadInboxCount'), style: TextStyle(color: palette.text, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              ]))))))));
+                      }()
                     : IconButton(key: const ValueKey('leadInbox'), tooltip: '待办 0', onPressed: () => _openPanel(), icon: const Icon(Icons.inbox_outlined)),
               if (board == null) ...[
                 _waitButton(palette, view.waitingConversations.length),
@@ -1404,16 +1414,16 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   /// 等你 N: how many conversations wait for the user; plain words, only the dot and the number amber. A tap opens the sheet at 等你
   /// (with nothing waiting too: it says so there, and shows what runs).
-  Widget _waitButton(Palette palette, int count) => InkWell(
-        key: const ValueKey('leadWait'), borderRadius: BorderRadius.circular(8), onTap: () => _openOverview(),
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (count > 0) ...[_Dot(colour: palette.amber), const SizedBox(width: 5)],
+  Widget _waitButton(Palette palette, int count) => Center(child: InkWell(
+        key: const ValueKey('leadWait'), borderRadius: BorderRadius.circular(10), onTap: () => _openOverview(),
+        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (count > 0) ...[Container(width: 7, height: 7, decoration: BoxDecoration(color: context.soft.ember, shape: BoxShape.circle)), const SizedBox(width: 6)],
           Text.rich(TextSpan(children: [
             const TextSpan(text: '等你 '),
-            TextSpan(text: '$count', style: TextStyle(color: count > 0 ? palette.amber : palette.text3, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w400)),
+            TextSpan(text: '$count', style: TextStyle(color: count > 0 ? palette.amber : palette.text3, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w400, fontFeatures: const [FontFeature.tabularFigures()])),
           ]), style: TextStyle(color: count > 0 ? palette.text : palette.text3, fontSize: 13.5, fontWeight: FontWeight.w600)),
-        ])),
-      );
+        ]))),
+      ));
 
   /// 在跑 M: followed conversations whose turn is going on (one waiting for the user is under 等你, not here); it opens the sheet at 在跑.
   Widget _runButton(Palette palette, int count) => InkWell(

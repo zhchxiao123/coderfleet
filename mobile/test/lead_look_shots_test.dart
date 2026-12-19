@@ -233,6 +233,7 @@ void main() {
         ]);
       b.lead!['waiting'] = 3;
       await _open(tester, b, mode);
+      await screenshot(tester, '$out/$name-topbar-waiting.png');
       await tester.tap(find.byKey(const ValueKey('leadInbox')));
       await settle(tester, 4);
       expect(find.byKey(const ValueKey('card:w1')), findsOneWidget);
@@ -247,6 +248,27 @@ void main() {
       await tester.drag(sheetList, const Offset(0, -520));
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-wait-panel-queue.png');
+      await teardown(tester);
+    });
+
+    testWidgets('领航 topbar zero waiting ($name)', skip: out.isEmpty, (tester) async {
+      final b = _backend();
+      final at = currentTime().toUtc().toIso8601String();
+      b.conversations.clear();
+      b.lead!['watching'] = <Map<String, dynamic>>[];
+      b.lead!['waitingList'] = <Map<String, dynamic>>[];
+      b.lead!['board']['tasks'] = <Map<String, dynamic>>[];
+      b.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 'u1', 'type': 'user', 'text': '今天有什么要我定的吗？', 'at': at},
+          {'id': 'l1', 'type': 'lead', 'text': '目前没有等你的事，一切正常推进中。', 'at': at},
+        ]);
+      b.lead!['waiting'] = 0;
+      await _open(tester, b, mode);
+      expect(find.byKey(const ValueKey('leadInbox')), findsOneWidget);
+      expect(find.byKey(const ValueKey('leadInboxCount')), findsNothing);
+      await screenshot(tester, '$out/$name-topbar-zero.png');
       await teardown(tester);
     });
   }
