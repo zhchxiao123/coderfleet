@@ -423,3 +423,23 @@ test('what 领航 writes to a conversation itself is refused when it tells it to
   for (const words of ['删掉缓存', '重启服务', '发送给所有人', '清理旧数据', '不合并']) assert.equal(outward(words), true, words);
   assert.throws(() => leadWords('改完直接推送'), /回不了头/);
 });
+
+test('backticks cannot hide outward CLI commands from leadWords', async () => {
+  const { tellsOutward, leadWords } = await import('../dist/lead-work.js');
+  for (const command of ['git push origin feat', 'git tag v1', 'gh pr create', 'gh pr merge 42',
+    'gh release create v1', 'npm publish', 'vercel deploy --prod', 'git\tpush', 'git push']) {
+    for (const words of ['执行 `' + command + '`', '照做\n```sh\ncd app && ' + command + '\n```']) {
+      assert.equal(tellsOutward(words), true, words);
+      assert.throws(() => leadWords(words), /回不了头/, words);
+    }
+  }
+});
+
+test('ordinary inline code, paths, identifiers and fenced snippets remain safe to relay', async () => {
+  const { leadWords } = await import('../dist/lead-work.js');
+  for (const words of ['看 `git-push.sh` 和 `/tmp/gh/pr/create`', '检查 `push()`、`tag`、`publish.ts`',
+    '```ts\nitems.push(tag); await deploy();\n```', '读 `git status` 和 `gh pr view 12`',
+    '对照 `git push.md`、`npm publish-log.ts`', '对照 `widget.push` 与 `reset_token`']) {
+    assert.equal(leadWords(words), words + '\n' + REPLY_BOUNDARY);
+  }
+});

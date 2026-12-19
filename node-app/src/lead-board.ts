@@ -615,7 +615,7 @@ export class LeadBoard {
     if (!t || t.outcome || t.revision || t.recovered) return true;
     if (current) return this.checks(current);
     const byId = new Map(this.host.conversations().map(c => [c.id, c]));
-    return this.checks(this.workers(t, byId, new Map()).filter(w => !w.previous));
+    return this.checks(this.workers(t, byId).filter(w => !w.previous));
   }
   /**
    * The check a task stands on (`version`: how it stands now): its overall check, when it holds for that; else, for a task of
@@ -796,7 +796,7 @@ export class LeadBoard {
     if (!after || after.successor !== before.successor) return [];
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === id)!;
-    const workers = this.workers(t, after.byId, new Map());
+    const workers = this.workers(t, after.byId);
     const recipient = t.assignments![after.successor]!;
     const obligations = new Set<string>();
     for (const key of after.failed) {
@@ -841,7 +841,7 @@ export class LeadBoard {
     const output = this.output(c);
     const checkout = this.checkout(t,c.id);
     if (output.running || output.permission || (this.host.job(c.id) && !checkout) || c.attention) throw new BoardError('请先处理执行、审批或分支');
-    const snapshot = this.workers({...t,conversations:[conversation]},new Map([[c.id,c]]),new Map())[0]!;
+    const snapshot = this.workers({...t,conversations:[conversation]},new Map([[c.id,c]]))[0]!;
     const step = this.stepOf(t,conversation,this.host.job(conversation)?.job);
     const findings = step?.next === 'changes' && step.review ? '\n' + reviewEvidence(step.review) : '';
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
@@ -901,7 +901,7 @@ export class LeadBoard {
     if (t.stopped) throw new BoardError('请先恢复已停止的任务，再确认完成');
     if (t.state === 'done') throw new BoardError('这件事已经完成');
     if (t.state === 'suggested' || busy) throw new BoardError('请先处理执行中的对话、审批或分支');
-    const snapshot = this.workers(t, new Map(list.map(c => [c.id, c])), new Map());
+    const snapshot = this.workers(t, new Map(list.map(c => [c.id, c])));
     if (snapshot.some(w => w.running)) throw new BoardError('请先处理执行中的对话');
     return snapshot;
   }
@@ -1135,7 +1135,7 @@ export class LeadBoard {
       const ids = currentIds(t);
       if (ids.some(id => !latest.get(id)?.finishedAt)) return [];
       const version = revisionOf(t) + versionOf(ids, id => { const c = byId.get(id); return c && this.stampOf(c); });
-      const result = t.overall?.turn === version ? t.overall : this.checkFor(t, this.workers(t, byId, new Map()).filter(w => !w.previous), version);
+      const result = t.overall?.turn === version ? t.overall : this.checkFor(t, this.workers(t, byId).filter(w => !w.previous), version);
       if (!result) return [];
       // `at`: when the notice came to be (this service's clock), for the Apps' notifications: the latest of its
       // conversations' last turns ending, its check (an overall one records it) and its deliveries; '' when its check
@@ -1169,7 +1169,7 @@ export class LeadBoard {
     if (key && !value.running) this.cache.set(c.id,{key,value});
     return value;
   }
-  private workers(t: Task, byId: Map<string,LeadConversation>, questions: ReadonlyMap<string,string>): Worker[] {
+  private workers(t: Task, byId: Map<string,LeadConversation>, facts: BoardFacts = NO_FACTS): Worker[] {
     if (t.snapshot) return t.snapshot;
     const single = currentIds(t).length === 1;
     // (The task's overall check as it stands, read only where a branch waits on it.)
@@ -1181,7 +1181,7 @@ export class LeadBoard {
       const previous = !!t.retired?.includes(id);
       if (!c) return { id, previous, part, name:'对话已归档或移除', state:'missing', running:false, result:'', at:'', files:[], fileTurns:{} };
       const {permission,...output} = this.output(c);
-      const question = questions.get(id);
+      const question = facts.cards.get(id);
       const job = this.host.job(id)?.job;
       // Its branch was handed back and is not merged yet, and its review lets it on to the check and the merge card (none
       // wanted, passed, or done without a usable verdict); `reviewing`: a review of it runs.
@@ -1189,7 +1189,7 @@ export class LeadBoard {
       const branchPending = !!job && branchStand(job, this.host.turns(id).at(-1)) === 'back' && (!delivers(job) || step?.next === 'go');
       const reviewing = step?.next === 'wait';
       const mark = this.markOf(id, t);
-      const delivery = this.deliveryOf(t, id, job, single, checked);
+      const delivery = this.deliveryOf(t, id, job, single, checked, facts.deciding?.has(id) ?? false);
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : job ? 'wait' : c.status === 'done' ? 'review' : 'wait';
       return {id, branchPending, ...(reviewing && branchStand(job as Job, this.host.turns(id).at(-1)) === 'back' ? { reviewing: true } : {}), delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous,
@@ -1203,13 +1203,11 @@ export class LeadBoard {
     if (!job || !delivers(job) || !job.candidate) return undefined;
     return reviewStep(job.owner?.reviewPolicy ?? 'auto', job.candidate, this.reviewsOf(id), handBack(this.host.turns(id)), this.historyOf(id));
   }
-  /** Where a facts' set of open delivery decisions is kept for `workers` (set by `view` for the call). */
-  private deciding: ReadonlySet<string> = new Set();
   /**
    * A conversation's delivery (统一交付) as the pages show it: only for a conversation 领航 started in its own branch with a
    * target recorded (`environment.target`); undefined for any other (manual branch work, older jobs, no branch).
    */
-  private deliveryOf(t: Task, id: string, job: Job | undefined, single: boolean, check: () => Review | undefined): WorkerDelivery | undefined {
+  private deliveryOf(t: Task, id: string, job: Job | undefined, single: boolean, check: () => Review | undefined, deciding: boolean): WorkerDelivery | undefined {
     const env = t.assignments?.[id]?.environment;
     const done = t.deliveries?.[id];
     if (!env?.target && !done) return undefined;
@@ -1247,7 +1245,7 @@ export class LeadBoard {
     }
     else if (candidate.pending.length) { stage = 'pending'; stageLabel = '待提交'; note = '成果没齐：有改了没提交的文件 ' + candidate.pending.slice(0, 5).join('、'); }
     else if (this.kept(t, id)) { stage = 'closed'; stageLabel = '已交付，保留分支 ' + job?.branch; note = '没有合并或删除分支。'; }
-    else if (this.deciding.has(id)) { stage = 'decide'; stageLabel = !candidate.landing.files.length ? '等你定：只交成果' : '等你定合并到 ' + target; }
+    else if (deciding) { stage = 'decide'; stageLabel = !candidate.landing.files.length ? '等你定：只交成果' : '等你定合并到 ' + target; }
     else if (wants && !(checked?.verdict === 'ready' && !checked.unconfirmed?.trim())) {
       stage = 'pending';
       stageLabel = checked?.unconfirmed?.trim() ? '整体核对待补证' : checked ? '整体核对未通过' : '待整体核对';
@@ -1312,7 +1310,6 @@ export class LeadBoard {
   }
 
   view(list: LeadConversation[], facts: BoardFacts = NO_FACTS, only?: ReadonlySet<string>, reporting?: string) {
-    this.deciding = facts.deciding ?? new Set();
     const byId = new Map(list.map(c => [c.id,c]));
     const last = new Map(this.lastMessage);
     const unfinished = new Set<string>();
@@ -1323,7 +1320,7 @@ export class LeadBoard {
       const waiting = t.state === 'active' && links.find(d=>d.blocked);
       // (An older version's note for the task: carried into 记忆, no longer the task's.)
       delete (fields as { note?: unknown }).note;
-      const workers = this.workers(t, byId, facts.cards);
+      const workers = this.workers(t, byId, facts);
       for (const w of workers) if (!snapshot && !w.previous && facts.manual.has(w.id)) w.delegated = false;
       const current = workers.filter(w => !w.previous);
       // Use the task's own log, never conversation turn dates (the UI's updated field includes those).

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { rig } from './lead-world.mjs';
-import { LeadBoard } from '../dist/lead-board.js';
+import { LeadBoard, NO_FACTS } from '../dist/lead-board.js';
 
 async function example(t) {
   const r=await rig(); t.after(r.close);
@@ -210,4 +210,13 @@ for (const action of ['start','card']) test(action+' can resume once before outb
   assert.equal(r.w.counts[op],1);
   assert.equal(r.llm.requests.length,calls);
   assert.equal(r.rechecks().length,0);
+});
+
+test('an open decision in a board view never leaks into a handoff snapshot', async t => {
+  const { board, current, r } = await example(t);
+  const snapshot = () => board.transfer('task', current.id).snapshot.delivery.stage;
+  assert.equal(snapshot(), 'pending');
+  const view = board.view(r.w.conversations, { ...NO_FACTS, deciding: new Set([current.id]) });
+  assert.equal(view.tasks[0].workers.find(w => w.id === current.id).delivery.stage, 'decide');
+  assert.equal(snapshot(), 'pending');
 });

@@ -63,8 +63,15 @@ const NOT_DONE = /(?:不要|不用|不必|不能|不得|不该|无需|禁止|先
 const DOUBLED = /(?:不能|不得|不可|不会|非)\s*(?:不|没)\s*(?:再|去|要|会)?\s*$/;
 /** Code, paths, file names and identifiers: names of things, not orders (`.coderfleet-uploads/…`, `git-push.sh`, `reset_token`). */
 const NAMES = /```[\s\S]*?```|`[^`\n]*`|(?:[\w.~@-]*\/)+[\w.@-]*|[\w-]+\.[a-z]{1,5}\b|[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+/g;
+// Check command words before stripping Markdown. Require a command boundary so git-push.sh, push.md and publish-log.ts stay names.
+const OUTWARD_CLI = /(?<![\w.-])(?:git[ \t]+(?:push|tag)|gh[ \t]+(?:pr[ \t]+(?:create|merge)|release[ \t]+create)|npm[ \t]+publish|vercel[ \t]+deploy)(?=$|[\s`;&|<>()"'])/gi;
 /** Whether a sentence of 领航's own tells a conversation to do what cannot be taken back with another message (`TOLD`). */
 export function tellsOutward(words: string): boolean {
+  for (const command of words.matchAll(OUTWARD_CLI)) {
+    // A quoted step explicitly set aside (“`git push` 这一步先不做”). Never exempt a script or its other commands.
+    if (words[command.index - 1] === '`' && /^`\s*这一步\s*(?:先|暂时)?不做(?:[，。,.\s]|$)/.test(words.slice(command.index + command[0].length))) continue;
+    return true;
+  }
   const said = words.replace(NAMES, ' ');
   for (const found of said.matchAll(TOLD)) {
     const before = said.slice(Math.max(0, found.index - 14), found.index);
