@@ -73,8 +73,8 @@ import { SourceBook, type Call as SourceCall } from './lead-sources.js';
 import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
 import { preferred, suggestions } from './lead-lessons.js';
-import { ciIntent, deadlineText, dueTime, publicPull } from './lead-ci.js';
-import { type PullState, githubPull, conclusion, pullLine, outstanding, samePull, localSignals, watchReport, type Watch } from './lead-watch.js';
+import { ciIntent, deadlineText, dueTime, publicPull, rateLimitText, waitLabel } from './lead-ci.js';
+import { type PullState, GitHubCache, GitHubRateLimit, githubPull, conclusion, pullLine, outstanding, samePull, localSignals, watchReport, type Watch } from './lead-watch.js';
 import { zonedParts, shortZonedTime, systemTimeZone } from './timezone.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -914,6 +914,7 @@ export class Lead {
 
   public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS, private readonly holdMs: number = OWN_TURN_MS) {
     this.directory = join(stateDirectory, 'lead');
+    this.github = new GitHubCache(this.directory, clock);
     this.sessions = new KeptSessions(join(this.directory, 'sessions'));
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
     this.board.onChange = () => this.changedChat(true);
@@ -3106,13 +3107,14 @@ export class Lead {
 
   private readonly reading = new Set<string>();
 
+  private readonly github: GitHubCache;
   private readonly pulls = new Map<string, ReturnType<typeof githubPull>>();
 
   private readPublic(url: string) {
     const key = url.toLowerCase().replace(/\/$/, '');
     const pending = this.pulls.get(key);
     if (pending) return pending;
-    const reading = (this.host.readPull ?? githubPull)(url).finally(() => this.pulls.delete(key));
+    const reading = (this.host.readPull?.(url) ?? githubPull(url,fetch,this.github)).finally(() => this.pulls.delete(key));
     this.pulls.set(key, reading);
     return reading;
   }
@@ -3150,7 +3152,8 @@ export class Lead {
     if (outstanding(old) && old && intent === 'wait' && !/替换|换成|改期|改到|改为/.test(words))
       return samePull(old.url,url) ? old.label : '已经在等待 ' + old.url + '。请明确是否替换。';
     const version = t && this.board.version(t.id);
-    const pull = await this.readPublic(url).catch(() => undefined);
+    const pull = await this.readPublic(url).catch(error => error instanceof GitHubRateLimit ? error : undefined);
+    if (pull instanceof GitHubRateLimit) return rateLimitText(pull.until,zone) + (intent === 'wait' ? '。没有登记新的等待。' : '。');
     if (!pull || !/^[a-f0-9]{40}$/.test(pull.head)) return '无法确认公开 PR 和提交版本，没有登记等待。';
     const current = t && this.board.task(t.id);
     if (intent === 'wait' && (this.halt?.signal.aborted || !this.on() || !this.read().patrol ||
@@ -3170,7 +3173,7 @@ export class Lead {
     if (!this.on() || !this.read().patrol || this.halt?.signal.aborted || this.clock() >= deadline || this.board.repairConflict(url))
       return '截止时间或巡查条件已变化，没有登记等待。';
     this.board.target(scope.channel || '', project, true);
-    const label = '只读等待 ' + url + ' · ' + pull.head.slice(0,10) + ' · 最晚 ' + deadlineText(deadline,zone);
+    const label = waitLabel({url,head:pull.head,deadline,zone});
     this.board.registerWait(t?.id, {id,project,channel:t?.channel || scope.channel || '',url,head:pull.head,zone,deadline,
       checked:this.clock(),status:'waiting',label,problem:pull.ci==='pending'?'检查仍在运行':'检查缺失或不完整'},old?.id);
     this.changed();
@@ -3200,17 +3203,18 @@ export class Lead {
     this.changedChat();
   }
 
-  private settleWait(taskId: string, id: string, pull?: PullState) {
+  private settleWait(taskId: string, id: string, pull?: PullState, retryAt?: number) {
     const t = this.board.task(taskId), w = t?.ciWait;
     if (!this.on() || !this.read().patrol || !t || t.paused || t.state !== 'active' ||
         !w || w.id !== id || w.status !== 'waiting' || w.project !== t.project) return;
     const now = this.clock();
-    const last = pull?.ci === 'pending' ? '检查仍在运行' : pull ? '检查缺失或不完整' : '无法读取公开 PR 或检查结果';
+    const last = retryAt ? rateLimitText(retryAt,w.zone)
+      : pull?.ci === 'pending' ? '检查仍在运行' : pull ? '检查缺失或不完整' : '无法读取公开 PR 或检查结果';
     const expired = now >= w.deadline;
     const label = expired ? '截至约定时间未确认' + (now-w.deadline > 15000 ? '（恢复后补报）' : '') + ' · ' + (w.problem || '未取得确定结果')
       : pull ? conclusion(pull,w.head) : '';
     if (!label) {
-      this.board.updateWait(taskId,id,'waiting',{...w,checked:now,problem:last});
+      this.board.updateWait(taskId,id,'waiting',{...w,checked:now,problem:last,retryAt,label:waitLabel(w,retryAt)});
       return;
     }
     const result = w.url + ' · ' + w.head.slice(0,10) + ' · ' + label + '。约定时间 ' + deadlineText(w.deadline,w.zone) + '。仅做了只读检查。';
@@ -3226,11 +3230,12 @@ export class Lead {
         if (w.status === 'pending-report') { this.publishWait(t.id); continue; }
         if (now >= w.deadline) { this.settleWait(t.id,w.id); continue; }
         const lastCheck = w.deadline - 30000;
-        const due = Math.min(w.checked + PATROL_EVERY_MS, w.checked < lastCheck ? lastCheck : w.deadline);
+        const due = w.retryAt ?? Math.min(w.checked + PATROL_EVERY_MS, w.checked < lastCheck ? lastCheck : w.deadline);
         this.nextAlarm = Math.min(this.nextAlarm,w.deadline,due > now ? due : Infinity);
         if (now < due || this.readingWait.has(w.id)) continue;
         this.readingWait.add(w.id);
-        void this.readPublic(w.url).then(p => this.settleWait(t.id,w.id,p), () => this.settleWait(t.id,w.id))
+        void this.readPublic(w.url).then(p => this.settleWait(t.id,w.id,p),
+          error => this.settleWait(t.id,w.id,undefined,error instanceof GitHubRateLimit ? error.until : undefined))
           .catch(() => console.error('领航无法保存测试结果')).finally(() => { this.readingWait.delete(w.id); this.changed(); });
       } catch { console.error('领航无法保存等待结果'); }
     }
@@ -3273,12 +3278,16 @@ export class Lead {
         });
       };
       if (watch.mode === 'observe') { publish({ ...watch, checked: now }); continue; }
-      if (watch.checked && now - watch.checked < PATROL_EVERY_MS) { publish(watch); continue; }
+      if (watch.retryAt ? now < watch.retryAt : watch.checked && now - watch.checked < PATROL_EVERY_MS) { publish(watch); continue; }
       this.reading.add(t.id);
       const read = this.readPublic(watch.url);
       void read.then(
-        pull => publish({ ...watch, pull, checked: now, problem: undefined }),
-        () => publish({ ...watch, pull: undefined, checked: now, problem: '无法读取公开 PR 或检查结果，稍后重试' })
+        pull => publish({ ...watch, pull, checked: now, problem: undefined, retryAt: undefined }),
+        error => {
+          const retryAt = error instanceof GitHubRateLimit ? error.until : undefined;
+          publish({ ...watch, pull: undefined, checked: now, retryAt,
+            problem: retryAt ? rateLimitText(retryAt,this.zone()) : '无法读取公开 PR 或检查结果，稍后重试' });
+        }
       ).catch(() => console.error('领航无法保存巡查结果')).finally(() => this.reading.delete(t.id));
     }
   }

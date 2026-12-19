@@ -1,6 +1,8 @@
 // Only a user-supplied public GitHub pull request. No credentials, redirects, remote text or arbitrary hosts.
 import { createHash, randomUUID } from 'node:crypto';
-import { entries, record, text } from './state.js';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { atomicJSON, entries, record, text, type RecordValue } from './state.js';
 
 export interface PullState {
   head: string;
@@ -17,12 +19,14 @@ export interface Watch {
   pull?: PullState;
   checked?: number;
   problem?: string;
+  retryAt?: number;
   signals?: string[];
   events?: WatchEvent[];
   failures?: string[];
   notified?: string;
   repairHeld?: boolean;
   notifiedEvents?: string[];
+  notifiedPull?: string;
   attempted?: string[];
 }
 
@@ -43,27 +47,120 @@ export function newWatch(input: Record<string, unknown>, project: string, branch
   return { id: randomUUID(), project, mode, url, dependency: text(input.dependency) || undefined, branch: mode === 'repair' ? branch : undefined };
 }
 
-export async function githubPull(url: string, request: typeof fetch = fetch): Promise<PullState> {
+export class GitHubRateLimit extends Error {
+  constructor(readonly until: number) { super('GitHub 匿名请求已限流'); }
+}
+
+function retryTime(headers: Headers, now: number) {
+  const retry = headers.get('retry-after')?.trim() ?? '';
+  const after = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
+  const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
+  const future = (at: number) => at > now && Number.isFinite(new Date(at).getTime());
+  if (future(after) && headers.get('x-ratelimit-remaining') !== '0') return after;
+  return Math.max(future(reset) ? reset : 0, future(after) ? after : 0) || now + 60_000;
+}
+
+// Shared by patrol and CI waits in one Lead. Keep only the fields needed to
+// recompute a result, never PR text, job output or an entire GitHub response.
+export class GitHubCache {
+  private readonly resources = new Map<string, { etag: string; data: RecordValue }>();
+  private until = 0;
+
+  constructor(private readonly directory?: string, private readonly clock = Date.now) {
+    if (!directory) return;
+    try {
+      const saved = record(JSON.parse(readFileSync(join(directory,'github-pulls.json'),'utf8')));
+      if (typeof saved.until === 'number') this.until = saved.until;
+      for (const [key, value] of Object.entries(record(saved.resources))) {
+        const {etag, data} = record(value);
+        if (typeof etag === 'string' && etag && data) this.resources.set(key, {etag, data:record(data)});
+      }
+    } catch { /* First use or unreadable cache: fetch unconditionally. */ }
+  }
+
+  private save() {
+    if (!this.directory) return;
+    mkdirSync(this.directory, {recursive:true});
+    atomicJSON(join(this.directory,'github-pulls.json'), {until:this.until, resources:Object.fromEntries(this.resources)});
+  }
+
+  lookup(key: string) {
+    if (this.until > this.clock()) throw new GitHubRateLimit(this.until);
+    return this.resources.get(key);
+  }
+
+  limit(headers: Headers): never {
+    this.until = Math.max(this.until, retryTime(headers, this.clock()));
+    this.save();
+    throw new GitHubRateLimit(this.until);
+  }
+
+  update(key: string, etag: string | null, data: RecordValue) {
+    const existed = this.resources.delete(key);
+    if (etag) this.resources.set(key, {etag, data});
+    // Bound disk use even when a PR changes head frequently.
+    if (this.resources.size > 384) this.resources.delete(this.resources.keys().next().value!);
+    if (existed || etag) this.save();
+  }
+}
+
+type PullSummary = Pick<PullState,'head'|'state'>;
+type CheckSummary = {complete:boolean; statuses:string[]};
+
+function isPull(data: RecordValue): data is PullSummary {
+  return /^[a-f0-9]{40}$/.test(text(data.head)) && ['open','closed','merged'].includes(text(data.state));
+}
+
+function isCheck(data: RecordValue): data is CheckSummary {
+  return typeof data.complete === 'boolean' && Array.isArray(data.statuses) && data.statuses.every(s => typeof s === 'string');
+}
+
+function status(value: unknown) {
+  if (['error','failure','timed_out','action_required','startup_failure'].includes(text(value))) return 'failed';
+  return ['success','neutral','skipped','pending'].includes(text(value)) ? text(value) : 'unknown';
+}
+
+export async function githubPull(url: string, request: typeof fetch = fetch, cache = new GitHubCache()): Promise<PullState> {
   const { base, number } = endpoint(url);
-  async function get(path: string) {
+  const pullPath = '/pulls/' + number;
+  async function get<T extends RecordValue>(path: string, valid: (data: RecordValue) => data is T,
+      select: (raw: RecordValue) => RecordValue): Promise<T> {
+    const key = base.toLowerCase() + pullPath + ':' + path;
+    const cached = cache.lookup(key);
+    const previous = cached && valid(cached.data) ? {etag:cached.etag, data:cached.data} : undefined;
     const response = await request(base + path, {
       method: 'GET', redirect: 'error', credentials: 'omit',
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CoderFleet-watch' }, signal: AbortSignal.timeout(10000)
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CoderFleet-watch',
+        ...(previous && { 'If-None-Match': previous.etag }) }, signal: AbortSignal.timeout(10000)
     });
-    if (!response.ok) throw new Error('读取公开 PR 失败（HTTP ' + response.status + '）');
-    return record(await response.json());
+    if (response.status === 304 && previous) return previous.data;
+    if (response.status === 429 || response.status === 403 && (response.headers.has('retry-after') ||
+        response.headers.has('x-ratelimit-reset') || response.headers.get('x-ratelimit-remaining') === '0'))
+      cache.limit(response.headers);
+    if (response.status !== 200) throw new Error('读取公开 PR 失败（HTTP ' + response.status + '）');
+    const data = select(record(await response.json()));
+    if (!valid(data)) throw new Error('无法确认 PR 版本或检查结果');
+    cache.update(key, response.headers.get('etag'), data);
+    return data;
   }
-  const pr = await get('/pulls/' + number);
-  const head = text(record(pr.head).sha);
-  if (!/^[a-f0-9]{40}$/.test(head) || !['open', 'closed'].includes(text(pr.state))) throw new Error('无法确认 PR 版本');
-  const state = pr.merged === true ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
+  const {head, state} = await get(pullPath, isPull, raw => ({
+    head: text(record(raw.head).sha),
+    state: raw.state === 'open' || raw.state === 'closed' ? (raw.merged === true ? 'merged' : raw.state) : undefined
+  }));
+  // A 304 for the PR says nothing about CI. Revalidate each resource separately,
+  // stopping before the next request if GitHub asks us to wait.
   const path = '/commits/' + head;
-  const [checks, combined] = await Promise.all([get(path + '/check-runs?per_page=100'), get(path + '/status')]);
-  const runs = entries(checks.check_runs);
-  const statuses = runs.map(r => r.status === 'completed' ? text(r.conclusion) : 'pending');
-  if (Number(combined.total_count) > 0) statuses.push(text(combined.state));
-  const ci = statuses.some(v => ['error', 'failure', 'timed_out', 'action_required', 'startup_failure'].includes(v)) ? 'failed'
-    : checks.total_count !== runs.length || typeof combined.total_count !== 'number' || !statuses.length ? 'unknown'
+  const checks = await get(path + '/check-runs?per_page=100', isCheck, raw => {
+    const runs = entries(raw.check_runs);
+    return {complete:raw.total_count === runs.length,
+      statuses:[...new Set(runs.map(r => r.status === 'completed' ? status(r.conclusion) : 'pending'))]};
+  });
+  const combined = await get(path + '/status', isCheck, raw => ({
+    complete:typeof raw.total_count === 'number', statuses:Number(raw.total_count) > 0 ? [status(raw.state)] : []
+  }));
+  const statuses = [...checks.statuses, ...combined.statuses];
+  const ci = statuses.includes('failed') ? 'failed'
+    : !checks.complete || !combined.complete || !statuses.length ? 'unknown'
       : statuses.includes('pending') ? 'pending'
         : statuses.includes('success') && statuses.every(v => ['success', 'neutral', 'skipped'].includes(v)) ? 'passed' : 'unknown';
   return { head, state, ci };
@@ -129,8 +226,11 @@ export function watchReport(taskId:string, revision:number|undefined, watch:Watc
   const eligible = mode!=='observe' && hour>=8 && hour<22;
   // Compare with what was actually reported, not a silent overnight observation.
   const shown = new Set(watch.notifiedEvents);
+  // A temporary read error must not make the same PR result news again.
+  if (watch.notifiedPull) shown.add(watch.notifiedPull);
   const notify = eligible && key!==watch.notified ? events.filter(e=>!shown.has(e.key) && !(failed && e.source==='github' && failures.includes(e.key))) : [];
   const record:Watch = {...watch,events,signals:events.map(e=>e.text),
+    notifiedPull:eligible && pull && !watch.problem ? events.find(e=>e.source==='github')?.key : watch.notifiedPull,
     failures:[...failures,...notify.filter(e=>failed && e.source==='github').map(e=>e.key)],
     notifiedEvents:eligible || !events.length ? events.map(e=>e.key) : watch.notifiedEvents,
     notified:eligible || !events.length ? key : watch.notified};
@@ -147,6 +247,7 @@ export interface CIWait {
   deadline: number;
   zone: string;
   checked: number;
+  retryAt?: number;
   label: string;
   status: 'waiting' | 'pending-report' | 'reported' | 'cancelled';
   problem?: string;

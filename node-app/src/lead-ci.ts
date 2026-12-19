@@ -1,5 +1,5 @@
 // Parse only the user's own message. No tool output or PR text can schedule a wait.
-import { endpoint } from './lead-watch.js';
+import { endpoint, type CIWait } from './lead-watch.js';
 import { shortZonedTime, zonedParts, zonedTime } from './timezone.js';
 
 export function ciIntent(words: string, existing = false) {
@@ -58,4 +58,13 @@ export function dueTime(words: string, now: number, zone: string) {
 export function deadlineText(at: number, zone: string) {
   const date = new Date(at);
   return zonedParts(date,zone).year + '-' + shortZonedTime(date,zone) + ' ' + zone;
+}
+
+export function rateLimitText(until: number, zone: string) {
+  return 'GitHub 匿名请求已限流，' + deadlineText(until, zone) + ' 后可重试';
+}
+
+export function waitLabel({url, head, deadline, zone}: Pick<CIWait,'url'|'head'|'deadline'|'zone'>, retryAt?: number) {
+  return '只读等待 ' + url + ' · ' + head.slice(0,10) + ' · 最晚 ' + deadlineText(deadline,zone)
+    + (retryAt ? ' · ' + rateLimitText(retryAt,zone) : '');
 }
