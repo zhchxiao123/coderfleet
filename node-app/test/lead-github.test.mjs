@@ -140,6 +140,25 @@ test('403 reset stops the rest of the poll and blocks other PRs across restart w
   assert.equal(current.pull.ci, 'pending');
 });
 
+test('403 with quota remaining and a future reset leaves other PRs free to poll', async t => {
+  const {r, calls, replies} = await setup(t);
+  const directory = r.directory + '/lead';
+  const cache = new GitHubCache(directory, () => start);
+  const other = url.replace('42','43');
+  replies.push(pr(), runs(), empty());
+  await githubPull(other, fetch, cache);
+
+  replies.push(limited(403, {'X-RateLimit-Remaining':'59', 'X-RateLimit-Reset':String(start/1000 + 900)}));
+  await assert.rejects(githubPull(url, fetch, cache), error =>
+    !(error instanceof GitHubRateLimit) && /HTTP 403/.test(error.message));
+  assert.equal(JSON.parse(readFileSync(directory + '/github-pulls.json','utf8')).until, 0);
+
+  replies.push(same(), runs(true), same());
+  assert.equal((await githubPull(other, fetch, cache)).ci, 'passed');
+  assert.match(calls[4].address, /\/pulls\/43$/);
+  assert.equal(calls.length, 7);
+});
+
 test('429 Retry-After pauses the CI wait, exposes the retry time and preserves a nearer deadline', async t => {
   const {r, lead, calls, replies, scan} = await setup(t);
   replies.push(pr(), runs(), empty());

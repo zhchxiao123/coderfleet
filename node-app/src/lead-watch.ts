@@ -134,9 +134,12 @@ export async function githubPull(url: string, request: typeof fetch = fetch, cac
         ...(previous && { 'If-None-Match': previous.etag }) }, signal: AbortSignal.timeout(10000)
     });
     if (response.status === 304 && previous) return previous.data;
-    if (response.status === 429 || response.status === 403 && (response.headers.has('retry-after') ||
-        response.headers.has('x-ratelimit-reset') || response.headers.get('x-ratelimit-remaining') === '0'))
-      cache.limit(response.headers);
+    if (response.status === 429) cache.limit(response.headers);
+    if (response.status === 403) {
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      if (response.headers.has('retry-after') || remaining === '0' ||
+          (remaining === null && response.headers.has('x-ratelimit-reset'))) cache.limit(response.headers);
+    }
     if (response.status !== 200) throw new Error('读取公开 PR 失败（HTTP ' + response.status + '）');
     const data = select(record(await response.json()));
     if (!valid(data)) throw new Error('无法确认 PR 版本或检查结果');
