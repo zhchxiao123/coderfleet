@@ -1049,6 +1049,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { job, target } = jobOf(id);
       return job.id === jobId && jobs.untouched(target, job);
     },
+    workspaceChanges: async projectId => {
+      const target = chatProject(projectId);
+      return target ? jobs.workspaceChanges(target) : undefined;
+    },
     answer: async (turnId, input) => {
       const turn = store.turn(turnId);
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
@@ -2266,10 +2270,19 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw new HttpError(403,'请在电脑上关联外部来源');
       if (['takeover','delegate'].includes(text(input.action)) && !text(input.control))
         throw new HttpError(409,'请刷新后再更换任务接管人');
-      // Stopping running turns and verifying untouched retry branches require async work.
-      const id = text(input.action).startsWith('source.') ? await lead.sourceAction(input)
-        : text(input.action) === 'stop' ? await lead.stopTask(text(input.id))
-        : text(input.action) === 'recover' ? await lead.recoverAttempts(text(input.id), text(input.version)) : lead.boardAction(input);
+      // Stopping running turns, checking workspace changes, committing and verifying untouched retry branches require async work.
+      const action = text(input.action);
+      if (action === 'done') {
+        const result = await lead.finishTask(text(input.id), input.checkCommit === true);
+        return { id: result.id, ...(result.commitPrompt ? { commitPrompt: result.commitPrompt } : {}), ...lead.view() };
+      }
+      if (action === 'commit') {
+        const id = await lead.commitTask(text(input.id), text(input.conversation), text(input.note));
+        return { id, ...lead.view() };
+      }
+      const id = action.startsWith('source.') ? await lead.sourceAction(input)
+        : action === 'stop' ? await lead.stopTask(text(input.id))
+        : action === 'recover' ? await lead.recoverAttempts(text(input.id), text(input.version)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
     ['GET', /^lead$/, async () => lead.view()],

@@ -875,6 +875,62 @@ export class LeadBoard {
     const task = data.tasks.find(t => t.id === key);
     if (task && note) { log(task, note.slice(0, 2000), undefined, kind); this.write(data); }
   }
+  /** Active non-branch, non-read-only conversations of a task that may have edited the project directory directly. */
+  directWorkers(key: string): { id: string; name: string; project: string; at: string }[] {
+    const t = this.task(key);
+    if (!t || t.waitOnly) return [];
+    const archived = this.host.archived?.();
+    const byId = new Map(this.host.conversations().map(c => [c.id, c]));
+    return currentIds(t).flatMap(id => {
+      if (archived?.has(id)) return [];
+      const c = byId.get(id);
+      if (!c) return [];
+      const part = t.assignments?.[id];
+      if (part?.answerOnly || part?.environment?.target || t.deliveries?.[id] || this.host.job(id)) return [];
+      return [{ id: c.id, name: c.name, project: c.projectId, at: c.last?.finishedAt ?? '' }];
+    }).sort((a, b) => b.at.localeCompare(a.at));
+  }
+  /** Shared precondition check for finishing a task or requesting a pre-finish commit. */
+  private assertFinishable(data: Data, t: Task, pending: Set<string>): Worker[] {
+    if (pending.has(t.id)) throw new BoardError('领航还在处理这件事');
+    const workers = currentIds(t);
+    const list = this.host.conversations();
+    const busy = list.some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status)
+      || (this.host.job(c.id) && !this.kept(t, c.id))));
+    if (dependencies(data.tasks, t).some(d => d.blocked)) throw new BoardError('前置任务尚未完成');
+    if (t.stopped) throw new BoardError('请先恢复已停止的任务，再确认完成');
+    if (t.state === 'done') throw new BoardError('这件事已经完成');
+    if (t.state === 'suggested' || busy) throw new BoardError('请先处理执行中的对话、审批或分支');
+    const snapshot = this.workers(t, new Map(list.map(c => [c.id, c])), new Map());
+    if (snapshot.some(w => w.running)) throw new BoardError('请先处理执行中的对话');
+    return snapshot;
+  }
+  checkFinishable(key: string, pending: Set<string>): void {
+    const t = this.data.tasks.find(item => item.id === key);
+    if (!t) throw new BoardError('任务已不存在');
+    this.assertFinishable(this.data, t, pending);
+  }
+  /** Holds automatic completion so the user can decide whether to commit uncommitted workspace changes. */
+  requireConfirm(key: string, note: string): boolean {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(item => item.id === key);
+    if (!t || t.state !== 'active' || t.confirm) return false;
+    t.confirm = true;
+    log(t, note, undefined, 'lead');
+    this.write(data);
+    return true;
+  }
+  /** Records the user's choice to have a direct worker commit local changes before finishing the task. */
+  recordCommitRequest(key: string, conversationName: string, branch: string, note = ''): void {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(item => item.id === key);
+    if (!t || t.state === 'done') return;
+    if (t.state === 'later') t.state = 'active';
+    const where = branch ? '到分支 ' + branch : '（当前处于分离的 HEAD）';
+    const extra = note.trim() ? '；说明：' + note.trim().slice(0, 200) : '';
+    log(t, '你选择交回「' + conversationName + '」提交本地改动' + where + extra, undefined, 'you');
+    this.write(data);
+  }
   change(input: Record<string, unknown>, pending: Set<string>, verified = '') {
     const data = structuredClone(this.data);
     const action = text(input.action), key = text(input.id), channel = text(input.channel);
@@ -1034,12 +1090,7 @@ export class LeadBoard {
       case 'move':
         this.channel(channel); t.channel = channel; note = '已调整频道，原执行项目不变'; break;
       case 'done':
-        if (dependencies(data.tasks,t).some(d=>d.blocked)) throw new BoardError('前置任务尚未完成');
-        if (t.stopped) throw new BoardError('请先恢复已停止的任务，再确认完成');
-        if (t.state === 'done') throw new BoardError('这件事已经完成');
-        if (t.state === 'suggested' || busy()) throw new BoardError('请先处理执行中的对话、审批或分支');
-        t.snapshot = this.workers(t, new Map(this.host.conversations().map(c => [c.id,c])), new Map());
-        if (t.snapshot.some(w => w.running)) throw new BoardError('请先处理执行中的对话');
+        t.snapshot = this.assertFinishable(data, t, pending);
         if (verified && blocksCompletion(t)) throw new BoardError('约定的测试结果尚未满足');
         if (verified && (this.version(t.id) !== verified || t.confirm || !t.outcome || t.paused)) throw new BoardError('交付要求已变化');
         if (!verified) acknowledge(t, this.version(t.id), t.overall);

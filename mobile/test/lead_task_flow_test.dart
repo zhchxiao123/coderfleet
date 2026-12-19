@@ -184,7 +184,7 @@ void main() {
     };
     await tester.tap(find.text('确认完成'));
     await settle(tester);
-    expect(actions, [{'action':'done', 'id':'t1'}]);
+    expect(actions, [{'action':'done', 'id':'t1', 'checkCommit': true}]);
     expect(find.text('已完成'), findsOneWidget);
     await workspacePage(tester, '对话');
     await tester.tap(find.text('领航派发'));

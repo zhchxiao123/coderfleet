@@ -507,9 +507,12 @@ class BackendClient {
     return item.type == 'user' && item.id.isNotEmpty ? item : null;
   }
 
-  Future<({String id, LeadView view})> leadBoard(Map<String, dynamic> body) async {
+  Future<({String id, LeadView view, TaskCommitPrompt? commitPrompt})> leadBoard(Map<String, dynamic> body) async {
     final data = asMap(await _call('POST', 'lead/board', body: body));
-    return (id: data['id'] as String, view: LeadView.fromJson(data));
+    final prompt = data['commitPrompt'] is Map
+        ? TaskCommitPrompt.fromJson(asMap(data['commitPrompt']))
+        : null;
+    return (id: data['id'] as String, view: LeadView.fromJson(data), commitPrompt: prompt);
   }
 
   /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels);

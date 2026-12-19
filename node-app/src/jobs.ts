@@ -19,6 +19,25 @@ const WORK = '.coderfleet-work';
 const ROOT = containerPath('').replace(/\/$/, '');
 /** Kept out of `git status` in the project and in every worktree of it. */
 const EXCLUDED = ['/' + WORK + '/', '/.coderfleet-uploads', '/.coderfleet-tasks/'];
+const INTERNAL_PREFIXES = [WORK, '.coderfleet-uploads', '.coderfleet-tasks'];
+const isInternalPath = (raw: string): boolean => {
+  const clean = raw.replace(/^"(.*)"$/, '$1').split(' -> ').at(-1)?.trim().replace(/^\.?\//, '') ?? '';
+  return INTERNAL_PREFIXES.some(dir => clean === dir || clean.startsWith(dir + '/'));
+};
+
+/** Uncommitted changes in a project's main workspace directory (for non-branch tasks before confirmation). */
+export interface WorkspaceChanges {
+  /** Current checked-out branch name, or '' when detached HEAD. */
+  readonly branch: string;
+  /** Whether the repository already has a HEAD commit. */
+  readonly hasHead: boolean;
+  /** Tracked modified/added/deleted/renamed files (not untracked ??). */
+  readonly tracked: readonly string[];
+  /** Untracked files (??), excluding CoderFleet internal paths. */
+  readonly untracked: readonly string[];
+  /** Total uncommitted files before any display cap. */
+  readonly total: number;
+}
 
 /**
  * A job is only open or closed: open while its worktree and branch are there; `merged` once its commits are in its target
@@ -177,6 +196,30 @@ export function deliveryPrompt(job: Job, binding: Binding): string {
     '- 有冲突就解决并确认改动仍然正确；解决不了，或者 ' + target + ' 现在合并不了，就停下告诉我原因，不要改合到别处。',
     '- 不要自己删除这个工作目录和分支 ' + job.branch + '：确认它已经合并进 ' + target + ' 后，它们会被自动清理。',
     '- 最后用一两句话告诉我：合并进了 ' + target + '（合并后的提交号），或者为什么还没有合并。',
+  ].join('\n');
+}
+
+/**
+ * What a non-branch conversation is told when the user chooses to commit its changes before finishing a task:
+ * commit only this task's work locally on the current branch, leave unrelated changes untouched, and never push.
+ */
+export function commitPrompt(title: string, changes: WorkspaceChanges, note = ''): string {
+  const where = changes.branch
+    ? '当前分支 ' + changes.branch + (changes.hasHead ? '' : '（仓库尚无初始提交）')
+    : '当前分离的 HEAD（没有检出分支）';
+  const sample = [...changes.tracked, ...changes.untracked].slice(0, 12);
+  const listed = sample.length ? '当前检测到共 ' + changes.total + ' 处未提交改动（含：' + sample.join('、') + (changes.total > sample.length ? ' 等' : '') + '）。' : '';
+  const extra = note.trim();
+  return [
+    '任务「' + title + '」已确认，请把本次任务在项目目录里的改动提交到' + where + '。',
+    '- 先用 `git status` 和 `git diff` 核对工作区改动。' + listed,
+    '- 只暂存并提交属于本次任务的改动；如果工作目录里有其他无关改动、临时文件、截图、日志或敏感文件（如 `.env`、密钥），不要提交，保留原样并在回复里说明。',
+    changes.branch
+      ? '- 只做本地 `git commit`，写清准确的提交说明；不要 `git push`，不要切换或合并分支，不要执行 `git clean` 或丢弃别人的修改。'
+      : '- 当前处于分离的 HEAD：不要擅自切换分支或丢失提交；确认如何提交不清楚时先停下问我，不要 `git push`，不要执行 `git clean` 或丢弃别人的修改。',
+    '- 如果 pre-commit hook 或格式检查失败，在本次任务范围内能安全修复的修完再提交；解决不了就停下说明原因。',
+    ...(extra ? ['- 用户补充要求：' + extra] : []),
+    '- 完成后用一两句话告诉我：提交到了哪个分支、commit 号是多少、提交了哪些文件，以及是否留有未提交的无关文件。',
   ].join('\n');
 }
 
@@ -485,6 +528,37 @@ export class Jobs {
       'echo ---', 'g diff --cached --no-renames --name-status ' + quote(job.base),
     ])).split('\n');
     return countChanges(lines);
+  }
+
+  /**
+   * Uncommitted changes in the project's main workspace directory (non-branch tasks).
+   * Returns undefined when the container is not running or the project directory is not a git repository root.
+   */
+  public async workspaceChanges(project: WorkspaceProject): Promise<WorkspaceChanges | undefined> {
+    try { await assertContainer(this.dockerPath, project); } catch { return undefined; }
+    let out = '';
+    try {
+      out = await this.exec(project, ['bash', '-c',
+        'cd ' + quote(ROOT) + ' || exit 3; g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }; '
+        + 'prefix=$(g rev-parse --show-prefix 2>/dev/null) || exit 4; [ -z "$prefix" ] || exit 5; '
+        + 'b=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || true); echo "$b"; '
+        + 'if g rev-parse --verify --quiet HEAD >/dev/null 2>&1; then echo yes; else echo no; fi; '
+        + 'g status --porcelain --untracked-files=all || exit 6']);
+    } catch { return undefined; }
+    const [branch = '', hasHead = '', ...lines] = out.split('\n');
+    const tracked: string[] = [];
+    const untracked: string[] = [];
+    for (const raw of lines) {
+      if (!raw || raw.length < 4) continue;
+      const code = raw.slice(0, 2);
+      const file = raw.slice(3).trim();
+      if (!file || isInternalPath(file)) continue;
+      if (code === '??') untracked.push(file);
+      else tracked.push(file);
+    }
+    tracked.sort();
+    untracked.sort();
+    return { branch: branch.trim(), hasHead: hasHead.trim() === 'yes', tracked, untracked, total: tracked.length + untracked.length };
   }
 
   /**

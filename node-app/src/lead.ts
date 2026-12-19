@@ -42,7 +42,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
-import { branchStand, delivers, sameBinding, TARGET_FROM, type Candidate, type Changes, type Job } from './jobs.js';
+import { branchStand, commitPrompt, delivers, sameBinding, TARGET_FROM, type Candidate, type Changes, type Job, type WorkspaceChanges } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
@@ -56,7 +56,7 @@ import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, ty
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
-import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type PushGrant, type Rule, type ScheduleChange, type State } from './lead-types.js';
+import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type CommitPrompt, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type PushGrant, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
 import { MERGE_LIMITS, NO_RULES, REPLY_BOUNDARY, leadWords, mergeRule, offeredGrant, outward, planWork, tellsOutward, ruledModels, reviewerPick, rulesText, userOnly, workMode, workReason, type WorkPick } from './lead-work.js';
 import { CHECK_FIELDS, CLOSE_CARD, DELIVER_TASK, LOOK, OPEN_TASK, READ_PLAYBOOK, SUGGEST, TASK_ASK, TASK_TITLE, TASK_LOOK, TASK_WRITES, TURNS_MOST, TURNS_SHOWN, UPDATE_TASK, advisedMark, asking, askedQuestions, reason, unmarked, str, tool, workRequired, workSpec, workSpecInTask } from './lead-tools.js';
@@ -698,6 +698,82 @@ export class Lead {
       throw new LeadError(note);
     }
     return key;
+  }
+
+  /** Checks whether any direct (non-branch, non-read-only) worker of a task has uncommitted git changes in its project directory. */
+  private async inspectDirectCommit(id: string): Promise<CommitPrompt | undefined> {
+    if (!this.host.workspaceChanges) return undefined;
+    const workers = this.board.directWorkers(id);
+    if (!workers.length) return undefined;
+    const seen = new Set<string>();
+    const dirty: { project: string; changes: WorkspaceChanges }[] = [];
+    for (const w of workers) {
+      if (seen.has(w.project)) continue;
+      seen.add(w.project);
+      let changes: WorkspaceChanges | undefined;
+      try { changes = await this.host.workspaceChanges(w.project); } catch { continue; }
+      if (changes && changes.total > 0) dirty.push({ project: w.project, changes });
+    }
+    if (!dirty.length) return undefined;
+    const first = dirty[0]!;
+    const candidates = workers.filter(w => w.project === first.project).map(w => ({ id: w.id, name: w.name, project: w.project }));
+    const chosen = candidates[0]!;
+    return {
+      project: first.project,
+      branch: first.changes.branch,
+      hasHead: first.changes.hasHead,
+      tracked: first.changes.tracked,
+      untracked: first.changes.untracked,
+      total: first.changes.total,
+      conversation: chosen.id,
+      conversationName: chosen.name,
+      candidates,
+      ...(dirty.length > 1 ? { moreProjects: dirty.slice(1).map(item => item.project) } : {}),
+    };
+  }
+
+  /**
+   * Completes a task. When `checkCommit` is true and the task has non-branch, non-read-only conversations with uncommitted
+   * git changes in the project directory, returns `commitPrompt` without finishing so the user can choose whether to commit.
+   */
+  public async finishTask(id: string, checkCommit: boolean): Promise<{ id: string; commitPrompt?: CommitPrompt }> {
+    this.board.checkFinishable(id, this.pendingTasks());
+    if (checkCommit) {
+      const prompt = await this.inspectDirectCommit(id);
+      if (prompt) {
+        this.board.checkFinishable(id, this.pendingTasks());
+        return { id, commitPrompt: prompt };
+      }
+    }
+    return { id: this.boardAction({ action: 'done', id }) };
+  }
+
+  /**
+   * Sends a direct-worker conversation a local-only git commit request before the user confirms task completion.
+   * Rejects explicitly if the conversation is not a valid direct worker, has queued messages, or has no uncommitted changes.
+   */
+  public async commitTask(id: string, conversationId = '', note = ''): Promise<string> {
+    this.board.checkFinishable(id, this.pendingTasks());
+    const task = this.board.task(id);
+    if (!task) throw new LeadError('任务已不存在');
+    const workers = this.board.directWorkers(id);
+    if (!workers.length) throw new LeadError('这件任务没有可直接提交本地改动的执行对话');
+    if (!conversationId && workers.length > 1) throw new LeadError('请明确指定要提交改动的执行对话');
+    const target = conversationId ? workers.find(w => w.id === conversationId) : workers[0];
+    if (!target) throw new LeadError('指定的执行对话不属于当前任务的可提交对话，请刷新后重试');
+    if (this.host.queued?.(target.id)?.length) throw new LeadError('该对话还有排队中的消息，请稍后再提交');
+    if (!this.host.workspaceChanges) throw new LeadError('当前环境不支持检查工作区未提交改动');
+    const changes = await this.host.workspaceChanges(target.project);
+    this.board.checkFinishable(id, this.pendingTasks());
+    if (!this.board.directWorkers(id).some(w => w.id === target.id)) throw new LeadError('执行对话状态已变化，请刷新后重试');
+    if (this.host.queued?.(target.id)?.length) throw new LeadError('该对话还有排队中的消息，请稍后再提交');
+    if (!changes || changes.total === 0) throw new LeadError('项目工作区目前没有未提交改动，可以直接确认完成');
+    const words = commitPrompt(task.title, changes, note);
+    const receipt = await this.host.send(target.id, words, [], 'card');
+    if (receipt.turnId && !receipt.toolId) this.sentHere.add(receipt.turnId);
+    this.board.recordCommitRequest(id, target.name, changes.branch, note);
+    this.changed();
+    return id;
   }
 
   private readonly uploads: string;
@@ -5224,7 +5300,15 @@ export class Lead {
     }
     const branches = this.branchesAfterCheck(id);
     if (result.verdict === 'ready') {
-      if (!branches && task.outcome && !task.confirm && !result.unconfirmed && task.canFinish) return;
+      if (!branches && task.outcome && !task.confirm && !result.unconfirmed) {
+        const pendingCommit = await this.inspectDirectCommit(id);
+        if (this.board.version(id) !== task.version || this.board.task(id)?.stopped) return;
+        if (pendingCommit) {
+          this.board.requireConfirm(id, '检测到 ' + pendingCommit.project + ' 存在 ' + pendingCommit.total + ' 处未提交改动，已暂停自动完成，等你决定是否提交代码');
+        } else if (task.canFinish) {
+          return;
+        }
+      }
       // One thing said for one hand-back: with a card waiting (the session's, or the merge decision that follows), the card is it.
       line('整体核对过了' + (branches ? '，' + branches : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''), Boolean(branches) || asked());
       return;

@@ -1,6 +1,6 @@
 // The shapes 领航 keeps and reaches the rest of the backend through: the thread's lines (lead/thread.jsonl), lead/state.json,
 // the cards it writes, and the host (the functions the App's and the phone's requests call). lead.ts is the code that acts on them.
-import type { Binding, Candidate, Changes, Job, TargetFrom } from './jobs.js';
+import type { Binding, Candidate, Changes, Job, TargetFrom, WorkspaceChanges } from './jobs.js';
 import type { Question, Turn } from './state.js';
 import type { LeadWorkspace } from './lead-workspace.js';
 import type { Thinking } from './lead-engine.js';
@@ -328,6 +328,8 @@ export interface LeadHost {
   changes(conversationId: string): Promise<Changes>;
   /** Read-only check. Never cache a delivery or close a branch just because its worker failed. */
   readonly untouchedBranch?: (id: string, jobId: string) => Promise<boolean>;
+  /** Uncommitted changes in a project's main workspace directory (for non-branch tasks before confirmation). */
+  readonly workspaceChanges?: (projectId: string) => Promise<WorkspaceChanges | undefined>;
   answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
   /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
   send(conversationId: string, text: string, attachments?: readonly string[], source?: 'relay' | 'card' | 'lead'): Promise<SendReceipt>;
@@ -441,6 +443,23 @@ export interface DeliveryCard {
   readonly branch: string; readonly start: string; readonly base: string; readonly from: TargetFrom;
   readonly landing: Changes; readonly loose: readonly string[];
   readonly review: string; readonly only: boolean;
+}
+
+/**
+ * Returned when the user confirms completion of a non-branch task while its project directory has uncommitted git changes,
+ * so the user can choose whether to send the work back to the conversation to commit or finish without committing.
+ */
+export interface CommitPrompt {
+  readonly project: string;
+  readonly branch: string;
+  readonly hasHead: boolean;
+  readonly tracked: readonly string[];
+  readonly untracked: readonly string[];
+  readonly total: number;
+  readonly conversation: string;
+  readonly conversationName: string;
+  readonly candidates: readonly { readonly id: string; readonly name: string; readonly project: string }[];
+  readonly moreProjects?: readonly string[];
 }
 
 export class LeadError extends Error {}

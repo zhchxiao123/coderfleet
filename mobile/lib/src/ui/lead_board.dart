@@ -656,6 +656,107 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     }
   }
 
+  Future<void> _finish(LeadTask t) async {
+    final result = await widget.feed.client.leadBoard({
+      'action': 'done',
+      'id': t.id,
+      'checkCommit': true,
+    });
+    if (!mounted) return;
+    widget.feed.applyBoard(result.view);
+    final prompt = result.commitPrompt;
+    if (prompt == null) {
+      final next = board.tasks.where((e) => e.id == t.id).firstOrNull;
+      if (next == null) {
+        detail = '';
+      } else {
+        bucket = _bucketOf(next);
+      }
+      return;
+    }
+    final branchText = prompt.branch.isNotEmpty
+        ? '分支 ${prompt.branch}${prompt.hasHead ? '' : '（尚无初始提交）'}'
+        : '分离的 HEAD（未指向具体分支）';
+    var chosen = prompt.conversation;
+    var note = '';
+    final decision = await showDialog<({String action, String conversation, String note})>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, redraw) {
+          final p = context.palette;
+          const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
+          List<Widget> fileSection(String title, List<String> files) => files.isEmpty
+              ? const []
+              : [
+                  const SizedBox(height: 10),
+                  Text('$title（${files.length}）', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 4),
+                  for (final f in files.take(15)) Text('• $f', style: mono.copyWith(color: p.text2)),
+                  if (files.length > 15) Text('其余 ${files.length - 15} 个未展开', style: TextStyle(fontSize: 12, color: p.text3)),
+                ];
+          return AlertDialog(
+            title: const Text('确认完成前有未提交改动'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${prompt.project} · $branchText · 共 ${prompt.total} 处未提交改动', style: TextStyle(fontSize: 13, color: p.text2, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                const Text('这件任务直接在项目目录修改了代码，尚未提交到本地 Git。要交回执行对话做本地 commit，还是不提交直接完成？', style: TextStyle(fontSize: 13)),
+                ...fileSection('已修改', prompt.tracked),
+                ...fileSection('新建 / 未跟踪', prompt.untracked),
+                if (prompt.moreProjects.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('其余相关项目也有未提交改动：${prompt.moreProjects.join('、')}', style: TextStyle(fontSize: 12, color: p.text3)),
+                ],
+                const SizedBox(height: 12),
+                if (prompt.candidates.length > 1)
+                  DropdownButton<String>(
+                    isExpanded: true,
+                    value: prompt.candidates.any((c) => c.id == chosen) ? chosen : prompt.candidates.first.id,
+                    items: [
+                      for (final c in prompt.candidates)
+                        DropdownMenuItem(value: c.id, child: Text('交回对话 · ${c.name}')),
+                    ],
+                    onChanged: (value) => redraw(() => chosen = value ?? chosen),
+                  )
+                else
+                  Text('执行对话 · ${prompt.conversationName}', style: TextStyle(fontSize: 13, color: p.text2)),
+                TextFormField(
+                  maxLength: 200,
+                  decoration: const InputDecoration(labelText: '提交补充说明（可选）', hintText: '如 commit message 偏好或仅提交范围'),
+                  onChanged: (value) => note = value,
+                ),
+                Text('仅执行本地 git commit，不会推送到远端。', style: TextStyle(fontSize: 12, color: p.text3)),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(dialog, (action: 'done', conversation: '', note: '')),
+                child: const Text('不提交，直接完成'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, (action: 'commit', conversation: chosen, note: note.trim())),
+                child: const Text('交回对话提交'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || decision == null) return;
+    if (decision.action == 'done') {
+      await _act(t, 'done');
+    } else if (decision.action == 'commit') {
+      await _act(t, 'commit', {
+        'conversation': decision.conversation,
+        if (decision.note.isNotEmpty) 'note': decision.note,
+      });
+    }
+  }
+
   Widget _button(
     String label,
     Future<void> Function() fn, {
@@ -887,6 +988,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     } else if (key == 'move') {
       final id = await _choose(context, '移动到频道 · 原执行项目不变', channels);
       if (mounted && id != null) await _act(t, 'move', {'channel': id});
+    } else if (key == 'done') {
+      await _finish(t);
     } else if (key == 'pause') {
       await _act(t, 'pause', {'paused': !t.paused});
     } else if (key == 'stop') {
@@ -1273,7 +1376,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       : later ? [t.workers.isNotEmpty || t.summary.isNotEmpty ? _button('恢复跟进', () => _act(t, 'resume'), primary: true) : _button('交给领航', () => _start(t), primary: true)]
       : action=='decide' && t.inbox.isEmpty ? [if (ask != null) FilledButton(onPressed: () => widget.decide(ask.id), child: const Text('处理决定'))
           else if (current.where((w) => w.question.isNotEmpty || w.state == 'wait').firstOrNull case final w?) FilledButton(onPressed: () => widget.open(w.id), child: const Text('查看执行对话'))]
-      : action=='finish' ? [_button('确认完成', () => _act(t, 'done'), primary: true)]
+      : action=='finish' ? [_button('确认完成', () => _finish(t), primary: true)]
       : action=='resume' ? [_button('恢复自动推进', () => _act(t, 'pause', {'paused': false}), primary: true)]
       : action=='verify' ? [_button('再核对一次', () => _act(t, 'verify'))]
       : const [];

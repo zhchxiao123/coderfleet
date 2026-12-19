@@ -2529,6 +2529,9 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lb-checklist button,.lb-followup button { margin-top:4px; }
 .lb-choices { display:grid; gap:6px; margin:10px 0; }
 .lb-choices button { white-space:normal; height:auto; overflow-wrap:anywhere; text-align:left; justify-content:flex-start; }
+.lb-commit-group { margin:10px 0; padding:10px 12px; border:1px solid var(--line); border-radius:var(--soft-r-block); font-size:12.5px; }
+.lb-commit-group b { display:block; margin-bottom:6px; color:var(--text); }
+.lb-commit-files { margin:0; padding-left:16px; font-family:var(--mono); font-size:12px; line-height:1.55; color:var(--text-2); overflow-wrap:anywhere; max-height:180px; overflow-y:auto; }
 
 .lb-voice { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:620; }
 .lb-voice svg { color:var(--accent); }

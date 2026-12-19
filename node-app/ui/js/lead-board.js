@@ -119,6 +119,51 @@
       try { await save(); sheet.close(); } catch (e) { sheet.error(e); }
     }, 'primary'));
   }
+  async function finishTask(t, act) {
+    const source = CF.state.backendId;
+    const result = await CF.api('POST', 'lead/board', { action: 'done', id: t.id, checkCommit: true });
+    if (source !== CF.state.backendId) return;
+    if (!result.commitPrompt) {
+      await CF.lead.refresh();
+      if (source === CF.state.backendId && tab === '任务' && selected === t.id) redraw();
+      return;
+    }
+    const prompt = result.commitPrompt;
+    const branchText = prompt.branch
+      ? '分支 ' + prompt.branch + (prompt.hasHead ? '' : '（尚无初始提交）')
+      : '分离的 HEAD（未指向具体分支）';
+    const subtitle = prompt.project + ' · ' + branchText + ' · 共 ' + prompt.total + ' 处未提交改动';
+    const fileGroup = (label, files) => files.length ? h('div.lb-commit-group',
+      h('b', label + '（' + files.length + '）'),
+      h('ul.lb-commit-files', files.slice(0, 20).map(f => h('li', f)),
+        files.length > 20 ? h('li.lb-muted', '其余 ' + (files.length - 20) + ' 个未展开') : null)) : null;
+    let chosen = prompt.conversation;
+    const picker = (prompt.candidates || []).length > 1
+      ? field('交回执行对话', select('交回执行对话', prompt.candidates.map(c => [c.id, c.name]), chosen, value => { chosen = value; }))
+      : h('div.lb-check', h('b', '执行对话'), ' · ' + prompt.conversationName);
+    const note = h('input', { type: 'text', maxLength: 200, placeholder: '可选：补充 commit message 偏好或仅提交范围…' });
+    const more = prompt.moreProjects?.length
+      ? h('p.lb-muted', '其余相关项目也有未提交改动：' + prompt.moreProjects.join('、') + '（处理完当前项目后可继续确认）')
+      : null;
+    const sheet = CF.sheet({ title: '确认完成前有未提交改动', subtitle }, () => [
+      h('p.lb-text', '这件任务直接在项目目录修改了代码，尚未提交到本地 Git。要交回执行对话做本地 commit，还是不提交直接完成？'),
+      fileGroup('已修改', prompt.tracked || []),
+      fileGroup('新建 / 未跟踪', prompt.untracked || []),
+      more,
+      picker,
+      field('提交补充说明（可选）', note),
+      h('p.sheet-note', '仅执行本地 git commit，不会推送到远端。'),
+    ]);
+    sheet.foot(
+      button('取消', () => sheet.close()),
+      button('不提交，直接完成', async () => {
+        try { await act('done'); sheet.close(); } catch (e) { sheet.error(e); }
+      }, 'outline'),
+      button('交回对话提交', async () => {
+        try { await act('commit', { conversation: chosen, note: note.value.trim() }); sheet.close(); } catch (e) { sheet.error(e); }
+      }, 'primary'),
+    );
+  }
   function editChannel(c) {
     const name = h('input', { value:c?.name || '', placeholder:'例如，版本发布', maxLength:60 });
     const purpose = h('textarea', { rows:3, value:c?.purpose || '', placeholder:'这个频道主要讨论什么？' });
@@ -525,12 +570,12 @@
       : done ? button('重新打开',()=>act('reopen'))
       : later ? (t.workers.length || t.summary ? primary('恢复跟进',()=>act('resume')) : start)
       : action==='decide' && !cards.length && !inbox.length ? (workers.find(w=>w.attention) ? primary('查看执行对话',()=>openWorker(workers.find(w=>w.attention))) : null)
-      : action==='finish' ? primary('确认完成',()=>act('done'))
+      : action==='finish' ? primary('确认完成',()=>finishTask(t, act))
       : action==='resume' ? primary('恢复自动推进',()=>act('pause',{paused:false}))
       : action==='verify' ? button('再核对一次',()=>act('verify'))
       : null;
     const options = event => CF.menu(event.currentTarget, [
-      t.canFinish && !suggestion && !done && {label:t.ciWait?.status==='waiting'?'直接算完成并取消等待':'直接算完成',run:()=>act('done')},
+      t.canFinish && !suggestion && !done && {label:t.ciWait?.status==='waiting'?'直接算完成并取消等待':'直接算完成',run:()=>finishTask(t, act).catch(CF.fail)},
       active && t.recoverVersion && {label:'归并失败重试',run:()=>{
         const failed = workers.filter(w=>w.failure);
         const kept = workers.find(w=>!w.failure);

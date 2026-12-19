@@ -58,6 +58,7 @@ class FakeBackend {
   /// The time as the backend writes it: Node's toISOString, whole milliseconds.
   String _now() => DateTime.fromMillisecondsSinceEpoch(currentTime().millisecondsSinceEpoch, isUtc: true).toIso8601String();
   String Function(Map<String, dynamic>)? boardAction;
+  Map<String, dynamic>? Function(Map<String, dynamic>)? boardExtra;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
@@ -562,8 +563,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         return _json({'accepted': true});
       case ('POST', ['lead', 'board']) when boardAction != null && lead != null:
         final id = boardAction!(body);
+        final extra = boardExtra?.call(body);
         _touch();
-        return _json({'id': id, ...lead!, 'items': leadItems});
+        return _json({'id': id, ...?extra, ...lead!, 'items': leadItems});
       case ('GET', ['lead', 'changes']) when lead != null:
         final etag = 'l$_version';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);

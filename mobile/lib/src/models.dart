@@ -872,6 +872,49 @@ class LeadBoard {
   }
 }
 
+/// Returned when confirming completion of a non-branch task while its project directory has uncommitted git changes.
+class TaskCommitPrompt {
+  TaskCommitPrompt({
+    required this.project,
+    required this.branch,
+    required this.hasHead,
+    required this.tracked,
+    required this.untracked,
+    required this.total,
+    required this.conversation,
+    required this.conversationName,
+    required this.candidates,
+    this.moreProjects = const [],
+  });
+
+  factory TaskCommitPrompt.fromJson(Map<String, dynamic> data) => TaskCommitPrompt(
+    project: _text(data['project']),
+    branch: _text(data['branch']),
+    hasHead: data['hasHead'] == true,
+    tracked: _strings(data['tracked']),
+    untracked: _strings(data['untracked']),
+    total: data['total'] is int ? data['total'] as int : 0,
+    conversation: _text(data['conversation']),
+    conversationName: _text(data['conversationName']),
+    candidates: _maps(data['candidates'])
+        .map((item) => (id: _text(item['id']), name: _text(item['name']), project: _text(item['project'])))
+        .where((item) => item.id.isNotEmpty)
+        .toList(),
+    moreProjects: _strings(data['moreProjects']),
+  );
+
+  final String project;
+  final String branch;
+  final bool hasHead;
+  final List<String> tracked;
+  final List<String> untracked;
+  final int total;
+  final String conversation;
+  final String conversationName;
+  final List<({String id, String name, String project})> candidates;
+  final List<String> moreProjects;
+}
+
 typedef LeadRequest = ({LeadItem? owner, String id, String phase, String run, String liveRun, String channel, String draft, String step});
 
 /// 领航's state as GET lead and GET lead/changes return it.

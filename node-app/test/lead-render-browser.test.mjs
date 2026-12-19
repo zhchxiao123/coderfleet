@@ -466,7 +466,61 @@ test('lead opens straight into chat; a task waiting for acceptance says so on it
       summary:detail.querySelector('.pn-summary').textContent, waits:next.classList.contains('pn-wait'), button:next.querySelector('.primary').textContent, sent});
   });
   assert.deepEqual(result,{chat:true,said:['待验收','登录检查',null],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
-    sent:[['lead/board',{action:'done',id:'task'}]]});
+    sent:[['lead/board',{action:'done',id:'task',checkCommit:true}]]});
+});
+
+test('desktop commit prompt sheet offers committing back to conversation or finishing without commit', {skip:!binary}, () => {
+  const result=checkLater(async ()=>{
+    const { CF,document }=window;
+    const worker={id:'work',name:'改登录页',project:'app',state:'review',part:{},files:[],result:'完成'};
+    const task={id:'task',title:'登录检查',summary:'登录页改好了',status:'wait',phase:'accept',label:'待验收',guide:'看过没问题就确认完成。',
+      state:'active',ready:true,canFinish:true,canVerify:true,line:'登录页改好了',next:'',budget:12,rounds:1,
+      steps:[],deliverables:[],history:[],workers:[worker],conversations:['work']};
+    CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
+    CF.state.backendId='local';
+    const sent=[];
+    CF.api=async (method,path,body)=>{
+      sent.push([path,body]);
+      if (body.action==='done' && body.checkCommit) {
+        return { id:'task', commitPrompt:{ project:'app', branch:'main', hasHead:true, tracked:['src/login.ts'], untracked:['src/new.ts'], total:2,
+          conversation:'work', conversationName:'改登录页', candidates:[{id:'work',name:'改登录页',project:'app'}] } };
+      }
+      return { id:'task' };
+    };
+    CF.lead={...CF.lead,refresh:async()=>{}};
+    const boardNode=CF.h('div.lb-host'), composerWrap={}, transcript={};
+    document.body.append(boardNode);
+    const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap,transcript},draw);
+    CF.app={rerender(){},go(view){CF.state.view=view;CF.leadBoard.navigate(view);draw();}};
+    CF.app.go({name:'lead',section:'任务',taskId:'task'});
+    boardNode.querySelector('.lb-next .primary').click();
+    await new Promise(r=>setTimeout(r,20));
+    const sheet=document.querySelector('dialog.sheet[open]');
+    const title=sheet?.querySelector('h2')?.textContent;
+    const text=sheet?.textContent || '';
+    const note=sheet?.querySelector('input[type="text"]');
+    if (note) note.value='按模块提交';
+    [...sheet.querySelectorAll('button')].find(b=>b.textContent==='交回对话提交').click();
+    await new Promise(r=>setTimeout(r,20));
+    const closedAfterCommit=!document.querySelector('dialog.sheet[open]');
+    // Open again and choose 不提交，直接完成
+    boardNode.querySelector('.lb-next .primary').click();
+    await new Promise(r=>setTimeout(r,20));
+    const sheet2=document.querySelector('dialog.sheet[open]');
+    [...sheet2.querySelectorAll('button')].find(b=>b.textContent==='不提交，直接完成').click();
+    await new Promise(r=>setTimeout(r,20));
+    document.querySelector('#result').textContent=JSON.stringify({title, hasTracked:text.includes('src/login.ts'), hasUntracked:text.includes('src/new.ts'),
+      noPush:text.includes('不会推送到远端'), closedAfterCommit, sent});
+  });
+  assert.deepEqual(result,{
+    title:'确认完成前有未提交改动', hasTracked:true, hasUntracked:true, noPush:true, closedAfterCommit:true,
+    sent:[
+      ['lead/board',{action:'done',id:'task',checkCommit:true}],
+      ['lead/board',{action:'commit',id:'task',conversation:'work',note:'按模块提交'}],
+      ['lead/board',{action:'done',id:'task',checkCommit:true}],
+      ['lead/board',{action:'done',id:'task'}],
+    ],
+  });
 });
 
 test('a task has one colour wherever it shows (ticket, list row, its page), as on the phone: red only while its label says 执行失败, though the failed round stays on record', {skip:!binary}, () => {
