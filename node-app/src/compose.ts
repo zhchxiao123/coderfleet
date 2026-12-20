@@ -161,7 +161,7 @@ function accountVolume(workspace: string, name: string, type: string): string {
 
 export async function generateCompose(workspace: string, dockerPath = 'docker'): Promise<ComposeResult> {
   const config = loadConfig(workspace);
-  const projects = parseConf(join(workspace, 'projects.conf')).filter(record => record.NAME && record.ACCOUNT && record.PATH);
+  const projects = parseConf(join(workspace, 'projects.conf')).filter(record => record.NAME && record.ACCOUNT && record.PATH && (record.HOST??'local')==='local');
   const accounts = new Map(parseConf(join(workspace, 'accounts.conf')).filter(record => record.NAME).map(record => [record.NAME as string, record]));
   const image = imageName(config);
   const subnet = config.INTERNAL_SUBNET || '172.21.0.0/16';

@@ -43,7 +43,7 @@ import { retireBundledSkills } from './skills.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
-import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
+import { active, atomicJSON, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
 import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
@@ -302,9 +302,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!conversation.type && !conversation.account) own = target.accounts[0];
     return own && chatAccount(own) && (!conversation.type || own.type === conversation.type) ? own : undefined;
   };
+  const requireSite = (target:WorkspaceProject, binding?:Pick<Conversation,'projectUid'|'hostId'>) => {
+    const host=target.record.HOST??'local';
+    if (binding?.projectUid && binding.projectUid!==target.record.UID || binding?.hostId && binding.hostId!==host)
+      throw new HttpError(409,'项目已重建或执行机已变更，只能查看历史');
+    if (!host || target.accounts.some(a=>(a.record.HOST??'local')!==host)) throw new HttpError(409,'项目和账号的执行机不一致');
+    if (host!=='local') throw new HttpError(409,'执行机 '+host+' 离线');
+    return target;
+  };
   const conversationProject = (conversation: Conversation): WorkspaceProject => {
     const found = readWorkspace(workspace).projects.find(item => item.name === conversation.projectId);
     if (!found) throw new HttpError(404, 'Project not found');
+    requireSite(found,conversation);
     const own = conversationAccount(found, conversation);
     if (!own) throw new HttpError(409, '这个对话用的' + (conversation.account ? '账号 ' + conversation.account : ' ' + (conversation.type ?? '') + ' 账号') + '已经不在项目里，只能查看');
     return projectAs(found, own.name) as WorkspaceProject;
@@ -750,7 +759,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const instruction = instructionFor(conversation, input, job) ?? { source: 'system' as const };
     const readOnly = instruction.readOnly || by.answer;
     if (readOnly && slash) throw new ObsoleteInstruction('只读分工不能通过斜杠命令执行');
+    requireSite(target,conversation);
     const turn: Turn = {
+      projectUid:target.record.UID, hostId:target.record.HOST??'local',
       instruction,
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: !EXPLICIT_ACCOUNTS.has(target.account.type) && (input.auto || Boolean(job)),
@@ -815,7 +826,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
 
   const newConversation = (target: WorkspaceProject, name: string): Conversation => {
-    const conversation = { id: randomUUID().replaceAll('-', '').slice(0, 12), projectId: target.name, name: name.trim().slice(0, 100) || '新对话',
+    requireSite(target);
+    const conversation = { projectUid:target.record.UID, hostId:target.record.HOST??'local', id: randomUUID().replaceAll('-', '').slice(0, 12), projectId: target.name, name: name.trim().slice(0, 100) || '新对话',
       createdAt: new Date().toISOString(), account: target.account.name, type: target.account.type, project: target.path, nativeSessionId: '' };
     store.saveConversation(conversation);
     return conversation;
@@ -1272,7 +1284,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!found) throw new Error('项目 ' + item.projectId + ' 不存在了');
     const target = chatProject(item.projectId, item.account || undefined);
     if (!target) throw new Error(item.account ? '账号 ' + item.account + ' 已经不在项目 ' + item.projectId + ' 里（或不能对话），没换别的账号跑；去编辑这个定时选一个账号' : '项目 ' + item.projectId + ' 里没有能对话的账号');
-    return target;
+    return requireSite(target);
   };
   /**
    * Its 先检查, when it has one, for the run claimed as `at`: true when the run goes on (exit 0). Otherwise the run is
@@ -1574,14 +1586,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return (closed.state === 'merged' ? '分支已关：改动已经在 ' + closed.mergedInto + ' 里' : '分支已丢掉') + '，工作目录 ' + job.directory + ' 和分支 ' + job.branch
       + ' 已删除。接下来这个对话回到 ' + containerPath('').replace(/\/$/, '') + ' 里做。';
   };
+  const receipts=join(config.stateDirectory,'dispatch','tools');
   runner.onToolCall = (turn, call) => {
+    if (!call.expiresAt || !/^[a-zA-Z0-9_-]{1,96}$/.test(call.id)) return;
+    const expires=call.expiresAt;
+    const receipt=join(receipts,identifier(turn.id)+'-'+call.id+'.json');
+    mkdirSync(receipts,{recursive:true,mode:0o700});
+    if (existsSync(receipt)) return;
+    atomicJSON(receipt,{state:'pending',expires},true);
     void (async () => {
+      if (!await runner.waiting(turn,call.id) || !active(turn) || Date.now()>=expires) return;
+      atomicJSON(receipt,{state:'executing',expires});
       let answer: { text: string; error: boolean };
       try { answer = { text: await agentToolCall(turn, call.name, call.input), error: false }; }
       catch (error) { answer = { text: message(error), error: true }; }
-      try { runner.answerTool(turn, call.id, answer); }
+      atomicJSON(receipt,{state:'completed',expires,answer});
+      try { await runner.answerTool(turn, call.id, answer); }
       catch (error) { console.error('Tool answer not delivered:', turn.id, message(error)); }
-    })();
+    })().catch(error=>console.error('Tool call unavailable:',message(error)));
   };
   /** A request's create or change: refused unless `confirmed` where the user's confirmation is needed (`planSchedule`). */
   const confirmedChange = (change: ScheduleChange, input: Record<string, unknown>): void => {
@@ -2559,7 +2581,7 @@ function previewLine(markdown: string): string {
 }
 
 function publicTurn(turn: Turn): Record<string, unknown> {
-  const { resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
+  const { logInstance:_instance, launchPending:_pending, resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
     heldMessages, instruction: _instruction, messageStarted: _started, ...visible } = turn;
   return {
     ...visible,

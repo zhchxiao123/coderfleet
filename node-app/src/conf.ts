@@ -131,10 +131,10 @@ export function readWorkspace(workspace: string): { accounts: Account[]; project
     const name = record.NAME ?? '';
     const account = byName.get(record.ACCOUNT ?? '');
     if (!name || !account || !record.PATH) return [];
-    const path = expandHome(record.PATH);
+    const path = (record.HOST??'local')==='local'?expandHome(record.PATH):record.PATH;
     const others = secondaryNames(record).flatMap(item => byName.get(item) ?? []);
     return [{
-      name, account, accounts: [account, ...others], path: isAbsolute(path) ? path : resolve(workspace, path), active: truthy(record.ACTIVE ?? 'on'),
+      name, account, accounts: [account, ...others], path: isAbsolute(path) || (record.HOST??'local')!=='local' ? path : resolve(workspace, path), active: truthy(record.ACTIVE ?? 'on'),
       ...projectContainer(record, account.type), record,
     }];
   });

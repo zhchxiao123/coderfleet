@@ -82,6 +82,10 @@ const waiting = new Map<string, Waiter>();
  * for the worker's own handling.
  */
 export function takeToolResult(mailbox: ControlMailbox, command: Command): boolean {
+  if (command.kind === 'tool_waiting') {
+    mailbox.acknowledge(command.id, {waiting:waiting.has(String(command.payload.call_id))});
+    return true;
+  }
   if (command.kind !== 'tool_result') return false;
   const id = typeof command.payload.call_id === 'string' ? command.payload.call_id : '';
   const waiter = waiting.get(id);
@@ -102,10 +106,10 @@ export async function startAgentTools(taskId: string, closeBranch = false): Prom
   const token = randomBytes(32).toString('hex');
   const call = (name: string, input: Record<string, unknown>): Promise<{ text: string; error: boolean }> => new Promise(resolve => {
     const id = randomUUID().replaceAll('-', '');
-    const timer = setTimeout(() => { waiting.delete(id); resolve({ text: 'CoderFleet 后端 ' + ANSWER_SECONDS + ' 秒内没有回答（可能没在运行），这次没办成', error: true }); }, ANSWER_SECONDS * 1000);
+    const timer = setTimeout(() => { waiting.delete(id); resolve({ text: 'CoderFleet 后端 ' + ANSWER_SECONDS + ' 秒内没有回答，执行结果未确认，请先核对', error: true }); }, ANSWER_SECONDS * 1000);
     timer.unref();
     waiting.set(id, answer => { clearTimeout(timer); resolve(answer); });
-    emit('system', { subtype: 'coderfleet_tool_call', task_id: taskId, call_id: id, name, arguments: input });
+    emit('system', { subtype: 'coderfleet_tool_call', task_id: taskId, call_id: id, expiresAt: Date.now()+ANSWER_SECONDS*1000, name, arguments: input });
   });
   const send = (response: ServerResponse, status: number, value: unknown): void => {
     response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
