@@ -33,6 +33,8 @@ export interface CreateProjectInput {
 
 export interface ProjectPlan {
   readonly uid?:string;
+  readonly hostId?:string;
+  readonly hostName?:string;
   readonly name: string;
   readonly accounts: readonly string[];
   readonly mode: CreateMode;
@@ -156,6 +158,7 @@ export function planProject(workspace: string, input: CreateProjectInput): Proje
 /** What a confirmation shows about a plan, in a line each. */
 export function describePlan(plan: ProjectPlan): string[] {
   return [
+    ...(plan.hostName?['执行机：'+plan.hostName]:[]),
     '项目名：' + plan.name,
     '怎么建：' + (plan.mode === 'existing' ? '添加已有目录' : plan.mode === 'clone' ? '克隆 ' + plan.url : '新建空的 Git 仓库' + (plan.commit ? '（带一个空的初始提交）' : '')),
     '目录：' + plan.path + (plan.makeDirectory ? '（新建）' : ''),

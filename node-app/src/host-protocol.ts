@@ -34,7 +34,7 @@ export class SiteError extends Error {
 
 // Framing is independent of worker log offsets. Reassembly is scoped to one
 // connection and one request, with a bounded number of in-flight chunks.
-const MAX=48*1024*1024;
+const MAX=80*1024*1024;
 export class Channel {
   private readonly pending=new Map<string,{done:(x:unknown)=>void;fail:(error:Error)=>void}>();
   private readonly fragments=new Map<string,Buffer[]>();

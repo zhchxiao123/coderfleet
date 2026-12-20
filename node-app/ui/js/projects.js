@@ -49,7 +49,7 @@
   };
 
   // The remote picker uses the same bounded server API as the phone. No host dialog.
-  function pickRemote(onChoose) {
+  function pickRemote(onChoose, host) {
     const list = h('div');
     const sheet = CF.sheet({ title: '选择服务器目录' }, () => list);
     const stack = [];
@@ -58,7 +58,7 @@
       sheet.foot();
       list.replaceChildren(h('div.hint', '正在读取…'));
       try {
-        const current = await CF.get('project-directories?path=' + encodeURIComponent(path));
+        const current = await CF.get('project-directories?path=' + encodeURIComponent(path) + (host ? '&hostId=' + host.id : ''));
         sheet.foot(h('button.btn', { on: { click: sheet.close } }, '取消'),
           h('button.btn.primary', { on: { click: () => { onChoose(current.path); sheet.close(); } } }, '选择'));
         const entry = (label, run) => h('button.btn.ghost', { on: { click: run } }, CF.icon('folder', 14), label);
@@ -164,17 +164,18 @@
       return list;
     },
 
-    create() {
-      const accounts = CF.state.accounts.filter(item => item.runtime === 'container');
+    create(host) {
+      if (!host && CF.pickHost?.(CF.projects.create)) return;
+      const accounts = CF.state.accounts.filter(item => item.runtime === 'container' && (item.hostId || 'local') === (host?.id || 'local'));
       if (!accounts.length) {
-        CF.toast('先添加一个账号', { action: { label: '去添加', run: () => { CF.app.go({ name: 'accounts' }); CF.accounts.create(); } } });
+        CF.toast('先添加一个账号', { action: { label: '去添加', run: () => { CF.app.go({ name: 'accounts' }); CF.accounts.create(host); } } });
         return;
       }
       // Three ways, one request (project-create.ts on the backend checks them all before anything changes):
       // a directory already there, a public HTTPS repository cloned, or an empty Git repository from scratch.
       let mode = 'existing';
-      const local = CF.app.isLocal();
-      const backend = CF.state.profiles.find(item => item.id === CF.state.backendId)?.name || '后端';
+      const local = CF.app.isLocal() && (!host || host.id === "local");
+      const backend = host?.name || CF.state.profiles.find(item => item.id === CF.state.backendId)?.name || '后端';
       const slug = text => text.replace(/[?#].*$/, '').replace(/\.git\/?$/i, '').split(/[\\/]/).filter(Boolean).pop()?.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() ?? '';
       const name = h('input', { placeholder: '例如 my-app', autofocus: true, spellcheck: false });
       let named = false;
@@ -187,7 +188,7 @@
       const commit = h('input', { type: 'checkbox' });
       // Where a cloned or new project goes unless a directory is given: 新项目放在哪 in 设置.
       let root = '~/coderfleet-projects';
-      void CF.get('settings').then(settings => { if (settings.PROJECTS_ROOT) { root = settings.PROJECTS_ROOT; render(); } }).catch(() => undefined);
+      void CF.get(host ? 'settings?hostId=' + host.id : 'settings').then(settings => { if (settings.PROJECTS_ROOT) { root = settings.PROJECTS_ROOT; render(); } }).catch(() => undefined);
       const setPath = chosen => {
         if (!chosen) return;
         path.value = chosen;
@@ -197,7 +198,7 @@
       path.addEventListener('input', () => { if (!named && mode !== 'clone') name.value = slug(path.value); });
       const pick = h('button.btn', { type: 'button', on: { click: async () => {
         if (local && CF.transport.pickDirectory) setPath(await CF.transport.pickDirectory());
-        else pickRemote(setPath);
+        else pickRemote(setPath, host);
       } } }, '选择…');
       const modes = [['existing', '已有目录'], ['clone', '克隆仓库'], ['init', '新建空仓库']];
       const tabs = h('div.segmented', modes.map(([value, label]) => h('button' + (value === mode ? '.on' : ''), { type: 'button', on: { click: () => { mode = value; if (!named) name.value = slug(mode === 'clone' ? url.value : path.value); render(); } } }, label)));
@@ -232,7 +233,7 @@
         sheet.error('');
         try {
           if (!chosen.length) { sheet.error('至少选择一个账号'); return; }
-          const result = await CF.api('POST', 'projects', { name: name.value.trim(), accounts: chosen, mode, path: path.value.trim(),
+          const result = await CF.api('POST', 'projects', { hostId: host?.id, name: name.value.trim(), accounts: chosen, mode, path: path.value.trim(),
             ...(mode === 'clone' ? { url: url.value.trim() } : {}), ...(mode === 'init' ? { commit: commit.checked } : {}), start: mode !== 'existing' || start.checked });
           sheet.close();
           filters.delete(CF.state.backendId);
@@ -308,7 +309,7 @@
       const chosen = project.accounts.map(item => item.name);
       const running = project.state === 'running';
       const sheet = CF.sheet({ title: project.name + ' · 账号', subtitle: '至少选择一个账号，每种类型最多一个。换账号后重启项目生效，原有对话记录会保留。' }, () => [
-        CF.projects.accountChoice(CF.state.accounts.filter(item => item.runtime === 'container'), chosen),
+        CF.projects.accountChoice(CF.state.accounts.filter(item => item.runtime === 'container' && (item.hostId || 'local') === (project.hostId || 'local')), chosen),
       ]);
       const save = async restart => {
         sheet.error('');
@@ -515,10 +516,10 @@
             h('span.row-avatar.' + project.type, project.name.slice(0, 1).toUpperCase(),
               h('span.status' + (busy ? '.busy' : running ? '.running' : ''), { title: stateText })),
             h('div.row-main',
-              h('div.row-title', h('span.name', project.name), CF.pins.has(project.id) ? h('span.pin-mark', { title: '已置顶' }, CF.icon('pin', 12)) : null, ...(project.accounts || [project]).map(item => CF.typeBadge(item.type, item.typeLabel)), project.active ? null : h('span.badge', '已停用')),
+              h('div.row-title', h('span.name', project.name), CF.hostBadge?.(project), CF.pins.has(project.id) ? h('span.pin-mark', { title: '已置顶' }, CF.icon('pin', 12)) : null, ...(project.accounts || [project]).map(item => CF.typeBadge(item.type, item.typeLabel)), project.active ? null : h('span.badge', '已停用')),
               h('div.row-sub', h('span', busy ? busy + '中…' : stateText), h('span.sep'), h('span', { title: (project.accounts || []).map(item => item.name).join('、') }, project.accounts?.length > 1 ? project.accounts.length + ' 个账号' : project.account),
                 h('span.sep'), h('span.path', { title: project.path }, CF.shortPath(project.path))))),
-          h('div.row-actions',
+          project.reason ? h('div.hint', project.reason) : h('div.row-actions',
             running ? h('button.btn.small.icon', { title: '终端', 'aria-label': '终端', on: { click: () => CF.projects.terminal(project.id) } }, CF.icon('terminal', 14)) : null,
             primary, menuButton));
       };

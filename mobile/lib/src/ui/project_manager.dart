@@ -55,7 +55,7 @@ extension _Projects on _WorkbenchState {
       for (final v in shown)
         group([
           ListTile(
-            onTap: () => details(v),
+            onTap: v['availability'] == 'offline' ? null : () => details(v),
             leading: ClipRRect(
               borderRadius: BorderRadius.circular(11),
               child: v['name'].toString().toLowerCase() == 'coderfleet'
@@ -73,7 +73,7 @@ extension _Projects on _WorkbenchState {
                     ),
             ),
             title: Text(
-              "${pins.contains(v['id']) ? '置顶 · ' : ''}${v['name']}",
+              "${pins.contains(v['id']) ? '置顶 · ' : ''}${v['name']}${siteLabel(v)}",
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             subtitle: Text(
@@ -349,7 +349,7 @@ extension _Projects on _WorkbenchState {
         return {'accounts': chosen};
       },
       note: '至少选择一个账号。换账号后重启项目生效，原有对话记录会保留。',
-      editor: accountChoices(projectAccounts, chosen, original: original),
+      editor: accountChoices(accountsOn(p['hostId'] ?? 'local'), chosen, original: original),
     );
   }
 
@@ -415,10 +415,12 @@ extension _Projects on _WorkbenchState {
     );
   }
 
-  List<Json> get projectAccounts => accounts.where((a) => a['runtime'] == 'container').toList();
+  List<Json> accountsOn(String host) => accounts.where((a) => a['runtime'] == 'container' && (a['hostId'] ?? 'local') == host).toList();
   Future<void> newProject() async {
     if (busy) return;
-    final options = projectAccounts;
+    final host = await chooseSite();
+    if (!mounted || host == null) return;
+    final options = accountsOn(host['id']);
     if (options.isEmpty) {
       widget.sidebar.select(Destination.accounts);
       showMessage(context, '先添加一个容器账号');
@@ -429,7 +431,7 @@ extension _Projects on _WorkbenchState {
     String location = '~/coderfleet-projects';
     await run(() async {
       try {
-        location = asMap(await api.manage('GET', 'settings'))['PROJECTS_ROOT'] ?? location;
+        location = asMap(await api.manage('GET', "settings?hostId=${host['id']}"))['PROJECTS_ROOT'] ?? location;
       } on BackendError catch (_) {
         location = '工作区配置的默认目录';
       }
@@ -444,13 +446,13 @@ extension _Projects on _WorkbenchState {
         'commit': {'no': '不创建', 'yes': '创建初始提交'},
         'start': {'yes': '立即启动容器', 'no': '仅添加目录'},
       },
-      note: '目录位于 ${api.profile.name}，挂载到 /workspace。新建或克隆默认放在 $location 下，不会推送到远程。',
+      note: '目录位于 ${host['name']}，挂载到 /workspace。新建或克隆默认放在 $location 下，不会推送到远程。',
       extra: (_) => accountChoices(options, chosen),
-      directory: () => Navigator.push<String>(context, MaterialPageRoute(builder: (_) => _Browser(api: api))),
+      directory: () => Navigator.push<String>(context, MaterialPageRoute(builder: (_) => _Browser(api: api, host: host['id']))),
       validate: (data) => chosen.isEmpty ? '至少选择一个账号' : '',
       save: '创建',
       submit: (data) async {
-        result = asMap(await api.manage('POST', 'projects', body: projectRequest(data, chosen)));
+        result = asMap(await api.manage('POST', 'projects', body: {...projectRequest(data, chosen), 'hostId': host['id']}));
       },
     );
     if (!mounted || v == null || result == null) return;
@@ -476,7 +478,8 @@ extension _Projects on _WorkbenchState {
 }
 
 class _Browser extends StatefulWidget {
-  const _Browser({required this.api, this.project});
+  const _Browser({required this.api, this.project, this.host = 'local'});
+  final String host;
   final BackendClient api;
   final String? project;
   @override
@@ -490,7 +493,7 @@ class _BrowserState extends State<_Browser> {
   String get base => 'projects/${widget.project}/files';
   late Future<Object?> data = request();
   Future<Object?> request() =>
-      widget.api.manage('GET', "${picker ? 'project-directories' : base}?path=${Uri.encodeQueryComponent(path)}");
+      widget.api.manage('GET', "${picker ? 'project-directories' : base}?hostId=${widget.host}&path=${Uri.encodeQueryComponent(path)}");
   void enter(String next) {
     setState(() {
       stack.add(path);

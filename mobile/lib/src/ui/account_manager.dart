@@ -27,9 +27,9 @@ extension _Accounts on _WorkbenchState {
       for (final a in shown)
         group([
           ListTile(
-            onTap: () => accountDetails(a),
+            onTap: a['availability'] == 'offline' ? null : () => accountDetails(a),
             leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-            title: Text(a['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
+            title: Text("${a['name']}${siteLabel(a)}", style: const TextStyle(fontWeight: FontWeight.bold)),
             subtitle: Text(
               "${a['typeLabel']} · ${a['proxy'] == 'off' ? '直连' : '经 relay'} · ${a['auth'] == 'env' ? '环境变量' : '登录账号'}\n${a['projects'].isEmpty ? '没有项目' : a['projects'].join('、')}",
             ),
@@ -327,6 +327,8 @@ extension _Accounts on _WorkbenchState {
   }
 
   Future<void> addAccount() async {
+    final host = await chooseSite();
+    if (!mounted || host == null) return;
     final types = records(overview['accountTypes']);
     if (types.isEmpty) return;
     final type = await showAdaptiveSheet<Json>(
@@ -397,6 +399,7 @@ extension _Accounts on _WorkbenchState {
           'POST',
           'accounts',
           body: {
+            'hostId': host['id'],
             'name': data['name'].trim(),
             'type': type['id'],
             'proxy': data['proxy'],

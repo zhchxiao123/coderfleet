@@ -794,12 +794,12 @@
         const stopping = Boolean(running) && !content;
         sendButton.classList.toggle('stop', stopping);
         sendButton.replaceChildren(stopping ? h('span.stop-mark') : CF.icon('send', 16));
-        sendButton.disabled = stopping ? Boolean(running.stopping) : current.sending || current.readOnly || !content || uploading || !containerReady;
+        sendButton.disabled = info?.reason ? true : stopping ? Boolean(running.stopping) : current.sending || current.readOnly || !content || uploading || !containerReady;
         sendButton.title = stopping ? (running.stopping ? '正在停止…' : '中断（Esc）') : running ? (canInject(running) ? '发送（插入当前回答）' : '发送（这轮结束后发出）') : '发送（Enter）· Shift+Enter 换行';
         sendButton.setAttribute('aria-label', sendButton.title);
-        hint.textContent = running?.stopping ? '正在停止…' : running && !content ? '正在回答 · Esc 停止，也可以继续输入'
+        hint.textContent = info?.reason || (running?.stopping ? '正在停止…' : running && !content ? '正在回答 · Esc 停止，也可以继续输入'
           : running ? (canInject(running) ? '发送会插入这一轮回答' : '发送会排在这轮回答之后')
-          : '';
+          : info?.hostId && info.hostId !== 'local' ? info.hostName : '');
         modelSelect.disabled = Boolean(running);
         effortSelect.disabled = Boolean(running);
         renderSuggestion();
@@ -1130,11 +1130,16 @@
         const prompt = textarea.value.trim();
         if (sendButton.disabled || current.sending || (!prompt && !attach.count())) return;
         const images = attach.paths();
+        const signature = JSON.stringify([prompt, images, modelSelect.value, effort(), autoOn(), jobWanted, accountName()]);
+        if (current.signature !== signature) {
+          current.signature = signature;
+          current.sendId = crypto.randomUUID();
+        }
         current.sending = true;
         updateComposer();
         try {
           if (!current.conversationId) {
-            const created = await CF.api('POST', 'conversations', { projectId, ...(several() ? { account: accountName() } : {}) });
+            const created = await CF.api('POST', 'conversations', { projectId, projectUid: project()?.projectUid, sendId: 'new-' + current.sendId, ...(several() ? { account: accountName() } : {}) });
             current.conversationId = created.id;
             drafts.delete(key);
             CF.state.conversations.unshift({ ...created, updatedAt: created.createdAt, status: 'starting', turns: 0 });
@@ -1143,8 +1148,9 @@
             chip?.remove();
           }
           const result = await CF.api('POST', 'conversations/' + current.conversationId + '/turns',
-            { prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn(),
+            { sendId: current.sendId, prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn(),
               ...(jobWanted ? { job: true } : {}) });
+          current.signature = null;
           if (jobWanted) { jobOffered = false; setJobWanted(false); }
           try { localStorage.setItem(modelKey(), modelSelect.value); if (!effortSelect.hidden) localStorage.setItem(effortKey(), effortSelect.value); } catch { /* storage unavailable */ }
           if (result?.delivered === 'queued') CF.toast('已排队，这一轮结束后自动发出');

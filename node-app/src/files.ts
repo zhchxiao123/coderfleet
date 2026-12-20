@@ -73,7 +73,7 @@ function videoRange(range: string, size: number): [number, number] | undefined {
 
 /** A response body, never JSON. Only constructed after the same path and access checks as a preview. */
 export class VideoStream {
-  constructor(private readonly target: string, private readonly size: number, private readonly mime: string) {}
+  constructor(readonly target: string, readonly size: number, readonly mime: string) {}
 
   send(response: ServerResponse, range?: string): void {
     const span = range === undefined ? [0, this.size - 1] as const : videoRange(range, this.size);

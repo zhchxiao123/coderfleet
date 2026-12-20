@@ -90,3 +90,44 @@ test('only the owner can pair or revoke hosts',()=>{
     assert.equal(deviceAllowed('DELETE','hosts/h_001',access),false);
   }
 });
+
+test('remote files, settings, durable send receipts and offline schedules', {timeout:60000}, async t=>{
+  const {env,id,project,stop,wait}=await fixture(t);
+  const remote = (await env.get('projects')).body.find(p=>p.id==='api');
+  assert.equal((await env.get('settings?hostId='+id)).status,200);
+  assert.equal((await env.get('projects/api/job-support')).status,200);
+  const bytes=Buffer.alloc(700000,65);
+  const uploaded=await env.upload('api','example.txt',bytes);
+  assert.equal(uploaded.status,200,JSON.stringify(uploaded.body));
+  assert.deepEqual(readFileSync(join(project,uploaded.body.path.slice('/workspace/'.length))),bytes);
+  assert.equal((await env.post('conversations',{projectId:'api',projectUid:'old'})).status,409);
+  const create={projectId:'api',projectUid:remote.projectUid,sendId:'create-0001'};
+  const chat=(await env.post('conversations',create)).body.id;
+  assert.equal((await env.post('conversations',create)).body.id,chat);
+  const path='conversations/'+chat+'/turns';
+  const input={prompt:'one send',sendId:'turn-0001'};
+  const [first,dup]=await Promise.all([env.post(path,input),env.post(path,input)]);
+  assert.equal(first.status,200,JSON.stringify(first.body));
+  assert.equal(dup.body.turn.id,first.body.turn.id);
+  await until(()=>lastTurn(env,chat),x=>x.status==='done','remote done');
+  await env.restart();
+  await wait('online');
+  assert.equal((await env.post(path,input)).body.turn.id,first.body.turn.id);
+  assert.equal((await env.post(path,{...input,prompt:'changed'})).status,409);
+  const ids=[];
+  for(const scope of [{projectId:'api',account:'b'},{conversation:chat}]){
+    const result=await env.post('schedules',{...scope,prompt:'once',rule:{kind:'daily',time:'09:00'},confirmed:true});
+    assert.equal(result.status,201,JSON.stringify(result.body));
+    assert.equal(result.body.hostId,id);
+    ids.push(result.body.id);
+  }
+  await stop();
+  await wait('offline');
+  for (const key of ids) {
+    const path='schedules/'+key;
+    await env.post(path+'/run');
+    const scheduled=(await env.get(path)).body;
+    assert.equal(scheduled.last.result,'failed',JSON.stringify(scheduled.last));
+  }
+});
+

@@ -34,6 +34,7 @@ export async function answerOf(run: () => Promise<unknown>): Promise<CallAnswer>
  * and raw `/`, and `..` only inside a word (a search for "a..b"), never as a path segment (`?path=../x`).
  */
 export function apiPathAllowed(method: string, path: string): boolean {
+  if (method === 'PATCH') return /^\/v1\/hosts\/[\w-]+$/.test(path);
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) return false;
   const at = path.indexOf('?');
   const route = at < 0 ? path : path.slice(0, at), query = at < 0 ? '' : path.slice(at + 1);

@@ -7,7 +7,13 @@ import type { IncomingMessage } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { initWorkspace, readWorkspace, projectAs, loadConfig, type WorkspaceProject } from './conf.js';
+import { Transfers,isUpload } from './host-files.js';
 import { siteRoutes } from './server.js';
+import { imageName } from './compose.js';
+import { Workspace } from './lead-workspace.js';
+import { assertProjectDirectory, planProject,type CreateProjectInput } from './project-create.js';
+import { resolveInside } from './files.js';
+import { Jobs } from './jobs.js';
 import { LocalExecution, claudeModels } from './tasks.js';
 import { assertContainer, models, codexModels, grokModels } from './docker.js';
 import { harnessModels } from './dsh.js';
@@ -46,11 +52,14 @@ export async function joinSite(root:string,address:string,code:string,dockerPath
 }
 
 export class HostAgent {
+  private readonly files=new Transfers();
   private readonly lifecycle:Lifecycle;
   private readonly terminals:Terminals;
   private readonly browsers:ProjectBrowsers;
   private readonly usage:UsageTracker;
   private readonly helper:HelperHost;
+  private readonly jobs:Jobs;
+  private readonly room:Workspace;
   private readonly worker:LocalExecution;
   private readonly routes:ReturnType<typeof siteRoutes>;
   private readonly config:SiteConfig;
@@ -78,6 +87,14 @@ export class HostAgent {
     this.browsers=new ProjectBrowsers(this.docker);
     this.usage=new UsageTracker(root,this.docker);
     this.helper=new HelperHost(root,this.docker);
+    this.jobs=new Jobs(root,this.docker);
+    this.room=new Workspace(this.docker,{
+      home:join(root,'read-only-room'),scratch:root,
+      image:()=>imageName(loadConfig(root)),platform:()=>loadConfig(root).BUILD_PLATFORM||'linux/amd64',timeZone:()=>loadConfig(root).CONTAINER_TIMEZONE||'UTC',
+      projects:()=>readWorkspace(root).projects.map(p=>({id:p.name,path:p.path})),
+      kept:()=>[root,...readWorkspace(root).accounts.flatMap(a=>a.envFile?[a.envFile]:[])],
+      refused:path=>{try {assertProjectDirectory(root,path);return '';} catch(e){return message(e);}}
+    });
     this.worker=new LocalExecution(this.docker);
     this.checks=new ScheduleChecks(this.docker,this.root);
     this.worker.taskEnv=async (p,t)=>(await this.helper.grant(p,t.id)).env;
@@ -156,11 +173,56 @@ export class HostAgent {
   private async handle(op:string,input:RecordValue):Promise<unknown> {
     if(op==='snapshot') return this.snapshot();
     if(input.instance!==this.instance) throw new SiteError('执行记录目录已变更');
-    if(op==='site') return this.site(text(input.method),text(input.path),input.body,text(input.uid));
+    if(op==='plan') return planProject(this.root,input.plan as CreateProjectInput);
+    if(op==='download') return this.files.read(input);
+    if(op==='site') {
+      const match=/^projects\/([\w-]+)(?:\/|\?|$)/.exec(text(input.path));
+      if(match && !readWorkspace(this.root).projects.some(p=>p.name===match[1] && p.record.UID===input.uid)) throw new SiteError('项目身份不匹配');
+      return this.files.result(await this.site(text(input.method),text(input.path),input.body,text(input.uid)));
+    }
     const {projects}=readWorkspace(this.root);
     const base=projects.find(p=>p.name===input.name && p.record.UID===input.uid);
     const p=base && projectAs(base,text(input.account)||base.account.name);
     if(!p) throw new SiteError('项目或账号已变更');
+    if(op==='upload') return this.files.upload(p,input);
+    if(op==='evidence') return this.files.evidence(p,input);
+    if(op==='attachments'){
+      for(const file of Array.isArray(input.files)?input.files:[]) {
+        if(!isUpload(file)||!existsSync(join(p.path,'.coderfleet-uploads',file))) throw new SiteError('附件已不存在');
+      }
+      return;
+    }
+    if(op==='namedFile'){
+      const root=input.job?resolveInside(p.path,'.coderfleet-work/'+identifier(input.job)).target:p.path;
+      return this.files.offer(resolveInside(root,text(input.path)).target);
+    }
+    if(op==='room'){
+      const mounted=await this.room.start();
+      if(!mounted.projects.includes(p.name)) throw new SiteError('项目未挂载到工作间');
+      const stdout:Buffer[]=[],stderr:Buffer[]=[];
+      let bytes=0;
+      const abort=new AbortController();
+      const collect=(parts:Buffer[])=> (b:Buffer)=>{
+        bytes+=b.length;
+        if(bytes>16*1024*1024) abort.abort(); else parts.push(b);
+      };
+      const result=await this.room.exec(text(input.command),{cwd:text(input.cwd)||'/projects/'+p.name,
+        timeoutMs:Number(input.timeoutMs)||60000,signal:abort.signal,onData:collect(stdout),onError:collect(stderr)});
+      return {result,out:Buffer.concat(stdout).toString('base64'),err:Buffer.concat(stderr).toString('base64')};
+    }
+    if(op==='helperPending') {
+      const ids=new Set([...this.running.values()].filter(row=>row.projectUid===input.uid).map(row=>row.id));
+      return (await this.helper.pending()??[]).filter(item=>ids.has(item.task));
+    }
+    if(op==='helperDecide'){
+      const waiting=(await this.helper.pending()??[]).find(item=>item.id===input.key && item.task===input.task);
+      if(!waiting || this.running.get(waiting.task)?.projectUid!==p.record.UID) throw new SiteError('原申请已过期');
+      return this.helper.decide(waiting.id,input.decision==='allow'?'allow':input.decision==='allow-task'?'allow-task':'deny');
+    }
+    if(op==='job') {
+      await assertContainer(this.docker,p);
+      return this.jobs.onSite(p,text(input.action),record(input.data));
+    }
     if(op==='check') return assertContainer(this.docker,p);
     if(op==='ensure') {
       try {await assertContainer(this.docker,p);return;} catch { /* start */ }
@@ -176,7 +238,7 @@ export class HostAgent {
     }
     if(op==='schedule') return this.checks.run(identifier(input.id),{command:text(input.command),container:p.container,
       relay:p.account.proxy!=='off',projectPath:p.path,platform:loadConfig(this.root).BUILD_PLATFORM||'linux/amd64'});
-    if(op==='sent') return sentFile(p.path,text(input.answer),text(input.path),input.preview==='video'?'video':input.preview===true);
+    if(op==='sent') return this.files.result(sentFile(p.path,text(input.answer),text(input.path),input.preview==='video'?'video':input.preview===true));
     if(op==='start') {
       const turn=input.turn as Turn;
       if(turn.projectId!==p.name||turn.projectUid!==p.record.UID||turn.account!==p.account.name||turn.hostId!==this.config.id) throw new SiteError('派发绑定不匹配');
@@ -222,6 +284,7 @@ export class HostAgent {
         });
         socket.once('close',resolve);
       });
+      this.files.close();
       this.connected=false;
       this.terminals.shutdown(); this.browsers.shutdown();
       if(code===4003 || code===4004 || this.stopped) break;

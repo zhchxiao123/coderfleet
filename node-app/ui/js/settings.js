@@ -28,6 +28,73 @@
   };
   const { section, row } = CF.setting;
 
+  CF.hostBadge = item => item.hostId && item.hostId !== 'local'
+    ? h('span.badge', { title: item.reason || item.hostName }, item.reason || item.hostName) : null;
+
+  CF.pickHost = choose => {
+    const hosts = (CF.state.overview?.hosts || []).filter(item => !item.revoked);
+    if (hosts.length < 2) return false;
+    const sheet = CF.sheet({ title: '选择执行机', subtitle: '项目目录、账号和容器都保存在所选机器上。' }, () => h('div.card',
+      hosts.map(item => row(item.name, item.reason || item.projectCount + ' 个项目 · ' + item.accountCount + ' 个账号',
+        h('button.btn.small', { disabled: !!item.reason, on: { click: () => { sheet.close(); choose(item); } } }, '选择')))));
+    return true;
+  };
+
+  function fleetSettings() {
+    const backend = CF.state.backendId;
+    const card = h('div.card');
+    const button = (title, run) => h('button.btn.small', { on: { click: e => CF.busy(e.currentTarget, run) } }, title);
+    const edit = item => {
+      const name = h('input', { value: item?.name || '', placeholder: '例如 编译机', autofocus: true });
+      const sheet = CF.sheet({ title: item ? '重命名执行机' : '邀请执行机' }, () => h('label.field', '机器名称', name));
+      sheet.foot(button(item ? '保存' : '生成加入码', async () => {
+        try {
+          const result = await CF.api(item ? 'PATCH' : 'POST', item ? 'hosts/' + item.id : 'hosts/invites', { name: name.value.trim() });
+          sheet.close();
+          if (item) return refresh();
+          CF.sheet({ title: '加入当前舰队', subtitle: '在执行机运行 coderfleet-backend host join，输入此后端的 HTTPS 地址和下方加入码。十分钟内可用一次。' },
+            () => h('input.mono', { readOnly: true, value: result.code, on: { click: e => e.target.select() } }));
+        } catch (error) { sheet.error(error); }
+      }));
+    };
+    const manage = async item => {
+      const suffix = '?hostId=' + item.id;
+      const settings = await CF.get('settings' + suffix);
+      const fields = Object.keys(LABELS).map(key => [key, h('input', { value: settings[key] || '' })]);
+      const actions = [['下载镜像','image/pull'], ['构建镜像','image/build'], ['下载 Relay','relay/image/pull'],
+        ['安装助手','helper/install'], ['启动助手','helper/start'], ['停止助手','helper/stop'], ['升级助手','helper/upgrade']];
+      const sheet = CF.sheet({ title: item.name, subtitle: '保存设置后重启该机项目才会生效。' }, () => [
+        ...fields.map(([key, field]) => h('label.field', LABELS[key][0], field)),
+        h('div.set-actions', actions.map(([title, path]) => button(title, async () => {
+          const result = await CF.api('POST', path + suffix);
+          CF.toast(result.id ? '已提交，操作编号 ' + result.id : '已执行');
+        }))),
+      ]);
+      sheet.foot(button('保存', async () => {
+        await CF.api('PUT', 'settings' + suffix, Object.fromEntries(fields.map(([key, field]) => [key, field.value])));
+        sheet.close();
+      }));
+    };
+    const refresh = async () => {
+      const hosts = await CF.get('hosts');
+      if (CF.state.backendId !== backend) return;
+      CF.state.overview.hosts = hosts;
+      card.replaceChildren(...hosts.filter(item => !item.revoked).map(item => row(item.name,
+        [item.reason || '在线', item.platform, item.arch, item.docker ? 'Docker 正常' : 'Docker 未就绪',
+          item.projectCount + ' 个项目', item.accountCount + ' 个账号'].filter(Boolean).join(' · '),
+        ...(item.id === 'local' ? [] : [
+          item.reason ? null : button('管理', () => manage(item)), button('改名', () => edit(item)),
+          button('撤销', async () => {
+            if (!await CF.confirm('撤销 ' + item.name + '？', '保留本机历史和远端目录。撤销后无法再控制该机的容器。', { danger: true, label: '撤销' })) return;
+            await CF.api('DELETE', 'hosts/' + item.id);
+            await refresh();
+          }),
+        ]))));
+    };
+    void refresh().catch(error => { card.textContent = error.message; });
+    return section('执行机', '加入当前舰队，共用本后端的对话、领航和定时。', [button('刷新', refresh), button('邀请执行机', () => edit())], card);
+  }
+
   async function notificationSettings(button) {
     const backend = CF.state.backendId;
     const current = await CF.busy(button, () => CF.get('lead-notifications'));
@@ -436,6 +503,11 @@
       }
 
       // Machine helper: managed by the backend on its own machine.
+      if (CF.state.overview?.hosts) {
+        const fleet = fleetSettings();
+        page.append(fleet);
+        nav.append(jump('执行机', fleet));
+      }
       const helperSec = CF.helperCard();
       page.append(helperSec);
       nav.append(jump('机器助手', helperSec));

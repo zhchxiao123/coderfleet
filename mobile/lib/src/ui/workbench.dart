@@ -62,6 +62,30 @@ class _WorkbenchState extends State<Workbench> {
   String? error;
   int filter = 0;
 
+  String siteLabel(Json data) => data['hostId'] == null || data['hostId'] == 'local'
+      ? '' : " · ${data['availability'] == 'offline' ? data['reason'] : data['hostName']}";
+
+  Future<Json?> chooseSite() async {
+    final hosts = records(overview['hosts']).where((item) => item['revoked'] != true).toList();
+    if (hosts.length <= 1) return {'id': 'local', 'name': api.profile.name};
+    return showDialog<Json>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('选择执行机'),
+        children: [
+          for (final host in hosts)
+            ListTile(
+              title: Text(host['name']),
+              subtitle: Text(host['availability'] == 'offline'
+                  ? host['reason'] : "${host['projectCount']} 个项目 · ${host['accountCount']} 个账号"),
+              enabled: host['availability'] == 'online',
+              onTap: () => Navigator.pop(context, host),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget filters(List<String> labels) {
     if (iosGlass(context)) {
       return CupertinoSlidingSegmentedControl<int>(

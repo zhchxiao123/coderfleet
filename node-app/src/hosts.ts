@@ -195,6 +195,12 @@ export class Fleet {
     const h=this.host(hostOf(p));
     return this.channel(h.id).call<T>(op,{...input,instance:h.instance,name:p.name,account:p.account.name,uid:p.record.UID},timeout);
   }
+  async plan(id:string,plan:unknown):Promise<import('./project-create.js').ProjectPlan>{
+    return this.channel(id).call('plan',{plan,instance:this.host(id).instance});
+  }
+  async read(id:string,input:RecordValue):Promise<string>{
+    return this.channel(id).call('download',{...input,instance:this.host(id).instance});
+  }
   readonly remote:Execution={
     start:(p,turn,run)=>this.call(p,'start',{turn,run},60000),
     sample:(p,t,offset)=>this.call(p,'sample',{id:t.id,offset}),

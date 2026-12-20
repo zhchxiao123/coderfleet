@@ -350,8 +350,8 @@ class BackendClient {
     return (turns: parseList(data['turns'], Turn.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0);
   }
 
-  Future<Conversation> createConversation(String projectId, {String? account}) async =>
-      Conversation.fromJson(asMap(await _call('POST', 'conversations', body: {'projectId': projectId, 'account': ?account})));
+  Future<Conversation> createConversation(String projectId, {String? account, String? projectUid, String? sendId}) async =>
+      Conversation.fromJson(asMap(await _call('POST', 'conversations', body: {'sendId': ?sendId, 'projectUid': ?projectUid, 'projectId': projectId, 'account': ?account})));
 
   Future<void> rename(String conversationId, String name) => _call('PUT', 'conversations/$conversationId', body: {'name': name});
 
@@ -368,8 +368,8 @@ class BackendClient {
   }
 
   /// [job]: 在独立分支上做 — this message starts the conversation's work in a branch of its own (the App's `job: true`).
-  Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false, bool job = false}) async {
-    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'prompt': prompt, 'images': images, 'model': model, if (effort.isNotEmpty) 'effort': effort, 'auto': auto, if (job) 'job': true}));
+  Future<Delivery> send(String conversationId, {String? sendId, required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false, bool job = false}) async {
+    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'sendId': ?sendId, 'prompt': prompt, 'images': images, 'model': model, if (effort.isNotEmpty) 'effort': effort, 'auto': auto, if (job) 'job': true}));
     return Delivery.values.firstWhere((item) => item.name == data['delivered'], orElse: () => Delivery.turn);
   }
 

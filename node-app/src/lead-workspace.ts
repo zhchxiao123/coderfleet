@@ -65,6 +65,7 @@ export const leadHome = (stateDirectory: string): string => join(stateDirectory,
 export const projectPath = (projectId: string): string => WORKSPACE_PROJECTS + '/' + projectId;
 
 export interface WorkspaceExec {
+  readonly sourcePath?:string;
   /** A directory inside the 工作间; its home when not given. */
   readonly cwd?: string;
   readonly signal?: AbortSignal;
@@ -336,7 +337,7 @@ function imageType(head: Buffer, path: string): string | undefined {
  */
 export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
   /** A short command whose output is wanted whole: what it printed, apart from what it complained of. */
-  const sh = async (script: string, options: { cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
+  const sh = async (script: string, options: { sourcePath?:string; cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
     const chunks: Buffer[] = [];
     let size = 0, err = '', over = false;
     if (signal?.aborted) throw new Error('Operation aborted');
@@ -345,7 +346,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
     signal?.addEventListener('abort', stop, { once: true });
     try {
       const result = await box.exec(script, {
-        ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), signal: enough.signal, timeoutMs: options.timeoutMs ?? 60_000,
+        sourcePath:options.sourcePath, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), signal: enough.signal, timeoutMs: options.timeoutMs ?? 60_000,
         onData: chunk => { size += chunk.length; if (size > (options.most ?? READ_MOST)) { over = true; enough.abort(); } else chunks.push(chunk); },
         onError: chunk => { err = (err + chunk.toString()).slice(0, 2000); },
       });
@@ -354,7 +355,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       return { code: result.exitCode, out: Buffer.concat(chunks), err: err.trim(), over };
     } finally { signal?.removeEventListener('abort', stop); }
   };
-  const test = async (flag: string, path: string): Promise<boolean> => (await sh('test ' + flag + ' ' + quote(path))).code === 0;
+  const test = async (flag: string, path: string): Promise<boolean> => (await sh('test ' + flag + ' ' + quote(path),{sourcePath:path})).code === 0;
   // What `access` saw of a file's first bytes, for the question that follows it; and what `readdir` saw of its entries.
   const heads = new Map<string, string | undefined>();
   const kinds = new Map<string, boolean>();
@@ -364,7 +365,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       access: async (path: string): Promise<void> => {
         const no = secretRefusal(path);
         if (no) throw new Error(no);
-        const seen = await sh('p=' + quote(path) + '; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; [ -r "$p" ] || exit 5; head -c 16 -- "$p" | od -An -tx1');
+        const seen = await sh('p=' + quote(path) + '; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; [ -r "$p" ] || exit 5; head -c 16 -- "$p" | od -An -tx1',{sourcePath:path});
         if (seen.code === 3) throw new Error('没有这个文件：' + path);
         if (seen.code === 4) throw new Error(path + ' 是目录，用 ls 看');
         if (seen.code !== 0) throw new Error('读不了：' + path + (seen.err ? '（' + seen.err + '）' : ''));
@@ -374,7 +375,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       readFile: async (path: string): Promise<Buffer> => {
         const no = secretRefusal(path);
         if (no) throw new Error(no);
-        const file = await sh('cat -- ' + quote(path));
+        const file = await sh('cat -- ' + quote(path),{sourcePath:path});
         if (file.over) throw new Error('文件太大（超过 ' + READ_MOST / 1024 / 1024 + ' MB），用 bash 的 head、sed -n 看其中一段');
         if (file.code !== 0) throw new Error('读不了：' + path + (file.err ? '（' + file.err + '）' : ''));
         return file.out;
@@ -391,7 +392,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       },
       readdir: async (path: string): Promise<string[]> => {
         // `-p` marks the directories, so each entry need not be asked about.
-        const listed = await sh('ls -1Ap -- ' + quote(path), { most: SEARCH_MOST });
+        const listed = await sh('ls -1Ap -- ' + quote(path), { sourcePath:path, most: SEARCH_MOST });
         if (listed.code !== 0) throw new Error(listed.err || '列不出来');
         return listed.out.toString().split('\n').filter(Boolean).map(entry => {
           const name = entry.replace(/\/$/, '');
