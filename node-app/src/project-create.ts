@@ -32,6 +32,7 @@ export interface CreateProjectInput {
 }
 
 export interface ProjectPlan {
+  readonly uid?:string;
   readonly name: string;
   readonly accounts: readonly string[];
   readonly mode: CreateMode;
@@ -46,7 +47,7 @@ export interface ProjectPlan {
 
 /** Directories a project must never be (or hold): its container would see the owner's keys or CoderFleet's own state. */
 const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.password-store',
-  '.local/share/keyrings', 'Library/Keychains', '.coderfleet', '.coderfleet-backend',
+  '.local/share/keyrings', 'Library/Keychains', '.coderfleet', '.coderfleet-backend', '.coderfleet-host',
   // The host's own sign-ins of the CLIs the accounts run: another account's container must never see them.
   '.claude', '.codex', '.gemini', '.config/opencode', '.local/share/opencode', '.kimi', '.grok', '.hermes', '.pi', '.kiro', '.copilot', '.factory', '.augment'];
 

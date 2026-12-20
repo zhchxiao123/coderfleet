@@ -1,0 +1,234 @@
+// No HTTP listener, scheduler, search database or agent history on the site.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import type { IncomingMessage } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, readWorkspace, projectAs, loadConfig, type WorkspaceProject } from './conf.js';
+import { siteRoutes } from './server.js';
+import { LocalExecution, claudeModels } from './tasks.js';
+import { assertContainer, models, codexModels, grokModels } from './docker.js';
+import { harnessModels } from './dsh.js';
+import { Lifecycle } from './lifecycle.js';
+import { Terminals } from './terminal.js';
+import { ProjectBrowsers } from './project-browser.js';
+import { UsageTracker } from './usage.js';
+import { HelperHost } from './helper-host.js';
+import { atomicJSON, record, text, identifier, message, type RecordValue, type Turn } from './state.js';
+import { Channel, connect, endpoint, PROTOCOL, SiteError, type Socket } from './host-protocol.js';
+import { Uncertain, type ControlInput, type WorkerRef } from './execution.js';
+import { VERSION } from './version.js';
+import { retireBundledSkills } from './skills.js';
+import { projectAliases } from './project-match.js';
+import { sentFile } from './files.js';
+import { ScheduleChecks } from './schedule-check.js';
+
+export interface SiteConfig { address:string; id:string; token:string; dockerPath?:string }
+interface Started {
+  id:string; projectId:string; projectUid:string; account:string; createdAt:string; token:string;
+  hash:string; phase:'prepared'|'launching'|'running'|'finished'|'failed'; error?:string; stopped?:boolean;
+}
+export function siteConfig(root:string):SiteConfig {
+  return JSON.parse(readFileSync(join(root,'host.json'),'utf8'));
+}
+export async function joinSite(root:string,address:string,code:string,dockerPath?:string) {
+  const url=endpoint(address);
+  mkdirSync(root,{recursive:true,mode:0o700});
+  if(existsSync(join(root,'host.json'))) throw new Error('这台机器已经加入过，请先核对原来的登记');
+  const response=await fetch(new URL('join',url),{method:'POST',headers:{Authorization:'Bearer '+code.trim()},redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(!response.ok) throw new Error('加入码无效或已过期');
+  const {id,token}=record(await response.json());
+  if(!text(token)) throw new Error('加入失败');
+  atomicJSON(join(root,'host.json'),{address,id:identifier(id),token,dockerPath},true);
+  return id;
+}
+
+export class HostAgent {
+  private readonly lifecycle:Lifecycle;
+  private readonly terminals:Terminals;
+  private readonly browsers:ProjectBrowsers;
+  private readonly usage:UsageTracker;
+  private readonly helper:HelperHost;
+  private readonly worker:LocalExecution;
+  private readonly routes:ReturnType<typeof siteRoutes>;
+  private readonly config:SiteConfig;
+  private readonly docker:string;
+  private readonly operations:string;
+  private readonly running=new Map<string,Started>();
+  private readonly instance:string;
+  private socket?:Socket;
+  private connected=false;
+  private stopped=false;
+  private readonly abort=new AbortController();
+  private readonly sweep:NodeJS.Timeout;
+  private readonly checks:ScheduleChecks;
+  constructor(private readonly root:string) {
+    this.config=siteConfig(root);
+    this.docker=this.config.dockerPath||'docker';
+    this.operations=join(root,'operations');
+    mkdirSync(this.operations,{recursive:true,mode:0o700});
+    const instance=join(this.operations,'instance');
+    if(!existsSync(instance)) writeFileSync(instance,randomUUID(),{flag:'wx',mode:0o600});
+    this.instance=readFileSync(instance,'utf8');
+    if(!existsSync(join(root,'config.conf'))) initWorkspace(root,fileURLToPath(new URL('../template/',import.meta.url)));
+    this.lifecycle=new Lifecycle(root,this.docker);
+    this.terminals=new Terminals(root,this.docker);
+    this.browsers=new ProjectBrowsers(this.docker);
+    this.usage=new UsageTracker(root,this.docker);
+    this.helper=new HelperHost(root,this.docker);
+    this.worker=new LocalExecution(this.docker);
+    this.checks=new ScheduleChecks(this.docker,this.root);
+    this.worker.taskEnv=async (p,t)=>(await this.helper.grant(p,t.id)).env;
+    for(const name of readdirSync(this.operations)) if(/^start-[\w-]+\.json$/.test(name)){
+      const row:Started=JSON.parse(readFileSync(join(this.operations,name),'utf8'));
+      if(row.phase==='running'||row.phase==='launching') this.running.set(row.id,row);
+    }
+    this.routes=siteRoutes(root,this.lifecycle,this.terminals,this.browsers,this.usage,this.helper,()=>
+      [...this.running.values()].map(row=>({...row,status:'running'} as unknown as Turn)),p=>p.account,()=>{});
+    this.sweep=setInterval(()=>this.reap(),1000);
+    this.sweep.unref();
+  }
+  private reap() {
+    if(!this.running.size) return;
+    for(const row of this.running.values()) {
+      const p=readWorkspace(this.root).projects.find(x=>x.record.UID===row.projectUid);
+      if(!p) continue;
+      if(existsSync(join(p.path,'.coderfleet-tasks',row.id+'.exit'))) {
+        this.finished(row);
+      } else if(row.stopped) void this.worker.stop(p,{...row,controlToken:row.token,controlReady:true}).catch(()=>{});
+    }
+  }
+  private finished(row:Started) {
+    row.phase='finished';
+    atomicJSON(this.path(row.id),row);
+    this.running.delete(row.id);
+    this.worker.forget(row.id);
+    void this.helper.revoke(row.id).catch(()=>{});
+  }
+  private path(id:string) {return join(this.operations,'start-'+identifier(id)+'.json');}
+  private async start(p:WorkspaceProject,turn:Turn,run:RecordValue) {
+    const path=this.path(turn.id);
+    const hash=createHash('sha256').update(JSON.stringify([turn,run])).digest('hex');
+    if(existsSync(path)) {
+      const old:Started=JSON.parse(readFileSync(path,'utf8'));
+      if(old.hash!==hash) throw new SiteError('同一回合内容不一致');
+      if(old.phase==='failed') throw new SiteError(old.error||'启动失败');
+      if(old.phase==='prepared'||old.phase==='launching') throw new Uncertain('正在核对原回合');
+      return;
+    }
+    const row:Started={id:turn.id,projectId:p.name,projectUid:identifier(p.record.UID),account:p.account.name,
+      createdAt:turn.createdAt,token:randomBytes(32).toString('hex'),hash,phase:'prepared'};
+    atomicJSON(path,row,true);
+    try {
+      await assertContainer(this.docker,p);
+      retireBundledSkills(join(this.root,'accounts',p.account.name),p.account.type);
+      row.phase='launching';
+      atomicJSON(path,row);
+      this.running.set(row.id,row);
+      await this.worker.start(p,{...turn,controlToken:row.token},run);
+      if(row.phase==='launching') { row.phase='running';atomicJSON(path,row); }
+    } catch(error) {
+      if(row.phase==='launching') throw new Uncertain('启动结果待核对');
+      row.phase='failed';row.error=message(error);atomicJSON(path,row);throw error;
+    }
+  }
+  private async site(method:string,path:string,input:unknown,uid?:string) {
+    const url=new URL('/'+path,'http://site');
+    for(const [verb,pattern,handler] of this.routes) {
+      const match=pattern.exec(url.pathname.slice(1));
+      if(!match || method!==verb) continue;
+      const req=Readable.from([Buffer.from(JSON.stringify(input??{}))]) as IncomingMessage;
+      req.headers=uid?{'x-site-uid':uid}:{};
+      return handler(req,match.slice(1),url);
+    }
+    throw new SiteError('不支持这项执行机操作',404);
+  }
+  private async snapshot() {
+    const {accounts,projects}=readWorkspace(this.root);
+    const [accountViews,projectViews]=await Promise.all([this.site('GET','accounts',{}),this.site('GET','projects',{})]);
+    return {instance:this.instance,platform:process.platform,arch:process.arch,docker:await this.lifecycle.dockerAvailable(),
+      accounts:accounts.map(a=>({NAME:a.name,TYPE:a.type,AUTH:a.auth,PROXY:a.proxy,RUNTIME:a.runtime})),
+      projects:projects.map(p=>p.record),aliases:Object.fromEntries(projects.map(p=>[p.name,projectAliases(p.path,p.name,p.record)])),
+      accountViews,projectViews,active:[...this.running.keys()]};
+  }
+  private async handle(op:string,input:RecordValue):Promise<unknown> {
+    if(op==='snapshot') return this.snapshot();
+    if(input.instance!==this.instance) throw new SiteError('执行记录目录已变更');
+    if(op==='site') return this.site(text(input.method),text(input.path),input.body,text(input.uid));
+    const {projects}=readWorkspace(this.root);
+    const base=projects.find(p=>p.name===input.name && p.record.UID===input.uid);
+    const p=base && projectAs(base,text(input.account)||base.account.name);
+    if(!p) throw new SiteError('项目或账号已变更');
+    if(op==='check') return assertContainer(this.docker,p);
+    if(op==='ensure') {
+      try {await assertContainer(this.docker,p);return;} catch { /* start */ }
+      const job=this.lifecycle.startProject(p.name);
+      while(job.status==='running') await sleep(250);
+      if(job.status!=='succeeded') throw new SiteError(job.error||'容器启动失败');
+      return assertContainer(this.docker,p);
+    }
+    if(op==='models') {
+      const type=p.account.type;
+      if(type==='dsh') return harnessModels(p.account);
+      return (type==='claude'?claudeModels:type==='codex'?codexModels:type==='grok'?grokModels:models)(this.docker,p);
+    }
+    if(op==='schedule') return this.checks.run(identifier(input.id),{command:text(input.command),container:p.container,
+      relay:p.account.proxy!=='off',projectPath:p.path,platform:loadConfig(this.root).BUILD_PLATFORM||'linux/amd64'});
+    if(op==='sent') return sentFile(p.path,text(input.answer),text(input.path),input.preview==='video'?'video':input.preview===true);
+    if(op==='start') {
+      const turn=input.turn as Turn;
+      if(turn.projectId!==p.name||turn.projectUid!==p.record.UID||turn.account!==p.account.name||turn.hostId!==this.config.id) throw new SiteError('派发绑定不匹配');
+      return this.start(p,turn,record(input.run));
+    }
+    const id=identifier(input.id);
+    if(!existsSync(this.path(id))) throw new Uncertain('找不到原执行记录');
+    const row:Started=this.running.get(id)??JSON.parse(readFileSync(this.path(id),'utf8'));
+    if(row.projectUid!==p.record.UID||row.account!==p.account.name) throw new SiteError('回合绑定不匹配');
+    const ref:WorkerRef={...row,controlToken:row.token,controlReady:input.ready===true,launchedAt:row.createdAt};
+    if(op==='sample') {
+      const result=await this.worker.sample(p,ref,Number(input.offset));
+      if(result.exit!==undefined||result.failure && row.phase==='running') this.finished(row);
+      if(row.phase==='launching'&&!result.length&&result.exit===undefined) result.pending=true;
+      return result;
+    }
+    if(op==='control') return this.worker.control(p,ref,input.control as ControlInput);
+    if(op==='stop') {
+      if(row.phase==='finished') return;
+      row.stopped=true;
+      atomicJSON(this.path(id),row);
+      return this.worker.stop(p,ref);
+    }
+    throw new SiteError('不支持这项操作');
+  }
+
+  async serve() {
+    let delay=1000;
+    while(!this.stopped) {
+      const url=new URL('connect',endpoint(this.config.address));
+      url.protocol=url.protocol==='https:'?'wss:':'ws:';
+      const socket=this.socket=connect(url.href,this.config.token);
+      const code=await new Promise<number>(resolve=>{
+        socket.on('error',()=>socket.terminate());
+        socket.once('open',()=>socket.send(JSON.stringify({id:this.config.id,protocol:PROTOCOL,version:VERSION,clock:Date.now()})));
+        socket.once('message',(bytes:Buffer)=>{
+          try {
+            const session=identifier(record(JSON.parse(bytes.toString())).session);
+            new Channel(socket,session,(op,input)=>this.handle(op,input));
+            delay=1000;
+            this.connected=true;
+          } catch {socket.terminate();}
+        });
+        socket.once('close',resolve);
+      });
+      this.connected=false;
+      this.terminals.shutdown(); this.browsers.shutdown();
+      if(code===4003 || code===4004 || this.stopped) break;
+      await sleep(delay+Math.random()*250,undefined,{signal:this.abort.signal}).catch(()=>{});
+      delay=Math.min(delay*2,30000);
+    }
+  }
+  online(){return this.connected;}
+  close(){this.stopped=true;this.abort.abort();clearInterval(this.sweep);this.socket?.terminate();this.terminals.shutdown();this.browsers.shutdown();}
+}

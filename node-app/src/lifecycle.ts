@@ -360,7 +360,7 @@ export class Lifecycle {
     // A directory already there is added (and started when asked) as 新建项目 always did it: a container that does not start
     // leaves the project listed, to be started again from the Projects page; nothing here is ever taken back.
     if (plan.mode === 'existing') {
-      addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+      addProject(this.workspace, { uid:plan.uid, name: plan.name, accounts: plan.accounts, path: plan.path });
       if (!plan.start) return undefined;
       // A start refused on the spot (another container operation running) leaves nothing behind: the line comes out again, so
       // the same request (or 领航's card, still open) can simply be tried again later.
@@ -371,7 +371,7 @@ export class Lifecycle {
       let added = false;
       try {
         if (plan.makeDirectory) mkdirSync(plan.path, { recursive: true });
-        addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+        addProject(this.workspace, { uid:plan.uid, name: plan.name, accounts: plan.accounts, path: plan.path });
         added = true;
         log('已加入项目列表：' + plan.name + ' → ' + plan.path + '\n');
         const project = this.project(plan.name);
