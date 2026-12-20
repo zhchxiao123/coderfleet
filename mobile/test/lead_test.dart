@@ -1143,7 +1143,7 @@ void main() {
     // A folded line unfolds on a tap.
     await tester.tap(find.byKey(const ValueKey('row:a4')));
     await tester.pump();
-    await tester.tap(sheetButton(OutlinedButton, '按建议办'));
+    await tester.tap(sheetButton(FilledButton, '按建议办'));
     await settle(tester);
     // The card itself is answered with 领航's view; nothing is said to 领航 for it.
     expect(posts(backend, 'lead/asks/a4').single['body'], {'follow': true});

@@ -1259,8 +1259,10 @@ export class Lead {
    * work in the branch's worktree ('' when none). Nothing may merge or close the branch under it (server.ts `closable`).
    */
   public runningReview(conversationId: string): string {
-    const running = this.board.reviewsOf(conversationId).find(review => (review.state === 'running' || review.cancelled)
-      && (this.opening.has(review.id) || (!review.cancelled && !review.conversation) || (!!review.conversation && this.host.turns(review.conversation).some(active))));
+    // Cancellation voids the verdict immediately. A later task revision must not hide a turn still using the checkout.
+    const running = this.board.historyOf(conversationId).find(review => (review.state === 'running' || review.cancelled)
+      && (this.opening.has(review.id) || (!review.cancelled && !review.conversation)
+        || (!!review.conversation && this.host.turns(review.conversation).some(turn => turn.id === review.turn && active(turn)))));
     return running ? running.conversation || '正在开' : '';
   }
 

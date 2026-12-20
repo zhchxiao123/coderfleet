@@ -453,3 +453,25 @@ test('a named Droid account performs the requested branch review without becomin
     assert.equal(r.w.reviews[0].account, 'fd');
   } finally { await r.close(); }
 });
+
+test('a cancelled review still holds the branch across revisions until its own turn exits', async t => {
+  const { r, lead, c, reviews } = await branchRig();
+  t.after(r.close);
+  r.w.script = () => [['nothing', {}]];
+  await r.scans(lead, 12);
+  const { conversation, turn } = r.w.reviews[0];
+  const task = () => lead.view().board.tasks.find(t => t.conversations.includes(c.id));
+  const { id, revision } = task();
+  await lead.stopTask(id);
+  assert.equal(turn.cancelRequested, true);
+  assert.equal(reviews()[0].state, 'void');
+  assert.equal(lead.runningReview(c.id), conversation.id);
+  lead.boardAction({ action: 'depends', id, conversation: c.id, dependency: '' });
+  assert.notEqual(task().revision, revision);
+  assert.equal(lead.runningReview(c.id), conversation.id);
+  const restart = r.lead();
+  assert.equal(restart.runningReview(c.id), conversation.id);
+  turn.status = 'cancelled';
+  r.w.turn(conversation, { status: 'running' });
+  assert.equal(restart.runningReview(c.id), '');
+});
