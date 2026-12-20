@@ -301,7 +301,15 @@ try {
       const agent=new HostAgent(root);
       process.once('SIGTERM',()=>agent.close());
       process.once('SIGINT',()=>agent.close());
-      try {await agent.serve();} finally {agent.close();}
+      try {
+        // systemd must distinguish a process that initialized its workspace
+        // from a successful exec followed by an immediate startup failure.
+        if (process.env.NOTIFY_SOCKET) {
+          const {execFileSync}=await import('node:child_process');
+          execFileSync('systemd-notify',['--ready'],{timeout:10000});
+        }
+        await agent.serve();
+      } finally {agent.close();}
     } else if(argv[1]==='status'){
       const {address,id}=siteConfig(root);
       console.log(JSON.stringify({address,id}));

@@ -13,13 +13,33 @@ docker version --format '{{.Server.Version}}' >/dev/null || fail '无法使用 D
 mkdir -p "$root"
 chmod 700 "$root"
 mkdir "$root/.installing" || fail '另一次安装还没有结束'
-trap 'rmdir "$root/.installing"' EXIT
+trap 'rm -f "$root/.installing/unit"; rmdir "$root/.installing"' EXIT
 service=coderfleet-host
 current=$(readlink "$root/current" || true)
 switch_to() {
   ln -s "$1" "$root/next.$$"
   mv -Tf "$root/next.$$" "$root/current"
 }
+mode=manual
+if [ "${CODERFLEET_HOST_MANUAL:-0}" != 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
+  if [ "$(id -u)" = 0 ]; then
+    mode=systemd; unit=/etc/systemd/system; target=multi-user.target
+  elif systemctl --user show-environment >/dev/null 2>&1; then
+    mode=systemd-user; unit="$HOME/.config/systemd/user"; target=default.target
+  fi
+fi
+if [ "$mode" != manual ]; then
+  ctl() { if [ "$mode" = systemd-user ]; then systemctl --user "$@"; else systemctl "$@"; fi; }
+  command -v systemd-notify >/dev/null || fail '缺少 systemd-notify，无法确认服务启动'
+  unit_file="$unit/$service.service"
+  [ ! -L "$unit_file" ] || fail '执行机服务文件不能是链接'
+  if [ -f "$unit_file" ]; then
+    [ "$1" != host ] && grep -Fxq "ExecStart=$root/current/bin/coderfleet-backend host serve" "$unit_file" || fail '执行机服务已存在且归属不同'
+  elif [ "$(ctl show "$service.service" -p LoadState --value)" != not-found ]; then
+    fail '已有同名系统服务，拒绝覆盖'
+  fi
+fi
+previous=$(readlink "$root/previous" || true)
 case "$1" in
   host)
     [ ! -e "$root/host.json" ] && [ ! -e "$root/config.conf" ] || fail '已有执行机工作区，升级请用 host-upgrade'
@@ -52,25 +72,20 @@ if [ -n "$current" ]; then
   ln -sfn "$current" "$root/previous"
 fi
 switch_to "$release"
-mode=manual
-if [ "${CODERFLEET_HOST_MANUAL:-0}" != 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
-  if [ "$(id -u)" = 0 ]; then
-    mode=systemd; unit=/etc/systemd/system; target=multi-user.target
-  elif systemctl --user show-environment >/dev/null 2>&1; then
-    mode=systemd-user; unit="$HOME/.config/systemd/user"; target=default.target
-  fi
-fi
 if [ "$mode" = manual ]; then
   echo "请手动启动或重启 $root/current/bin/coderfleet-backend host serve"
 else
-  ctl() { if [ "$mode" = systemd-user ]; then systemctl --user "$@"; else systemctl "$@"; fi; }
   mkdir -p "$unit"
-  cat > "$unit/$service.service" <<UNIT
+  if [ -f "$unit_file" ]; then cp -p "$unit_file" "$root/.installing/unit"; fi
+  cat > "$unit_file" <<UNIT
 [Unit]
 Description=CoderFleet execution host
 After=network-online.target docker.service
 
 [Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=60
 Environment=CODERFLEET_HOST_HOME=$root
 Environment=PATH=$PATH
 ${DOCKER_HOST:+Environment=DOCKER_HOST=$DOCKER_HOST}
@@ -82,7 +97,21 @@ RestartSec=5
 WantedBy=$target
 UNIT
   if ! (ctl daemon-reload && ctl enable "$service" && ctl restart "$service" && ctl is-active --quiet "$service"); then
-    if [ -n "$current" ]; then switch_to "$current"; ctl restart "$service"; fi
+    ctl stop "$service" || true
+    if [ -n "$current" ]; then
+      switch_to "$current"
+      if [ -n "$previous" ]; then ln -sfn "$previous" "$root/previous"; else rm -f "$root/previous"; fi
+    fi
+    if [ -f "$root/.installing/unit" ]; then
+      cp -p "$root/.installing/unit" "$unit_file"
+      ctl daemon-reload
+      ctl reset-failed "$service" || true
+      ctl restart "$service"
+    else
+      ctl disable "$service" || true
+      rm -f "$unit_file"
+      ctl daemon-reload
+    fi
     fail '执行机服务启动失败，请核对日志'
   fi
 fi

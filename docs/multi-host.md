@@ -22,7 +22,7 @@ coderfleet-backend fleet preflight
 
 1. 启动 A。在桌面「通用 → 执行机」选择「SSH 安装」，填写 B 的 SSH 地址、密钥和 A 的 HTTPS 基址。也可在 A 上运行 `coderfleet-backend host install user@linux-b https://fleet.example.com /path/to/bundles linux-b`，指定存放安装包的目录。已有「后端连接」入口继续用于安装独立后端。
 2. 手动安装时，在 A 运行 `coderfleet-backend host invite --name linux-b`，或在桌面邀请，复制十分钟内一次有效的加入码。在 B 解压对应架构的包，进入解压后的 coderfleet-backend 目录，运行下面的安装命令，在提示时输入加入码。不要把加入码写在命令参数、脚本或日志里。
-3. B 使用独立目录 `~/.coderfleet-host` 和 `coderfleet-host` 服务。不要与完整后端共用 Docker 资源。已有完整后端或容器冲突时，请另外准备一台空闲机器。没有可用 systemd 时安装输出会提示手动启动。用户服务还需核对退出登录后是否持续运行。
+3. B 使用独立目录 `~/.coderfleet-host` 和 `coderfleet-host` 服务。不要与完整后端共用 Docker 资源。已有完整后端或容器冲突时，请另外准备一台空闲机器。systemd 模式需要 systemd-notify，执行端完成初始化后才报告就绪。没有可用 systemd 时安装输出会提示手动启动。用户服务还需核对退出登录后是否持续运行。
 
 ```sh
 sh install.sh host https://fleet.example.com
@@ -39,7 +39,7 @@ B 的 status 显示登记信息，在线状态以 A 的 `coderfleet-backend host
 
 ## 执行机升级与停用
 
-暂停相关定时与领航派工，确认没有运行中的回合、未决操作和未同步日志，再备份执行机私有目录。在 B 的新包目录运行 `sh install.sh host-upgrade`。安装程序会检查启动记录并切换 current 指针，同时保留 previous。手动模式需先停止旧进程，再启动新进程。核对 A 看到的机器 ID、项目和登录状态，确认可用后才恢复派发。版本不匹配会阻止接入，需更新到相同版本并重启。尚未发生新写入时可运行 `sh install.sh host-rollback` 切回上一版程序，数据格式变更时还需恢复配套备份。
+暂停相关定时与领航派工，确认没有运行中的回合、未决操作和未同步日志，再备份执行机私有目录。在 B 的新包目录运行 `sh install.sh host-upgrade`。安装程序会检查启动记录并切换 current 指针，同时保留 previous。手动模式需先停止旧进程，再启动新进程。核对 A 看到的机器 ID、项目和登录状态，确认可用后才恢复派发。启动新版本失败时，systemd 安装流程会尝试还原原服务文件以及 current 和 previous 指针。仍要核对服务状态和控制面登记。进程就绪只说明本机初始化成功。版本不匹配会阻止接入，需更新到相同版本并重启。尚未发生新写入时可运行 `sh install.sh host-rollback` 切回上一版程序，数据格式变更时还需恢复配套备份。
 
 撤销会使机器令牌失效，历史和远端目录均保留。无法确认工作已结束时普通撤销会被拒绝。仅在机器丢失时，所有者才应考虑 `DELETE /v1/hosts/<id>?force=true`。这无法保证远端进程已经退出。
 
@@ -84,3 +84,25 @@ node scripts/check-two-hosts.mjs linux-test node:20-slim
 脚本为本轮创建独立的控制面和执行端，上传并校验对应架构的压缩包，使用临时账号执行脚本模型。开发机使用测试用 Docker 命令，Linux 上启动一个无外网的临时容器。测试只中断本轮隧道和进程，模拟启动回执丢失、控制面崩溃、执行端重启和离线定时，再核对启动次数、日志、搜索、问答、插话和停止。它不会安装系统服务或使用原有模型登录。
 
 正常结束和断言失败都会尝试清理。遇到 SSH 中断或进程被外部终止，请核对本次打印的 `/tmp/cf-check-<随机串>` 和带 `cfcheck=<同一随机串>` 标签的容器，仅清理确认属于该次测试的资源。
+
+### 在隔离的 Linux 上演练系统服务
+
+准备一台允许以 root 身份创建、重启和删除测试服务的 Linux 测试机。需要 Docker、systemd 和 systemd-notify。核对机器上没有在用的 CoderFleet 服务、项目容器和网络。将 node-app/scripts/check-host-systemd.mjs 和已经核验并解压的发行包放在同一个目录。
+
+```sh
+./coderfleet-backend/node/node ./check-host-systemd.mjs --disposable ./coderfleet-backend
+```
+
+脚本在临时目录启动回环控制面，使用包内安装器创建真实的 coderfleet-host.service，检查服务已启用、机器在线和登记一致。随后使用同一构建的新安装目录演练升级、回退，并注入一次进程初始化失败，检查原程序能否重新上线。最后验证未确认启动会阻止升级。脚本退出时停用并移除本轮测试的服务和目录。
+
+这项检查不重启机器，也不验证跨版本数据兼容性。测试中断后，先核对服务文件内的 CODERFLEET_HOST_HOME 与脚本打印的临时目录，避免误删其他安装。
+
+### 从开发机迁移样例到 Linux
+
+开发机在 node-app 目录完成构建后运行下方命令。最后一个参数是远端事先解压的后端包绝对路径。使用已核对指纹的 SSH 别名，确保两端有 tar 命令。
+
+```sh
+node scripts/check-host-migration.mjs linux-test /opt/test/coderfleet-backend
+```
+
+脚本自行创建临时工作区、虚构的对话、归档和定时。它演练原地升级回退、跨机导出导入、重复导入、只读历史和搜索，并在停用临时目标后恢复临时源工作区。它不读取正在使用的工作区，也不安装服务。
