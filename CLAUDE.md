@@ -70,6 +70,7 @@ CoderFleet's job is to let one operator run more AI-coding-CLI work than any sin
 | the desktop App or backend | `node-app/README.md` |
 | the phone App | `mobile/README.md` |
 | UI layout, navigation rail, responsive breakpoints (iPhone / iPad mini / Mac) | `docs/agents/ui-layout-standard.md` |
+| 领航 declarative Intelligent UI primitives, live sources, desktop/mobile renderers | `docs/agents/lead-intelligent-ui.md` |
 | triaging or filing GitHub issues, applying labels | `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md` |
 | domain modeling, ADRs | `docs/agents/domain.md` |
 

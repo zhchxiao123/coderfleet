@@ -129,6 +129,25 @@ export class LeadSpend {
     return { ...sum, day };
   }
 
+  /** Daily totals for the most recent `count` days ending on `at`'s local day, oldest first (missing days filled with zeros). */
+  public recentDays(count = 7, at = new Date()): (Tally & { day: string })[] {
+    const n = Math.max(1, Math.min(SPEND_DAYS, Math.round(count)));
+    const daysMap = (this.data ??= this.read()).days;
+    const zone = this.zone();
+    const out: (Tally & { day: string })[] = [];
+    const seen = new Set<string>();
+    for (let offset = n - 1; offset >= 0; offset -= 1) {
+      const stamp = new Date(at.getTime() - offset * 86_400_000);
+      const day = localDay(stamp, zone);
+      if (seen.has(day)) continue;
+      seen.add(day);
+      const found = daysMap[day] ?? empty();
+      const { told: _told, ...sum } = found as Day;
+      out.push({ ...sum, day });
+    }
+    return out;
+  }
+
   /** What a task's runs have added up to; none ran (or its record is too old to be kept): undefined. */
   public task(id: string): Tally | undefined {
     const found = (this.data ??= this.read()).tasks[id];

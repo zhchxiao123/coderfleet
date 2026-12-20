@@ -21,7 +21,7 @@ test('questions about failures and existing results preserve evidence and allow 
     assert.deepEqual(task().history,before.history,'reading progress cannot reset a stalled task clock');
     assert.deepEqual([task().revision,task().decisions],[before.revision,before.decisions],text);
     assert.deepEqual(r.llm.requests.at(-1).body.tools.map(x=>x.name).sort(),
-      ['job_status','list_tasks','read_conversation','read_file','read_task'],text);
+      ['job_status','list_tasks','present_ui','read_conversation','read_file','read_task'],text);
   }
   lead.boardAction({action:'reply',id,text:'做完了吗，先别合并'}); await r.settle(lead);
   assert.equal(task().revision,1);

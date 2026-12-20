@@ -585,6 +585,10 @@ class BackendClient {
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 
+  /// Refreshes a `live` block inside a declarative Intelligent UI panel from host truth.
+  Future<Map<String, dynamic>> leadUiLive(Map<String, dynamic> query) async =>
+      asMap(await _call('POST', 'lead/ui/live', body: query));
+
   // 定时: the same routes and checks as the desktop's 定时 page.
   Future<List<Schedule>> schedules() async => parseList(await _call('GET', 'schedules'), Schedule.fromJson);
 

@@ -12,6 +12,7 @@ import type { McpServer } from './lead-mcp.js';
 import type { DispatchRules } from './conf.js';
 import type { KnowledgeKind } from './lead-files.js';
 import type { Alarm } from './lead-patrol.js';
+import type { RichUiSpec } from './rich-ui.js';
 
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
@@ -181,7 +182,9 @@ export type LeadItem = (Base & { type: 'model_use'; requests: number }) | (Base 
     /** (A user's line.) Taken back before anything read it (`routed`): its words are gone, and neither App shows it. */
     readonly withdrawn?: true;
     /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
-    readonly waitId?: string; readonly deliveryVersion?: string; readonly proactive?: Proactive })
+    readonly waitId?: string; readonly deliveryVersion?: string; readonly proactive?: Proactive;
+    /** (领航's line.) Optional declarative Intelligent UI compiled on the backend (`rich-ui.ts`), rendered natively on both Apps. */
+    readonly ui?: RichUiSpec })
   | Did | Ask | Intent
   | (Base & {readonly type: 'outbound'; readonly key: string})
   /**

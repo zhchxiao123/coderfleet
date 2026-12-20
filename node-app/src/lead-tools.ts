@@ -7,6 +7,7 @@ import { DIFFICULTIES, type DispatchRules } from './conf.js';
 import { UI_PLAYBOOK } from './lead-files.js';
 import { ruledModels } from './lead-work.js';
 import type { LeadQuestion } from './lead-types.js';
+export { PRESENT_UI } from './rich-ui.js';
 
 /** read_conversation: how many turns it shows unless asked (and at most), and how much of one answer at a time. */
 export const TURNS_SHOWN = 6;

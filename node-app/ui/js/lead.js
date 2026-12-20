@@ -28,10 +28,11 @@
   const groups = new Set();
   const expandedRelays = new Set();
   const picks = new Map();
-  // Unified right drawer: '' (closed) | 'overview' (等你 or 在跑, `drawer` says which) | 'pending' (a waiting card whole) | 'history' (resolved card detail) | 'ledger'.
+  // Unified right drawer: '' (closed) | 'overview' (等你 or 在跑, `drawer` says which) | 'pending' (a waiting card whole) | 'history' (resolved card detail) | 'ledger' | 'ui' (pinned Intelligent UI).
   let drawerMode = '';
   let drawer = '';
   let drawerIndex = 0;
+  let pinnedUi = null;
   let projectPicker;
   const panelFolds = new Set();
   const ruleChecked = new Set();
@@ -416,9 +417,40 @@
     if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(clamp);
     else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(measure);
   };
+  /** Stable interactive state key for an Intelligent UI panel (`rich-ui.js`). */
+  const uiKeyOf = item => item.run ? 'run:' + item.run : (item.id || 'lead-ui');
+  const uiCallbacks = () => ({
+    onConversation: id => openConversation({ conversationId: id }),
+    onTask: id => CF.leadBoard?.open?.(id),
+    onAsk: id => openPending(id),
+    onRefreshLive: query => CF.api('POST', 'lead/ui/live', query),
+    onDraft: text => {
+      if (!parts || !text) return;
+      const { textarea, draft, autosize } = parts;
+      draft.text = textarea.value = textarea.value.trim() ? textarea.value + '\n' + text : text;
+      draft.revision++;
+      autosize();
+      parts.updateSend();
+      textarea.focus();
+    },
+  });
+  /** Declarative Intelligent UI panel attached to a 领航 reply (`rich-ui.js`). */
+  const richUiOf = (item, opts = {}) => {
+    if (!item?.ui || !CF.richUi) return null;
+    const blockCount = Array.isArray(item.ui.blocks) ? item.ui.blocks.length : 0;
+    const collapsible = opts.collapsible ?? (!item.live && blockCount >= 3);
+    const collapsedByDefault = opts.collapsedByDefault ?? (collapsible && opts.recentUi === false);
+    return CF.richUi.render(item.ui, {
+      ...uiCallbacks(),
+      key: uiKeyOf(item),
+      onPin: opts.allowPin === false ? null : () => openPinnedUi(item),
+      collapsible,
+      collapsedByDefault,
+    });
+  };
   /** A folded report whole, in a sheet that scrolls: closed by ✕, Esc or a click beside it (the thread under it stays folded). */
   const wholeSheet = item => {
-    const sheet = CF.sheet({ title: '全文', wide: true }, () => h('div.lead-whole-text', CF.wholeText(words(item.previous ? taskWords(item.text) : item.text), item.text)));
+    const sheet = CF.sheet({ title: '全文', wide: true }, () => h('div.lead-whole-text', CF.wholeText(words(item.previous ? taskWords(item.text) : item.text), item.text), richUiOf(item, { collapsible: false })));
     sheet.dialog.classList.add('lead-whole');
     sheet.dialog.addEventListener('click', event => { if (event.target === sheet.dialog) sheet.close(); });
     return sheet;
@@ -815,12 +847,20 @@
     return keys;
   }
 
-  // ── Unified Right Drawer (Pending Queue + History Detail) ────────────────────
+  // ── Unified Right Drawer (Pending Queue + History Detail + Pinned UI) ────────
   function openOverview(part = 'wait') { drawerMode = 'overview'; drawer = part; renderDrawer(); renderBar(); }
   function openPending(id = '') { drawerMode = 'pending'; drawer = id; renderDrawer(); renderBar(); }
   function openDrawer(id) { drawerMode = 'history'; drawer = id; renderDrawer(); renderBar(); }
   function openLedger() { drawerMode = 'ledger'; drawer = ''; renderDrawer(); renderBar(); }
-  function closeDrawer() { projectPicker?.picker.close(); drawerMode = ''; drawer = ''; renderDrawer(); renderBar(); }
+  function openPinnedUi(item) {
+    if (!item?.ui) return;
+    pinnedUi = { key: uiKeyOf(item), spec: item.ui };
+    drawerMode = 'ui';
+    drawer = pinnedUi.key;
+    renderDrawer();
+    renderBar();
+  }
+  function closeDrawer() { projectPicker?.picker.close(); drawerMode = ''; drawer = ''; pinnedUi = null; renderDrawer(); renderBar(); }
 
   /** Typing an answer happens in the one box: it answers this card until sent or let go. */
   function startReply(item) {
@@ -954,7 +994,7 @@
     drawDrawer();
     if (projectPicker?.root === parts.drawer) syncProjectPicker(projectPicker);
     if (drawerMode) {
-      parts.drawer.setAttribute('aria-label', drawerMode === 'ledger' ? '处理记录' : drawerMode === 'pending' ? '等你的事' : drawerMode === 'overview' ? (drawer === 'run' ? '在跑的对话' : '提醒') : '卡片详情');
+      parts.drawer.setAttribute('aria-label', drawerMode === 'ledger' ? '处理记录' : drawerMode === 'pending' ? '等你的事' : drawerMode === 'overview' ? (drawer === 'run' ? '在跑的对话' : '提醒') : drawerMode === 'ui' ? (pinnedUi?.spec?.title || '固定视图') : '卡片详情');
       if (!projectPicker?.picker.node.contains(document.activeElement)
           && !parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
     }
@@ -967,6 +1007,24 @@
       parts.drawer.dataset.ask = '';
       parts.drawer.dataset.mode = '';
       parts.drawer.replaceChildren();
+      return;
+    }
+    if (drawerMode === 'ui') {
+      if (!pinnedUi?.spec || !CF.richUi) { drawerMode = ''; drawer = ''; pinnedUi = null; drawDrawer(); return; }
+      const same = parts.drawer.dataset.mode === 'ui' && parts.drawer.dataset.ask === pinnedUi.key;
+      const scrolled = same ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
+      parts.mask.hidden = false;
+      parts.drawer.hidden = false;
+      parts.drawer.dataset.mode = 'ui';
+      parts.drawer.dataset.ask = pinnedUi.key;
+      parts.drawer.replaceChildren(
+        h('div.dh',
+          h('div.tags',
+            h('span.lead-drawer-title', pinnedUi.spec.title || '固定视图'),
+            h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕'))),
+        h('div.db.ui-db', CF.richUi.render(pinnedUi.spec, { ...uiCallbacks(), key: pinnedUi.key, pinned: true })));
+      const body = parts.drawer.querySelector?.('.db');
+      if (body) body.scrollTop = scrolled;
       return;
     }
     if (drawerMode === 'overview') {
@@ -1241,12 +1299,16 @@
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + what its run did (folded) at bottom-left. */
   /** What brought a line 领航 said unasked (`proactive`). */
   const OWN = { brief: '简报', patrol: '巡查', alarm: '闹钟' };
-  function leadReplyNode(item, attachments = [], showTask = true) {
+  function leadReplyNode(item, attachments = [], showTask = true, uiOpts = {}) {
     const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     // Still being written: the words and the cards under them, its time once it is kept.
     // (Its words grow without the thread being drawn again: the right-click's 复制整条 reads them as they are then, as a conversation's does.)
     const head = waitLines && compactView() ? h('div.lb-voice',CF.icon('leadCompass',18),LEAD) : flow(LEAD, YOU, '→');
-    if (item.live) return leadMsg(head, CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => liveRequests(view()).find(t=>t.id===item.requestId)?.draft || item.text), ...attachedNodes);
+    if (item.live) return leadMsg(
+      head,
+      item.text ? CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => liveRequests(view()).find(t=>t.id===item.requestId)?.draft || item.text) : null,
+      richUiOf(item, { collapsible: false }),
+      ...attachedNodes);
     // Kept while its words were still being written out: they go on where they were.
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     let said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.previous ? taskWords(item.text) : item.text), item.text);
@@ -1267,12 +1329,14 @@
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
+    const panel = richUiOf(item, uiOpts);
     if (item.previous) return h('section.lead-update',
       taskTicket(item.taskId) ?? head, earlierUpdates(item), decidedUnder(item),
-      said, ...attachedNodes, leadFoot(item.at, copy, process(item)));
+      said, panel, ...attachedNodes, leadFoot(item.at, copy, process(item)));
     return leadMsg(
       head,
       said,
+      panel,
       ...attachedNodes,
       showTask && item.taskId ? taskTicket(item.taskId) : null,
       leadFoot(item.at, copy, process(item)));
@@ -2030,7 +2094,7 @@
     const channel = CF.leadBoard?.channel();
     const turns = state.chatTurns ?? (state.working != null && (state.run || !state.going?.length) ? [{
       ...state.chatTurn, id: state.chatTurn?.id || (state.run?.startsWith('u:') ? state.run.slice(2) : ''),
-      run:state.run, channel:state.activeChannel, draft:state.draft, draftInProgress:state.draftInProgress,
+      run:state.run, channel:state.activeChannel, draft:state.draft, draftUi:state.draftUi, draftInProgress:state.draftInProgress,
       step:state.step, liveRun:state.liveRun,
     }] : []);
     return turns.filter(t=>!channel || t.channel === channel);
@@ -2105,7 +2169,7 @@
       if (owner?.queued || (onlyConv && !owner)) continue;
       const draft = turn.draftInProgress ? '' : turn.draft;
       const stopping = (turn.run && parts.sendButton.dataset.stopping === turn.run) || turn.phase==='stopping';
-      if (draft) filtered.push({ type:'lead', id:'draft:'+requestId, live:true, text:draft, requestId, run:turn.liveRun, at:new Date().toISOString() });
+      if (draft || turn.draftUi) filtered.push({ type:'lead', id:'draft:'+requestId, live:true, text:draft, ...(turn.draftUi ? { ui:turn.draftUi } : {}), requestId, run:turn.liveRun, at:new Date().toISOString() });
       const status = text => filtered.push({type:'status',requestId,text});
       if (reconnecting) status('正在重连');
       else if (stopping) status('正在停止…');
@@ -2218,10 +2282,12 @@
         if (group) items.push(...group.extras,...group.replies);
       }
     }
+    // Only the latest 2 replies carrying Intelligent UI expand large dashboards by default; older ones collapse to a compact bar.
+    const recentUi = new Set(items.filter(entry => entry.type === 'lead' && entry.ui).slice(-2));
     const nodes = [];
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
-      if (item.type === 'lead') { nodes.push(leadReplyNode(item, cardsOf(item), latest.get(item.taskId)===item)); continue; }
+      if (item.type === 'lead') { nodes.push(leadReplyNode(item, cardsOf(item), latest.get(item.taskId)===item, { recentUi: recentUi.has(item) })); continue; }
       if (foldable(item)) {
         const list = [item];
         while (foldable(items[index + 1])) list.push(items[++index]);
@@ -2236,7 +2302,7 @@
         if (leadItem?.type === 'lead') {
           const attached = items.slice(index, look);
           if (attached.every(entry => attachesToLead(entry, leadItem))) {
-            nodes.push(leadReplyNode(leadItem, cardsOf(leadItem, attached), latest.get(leadItem.taskId)===leadItem));
+            nodes.push(leadReplyNode(leadItem, cardsOf(leadItem, attached), latest.get(leadItem.taskId)===leadItem, { recentUi: recentUi.has(leadItem) }));
             index = look;
             continue;
           }
@@ -2409,7 +2475,7 @@
       document.addEventListener?.('keydown', CF.lead._escHandler);
       parts = { topNotice, boardNode, composerWrap, sendButton, remount: () => CF.lead.mount(container), transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
-      fullHistory=false; shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
+      fullHistory=false; shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; pinnedUi = null; onlyConv = ''; older = noOlder();
       for (const stream of writing.values()) stream.stop();
       writing.clear(); idle = false;
       render(true);

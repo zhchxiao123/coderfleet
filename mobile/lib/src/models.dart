@@ -494,7 +494,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.permissionId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '', this.alert = '',
-    this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery,
+    this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery, this.ui,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         impact: _text(json['impact']),
@@ -521,7 +521,10 @@ class LeadItem {
         target: json['target'] is String ? json['target'] as String : 'memory',
         project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']),
         tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null,
-        delivery: json['delivery'] is Map ? DeliveryCard.fromJson(_map(json['delivery'])) : null);
+        delivery: json['delivery'] is Map ? DeliveryCard.fromJson(_map(json['delivery'])) : null,
+        ui: _richUi(json['ui']));
+  /// Declarative Intelligent UI compiled on the backend (`rich-ui.ts`), rendered natively via `RichUiPanel`.
+  final Map<String, dynamic>? ui;
   /// `ask` of kind `job` on a 领航 branch (统一交付): the merge decision it is, null on any other card.
   final DeliveryCard? delivery;
   final String id, channel, taskId, type, text, conversationId, conversation, projectId;
@@ -915,14 +918,16 @@ class TaskCommitPrompt {
   final List<String> moreProjects;
 }
 
-typedef LeadRequest = ({LeadItem? owner, String id, String phase, String run, String liveRun, String channel, String draft, String step});
+Map<String, dynamic>? _richUi(Object? raw) => raw is Map && _map(raw)['blocks'] is List ? _map(raw) : null;
+
+typedef LeadRequest = ({LeadItem? owner, String id, String phase, String run, String liveRun, String channel, String draft, Map<String, dynamic>? draftUi, String step});
 
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
     this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.busyEnter = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
     this.requests, this.chatRevision = 0, this.chatEpoch = '', this.olderAsks,
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.draftUi, this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
     this.limits = const [], this.remembering = const [],
     this.tools = const [], this.toolTiers = const {},
   });
@@ -943,13 +948,13 @@ class LeadView {
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
-        working: json['working'] is String ? json['working'] as String : null, draft: json['draftInProgress'] == true ? '' : _text(json['draft']), step: _text(json['step']),
+        working: json['working'] is String ? json['working'] as String : null, draft: json['draftInProgress'] == true ? '' : _text(json['draft']), draftUi: _richUi(json['draftUi']), step: _text(json['step']),
         chatEpoch: _text(json['chatEpoch']), chatRevision: json['chatRevision'] as int? ?? 0,
         olderAsks: json.containsKey('olderAsks') ? _maps(json['olderAsks']).map(LeadItem.fromJson).toList() : null,
         requests: json.containsKey('chatTurns') ? [for (final t in _maps(json['chatTurns'])) (
           owner: t['owner'] is Map ? LeadItem.fromJson(_map(t['owner'])) : null,
           id:_text(t['id']), phase:_text(t['phase']), run:_text(t['run']), liveRun:_text(t['liveRun']),
-          channel:_text(t['channel']), draft:t['draftInProgress']==true ? '' : _text(t['draft']), step:_text(t['step']),
+          channel:_text(t['channel']), draft:t['draftInProgress']==true ? '' : _text(t['draft']), draftUi:_richUi(t['draftUi']), step:_text(t['step']),
         )] : null,
         hasChatTurns: json.containsKey('chatTurn'),
         chatTurn: switch (json['chatTurn']) {
@@ -1010,6 +1015,7 @@ class LeadView {
   /// goes on), and of the run on the user's words: its answer as it is being written, and its current step.
   final String? working;
   final String draft, step;
+  final Map<String, dynamic>? draftUi;
   /// The run on the user's words, for 停止 to name (null when they are not being answered).
   final String? run;
   /// The runs going on for events, each with what it is doing and its own 停止.
@@ -1028,7 +1034,7 @@ class LeadView {
     final turns = requests ?? <LeadRequest>[
       if (working != null && (run != null || going.isEmpty)) (
         id:chatTurn?.id ?? (run?.startsWith('u:') == true ? run!.substring(2) : ''),
-        owner: null, phase:chatTurn?.phase ?? '', run:run ?? '', liveRun:liveRun ?? '', channel:activeChannel, draft:draft, step:step,
+        owner: null, phase:chatTurn?.phase ?? '', run:run ?? '', liveRun:liveRun ?? '', channel:activeChannel, draft:draft, draftUi:draftUi, step:step,
       )
     ];
     return turns.where((t)=>scope.isEmpty || t.channel==scope).toList();

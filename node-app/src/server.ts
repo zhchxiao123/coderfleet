@@ -198,7 +198,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/(changes|earlier)$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/(changes|earlier)$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|ui\/live|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // Words said while 领航 answers and not read yet: 插话 or 排队, or taken back to edit.
   ['POST', /^lead\/messages\/[\w-]+\/route$/], ['DELETE', /^lead\/messages\/[\w-]+$/],
@@ -2332,6 +2332,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try { name = archivedName(root, url.searchParams.get('path') ?? ''); } catch (error) { throw new HttpError(404, message(error)); }
       return fileCall(() => homeFile(root, name, url.searchParams.has('raw') ? 'raw' : 'preview'));
     }],
+    ['POST', /^lead\/ui\/live$/, async request => leadCall(async () => lead.resolveLiveUi(await body(request)))],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       const result = await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });

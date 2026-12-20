@@ -228,7 +228,7 @@ test('a task progress question is read-only and shows the actual paused task, no
   r.w.script=({results})=>results?'验收依据见报告':[['list_tasks',{status:'results'}],['read_task',{task:id}]];
   lead.boardAction({action:'reply',id,text:'目前进展如何？'});
   await r.settle(lead);
-  assert.deepEqual(r.llm.requests[0].body.tools.map(x=>x.name).sort(),['job_status','list_tasks','read_conversation','read_file','read_task']);
+  assert.deepEqual(r.llm.requests[0].body.tools.map(x=>x.name).sort(),['job_status','list_tasks','present_ui','read_conversation','read_file','read_task']);
   const prompt=r.llm.requests[0].prompt;
   assert.match(prompt,/"paused":true/);
   assert.match(prompt,/"status":"held"/);

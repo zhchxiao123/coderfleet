@@ -26,6 +26,7 @@ import '../models.dart';
 import '../state.dart';
 import 'attachments.dart';
 import 'lead_board.dart';
+import 'rich_ui.dart';
 import 'sidebar.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
@@ -469,6 +470,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   }
 
   final _drafts = <String, String>{};
+  final _richUiState = RichUiStateStore();
   final _outgoing = <Object,({String channel, String text})>{};
   final _unconfirmed = <String,List<String>>{};
   final input = TextEditingController();
@@ -1714,6 +1716,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
 
   /// Tasks whose chip the thread shows now (set as [_thread] lays it out).
   Set<String> _chipped = const {};
+  Set<String> _recentUiIds = const {};
   /// The runs with no chip in the thread: what the 后台 strip and its sheet list.
   List<LeadGoing> _unchipped(List<LeadGoing> going) => going.where((e) => e.taskId.isEmpty || !_chipped.contains(e.taskId)).toList();
 
@@ -1876,6 +1879,19 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       for (final card in decided) _DecidedLine(key: ValueKey('decided:${card.id}'), item: card, onOpen: () => _openCard(card.id)),
       words,
       if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _showWhole(item), key: ValueKey('more:${item.id}'))),
+      if (item.ui != null)
+        RichUiPanel(
+          spec: item.ui!,
+          stateKey: item.run.isNotEmpty ? 'run:${item.run}' : item.id,
+          store: _richUiState,
+          onConversation: openConversation,
+          onTask: _showTask,
+          onAsk: _openCard,
+          onDraft: _fillDraft,
+          onRefreshLive: widget.client.leadUiLive,
+          collapsible: item.ui!['blocks'] is List && (item.ui!['blocks'] as List).length >= 3,
+          collapsedByDefault: item.ui!['blocks'] is List && (item.ui!['blocks'] as List).length >= 3 && !_recentUiIds.contains(item.id),
+        ),
       for (final card in cards) _item(card, brief: true),
       if (showTask) _ticket(item.taskId),
       // The footer: its time, then copy, then what its run did and the task's earlier updates (each opens in place).
@@ -1889,6 +1905,17 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     ]));
   }
 
+  void _fillDraft(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final next = input.text.trim().isEmpty ? trimmed : '${input.text}\n$trimmed';
+    setState(() {
+      _inputRevision += 1;
+      input.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
+      _drafts[_channel] = next;
+    });
+  }
+
   /// A folded report whole, in a dialog that scrolls: closed by ✕, a tap beside it, Esc or back (the thread under it stays folded).
   void _showWhole(LeadItem item) => showDialog<void>(context: context, barrierLabel: '关闭', builder: (dialog) {
     final palette = dialog.palette;
@@ -1900,7 +1927,20 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             IconButton(key: const ValueKey('wholeClose'), tooltip: '关闭', icon: const Icon(Icons.close), onPressed: () => Navigator.of(dialog).pop()),
           ])),
           Flexible(child: SingleChildScrollView(key: const ValueKey('wholeScroll'), padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, text: item.text, live: false, onConversation: (id) { Navigator.of(dialog).pop(); openConversation(id); })))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, text: item.text, live: false, onConversation: (id) { Navigator.of(dialog).pop(); openConversation(id); })),
+              if (item.ui != null)
+                RichUiPanel(
+                  spec: item.ui!,
+                  stateKey: item.run.isNotEmpty ? 'run:${item.run}' : item.id,
+                  store: _richUiState,
+                  onConversation: (id) { Navigator.of(dialog).pop(); openConversation(id); },
+                  onTask: (id) { Navigator.of(dialog).pop(); _showTask(id); },
+                  onAsk: (id) { Navigator.of(dialog).pop(); _openCard(id); },
+                  onDraft: (text) { Navigator.of(dialog).pop(); _fillDraft(text); },
+                  onRefreshLive: widget.client.leadUiLive,
+                ),
+            ]))),
         ]))));
   });
 
@@ -2038,6 +2078,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     final latest = {for (final item in shown) if (item.type == 'lead' && item.taskId.isNotEmpty) item.taskId: item};
     final tasks = {for (final task in lead.view?.board?.tasks ?? const <LeadTask>[]) task.id};
     _chipped = {for (final id in latest.keys) if (tasks.contains(id)) id};
+    final uiReplies = [for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.ui != null) entry.$1.id];
+    _recentUiIds = uiReplies.length <= 2 ? uiReplies.toSet() : uiReplies.sublist(uiReplies.length - 2).toSet();
     final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
     final under = <String, List<LeadItem>>{}, underDraft = <String,List<LeadItem>>{};
     for (final (at, entry) in items.indexed) {
@@ -2138,11 +2180,23 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           : t.phase=='summarizing' && t.draft.isEmpty ? '已转发 · 正在整理本轮总结'
           : t.phase.isNotEmpty || t.draft.isNotEmpty || (lead.view!.progressVersion>0 && t.step.isNotEmpty) ? null
           : t.step.isEmpty ? '领航正在处理…' : t.step.startsWith('在读对话「') ? '领航${t.step}…' : '领航正在使用工具…';
-      if (t.draft.isNotEmpty) {
+      if (t.draft.isNotEmpty || t.draftUi != null) {
         // (No 领航 → 你 head, as on the reply it becomes: nothing moves when it is kept.)
         place(t.id,_LeadMark(key:ValueKey(turns.length==1?'draft':'draft:${t.id}'),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          WholeMessage(text:t.draft,child:StreamingAnswer(immediate:true,key:drafting.contains(t.liveRun)?_words[t.liveRun]:const ValueKey('words'),
-              text:t.draft,live:true,onConversation:openConversation)),
+          if (t.draft.isNotEmpty)
+            WholeMessage(text:t.draft,child:StreamingAnswer(immediate:true,key:drafting.contains(t.liveRun)?_words[t.liveRun]:const ValueKey('words'),
+                text:t.draft,live:true,onConversation:openConversation)),
+          if (t.draftUi != null)
+            RichUiPanel(
+              spec: t.draftUi!,
+              stateKey: t.liveRun.isNotEmpty ? 'run:${t.liveRun}' : 'draft:${t.id}',
+              store: _richUiState,
+              onConversation: openConversation,
+              onTask: _showTask,
+              onAsk: _openCard,
+              onDraft: _fillDraft,
+              onRefreshLive: widget.client.leadUiLive,
+            ),
           for(final card in underDraft[t.liveRun] ?? const <LeadItem>[]) _item(card, brief: true),
         ])));
       }
