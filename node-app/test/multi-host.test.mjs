@@ -6,8 +6,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { Channel } from '../dist/host-protocol.js';
 import { ManagementReceipts } from '../dist/host-receipts.js';
 import { once, EventEmitter } from 'node:events';
-import { environment, lastTurn, until } from './helpers.mjs';
-import { fakeCodex, jobCodex } from './fakes.mjs';
+import { environment, lastTurn, port, systemModel, until } from './helpers.mjs';
+import { fakeCodex, jobCodex, deliveryCodex } from './fakes.mjs';
+import { machineCodex } from './machine-codex.mjs';
 import { joinSite, siteConfig } from '../dist/host-agent.js';
 import { deviceAllowed } from '../dist/server.js';
 
@@ -33,7 +34,7 @@ async function fixture(t, codex = fakeCodex) {
   async function start() {
     child = spawn(process.execPath, ['dist/cli.js', 'host', 'serve'], {
       stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...process.env, FAKE_PROJECT: project, CODERFLEET_HOST_HOME: host },
+      env: { ...process.env, FAKE_PROJECT: project, CODERFLEET_HOST_HOME: host, CODERFLEET_HELPER_HOME: join(env.root, 'site-helper') },
     });
     await wait('online');
   }
@@ -292,5 +293,138 @@ test('stop and approval bypass a backpressured upload and have reserved request 
   } finally {
     channel.close();
     await Promise.allSettled(calls);
+  }
+});
+
+test('lead dispatch, review, merge on B and archive on A remain accessible after disconnect', { timeout: 120000 }, async (t) => {
+  const { env, project, id, stop, wait } = await fixture(t, deliveryCodex);
+  const git = (...args) =>
+    execFileSync('git', ['-C', project, '-c', 'user.email=test@example.org', '-c', 'user.name=Test', ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'initial');
+  const llm = await systemModel((prompt, results) => {
+    if (results) return '已处理 ' + results.join(' | ');
+    if (prompt.includes('## 现在要你做的事：整体核对'))
+      return [['assess_task', { verdict: 'ready', summary: '核对通过', evidence: '检查了文件' }]];
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    return [
+      [
+        'start_work',
+        {
+          project: 'api',
+          text: 'do commit src/app.ts ok;shot shots/page.png;note verify.log test-passed',
+          branch: true,
+          review: true,
+          target: 'main',
+        },
+      ],
+    ];
+  });
+  t.after(() => llm.close());
+  writeFileSync(
+    join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n'
+  );
+  await env.put('lead/settings', { enabled: true });
+  const lead = async () => (await env.get('lead')).body;
+  const item = async (type) => (await lead()).items.find((x) => x.type === type && (type !== 'ask' || x.delivery));
+  assert.equal((await env.post('lead/messages', { text: '修改 api，复审后合到 main' })).status, 200);
+  const started = await until(() => item('did'), Boolean, 'lead dispatch', 300);
+  const chat = started.conversationId;
+  const job = async () => (await env.get('conversations/' + chat + '/job')).body.job;
+  const decision = await until(() => item('ask'), Boolean, 'merge decision', 600);
+  const before = await job();
+  assert.equal(before.hostId, id);
+  assert.equal(decision.delivery.binding.target, 'main');
+  assert.equal((await env.post('lead/asks/' + decision.id, { answer: '收下并合并' })).status, 200);
+  await until(job, (j) => j?.state === 'merged', 'remote merge', 600);
+  assert.equal(git('show', 'main:src/app.ts'), 'ok');
+  assert.equal(existsSync(join(project, '.coderfleet-work', before.id)), false);
+  assert.equal(existsSync(join(env.project, 'src', 'app.ts')), false);
+  const task = await until(
+    async () => (await lead()).board.tasks.find((x) => x.conversations.includes(chat)),
+    (x) => x?.deliverables?.some((file) => file.archive),
+    'delivery'
+  );
+  const archived = task.deliverables.filter((file) => file.archive);
+  assert.deepEqual(archived.map((file) => file.name).sort(), ['page.png', 'verify.log']);
+  await stop();
+  await wait('offline');
+  for (const file of archived)
+    assert.equal((await env.get('lead/archive?path=' + encodeURIComponent(file.archive) + '&raw=1')).status, 200);
+});
+
+test('a chat device can answer the remote helper card, and site B revokes the grant at exit', { timeout: 60000 }, async (t) => {
+  const { env, id, host, project } = await fixture(t, machineCodex);
+  const home = join(env.root, 'site-helper');
+  const helperPort = await port();
+  mkdirSync(home, { mode: 0o700, recursive: true });
+  writeFileSync(
+    join(env.bin, 'careful'),
+    '#!/bin/sh\nn=0\nwhile [ ! -f release ] && [ "$n" -lt 200 ]; do n=$((n+1)); /bin/sleep 0.1; done\necho "ok $@"\n',
+    { mode: 0o755 }
+  );
+  writeFileSync(join(home, 'policy.json'), JSON.stringify({ path: [env.bin], rules: [], unlisted: 'deny', gui_tools: [] }));
+  writeFileSync(
+    join(host, 'config.conf'),
+    'RELAY_IP=127.0.0.1\nHELPER_PORT=' + helperPort + '\nHELPER_BRIDGE_RELAY_PORT=' + helperPort + '\n'
+  );
+  const child = spawn(process.execPath, ['dist/helper/main.js', 'serve', '--port', String(helperPort), '--host', '127.0.0.1'], {
+    env: { ...process.env, CODERFLEET_HELPER_HOME: home },
+    stdio: 'inherit',
+  });
+  try {
+    const site = '?hostId=' + id;
+    await until(() => existsSync(join(home, 'run.json')), Boolean, 'helper ready');
+    assert.equal((await env.post('helper/policy' + site, { set: { program: 'careful', action: 'confirm' } })).status, 200);
+    assert.equal((await env.put('projects/api/helper', { access: 'command' })).body.helper, 'command');
+    await env.put('mobile', { addresses: [{ url: 'https://cf.example.com' }] });
+    const phone = new URL((await env.post('devices', { name: 'phone', backendName: 'controller' })).body.link).searchParams.get('token');
+    assert.equal((await env.as(phone, 'GET', 'helper/audit' + site)).status, 403);
+    const chat = (await env.post('conversations', { projectId: 'api' })).body.id;
+    const sent = await env.post('conversations/' + chat + '/turns', { prompt: 'machine careful site-b' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const turn = await until(
+      () => lastTurn(env, chat),
+      (v) => v.permission,
+      'helper permission'
+    );
+    assert.match(turn.permission.title, /linux-b/);
+    assert.match(turn.permission.id, /^helper-/);
+    const answer = await env.as(phone, 'POST', 'turns/' + turn.id + '/permission', {
+      id: turn.permission.id,
+      answers: { [turn.permission.questions[0].question]: '允许这一次' },
+    });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    const secret = readFileSync(join(home, 'secret'), 'utf8').trim();
+    await env.restart(async () => {
+      writeFileSync(join(project, 'release'), 'ok');
+      const receipt = join(host, 'operations', 'start-' + turn.id + '.json');
+      await until(
+        () => JSON.parse(readFileSync(receipt, 'utf8')).phase,
+        (v) => v === 'finished',
+        'agent reaped worker while controller offline'
+      );
+      const probe = async () =>
+        fetch('http://127.0.0.1:' + helperPort + '/control/token', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+          body: JSON.stringify({ task: turn.id, label: 'api', access: 'command', root: project }),
+        });
+      await until(probe, (r) => r.status === 409, 'grant revoked');
+    });
+    const done = await until(
+      () => lastTurn(env, chat),
+      (v) => v.status === 'done',
+      'helper done'
+    );
+    assert.equal(JSON.parse(done.answer.split('|')[2]).stdout, 'ok site-b\n');
+    assert.equal(readFileSync(join(env.root, 'state', 'hosts.json'), 'utf8').includes(secret), false);
+  } finally {
+    if (child.exitCode === null && !child.signalCode) {
+      const exit = once(child, 'exit');
+      child.kill();
+      await exit;
+    }
   }
 });

@@ -349,7 +349,11 @@ export async function environment({ accounts = '', projects = (project) => '', b
     delete: path => call('DELETE', path),
     put: (path, value) => call('PUT', path, value),
     del: path => call('DELETE', path),
-    async restart() { await stop(); server = await serve(config, { leadGatherMs: 0, leadHoldMs: 0, branchCheckMs }); },
+    async restart(whileOffline) {
+      await stop();
+      try { if (whileOffline) await whileOffline(); }
+      finally { server = await serve(config, { leadGatherMs: 0, leadHoldMs: 0, branchCheckMs }); }
+    },
     async close() {
       await stop();
       await shutdown();
