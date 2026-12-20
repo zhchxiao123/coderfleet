@@ -70,3 +70,17 @@ coderfleet-backend fleet activate --confirm "$DIGEST"
 ## 隔离验证
 
 在 node-app 目录运行 `npm test`、`npm run package:backend` 和 `node scripts/check-host-bundle.mjs`。最后一条使用独立临时 HOME、回环控制面、模拟 Docker 和手动服务模式。它会安装、启动、升级、回退，并验证存在未决启动或管理操作时拒绝升级。真实双机上线前，另按仓库 `docs/plans/multi-host-control-plane.md` 中的分期验收表检查网络中断、登录、跨机交付、助手和系统服务。
+
+<a id="two-host-check"></a>
+### 用两台机器复现断线恢复
+
+先在开发机的 node-app 目录构建后端包。开发机需要 Node 24 或其他支持 SQLite FTS5 的兼容版本。准备允许临时运行容器的 Linux 测试机和可免密登录的 SSH 别名，事先核对主机指纹。远端需要允许回环反向转发，提供 Docker、ss、timeout、tar 和 sha256sum，并已缓存带 bash 和 setsid 的兼容镜像。以下示例使用 node:20-slim。
+
+```sh
+npm run package:backend
+node scripts/check-two-hosts.mjs linux-test node:20-slim
+```
+
+脚本为本轮创建独立的控制面和执行端，上传并校验对应架构的压缩包，使用临时账号执行脚本模型。开发机使用测试用 Docker 命令，Linux 上启动一个无外网的临时容器。测试只中断本轮隧道和进程，模拟启动回执丢失、控制面崩溃、执行端重启和离线定时，再核对启动次数、日志、搜索、问答、插话和停止。它不会安装系统服务或使用原有模型登录。
+
+正常结束和断言失败都会尝试清理。遇到 SSH 中断或进程被外部终止，请核对本次打印的 `/tmp/cf-check-<随机串>` 和带 `cfcheck=<同一随机串>` 标签的容器，仅清理确认属于该次测试的资源。
