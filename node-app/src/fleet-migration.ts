@@ -18,7 +18,7 @@ function check(path: string) {
   try {
     process.kill(pid, 0);
   } catch (error) {
-    if (record(error).code === 'ESRCH') return;
+    if (record(error).code === 'ESRCH') return true;
     throw error;
   }
   throw new Error('服务或迁移仍在运行，先停写');
@@ -26,8 +26,7 @@ function check(path: string) {
 export function lockService(c: Config, offline = false) {
   const path = lockPath(c);
   mkdirSync(c.stateDirectory, { recursive: true, mode: 0o700 });
-  check(path);
-  if (existsSync(path)) unlinkSync(path);
+  if (check(path)) unlinkSync(path);
   atomicJSON(path, { pid: process.pid }, true);
   const release = () => {
     if (existsSync(path) && json(path).pid === process.pid) unlinkSync(path);

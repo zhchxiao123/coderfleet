@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
-import { once } from 'node:events';
+import { Channel } from '../dist/host-protocol.js';
+import { ManagementReceipts } from '../dist/host-receipts.js';
+import { once, EventEmitter } from 'node:events';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeCodex, jobCodex } from './fakes.mjs';
 import { joinSite, siteConfig } from '../dist/host-agent.js';
@@ -80,6 +82,13 @@ test(
     assert.ok((await send(b, 'forbidden')).status >= 400);
     assert.ok((await env.get('projects/api/files')).status >= 400);
     await until(() => existsSync(join(project, '.coderfleet-tasks', turn + '.exit')), Boolean, 'offline worker');
+    // Restore the last controller checkpoint before the site acknowledged creation.
+    const roster = join(env.root, 'state', 'hosts.json');
+    const hosts = JSON.parse(readFileSync(roster, 'utf8'));
+    const creation = hosts[0].requests.find((r) => r.name === 'api' && r.change === 'create');
+    assert.equal(creation.status, 'succeeded');
+    creation.status = 'unknown';
+    writeFileSync(roster, JSON.stringify(hosts));
     await env.restart();
     assert.equal((await lastTurn(env, b)).prompt, 'remote1');
     await until(
@@ -89,6 +98,9 @@ test(
     );
     assert.equal((await send(a, 'home2')).status, 200);
     await start();
+    const receipts = (await env.get('hosts/' + id + '/requests')).body;
+    assert.equal(receipts.find((r) => r.id === creation.id).status, 'succeeded');
+    assert.equal((await env.post('projects', { hostId: id, name: 'api', account: 'b', path: project })).status, 409);
     const result = await until(
       () => lastTurn(env, b),
       (x) => x.status === 'done',
@@ -229,4 +241,56 @@ test('questions, interruption, mid-turn messages and stale bindings after recrea
   const after = (await env.get('projects')).body.find((p) => p.id === 'api');
   assert.notEqual(before.projectUid, after.projectUid);
   assert.equal((await send('reject')).status, 409);
+});
+
+test('management receipts survive a lost reply, discard secrets and never rerun an accepted command', async (t) => {
+  const env = await environment();
+  t.after(() => env.close());
+  const lifecycle = { operation: () => undefined };
+  const receipts = new ManagementReceipts(env.root, lifecycle);
+  let attempts = 0;
+  const run = async () => {
+    attempts++;
+    return { key: 'secret-value', output: 'private-output' };
+  };
+  await receipts.run('attempt', run);
+  const recovered = new ManagementReceipts(env.root, lifecycle);
+  await assert.rejects(recovered.run('attempt', run), /已登记/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(recovered.lookup(['attempt', 'missing']), [
+    { id: 'attempt', status: 'succeeded' },
+    { id: 'missing', status: 'unknown' },
+  ]);
+  assert.doesNotMatch(readFileSync(join(env.root, 'request-attempt.json'), 'utf8'), /secret|private/);
+  lifecycle.operation = () => ({ status: 'running' });
+  await recovered.run('remove', async () => ({ id: 'async-operation' }));
+  lifecycle.onFinished({ id: 'async-operation', status: 'succeeded', output: 'secret' });
+  lifecycle.operation = () => undefined;
+  assert.equal(new ManagementReceipts(env.root, lifecycle).lookup(['remove'])[0].status, 'succeeded');
+  assert.equal(deviceAllowed('GET', 'hosts/h1/requests', 'chat'), false);
+});
+
+test('stop and approval bypass a backpressured upload and have reserved request slots', async () => {
+  const socket = new EventEmitter();
+  const frames = [];
+  Object.assign(socket, {
+    bufferedAmount: 1024 * 1024,
+    readyState: 1,
+    send: (b) => frames.push(JSON.parse(b.subarray(37))),
+    terminate: () => {},
+  });
+  const channel = new Channel(socket, 's');
+  const calls = [];
+  try {
+    for (let i = 0; i < 120; i++) calls.push(channel.call('upload'));
+    assert.throws(() => channel.call('upload'), /繁忙/);
+    calls.push(channel.call('stop'), channel.call('control'));
+    assert.deepEqual(
+      frames.map((f) => f.op),
+      ['stop', 'control']
+    );
+  } finally {
+    channel.close();
+    await Promise.allSettled(calls);
+  }
 });

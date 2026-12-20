@@ -24,7 +24,7 @@ import { CHECK_HINT } from './schedule-check.js';
 import { ruleFromWords } from './schedules.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { serve } from './server.js';
-import { atomicJSON, message, readConfig } from './state.js';
+import { atomicJSON, identifier, message, readConfig } from './state.js';
 import { VERSION } from './version.js';
 
 const home = process.env.CODERFLEET_BACKEND_HOME || join(homedir(), '.coderfleet-backend');
@@ -270,9 +270,16 @@ try {
     } else if(argv[1]==='check-idle'){
       const {readFileSync,readdirSync}=await import('node:fs');
       const dir=join(root,'operations');
-      for(const file of existsSync(dir)?readdirSync(dir):[]) if(/^start-.*\.json$/.test(file)){
+      for(const file of existsSync(dir)?readdirSync(dir):[]) {
+        if(!/^(start|request)-.*\.json$/.test(file)) continue;
         const op=JSON.parse(readFileSync(join(dir,file),'utf8'));
-        if(!['failed','finished'].includes(op.phase)) throw new Error('执行机有未完成操作 '+op.id);
+        if(file.startsWith('start-') && ['failed','finished'].includes(op.phase)) continue;
+        if(file.startsWith('request-')) {
+          if(['failed','succeeded'].includes(op.status)) continue;
+          const result=op.operation && join(dir,'result-'+identifier(op.operation)+'.json');
+          if(result && existsSync(result) && ['failed','succeeded'].includes(JSON.parse(readFileSync(result,'utf8')).status)) continue;
+        }
+        throw new Error('执行机有未完成操作 '+op.id);
       }
     } else if(argv[1]==='install'){
       const {installHost}=await import('./remote.js');

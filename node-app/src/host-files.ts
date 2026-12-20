@@ -106,7 +106,7 @@ export class Transfers {
     const buffer = Buffer.alloc(Math.min(CHUNK, state.size - offset));
     const size = readSync(state.fd, buffer, 0, buffer.length, offset);
     if (size !== buffer.length) throw new SiteError('文件读取不完整');
-    return buffer.toString('base64');
+    return { data: buffer.toString('base64'), offset, digest: createHash('sha256').update(buffer).digest('hex') };
   }
   evidence(p: WorkspaceProject, input: RecordValue) {
     const root = resolveInside(p.path, '.coderfleet-work/' + identifier(input.job)).target;
@@ -129,7 +129,10 @@ export async function receive(fleet: Fleet, id: string, download: Download, file
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, '', { mode: 0o600, flag: 'wx' });
     for (let offset = 0; offset < size; ) {
-      const bytes = Buffer.from(await fleet.read(id, { key, offset }), 'base64');
+      const chunk = await fleet.read(id, { key, offset });
+      const bytes = Buffer.from(chunk.data, 'base64');
+      if (chunk.offset !== offset || createHash('sha256').update(bytes).digest('hex') !== chunk.digest)
+        throw new SiteError('文件块校验失败');
       if (!bytes.length || offset + bytes.length > size) throw new SiteError('文件传输中断');
       appendFileSync(file, bytes);
       offset += bytes.length;

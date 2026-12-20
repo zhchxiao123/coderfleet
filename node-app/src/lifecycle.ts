@@ -84,6 +84,7 @@ export interface RelayImageState {
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export class Lifecycle {
+  public onFinished?: (operation: Operation) => void;
   private readonly operations = new Map<string, Operation>();
   private readonly busy = new Map<string, string>();
   /** The latest relay image download (manual or the one a container start waits for). */
@@ -212,6 +213,7 @@ export class Lifecycle {
     ).finally(() => {
       operation.finishedAt = new Date().toISOString();
       this.busy.delete(key);
+      this.onFinished?.(operation);
     });
     return operation;
   }

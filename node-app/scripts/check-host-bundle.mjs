@@ -78,6 +78,13 @@ try {
     await until(status, (h) => h?.availability === 'offline', 'packaged host stopped');
     console.log(phase, 'ok');
   }
+  const management = join(site, 'operations/request-delete.json');
+  writeFileSync(management, JSON.stringify({ id: 'delete', status: 'running', operation: 'removal' }));
+  await assert.rejects(install('host-upgrade'), /未完成操作 delete/);
+  assert.equal(readlinkSync(join(site, 'current')), first);
+  writeFileSync(join(site, 'operations/result-removal.json'), JSON.stringify({ status: 'succeeded' }));
+  await run(bin, ['host', 'check-idle'], options);
+  console.log('refused upgrade with pending management request');
   writeFileSync(join(site, 'operations/start-unresolved.json'), JSON.stringify({ id: 'unresolved', phase: 'launching' }));
   await assert.rejects(install('host-upgrade'), /未完成操作/);
   assert.equal(readlinkSync(join(site, 'current')), first);

@@ -8,7 +8,20 @@ import { atomicJSON, identifier, message, record, text, type RecordValue, type T
 import { readWorkspace, workspaceFromRecords, NAME, type ConfRecord, type WorkspaceProject } from './conf.js';
 import type { Execution } from './execution.js';
 
+import type { Receipt } from './host-receipts.js';
+import { Uncertain } from './execution.js';
+
+interface SiteRequest extends Receipt {
+  device: string;
+  method: string;
+  kind: string;
+  name: string;
+  change?: 'create' | 'remove';
+  time: string;
+}
+const unresolved = (r: Receipt) => r.status === 'unknown' || r.status === 'running';
 interface Snapshot {
+  receipts?: Receipt[];
   instance: string;
   platform: string;
   arch: string;
@@ -30,7 +43,7 @@ interface Host {
   instance?: string;
   accounts: string[];
   projects: Record<string, string>;
-  pending?: Record<string, { name: string; remove: boolean }>;
+  requests?: SiteRequest[];
   snapshot?: Snapshot;
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -139,11 +152,15 @@ export class Fleet {
     this.save();
     return this.info(id);
   }
-  revoke(id: string, force: boolean) {
+  async revoke(id: string, force: boolean) {
     const h = this.host(id);
+    if (!force && this.channels.has(id)) await this.refresh(id, true);
     if (
       !force &&
-      (this.live().some((t) => t.hostId === id) || (!this.channels.has(id) && (h.accounts.length || Object.keys(h.projects).length)))
+      (h.requests?.some(unresolved) ||
+        h.snapshot?.active?.length ||
+        this.live().some((t) => t.hostId === id) ||
+        (!this.channels.has(id) && (h.accounts.length || Object.keys(h.projects).length)))
     )
       throw new SiteError('无法确认任务全部结束。紧急撤销后，远端进程可能仍在运行');
     h.revoked = true;
@@ -216,23 +233,30 @@ export class Fleet {
       c = this.channels.get(id);
     if (!c || h.revoked) throw new SiteError(this.info(id).reason);
     const pending = c
-      .call<Snapshot>('snapshot')
+      .call<Snapshot>('snapshot', { requests: h.requests?.filter(unresolved).map((r) => r.id) })
       .then((s) => {
         if (c !== this.channels.get(id) || h.revoked) return;
         if (!s.instance || (h.instance && h.instance !== s.instance)) throw new SiteError('执行记录目录已变更，请人工核对');
         // A creation/removal is asynchronous. Preserve its reservation until the
         // site reports both its terminal status and the resulting roster.
-        for (const operation of s.operations ?? []) {
-          const opId = identifier(operation.id);
-          this.operations.set(opId, id);
-          const change = h.pending?.[opId];
-          if (!change || operation.status === 'running') continue;
-          const present = s.projects.some((p) => p.NAME === change.name);
-          if (present && change.remove && operation.status === 'succeeded') continue;
-          if (!present && (change.remove ? operation.status === 'succeeded' : operation.status === 'failed'))
-            delete h.projects[change.name];
-          delete h.pending![opId];
+        for (const op of s.operations ?? []) this.operations.set(identifier(op.id), id);
+        for (const receipt of s.receipts ?? []) {
+          const r = h.requests?.find((item) => item.id === receipt.id);
+          if (!r || !unresolved(r)) continue;
+          if (receipt.operation) {
+            r.operation = identifier(receipt.operation);
+            this.operations.set(r.operation, id);
+          }
+          const release =
+            (r.change === 'remove' && receipt.status === 'succeeded') || (r.change === 'create' && receipt.status === 'failed');
+          if (release) {
+            if ((r.kind === 'projects' ? s.projects : s.accounts).some((p) => p.NAME === r.name)) continue;
+            if (r.kind === 'projects') delete h.projects[r.name];
+            else h.accounts = h.accounts.filter((n) => n !== r.name);
+          }
+          r.status = receipt.status;
         }
+        delete s.receipts;
         const own = new Set(h.accounts);
         const accounts = s.accounts.filter((a) => own.has(a.NAME!));
         const projects = s.projects.filter(
@@ -317,7 +341,7 @@ export class Fleet {
   async plan(id: string, plan: unknown): Promise<import('./project-create.js').ProjectPlan> {
     return this.channel(id).call('plan', { plan, instance: this.host(id).instance });
   }
-  async read(id: string, input: RecordValue): Promise<string> {
+  async read(id: string, input: RecordValue): Promise<{ data: string; offset: number; digest: string }> {
     return this.channel(id).call('download', { ...input, instance: this.host(id).instance });
   }
   readonly remote: Execution = {
@@ -363,11 +387,19 @@ export class Fleet {
     else h.accounts = h.accounts.filter((n) => n !== name);
     this.save();
   }
+  requests(id: string, device: string) {
+    return (this.host(id).requests ?? []).filter((r) => device === 'owner' || r.device === device).map(({ device: _, ...rest }) => rest);
+  }
   async site(id: string, device: string, method: string, path: string, input: RecordValue = {}) {
     const h = this.host(id);
     const [kind = '', key, action] = path.split('?')[0]!.split('/');
     const name = key ?? text(input.name).trim();
     const create = method === 'POST' && !key && (kind === 'accounts' || kind === 'projects');
+    const track =
+      method !== 'GET' && !['terminals', 'browsers'].includes(kind) && !['terminal', 'browser', 'login', 'uploads'].includes(action ?? '');
+    const remove = method === 'DELETE' && !action && ['projects', 'accounts'].includes(kind);
+    if (track && (h.requests?.filter(unresolved).length ?? 0) >= 128) throw new SiteError('待核对操作过多');
+    if (create && input.projectUid !== undefined) throw new SiteError('新项目由控制面分配身份');
     if (create) this.reserve(kind, name, id);
     const uid = kind === 'projects' ? h.projects[name] : undefined;
     if ((kind === 'projects' && !uid) || (kind === 'accounts' && !h.accounts.includes(name))) throw new SiteError('名册未登记');
@@ -381,31 +413,53 @@ export class Fleet {
     if (uid && input.projectUid !== undefined && uid !== input.projectUid) throw new SiteError('项目身份已变更');
     if (kind === 'projects' && this.live().some((t) => t.projectId === name) && ((!action && method === 'DELETE') || action === 'accounts'))
       throw new SiteError('项目仍有活动回合');
+    const channel = this.channel(id);
+    const request: SiteRequest | undefined = track
+      ? {
+          id: randomUUID(),
+          device,
+          method,
+          kind,
+          name: ['accounts', 'projects'].includes(kind) ? name : '',
+          change: create ? 'create' : remove ? 'remove' : undefined,
+          status: 'unknown',
+          time: new Date().toISOString(),
+        }
+      : undefined;
+    if (request) {
+      h.requests = [request, ...(h.requests ?? []).filter((r, i) => i < 99 || unresolved(r))];
+      this.save();
+    }
     let result: unknown;
     try {
-      result = await this.channel(id).call('site', { method, path, body: input, uid, instance: h.instance }, 120000);
+      result = await channel.call('site', { method, path, body: input, uid, instance: h.instance, requestId: request?.id }, 120000);
     } catch (error) {
-      if (create && error instanceof SiteError) this.remove(id, kind, name);
+      if (request && error instanceof Uncertain) throw new Uncertain(error.message + '，请求 ' + request.id);
+      if (request && error instanceof SiteError) {
+        request.status = 'failed';
+        if (create) this.remove(id, kind, name);
+        else this.save();
+      }
       throw error;
     }
-    if (!action && key && method === 'DELETE' && kind === 'accounts') this.remove(id, kind, key);
     const value = record(result);
     if (value.terminalId) this.streams.set('terminals/' + text(value.terminalId), { host: id, device });
     if (action === 'browser' && value.id) this.streams.set('browsers/' + text(value.id), { host: id, device });
     const operation = record(value.operation).id ?? (value.status ? value.id : undefined);
     if (operation) {
       this.operations.set(text(operation), id);
-      if (kind === 'projects' && !action && (create || method === 'DELETE')) {
-        (h.pending ??= {})[identifier(operation)] = { name, remove: method === 'DELETE' };
-        this.save();
-      }
     }
     if (
       method !== 'GET' &&
       ['accounts', 'projects'].includes(kind) &&
       !['terminal', 'browser', 'login', 'uploads'].includes(action ?? '')
     ) {
-      await this.refresh(id, true);
+      try {
+        await this.refresh(id, true);
+      } catch (error) {
+        if (request) throw new Uncertain('执行机已接收操作，等待核对名册，请求 ' + request.id);
+        throw error;
+      }
     } else if (kind === 'operations' && value.status !== 'running') await this.refresh(id, true);
     return result;
   }

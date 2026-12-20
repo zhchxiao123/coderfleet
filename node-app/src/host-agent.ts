@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { initWorkspace, readWorkspace, projectAs, loadConfig, type WorkspaceProject } from './conf.js';
+import { ManagementReceipts } from './host-receipts.js';
 import { Transfers, isUpload } from './host-files.js';
 import { siteRoutes } from './server.js';
 import { imageName } from './compose.js';
@@ -84,6 +85,7 @@ export class HostAgent {
   private readonly config: SiteConfig;
   private readonly docker: string;
   private readonly operations: string;
+  private readonly receipts: ManagementReceipts;
   private readonly running = new Map<string, Started>();
   private readonly instance: string;
   private socket?: Socket;
@@ -102,6 +104,7 @@ export class HostAgent {
     this.instance = readFileSync(instance, 'utf8');
     if (!existsSync(join(root, 'config.conf'))) initWorkspace(root, fileURLToPath(new URL('../template/', import.meta.url)));
     this.lifecycle = new Lifecycle(root, this.docker);
+    this.receipts = new ManagementReceipts(this.operations, this.lifecycle);
     this.terminals = new Terminals(root, this.docker);
     this.browsers = new ProjectBrowsers(this.docker);
     this.usage = new UsageTracker(root, this.docker);
@@ -229,8 +232,9 @@ export class HostAgent {
     }
     throw new SiteError('不支持这项执行机操作', 404);
   }
-  private async snapshot() {
+  private async snapshot(ids: unknown) {
     // The roster and operation status must describe the same instant. Docker probes may finish after a removal.
+    const receipts = this.receipts.lookup(ids);
     const operations = this.lifecycle.recent();
     const { accounts, projects } = readWorkspace(this.root);
     void this.usage.poll(accounts, projects, new Set([...this.running.values()].map((item) => item.account))).catch(() => {});
@@ -260,21 +264,24 @@ export class HostAgent {
       ),
       aliases: Object.fromEntries(projects.map((p) => [p.name, projectAliases(p.path, p.name, p.record)])),
       operations,
+      receipts,
       accountViews,
       projectViews,
       active: [...this.running.keys()],
     };
   }
   private async handle(op: string, input: RecordValue): Promise<unknown> {
-    if (op === 'snapshot') return this.snapshot();
+    if (op === 'snapshot') return this.snapshot(input.requests);
     if (input.instance !== this.instance) throw new SiteError('执行记录目录已变更');
     if (op === 'plan') return planProject(this.root, input.plan as CreateProjectInput);
     if (op === 'download') return this.files.read(input);
     if (op === 'site') {
+      if (input.method !== 'GET' && existsSync(join(this.root, '.installing'))) throw new SiteError('执行机升级中');
       const match = /^projects\/([\w-]+)(?:\/|\?|$)/.exec(text(input.path));
       if (match && !readWorkspace(this.root).projects.some((p) => p.name === match[1] && p.record.UID === input.uid))
         throw new SiteError('项目身份不匹配');
-      return this.files.result(await this.site(text(input.method), text(input.path), input.body, text(input.uid)));
+      const run = () => this.site(text(input.method), text(input.path), input.body, text(input.uid));
+      return this.files.result(input.requestId ? await this.receipts.run(identifier(input.requestId), run) : await run());
     }
     const { projects } = readWorkspace(this.root);
     const base = projects.find((p) => p.name === input.name && p.record.UID === input.uid);

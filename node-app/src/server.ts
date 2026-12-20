@@ -2041,6 +2041,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
   const routes: [string, RegExp, Handler][] = [
     ...localRoutes,
     ['GET',/^sends\/([\w-]+)$/,async(request,[id])=>sends.get((request as AuthedRequest).device?.id??'owner',identifier(id))],
+    ['GET',/^hosts\/([\w-]+)\/requests$/,async(request,[id])=>fleet.requests(identifier(id),(request as AuthedRequest).device?.id??'owner')],
     ['GET',/^hosts$/,async()=>Promise.all(fleet.list().map(async h=>h.id==='local'?{...h,docker:await lifecycle.dockerAvailable()}:h))],
     ['POST',/^hosts\/invites$/,async request=>fleet.invite((await body(request)).name)],
     ['PATCH',/^hosts\/([\w-]+)$/,async(request,[id])=>fleet.rename(identifier(id),(await body(request)).name)],
