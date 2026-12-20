@@ -21,6 +21,7 @@ import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
+import { LeadNotifications, reminders } from './lead-notifications.js';
 import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
@@ -1194,9 +1195,27 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   }, undefined, options.leadGatherMs, options.leadHoldMs);
-  const invalidate = () => { inboxFeed.change(); leadFeed.change(); };
+  const taskAlerts = (all: ReturnType<typeof conversationList>, latest: Map<string, { id: string; finishedAt: string }>) => {
+    // A branch review is not a completed task. Keep archived, pending and failed
+    // conversations out of the review notifications even when their last turn has ended.
+    const completed = new Map(all.filter(c => c.taskTitle && c.status === 'done' && !c.attention &&
+      c.job !== 'open' && latest.has(c.id)).map(c => [c.id, latest.get(c.id)!]));
+    return lead.taskNotices(completed);
+  };
+  const failedSchedules = () => schedules.list().flatMap(item => {
+    const last = item.runs.at(-1);
+    return last?.result === 'failed' && !last.manual ? [{ item, last }] : [];
+  });
+  const notifications = new LeadNotifications(config.stateDirectory, () => {
+    const latest = new Map<string, { id: string; finishedAt: string }>();
+    const all = conversationList(false, latest);
+    return reminders(all, taskAlerts(all, latest), lead.notificationCards(),
+      failedSchedules().map(({ item, last }) => ({ id: item.id, at: last.at, name: item.title })));
+  });
+  const invalidate = () => { inboxFeed.change(); leadFeed.change(); notifications.changed(); };
   const reconcile = () => { lead.changed(); invalidate(); };
   lead.onProgress(activity => {
+    notifications.changed();
     leadFeed.change();
     if (activity) { inboxFeed.change(); turnFeed.change(); }
   });
@@ -1625,6 +1644,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // 检查新版本: what is known of the latest release, for the App, the phone and the command line; asking again now is the computer's.
     ['GET', /^updates$/, async () => updates.view()],
     ['POST', /^updates\/check$/, async () => { await updates.check(); return updates.view(); }],
+    ['GET', /^lead-notifications$/, async () => notifications.view()],
+    ['PUT', /^lead-notifications$/, async request => notifications.save(await body(request))],
     ['GET', /^settings$/, async () => readSettings(workspace)],
     ['PUT', /^settings$/, async request => {
       const input = await body(request);
@@ -1951,18 +1972,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const latest = new Map<string, { id: string; finishedAt: string }>();
         const all = conversationList(false, latest);
         const found = query.length ? all.filter(item => titleMatches(item, query)) : all;
-        // A branch review is not a completed task. Keep archived, pending and failed
-        // conversations out of the review notifications even when their last turn has ended.
-        const completed = new Map(all.filter(c => c.taskTitle && c.status === 'done' && !c.attention &&
-          c.job !== 'open' && latest.has(c.id)).map(c => [c.id, latest.get(c.id)!]));
-        const taskNotices = query.length ? [] : lead.taskNotices(completed);
+        const taskNotices = query.length ? [] : taskAlerts(all, latest);
         // What 领航 said unasked (a brief, what a patrol or an alarm turned up): both Apps notify each once, as for a task notice.
         const leadNotices = query.length ? [] : lead.notices();
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
-        const scheduleFailures = schedules.list().flatMap(item => {
-          const last = item.runs.at(-1);
+        const scheduleFailures = failedSchedules().map(({ item, last }) => {
           // `failedAt`: when it failed, on this service's clock (the phone places its notification by it; '' for older runs).
-          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '', failedAt: last.failedAt ?? '' }] : [];
+          return { id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '', failedAt: last.failedAt ?? '' };
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
@@ -2517,7 +2533,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); browsers.shutdown(); });
+  server.once('close', () => { notifications.close(); inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); browsers.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {

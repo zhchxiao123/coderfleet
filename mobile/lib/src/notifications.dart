@@ -1,14 +1,17 @@
 // System notifications while the app is in the background: a conversation
 // waits for an approval or an answer, finished, or failed. They come from the
 // conversation list feed, compared with the list the app had when it left the
-// foreground; tapping one opens that conversation. On iOS, one that waits for an approval also has 批准 / 拒绝 / 回复
+// foreground; tapping one opens that conversation. On iOS and Android, one that waits for an approval also has 批准 / 拒绝 / 回复
 // buttons, settled from the background without opening the App ([notificationActionInBackground]).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:jni/jni.dart';
+import 'package:jni_flutter/jni_flutter.dart';
 
 import 'backend.dart';
 import 'clock.dart';
@@ -91,7 +94,7 @@ List<ConversationEvent> leadEvents(List<LeadNotice> previous, List<LeadNotice> c
 
 const _active = {'queued', 'starting', 'running'};
 
-// ── 批准 / 拒绝 / 回复 on an 等你批准 notification (iOS) ──────────────────────
+// ── 批准 / 拒绝 / 回复 on an 等你批准 notification (iOS and Android) ──────────────────────
 
 /// The notification category with the three buttons, and the buttons' ids.
 const approvalCategory = 'approval';
@@ -107,10 +110,43 @@ final approvalCategories = [
   ]),
 ];
 
+const androidApprovalActions = [
+  AndroidNotificationAction(approveAction, '批准'),
+  AndroidNotificationAction(denyAction, '拒绝'),
+  AndroidNotificationAction(replyAction, '回复', inputs: [AndroidNotificationActionInput(label: '写给这个对话')]),
+];
+
+NotificationDetails notificationDetails(ConversationEvent event) {
+  final approval = event.kind == ConversationEventKind.attention && event.approval != null;
+  return NotificationDetails(
+    android: AndroidNotificationDetails(
+      'conversations', '对话', channelDescription: '对话完成、失败或等你处理',
+      importance: Importance.high, priority: Priority.high,
+      actions: approval ? androidApprovalActions : null,
+      subText: approval ? maskSecrets(event.conversation.projectId) : null,
+      styleInformation: approval ? BigTextStyleInformation(maskSecrets(event.approval!.operation)) : null,
+      visibility: approval ? NotificationVisibility.private : null,
+    ),
+    iOS: DarwinNotificationDetails(categoryIdentifier: approval ? approvalCategory : null),
+  );
+}
+
+// Android's background action receiver can be called while the device is locked.
+// Check in its own engine before opening secure storage. No Activity is required.
+bool _deviceLocked() => using((arena) {
+  final context = androidApplicationContext..releasedBy(arena);
+  final type = context.jClass..releasedBy(arena);
+  final service = type.instanceMethodId('getSystemService', '(Ljava/lang/String;)Ljava/lang/Object;');
+  final key = 'keyguard'.toJString()..releasedBy(arena);
+  final manager = service(context, JObject.type, [key])..releasedBy(arena);
+  final managerType = manager.jClass..releasedBy(arena);
+  return managerType.instanceMethodId('isDeviceLocked', '()Z')(manager, jboolean.type, []);
+});
+
 /// One set of settings for the App and for the background isolate a button runs in: the categories registered are the
 /// same whichever initializes the plugin.
 InitializationSettings notificationSettings() => InitializationSettings(
-      android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
+      android: const AndroidInitializationSettings('ic_notification'),
       iOS: DarwinInitializationSettings(notificationCategories: approvalCategories),
     );
 
@@ -189,12 +225,13 @@ String _clip(String text, int length) {
 /// Secrets a command or a request may carry, each with the part to keep before it (group 1; '' for a token whole). A
 /// notification shows on the lock screen and in the notification centre: what would run is shown with these masked.
 final _secretShapes = <RegExp>[
+  RegExp(r'''((?:\b[\w.-]*(?:key|token|secret|password|passwd|pwd|credential|auth)[\w.-]*["']?\s*[=:]\s*|--?(?:password|pass|token|api-?key|secret|auth|key)\s+)(["']))(?!bearer\b|basic\b|token\b).*?(?=\2|$)''', caseSensitive: false, dotAll: true),
   RegExp(r'(\b(?:bearer|basic|token)\s+)[^\s"' "'" r'\\]+', caseSensitive: false),
   RegExp(r'(\b[\w.-]*(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|credential|access[_-]?key|auth(?:orization)?)[\w.-]*["' "'" r']?\s*[=:]\s*["' "'" r']?)(?!(?:bearer|basic|token)\b)[^\s"' "'" r'&,;]+', caseSensitive: false),
   RegExp(r'(--?(?:password|passwd|pass|token|api-?key|secret|auth|key)(?:=|\s+))[^\s"' "'" r']+', caseSensitive: false),
   RegExp(r'(://[^/\s:@]+:)[^@\s/]+(?=@)'),
   RegExp(r'()\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}'),
-  RegExp(r'()\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|cfd_[\w-]{8,})'),
+  RegExp(r'()\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|(?:cfd|tk)_[\w-]{8,})'),
   RegExp(r'()\beyJ[\w-]+\.[\w-]+\.[\w-]+'),
   RegExp(r'()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)'),
 ];
@@ -247,7 +284,7 @@ Future<ApprovalRef?> findApproval(BackendClient client, Conversation conversatio
   final request = conversation.waitingId;
   if (request.isEmpty || conversation.id.isEmpty || profile.isEmpty) return null;
   ApprovalRef ref(String turn, ApprovalKind kind, String operation) => ApprovalRef(profile: profile, conversation: conversation.id, turn: turn,
-      request: request, kind: kind, name: conversation.name, operation: operation);
+      request: request, kind: kind, name: _shown(conversation.name), operation: operation);
   final changes = await client.turnChanges(conversation.id, '', wait: Duration.zero, last: 5);
   Permission? waitingOn(String turn, String id) =>
       changes.turns.where((item) => (turn.isEmpty || item.id == turn) && item.permission?.id == id).firstOrNull?.permission;
@@ -316,7 +353,7 @@ Future<({bool done, String message})> settleApproval(BackendClient client, Appro
     }
     final now = await findApproval(client, Conversation(id: ref.conversation, projectId: '', name: ref.name, status: '', attention: true,
         updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0, waitingId: ref.request), ref.profile);
-    if (now == null || now.kind != ref.kind) return (done: false, message: '这个请求已经处理过或换了，请打开 App 查看');
+    if (now == null || now.kind != ref.kind || now.turn != ref.turn) return (done: false, message: '这个请求已经处理过或换了，请打开 App 查看');
     final allow = action == ApprovalAction.approve;
     final said = '${allow ? '已批准' : '已拒绝'}：${now.operation}';
     switch (ref.kind) {
@@ -345,33 +382,43 @@ Future<void> notificationActionInBackground(NotificationResponse response) async
   final ref = ApprovalRef.decode(response.payload ?? '');
   final action = approvalAction(response.actionId);
   if (ref == null || action == null) return;
-  BackendClient? client;
   ({bool done, String message}) outcome;
   try {
-    final saved = await SecureProfileStore().load();
-    final profile = saved.profiles.where((item) => item.id == ref.profile).firstOrNull;
-    if (profile == null) {
-      outcome = (done: false, message: '读不到这台手机保存的这个后端，请打开 App 处理');
+    if (Platform.isAndroid && _deviceLocked()) {
+      outcome = (done: false, message: '请先解锁手机，打开 App 处理');
     } else {
-      client = BackendClient(profile);
-      outcome = await settleApproval(client, ref, action, text: response.input ?? '');
+      outcome = await _runAction(ref, action, response.input ?? '');
     }
   } catch (_) {
     outcome = (done: false, message: '没能完成，请打开 App 处理');
-  } finally {
-    client?.close();
   }
   try {
     final plugin = FlutterLocalNotificationsPlugin();
     await plugin.initialize(settings: notificationSettings());
     await plugin.show(
       id: receiptId(ref),
-      title: ref.name.isNotEmpty ? ref.name : 'CoderFleet',
-      body: outcome.done ? outcome.message : '没能处理：${outcome.message}',
+      title: ref.name.isNotEmpty ? _shown(ref.name) : 'CoderFleet',
+      body: maskSecrets(outcome.done ? outcome.message : '没能处理：${outcome.message}'),
       payload: receiptOf(ref),
-      notificationDetails: const NotificationDetails(iOS: DarwinNotificationDetails(presentSound: false)),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails('approval_receipts', '审批回执', importance: Importance.low, playSound: false,
+            enableVibration: false, visibility: NotificationVisibility.private),
+        iOS: DarwinNotificationDetails(presentSound: false),
+      ),
     );
   } catch (_) {/* nothing more to tell it with */}
+}
+
+Future<({bool done, String message})> _runAction(ApprovalRef ref, ApprovalAction action, String input) async {
+  final saved = await SecureProfileStore().load();
+  final profile = saved.profiles.where((item) => item.id == ref.profile).firstOrNull;
+  if (profile == null) return (done: false, message: '读不到这台手机保存的这个后端，请打开 App 处理');
+  final client = BackendClient(profile);
+  try {
+    return await settleApproval(client, ref, action, text: input);
+  } finally {
+    client.close();
+  }
 }
 
 /// What changed between two lists that deserves a notification. Conversations
@@ -526,22 +573,19 @@ class LocalNotifier implements Notifier {
     await _plugin.show(
       // One notification per conversation (or 定时): a newer state replaces the older one.
       id: event.payload.hashCode & 0x7fffffff,
-      title: event.title,
-      body: event.body,
+      title: maskSecrets(Platform.isAndroid && approval != null ? '等你批准 · ${event.title}' : event.title),
+      body: maskSecrets(Platform.isAndroid && approval != null ? approval.operation : event.body),
       // An approval's carries what its buttons need; tapping it still opens the conversation ([notifiedConversation]).
       payload: approval?.encode() ?? event.payload,
-      notificationDetails: NotificationDetails(
-        android: const AndroidNotificationDetails('conversations', '对话', channelDescription: '对话完成、失败或等你处理', importance: Importance.high, priority: Priority.high),
-        iOS: DarwinNotificationDetails(categoryIdentifier: approval == null ? null : approvalCategory),
-      ),
+      notificationDetails: notificationDetails(event),
     );
   }
 }
 
 /// Watches the conversation feed while the app is in the background.
 class BackgroundWatch {
-  /// [approvals]: a wait is looked into before it is told, for the buttons that settle it (iOS: the only notifications with them).
-  BackgroundWatch(this.notifier, {bool? approvals}) : approvals = approvals ?? defaultTargetPlatform == TargetPlatform.iOS;
+  /// [approvals]: a wait is looked into before it is told, for the buttons that settle it.
+  BackgroundWatch(this.notifier, {bool? approvals}) : approvals = approvals ?? (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
   final bool approvals;
   final Notifier notifier;
   List<Conversation>? _baseline;

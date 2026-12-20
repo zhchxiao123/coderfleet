@@ -28,6 +28,49 @@
   };
   const { section, row } = CF.setting;
 
+  async function notificationSettings(button) {
+    const backend = CF.state.backendId;
+    const current = await CF.busy(button, () => CF.get('lead-notifications'));
+    if (!current || backend !== CF.state.backendId) return;
+    let enabled = current.enabled;
+    const toggle = h('button.switch' + (enabled ? '.on' : ''), {
+      role: 'switch', 'aria-label': '通过 ntfy 接收锁屏提醒', 'aria-checked': String(enabled),
+      on: { click: () => {
+        enabled = !enabled;
+        toggle.classList.toggle('on', enabled);
+        toggle.setAttribute('aria-checked', String(enabled));
+      } },
+    }, h('span.knob'));
+    const status = [current.configured ? '地址已保存' : '尚未配置',
+      current.configured && (current.hasToken ? '已设令牌' : '未设令牌'), current.last].filter(Boolean).join(' · ');
+    const secret = placeholder => h('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder });
+    const url = secret(current.configured ? '留空保留原地址' : 'HTTPS 地址，含主题名');
+    const token = secret(current.hasToken ? '留空保留原令牌' : '只填令牌本身');
+    const sheet = CF.sheet({
+      title: '领航通知',
+      subtitle: '在手机的 ntfy 应用订阅同一主题。待审批、验收、任务卡住或失败时发送简短提醒，审批仍在 CoderFleet 里处理。',
+    }, () => [
+      h('div.card', { style: 'margin-bottom:18px' }, row('通过 ntfy 接收锁屏提醒', status, toggle)),
+      h('label.field', h('span', '主题地址'), url),
+      h('label.field', h('span', '访问令牌（可选）'), token),
+      h('p.sheet-note', '请使用私有或随机主题。地址和令牌只保存在后端，更换地址时需重填令牌。'),
+    ]);
+    const save = h('button.btn.primary', { on: { click: async () => {
+      if (backend !== CF.state.backendId) return sheet.error('后端已切换，请重新打开设置');
+      save.disabled = true;
+      try {
+        const input = { enabled };
+        if (url.value.trim()) input.url = url.value.trim();
+        if (token.value.trim()) input.token = token.value.trim();
+        const saved = await CF.api('PUT', 'lead-notifications', input);
+        sheet.close();
+        CF.toast(saved.enabled ? '已启用领航通知' : '已关闭领航通知');
+      } catch (error) { sheet.error(error); }
+      finally { save.disabled = false; }
+    } } }, '保存');
+    sheet.foot(h('button.btn', { on: { click: sheet.close } }, '取消'), save);
+  }
+
   function localeRow(locales, chosen) {
     const labels = new Map([['', '镜像默认'], ...Object.entries(locales)]);
     const button = h('button.btn.small.zone-button', { 'aria-label': '容器语言', on: { click: () => {
@@ -343,6 +386,8 @@
       } } }, zoneLabel());
       const zoneRow = row('时区', '整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。', zoneButton);
       const displaySec = section('显示', '', null, h('div.card', zoneRow,
+        current && overview ? row('领航通知', '通过 ntfy 接收需要你处理的锁屏提醒。',
+          h('button.btn.small', { on: { click: event => notificationSettings(event.currentTarget) } }, '配置领航通知')) : null,
         ...(CF.transport?.testNotification ? [
           row('通知', '发一条看看系统通知能不能弹出来。', h('button.btn.small', { on: { click: async () => {
             let result;

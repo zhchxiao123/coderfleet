@@ -1320,6 +1320,11 @@ export class Lead {
   /** Open cards, and those closed with 我去看 whose subject still waits. */
   private handedOver(): Ask[] { return [...this.open.values(), ...this.mine.values()]; }
 
+  /** Include standalone decisions too, e.g. a budget card without a conversation. */
+  public notificationCards(): readonly Ask[] {
+    return [...this.open.values()].filter(this.waitsForUser());
+  }
+
   /** The conversations with something waved off with 我知道了 (until something newer happens there). */
   public waved(): Set<string> { return new Set(Object.keys(this.read().dismissed)); }
 

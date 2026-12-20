@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- The launcher mark as a single alpha mask for the Android status bar. -->
+    <path android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M3,9 H14 L15,8 M5,12.5 H14 M7,16 H13 L14.5,17.5 L20.5,12 L14,5.5" />
+</vector>
