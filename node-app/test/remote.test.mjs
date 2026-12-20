@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer as httpsServer } from 'node:https';
 import { arch, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findBundle, freePort, install, probe, Tunnel } from '../dist/remote.js';
+import { findBundle, freePort, install, installHost, probe, Tunnel } from '../dist/remote.js';
 import { fakeDocker } from './helpers.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const sshd = '/usr/sbin/sshd';
+const sshd = process.env.CF_TEST_SSHD ?? '/usr/sbin/sshd';
 
 async function waitPort(port) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -44,6 +45,10 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, 'client_key')]);
   writeFileSync(join(dir, 'authorized_keys'), readFileSync(join(dir, 'client_key.pub')));
   chmodSync(join(dir, 'authorized_keys'), 0o600);
+  const site = join(dir, 'execution-only');
+  const cert = join(dir, 'cert.pem'), key = join(dir, 'key.pem');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,
+    '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
   const sshPort = await freePort();
   const remotePort = await freePort();
   writeFileSync(join(dir, 'sshd_config'), [
@@ -51,7 +56,7 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
     'AuthorizedKeysFile ' + join(dir, 'authorized_keys'), 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
     'UsePAM no', 'StrictModes no', 'AllowTcpForwarding yes',
     // The "remote" session: fake Docker on PATH, no systemd, its own install directory.
-    'SetEnv PATH=' + bin + ':/usr/local/bin:/usr/bin:/bin CODERFLEET_BACKEND_HOME=' + remoteHome + ' CODERFLEET_BACKEND_NO_SYSTEMD=1 '
+    'SetEnv HOME=' + dir + ' CODERFLEET_HOST_HOME=' + site + ' CODERFLEET_HOST_MANUAL=1 NODE_EXTRA_CA_CERTS=' + cert + ' PATH=' + bin + ':/usr/local/bin:/usr/bin:/bin CODERFLEET_BACKEND_HOME=' + remoteHome + ' CODERFLEET_BACKEND_NO_SYSTEMD=1 '
       + 'CODERFLEET_WORKSPACE=' + join(dir, 'workspace') + ' CODERFLEET_BACKEND_PORT=' + remotePort + ' FAKE_STATE=' + dir,
   ].join('\n') + '\n');
   // The client wrapper keeps host keys out of the user's ~/.ssh.
@@ -67,6 +72,23 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
     const before = await probe(ssh, target);
     assert.deepEqual([before.arch, before.docker, before.installed], [bundleArch, '27.0.0', '']);
 
+    // First exercise the execution-only SSH path. No full backend, listener or user service should appear.
+    const joinCode='one-use-code-for-loopback-test';
+    const pair=httpsServer({key:readFileSync(key),cert:readFileSync(cert)},(req,res)=>{
+      if(req.method!=='POST'||req.url!=='/v1/hosts/join'||req.headers.authorization!=='Bearer '+joinCode) {
+        res.writeHead(401).end(); return;
+      }
+      res.end(JSON.stringify({id:'h_test',token:'temporary-site-token'}));
+    });
+    await new Promise(resolve=>pair.listen(0,'127.0.0.1',resolve));
+    try {
+      const result=await installHost(ssh,target,join(root,'bundles'),'https://127.0.0.1:'+pair.address().port,async()=>joinCode);
+      assert.match(result,/CODERFLEET_HOST_RESULT manual/);
+      assert.ok(!result.includes(joinCode) && !result.includes('temporary-site-token'));
+      assert.equal(JSON.parse(readFileSync(join(site,'host.json'))).id,'h_test');
+      assert.ok(!existsSync(join(remoteHome,'config.json')));
+      assert.ok(!existsSync(join(site,'config.json')));
+    } finally { await new Promise(resolve=>pair.close(resolve)); }
     let log = '';
     const result = await install(ssh, target, bundle.path, text => { log += text; });
     assert.equal(result.port, remotePort);

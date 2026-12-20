@@ -59,6 +59,7 @@ nav:
       - 定时: schedules.md
       - 手机 App: mobile.md
       - 远程机器: remote.md
+      - 多台执行机: multi-host.md
       - 机器助手: helper.md
   - 参考:
       - 网络与代理: network.md
