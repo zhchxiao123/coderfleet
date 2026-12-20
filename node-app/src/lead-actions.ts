@@ -37,7 +37,7 @@ export class Actions {
       return;
     }
     const key = item.type === 'resolved' ? this.answering.get(item.ask)
-      : item.type === 'did' || (item.type === 'ask' && item.kind === 'recheck') ? item.intent
+      : item.type === 'did' || item.type === 'tool' || (item.type === 'ask' && item.kind === 'recheck') ? item.intent
       : item.type === 'note' ? item.settles : item.type === 'failed' ? item.key : undefined;
     if (!key) return;
     const intent = this.pending.get(key);

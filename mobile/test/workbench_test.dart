@@ -179,6 +179,10 @@ void main() {
           return json(projects);
         case 'operations/op2':
           return json({'id': 'op2', 'status': 'succeeded'});
+        case 'lead-notifications':
+          if (request.method == 'PUT') created[path] = jsonDecode(request.body);
+          return json({'enabled': created[path]?['enabled'] == true, 'configured': created.containsKey(path),
+            'hasToken': created.containsKey(path), 'last': ''});
         case 'settings':
           if (request.method == 'PUT') created[path] = jsonDecode(request.body);
           return json({'PROJECTS_ROOT': '/data', 'CONTAINER_LOCALE': ''});
@@ -378,7 +382,25 @@ void main() {
     expect(find.text('设备与配对'), findsNothing);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/manage.png');
 
-    await tester.drag(find.text('开发镜像'), const Offset(0, -320));
+    await tap('领航通知');
+    expect(find.text('尚未配置'), findsOneWidget);
+    await tap('通过 ntfy 接收锁屏提醒');
+    final secrets = find.byWidgetPredicate((w) => w is TextField && w.obscureText);
+    expect(secrets, findsNWidgets(2));
+    await tester.enterText(secrets.first, 'https://example.invalid/demo');
+    await tester.enterText(secrets.last, 'synthetic-test');
+    await tap('保存');
+    expect(created['lead-notifications'], {'url': 'https://example.invalid/demo', 'token': 'synthetic-test', 'enabled': true});
+    await tap('领航通知');
+    expect(find.textContaining('地址已保存'), findsOneWidget);
+    for (final field in tester.widgetList<TextField>(secrets)) {
+      expect(field.controller!.text, isEmpty);
+    }
+    if (shots.isNotEmpty) await screenshot(tester, '$shots/phone-notifications.png');
+    await tap('通过 ntfy 接收锁屏提醒');
+    await tap('保存');
+    expect(created['lead-notifications'], {'enabled': false});
+    await tester.drag(find.text('领航通知'), const Offset(0, -320));
     await settle(tester);
     await tap('网络、时区与工作区');
     await tap('镜像默认');

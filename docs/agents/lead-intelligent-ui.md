@@ -11,7 +11,7 @@
 领航不是生成任意网页的前端生成器，而是**在严格受控的安全边界内，用封闭的工程原语把结构化决策、代码变更、额度趋势和宿主机实况一次性呈现给用户**。
 
 1. **零任意代码执行（Zero Arbitrary JS / Zero WebView）**：
-   - 模型只通过工具 `render_ui` 提交结构化声明（JSON），**永远不输出 HTML、CSS 或 JavaScript**。
+   - 模型只通过工具 `present_ui` 提交结构化声明（JSON），**永远不输出 HTML、CSS 或 JavaScript**。
    - 桌面端（`node-app/ui/js/rich-ui.js`）以受控 DOM / SVG 原生渲染；手机/平板端（`mobile/lib/src/ui/rich_ui.dart`）以纯 Flutter Widget / `CustomPainter` 原生渲染。
 2. **单一编译真值源（Single Backend Compiler）**：
    - 全部校验、归一化、数值容错解析、空列剪枝、diff 预计算、纯文本摘要生成（`summary`）只在 **`node-app/src/rich-ui.ts`** 的 `compileRichUi` 中完成一次。
@@ -31,8 +31,8 @@
 
 | 层级 | 文件 | 职责 |
 |---|---|---|
-| **协议与编译器** | `node-app/src/rich-ui.ts` | 定义 `RichUiSpec` 类型、全部 15 种块结构、`LIVE_SOURCES`、工具 schema `renderUiToolSpec`、严格编译器 `compileRichUi`、实时推演引擎 `evaluateDecisionEstimates` 与 `computeLineDiff`。 |
-| **领航工具与实况解析** | `node-app/src/lead.ts`、`node-app/src/lead-tools.ts`、`node-app/src/lead-types.ts`、`node-app/src/lead-spend.ts` | 接入 `render_ui` 工具、流式 `draftUi` 同步、重启持久化、`Lead.resolveLiveUi` 异步解析 6 大宿主机实况源与每日简报驾驶舱。 |
+| **协议与编译器** | `node-app/src/rich-ui.ts` | 定义 `RichUiSpec` 类型、全部 15 种块结构、`LIVE_SOURCES`、工具 schema `PRESENT_UI`、严格编译器 `compileRichUi`、实时推演引擎 `evaluateDecisionEstimates` 与 `computeLineDiff`。 |
+| **领航工具与实况解析** | `node-app/src/lead.ts`、`node-app/src/lead-tools.ts`、`node-app/src/lead-types.ts`、`node-app/src/lead-spend.ts` | 接入 `present_ui` 工具、流式 `draftUi` 同步、重启持久化、`Lead.resolveLiveUi` 异步解析 6 大宿主机实况源与每日简报驾驶舱。 |
 | **HTTP 路由** | `node-app/src/server.ts` | 暴露 `POST /v1/lead/ui/live`（列入 `DEVICE_ROUTES`，桌面端与配对手机共用）。 |
 | **桌面端渲染器** | `node-app/ui/js/rich-ui.js`、`node-app/ui/js/lead.js`、`node-app/ui/theme.css` | 原生 DOM/SVG 渲染全部原语、Mermaid 缩放栏、宽屏右侧「固定到抽屉（Pin）」、历史长面板（`blocks >= 3`）默认折叠。 |
 | **移动端渲染器** | `mobile/lib/src/ui/rich_ui.dart`、`mobile/lib/src/ui/lead_screen.dart`、`mobile/lib/src/backend.dart`、`mobile/lib/src/models.dart` | 纯 Flutter 原生 Widget + `CustomPainter`（折线图与流程图画布）、`RichUiStateStore` 状态保活、响应式断点适配与 `client.leadUiLive` 实况刷新。 |
@@ -86,7 +86,7 @@
 
 **新增实况源的硬性规则**：
 1. 只能从宿主机可信状态只读推导，不得执行带副作用的命令或泄露密钥/token。
-2. 必须在 `LIVE_SOURCES` 注册、在 `Lead.resolveLiveUi` 实现、在 `renderUiToolSpec` 文档化，并在 `node-app/test/rich-ui.test.mjs` 补齐单测（覆盖真实宿主机格式解析与空状态）。
+2. 必须在 `LIVE_SOURCES` 注册、在 `Lead.resolveLiveUi` 实现、在 `PRESENT_UI` 文档化，并在 `node-app/test/rich-ui.test.mjs` 补齐单测（覆盖真实宿主机格式解析与空状态）。
 3. 返回的块必须能被 `compileRichUi` 再次通过校验，且在桌面端与移动端无需新增任何特判代码即可直接渲染。
 
 ---

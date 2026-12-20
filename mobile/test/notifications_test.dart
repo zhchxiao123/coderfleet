@@ -341,6 +341,20 @@ void main() {
       expect([approveAction, denyAction, replyAction, null, 'other'].map(approvalAction), [ApprovalAction.approve, ApprovalAction.deny, ApprovalAction.reply, null, null]);
     });
 
+    test('Android actions are background only, with inline reply, on approvals alone', () {
+      const ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'p9', kind: ApprovalKind.turn);
+      final android = notificationDetails(ConversationEvent(ConversationEventKind.attention, waiting('p9'), approval: ref)).android!;
+      expect(android.channelId, 'conversations');
+      expect(android.importance, Importance.high);
+      expect(android.visibility, NotificationVisibility.private);
+      expect(android.actions!.map((a) => (a.id, a.title)), [('approve', '批准'), ('deny', '拒绝'), ('reply', '回复')]);
+      expect(android.actions!.any((a) => a.showsUserInterface), isFalse);
+      expect(android.actions!.last.inputs.single.allowFreeFormInput, isTrue);
+      for (final kind in ConversationEventKind.values) {
+        expect(notificationDetails(ConversationEvent(kind, waiting('p9'))).android!.actions, isNull);
+      }
+    });
+
     test('the iOS category has the three buttons, each needing the phone unlocked; 回复 takes text', () {
       final category = approvalCategories.single;
       expect(category.identifier, approvalCategory);
@@ -371,8 +385,8 @@ void main() {
       ]) {
         // (Each round with the cards as yet unanswered.)
         final b = backend(permission: permission, cards: cards?.map((card) => {...card}..remove('resolved')).toList());
-        // The feed's turn may not be the waiting one: what is read now decides.
-        final ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: request, kind: kind, name: '改端口');
+        // The notification carries the waiting turn read by findApproval.
+        final ref = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: request, kind: kind, name: '改端口');
         final outcome = await settleApproval(b.client, ref, action);
         expect(outcome.done, isTrue, reason: '$kind $action');
         expect(outcome.message, startsWith(action == ApprovalAction.approve ? '已批准：' : '已拒绝：'));
@@ -393,6 +407,10 @@ void main() {
         expect(outcome.message, contains('已经处理过或换了'));
         expect(posts(b.calls), isEmpty);
       }
+      final reused = backend(permission: bash);
+      const oldTurn = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't1', request: 'p9', kind: ApprovalKind.turn);
+      expect((await settleApproval(reused.client, oldTurn, ApprovalAction.approve)).done, isFalse);
+      expect(posts(reused.calls), isEmpty, reason: 'the request id was reused on another turn');
       // 领航's card was answered meanwhile.
       final answered = backend(permission: bash, cards: [card('ask-1', 'approval', options: [leadAllow, leadDeny], resolved: {'answer': '拒绝', 'by': 'lead'})]);
       const leadRef = ApprovalRef(profile: 'home', conversation: 'c1', turn: 't2', request: 'ask-1', kind: ApprovalKind.lead);
@@ -426,6 +444,9 @@ void main() {
         ('echo ghp_0123456789abcdefghijklmn', 'echo ***'),
         ('curl -d \'{"password": "p@ss"}\'', 'curl -d \'{"password": "***"}\''),
         ('echo eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl', 'echo ***'),
+        ('export SERVICE_KEY="two words"', 'export SERVICE_KEY="***"'),
+        ('psql --password "two words"', 'psql --password "***"'),
+        ('echo tk_synthetic_test', 'echo ***'),
         ('npm test', 'npm test'),
       ]) {
         expect(operationLine(tool('Bash', {'command': command})), 'Bash：$kept', reason: command);
@@ -448,7 +469,7 @@ void main() {
     });
   });
 
-  testWidgets('on iOS a wait is read before it is told: an approval gets its buttons and what would run, 批准 settles it, a tap from another backend is refused', (tester) async {
+  testWidgets('on iOS and Android a wait is read before it is told: an approval gets its buttons and what would run, 批准 settles it, a tap from another backend is refused', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final notifier = FakeNotifier();
     final target = backend.conversation('coderfleet', '改监听端口', status: 'running');
@@ -482,7 +503,7 @@ void main() {
     await settle(tester);
     expect(find.text('这个对话在另一个后端，请切换后查看'), findsOneWidget);
     await teardown(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }, variant: TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS, TargetPlatform.android}));
 
   testWidgets('a wait whose reading comes back late is dropped when something newer was told, or the App came back in front', (tester) async {
     final backend = FakeBackend()..seedDemo();
@@ -532,5 +553,5 @@ void main() {
     await settle(tester);
     expect(told().map((event) => event.kind), [ConversationEventKind.done]);
     await teardown(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }, variant: TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS, TargetPlatform.android}));
 }
