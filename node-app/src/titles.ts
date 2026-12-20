@@ -245,11 +245,12 @@ export class Titles {
       if (!(error instanceof SystemLLMError)) console.error('Title generation failed:', id, error instanceof Error ? error.message : error);
       return;
     }
-    this.update(id, revision, name, (title, raw) => {
+    const applied = this.update(id, revision, name, (title, raw) => {
       title.error = ''; title.retry_at = '';
       title.status = candidate ? 'ready' : 'waiting_context';
       if (candidate) { raw.name = candidate; title.source = 'auto'; }
     });
-    this.pending.delete(id);
+    // A worker may finish while the model is answering. Keep the newer revision queued.
+    if (applied) this.pending.delete(id);
   }
 }

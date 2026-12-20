@@ -92,7 +92,12 @@
         ]))));
     };
     void refresh().catch(error => { card.textContent = error.message; });
-    return section('执行机', '加入当前舰队，共用本后端的对话、领航和定时。', [button('刷新', refresh), button('邀请执行机', () => edit())], card);
+    return section('执行机', '加入当前舰队，共用本后端的对话、领航和定时。', [button('刷新', refresh),
+      CF.transport.addSsh ? button('SSH 安装', async () => {
+        const result = await CF.addSshBackend(true);
+        if (result?.manual) CF.toast('需要手动启动执行机，详见安装日志');
+        if (result?.installed) await refresh();
+      }) : null, button('邀请执行机', () => edit())], card);
   }
 
   async function notificationSettings(button) {

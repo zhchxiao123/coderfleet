@@ -443,13 +443,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       var id = conversationId;
       if (id == null) {
-        final created = await widget.client.createConversation(widget.projectId, account: account, projectUid: project?.projectUid, sendId: 'new-$pendingId');
+        final created = await widget.client.createConversation(widget.projectId, account: account, projectUid: project?.projectUid.isNotEmpty == true ? project!.projectUid : null, sendId: project?.projectUid.isNotEmpty == true ? 'new-$pendingId' : null);
         if (!mounted) return;
         id = conversationId = created.id;
         widget.onCreated?.call(id);
         _follow(id);
       }
-      final delivery = await widget.client.send(id, sendId: pendingId, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto && !manualOnly, job: jobWanted && !jobOpen);
+      final delivery = await widget.client.send(id, sendId: project?.projectUid.isNotEmpty == true ? pendingId : null, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto && !manualOnly, job: jobWanted && !jobOpen);
       if (!mounted) return;
       if (jobWanted) { jobOpen = true; unawaited(_refreshJob()); }
       jobWanted = false;

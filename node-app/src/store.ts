@@ -82,7 +82,7 @@ export class WorkspaceStore {
     // Turns this service launched and had not finished keep running in their containers.
     for (const { raw } of this.taskIndex.values()) {
       const node = record(raw.node) as NodeFields;
-      if ((node.launchedAt || node.launchPending) && ['running', 'pending'].includes(text(raw.status))) {
+      if ((node.launchedAt || node.launchPending || node.launchPending===false && raw.sdk_version==='node') && ['running', 'pending'].includes(text(raw.status))) {
         const turn = this.build(raw);
         if (turn) this.live.set(turn.id, turn);
       }
@@ -214,7 +214,7 @@ export class WorkspaceStore {
     const id = text(raw.id);
     if (!id) return undefined;
     const node = record(raw.node) as NodeFields;
-    const origin = node.launchedAt || node.launchPending ? 'node' : 'python';
+    const origin = node.launchedAt || node.launchPending!==undefined && raw.sdk_version==='node' ? 'node' : 'python';
     const turn: Turn = {
       id, origin, ...binding(raw), launchPending:node.launchPending, logInstance:node.logInstance, syncIssue:node.syncIssue, conversationId: text(raw.conversation_id), projectId: text(raw.project_name) || this.projectForPath(text(raw.project)) || '',
       account: text(raw.account), type: text(raw.type), prompt: text(raw.prompt), requestedModel: node.requestedModel ?? text(raw.model),

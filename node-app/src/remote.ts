@@ -48,7 +48,7 @@ export interface ExecResult { readonly code: number; readonly stdout: string; re
 
 /** Runs a shell command on the remote host. `input` is streamed to its stdin. */
 export function sshExec(ssh: string, target: SshTarget, command: string,
-  { input, timeout = 60_000, onOutput }: { input?: string; timeout?: number; onOutput?: (text: string) => void } = {}): Promise<ExecResult> {
+  { input, data, timeout = 60_000, onOutput }: { input?: string; data?: string; timeout?: number; onOutput?: (text: string) => void } = {}): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(ssh, [...sshOptions(target), target.host, command], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -58,7 +58,7 @@ export function sshExec(ssh: string, target: SshTarget, command: string,
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('close', code => { clearTimeout(timer); resolve({ code: code ?? 255, stdout, stderr }); });
     if (input) createReadStream(input).on('error', reject).pipe(child.stdin);
-    else child.stdin.end();
+    else child.stdin.end(data);
   });
 }
 
@@ -181,4 +181,30 @@ export function freePort(): Promise<number> {
       });
     }, reject);
   });
+}
+
+/** Install only the execution service. No backend token or SSH tunnel is created. */
+export async function installHost(ssh:string,target:SshTarget,directory:string,address:string,invite:()=>Promise<string>) {
+  const {endpoint}=await import('./host-protocol.js');
+  const url=endpoint(address);
+  if (url.protocol!=='https:' || address.includes("'")) throw new Error('SSH 安装需要可达的 HTTPS 地址');
+  const checked=validateTarget(target);
+  const info=await probe(ssh,checked);
+  if (!info.docker || info.installed) throw new Error('需要可用的 Docker 且没有已安装的完整后端');
+  const bundle=findBundle(directory,info.arch);
+  if (!bundle) throw new Error('缺少 '+info.machine+' 安装包');
+  const {randomUUID}=await import('node:crypto');
+  const folder='"$HOME/.cf-install-'+randomUUID()+'"';
+  const sent=await sshExec(ssh,checked,'umask 077; mkdir '+folder+' && cat > '+folder+'/bundle.tar.gz',
+    {input:bundle.path,timeout:900000});
+  if (sent.code!==0) throw explain(sent);
+  try {
+    const code=await invite();
+    const result=await sshExec(ssh,checked,'set -e; cd '+folder+"; tar -xzf bundle.tar.gz; sh coderfleet-backend/install.sh host '"+address+"'",
+      {data:code+'\n',timeout:300000});
+    if(result.code!==0 || !result.stdout.includes('CODERFLEET_HOST_RESULT ')) throw explain(result);
+    return result.stdout;
+  } finally {
+    await sshExec(ssh,checked,'rm -rf '+folder);
+  }
 }

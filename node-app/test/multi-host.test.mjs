@@ -1,133 +1,232 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync,readFileSync,mkdirSync,writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { environment, lastTurn, until } from './helpers.mjs';
-import { fakeCodex } from './fakes.mjs';
-import { joinSite,siteConfig } from '../dist/host-agent.js';
+import { fakeCodex, jobCodex } from './fakes.mjs';
+import { joinSite, siteConfig } from '../dist/host-agent.js';
 import { deviceAllowed } from '../dist/server.js';
 
-async function fixture(t) {
-  const env=await environment({accounts:'NAME=a TYPE=codex\n',projects:path=>'NAME=home ACCOUNT=a PATH='+path+'\n',
-    bins:{codex:fakeCodex},containers:{'codex-home':'running','codex-api':'running'}});
-  const host=join(env.root,'site-b'),project=join(env.root,'code-b');
+async function fixture(t, codex = fakeCodex) {
+  const env = await environment({
+    accounts: 'NAME=a TYPE=codex\n',
+    projects: (path) => 'NAME=home UID=local-project ACCOUNT=a PATH=' + path + '\n',
+    bins: { codex },
+    containers: { 'codex-home': 'running', 'codex-api': 'running' },
+  });
+  const host = join(env.root, 'site-b'),
+    project = join(env.root, 'code-b');
   mkdirSync(project);
-  const invite=await env.post('hosts/invites',{name:'linux-b'});
-  const base='http://127.0.0.1:'+env.port;
-  const id=await joinSite(host,base,invite.body.code,join(env.bin,'docker'));
-  await assert.rejects(joinSite(join(env.root,'unregistered'),base,invite.body.code),/无效/);
-  const token=siteConfig(host).token;
-  assert.equal((await env.as(token,'GET','projects')).status,401);
-  const status=async ()=> (await env.get('hosts')).body.find(x=>x.id===id);
-  const wait=state=>until(status,row=>row.availability===state,state,180);
+  const invite = await env.post('hosts/invites', { name: 'linux-b' });
+  const base = 'http://127.0.0.1:' + env.port;
+  const id = await joinSite(host, base, invite.body.code, join(env.bin, 'docker'));
+  await assert.rejects(joinSite(join(env.root, 'unregistered'), base, invite.body.code), /无效/);
+  const token = siteConfig(host).token;
+  assert.equal((await env.as(token, 'GET', 'projects')).status, 401);
+  const status = async () => (await env.get('hosts')).body.find((x) => x.id === id);
+  const wait = (state) => until(status, (row) => row.availability === state, state, 180);
   let child;
-  async function start(){
-    child=spawn(process.execPath,['dist/cli.js','host','serve'],{
-      stdio:['ignore','inherit','inherit'],env:{...process.env,FAKE_PROJECT:project,CODERFLEET_HOST_HOME:host}});
+  async function start() {
+    child = spawn(process.execPath, ['dist/cli.js', 'host', 'serve'], {
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: { ...process.env, FAKE_PROJECT: project, CODERFLEET_HOST_HOME: host },
+    });
     await wait('online');
   }
-  async function stop(){
-    if(child && child.exitCode===null && !child.signalCode){
-      const exited=once(child,'exit'); child.kill();await exited;
+  async function stop() {
+    if (child && child.exitCode === null && !child.signalCode) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
     }
   }
-  t.after(async()=>{await stop();await env.close();});
+  t.after(async () => {
+    await stop();
+    await env.close();
+  });
   await start();
-  const account=await env.post('accounts',{hostId:id,name:'b',type:'codex'});
-  assert.equal(account.status,201,JSON.stringify(account.body));
-  const created=await env.post('projects',{hostId:id,name:'api',account:'b',path:project,start:false});
-  assert.equal(created.status,201,JSON.stringify(created.body));
-  writeFileSync(join(env.root,'primary.json'),JSON.stringify({home:'a',api:'b'}));
-  return {env,id,host,project,start,stop,status,wait};
+  const account = await env.post('accounts', { hostId: id, name: 'b', type: 'codex' });
+  assert.equal(account.status, 201, JSON.stringify(account.body));
+  const created = await env.post('projects', { hostId: id, name: 'api', account: 'b', path: project, start: false });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', api: 'b' }));
+  return { env, id, host, project, start, stop, status, wait };
 }
 
-test('two sites: registration, isolation, live commands, offline history, independent scheduling and recovery', {timeout:60000},async t=>{
-  const {env,id,host,project,start,stop,wait}=await fixture(t);
-  const projects=(await env.get('projects')).body;
-  const api=projects.find(p=>p.id==='api');
-  assert.equal(api.hostId,id);
-  assert.ok(api.projectUid);
-  assert.equal(existsSync(join(env.workspace,'accounts','b')),false);
-  assert.equal(existsSync(join(host,'accounts','b')),true);
-  assert.equal((await env.post('projects',{name:'API',account:'a',path:env.project})).status,409);
-  assert.ok((await env.post('projects',{name:'new',account:'b',path:env.project})).status>=400);
-  const chat=async projectId=>(await env.post('conversations',{projectId})).body.id;
-  const [a,b]=await Promise.all([chat('home'),chat('api')]);
-  const send=(c,prompt)=>env.post('conversations/'+c+'/turns',{prompt});
-  const [first,second]=await Promise.all([send(a,'home1'),send(b,'remote1')]);
-  assert.equal(first.status,200,JSON.stringify(first.body));
-  assert.equal(second.status,200,JSON.stringify(second.body));
-  const turn=second.body.turn.id;
-  await stop();
-  await wait('offline');
-  assert.ok((await send(b,'forbidden')).status>=400);
-  assert.ok((await env.get('projects/api/files')).status>=400);
-  await until(()=>existsSync(join(project,'.coderfleet-tasks',turn+'.exit')),Boolean,'offline worker');
-  await env.restart();
-  assert.equal((await lastTurn(env,b)).prompt,'remote1');
-  await until(()=>lastTurn(env,a),x=>x.status==='done','local result');
-  assert.equal((await send(a,'home2')).status,200);
-  await start();
-  const result=await until(()=>lastTurn(env,b),x=>x.status==='done','remote result');
-  assert.match(result.answer,/remote1/);
-  const log=turn+'.log';
-  assert.equal(readFileSync(join(env.workspace,'tasks',log),'utf8'),readFileSync(join(project,'.coderfleet-tasks',log),'utf8'));
-  assert.ok(!existsSync(join(env.project,'.coderfleet-tasks',log)));
-  assert.equal(readFileSync(join(env.root,'docker.log'),'utf8').split('\n').filter(line=>line.includes('--task-marker')&&line.includes(turn)).length,1);
-  await env.restart();
-  await wait('online');
-  assert.match((await lastTurn(env,b)).answer,/remote1/);
-  assert.equal((await env.delete('hosts/'+id)).status,200);
-  assert.ok((await send(b,'never')).status>=400);
-  assert.equal((await lastTurn(env,b)).status,'done');
-});
+test(
+  'two sites: registration, isolation, live commands, offline history, independent scheduling and recovery',
+  { timeout: 60000 },
+  async (t) => {
+    const { env, id, host, project, start, stop, wait } = await fixture(t);
+    const projects = (await env.get('projects')).body;
+    const api = projects.find((p) => p.id === 'api');
+    assert.equal(api.hostId, id);
+    assert.ok(api.projectUid);
+    assert.equal(existsSync(join(env.workspace, 'accounts', 'b')), false);
+    assert.equal(existsSync(join(host, 'accounts', 'b')), true);
+    assert.equal((await env.post('projects', { name: 'API', account: 'a', path: env.project })).status, 409);
+    assert.ok((await env.post('projects', { name: 'new', account: 'b', path: env.project })).status >= 400);
+    const chat = async (projectId) => (await env.post('conversations', { projectId })).body.id;
+    const [a, b] = await Promise.all([chat('home'), chat('api')]);
+    const send = (c, prompt) => env.post('conversations/' + c + '/turns', { prompt });
+    const [first, second] = await Promise.all([send(a, 'home1'), send(b, 'remote1')]);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    const turn = second.body.turn.id;
+    await stop();
+    await wait('offline');
+    assert.ok((await send(b, 'forbidden')).status >= 400);
+    assert.ok((await env.get('projects/api/files')).status >= 400);
+    await until(() => existsSync(join(project, '.coderfleet-tasks', turn + '.exit')), Boolean, 'offline worker');
+    await env.restart();
+    assert.equal((await lastTurn(env, b)).prompt, 'remote1');
+    await until(
+      () => lastTurn(env, a),
+      (x) => x.status === 'done',
+      'local result'
+    );
+    assert.equal((await send(a, 'home2')).status, 200);
+    await start();
+    const result = await until(
+      () => lastTurn(env, b),
+      (x) => x.status === 'done',
+      'remote result'
+    );
+    assert.match(result.answer, /remote1/);
+    const log = turn + '.log';
+    assert.equal(readFileSync(join(env.workspace, 'tasks', log), 'utf8'), readFileSync(join(project, '.coderfleet-tasks', log), 'utf8'));
+    assert.ok(!existsSync(join(env.project, '.coderfleet-tasks', log)));
+    assert.equal(
+      readFileSync(join(env.root, 'docker.log'), 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('--task-marker') && line.includes(turn)).length,
+      1
+    );
+    await env.restart();
+    await wait('online');
+    assert.match((await lastTurn(env, b)).answer, /remote1/);
+    assert.equal((await env.delete('hosts/' + id)).status, 200);
+    assert.ok((await send(b, 'never')).status >= 400);
+    assert.equal((await lastTurn(env, b)).status, 'done');
+  }
+);
 
-test('only the owner can pair or revoke hosts',()=>{
-  for(const access of ['chat','full']){
-    assert.equal(deviceAllowed('POST','hosts/invites',access),false);
-    assert.equal(deviceAllowed('DELETE','hosts/h_001',access),false);
+test('only the owner can pair or revoke hosts', () => {
+  for (const access of ['chat', 'full']) {
+    assert.equal(deviceAllowed('POST', 'hosts/invites', access), false);
+    assert.equal(deviceAllowed('DELETE', 'hosts/h_001', access), false);
   }
 });
 
-test('remote files, settings, durable send receipts and offline schedules', {timeout:60000}, async t=>{
-  const {env,id,project,stop,wait}=await fixture(t);
-  const remote = (await env.get('projects')).body.find(p=>p.id==='api');
-  assert.equal((await env.get('settings?hostId='+id)).status,200);
-  assert.equal((await env.get('projects/api/job-support')).status,200);
-  const bytes=Buffer.alloc(700000,65);
-  const uploaded=await env.upload('api','example.txt',bytes);
-  assert.equal(uploaded.status,200,JSON.stringify(uploaded.body));
-  assert.deepEqual(readFileSync(join(project,uploaded.body.path.slice('/workspace/'.length))),bytes);
-  assert.equal((await env.post('conversations',{projectId:'api',projectUid:'old'})).status,409);
-  const create={projectId:'api',projectUid:remote.projectUid,sendId:'create-0001'};
-  const chat=(await env.post('conversations',create)).body.id;
-  assert.equal((await env.post('conversations',create)).body.id,chat);
-  const path='conversations/'+chat+'/turns';
-  const input={prompt:'one send',sendId:'turn-0001'};
-  const [first,dup]=await Promise.all([env.post(path,input),env.post(path,input)]);
-  assert.equal(first.status,200,JSON.stringify(first.body));
-  assert.equal(dup.body.turn.id,first.body.turn.id);
-  await until(()=>lastTurn(env,chat),x=>x.status==='done','remote done');
+test('remote files, settings, durable send receipts and offline schedules', { timeout: 60000 }, async (t) => {
+  const { env, id, project, stop, wait } = await fixture(t);
+  const remote = (await env.get('projects')).body.find((p) => p.id === 'api');
+  assert.equal((await env.get('settings?hostId=' + id)).status, 200);
+  assert.equal((await env.get('projects/api/job-support')).status, 200);
+  const bytes = Buffer.alloc(700000, 65);
+  const uploaded = await env.upload('api', 'example.txt', bytes);
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
+  assert.deepEqual(readFileSync(join(project, uploaded.body.path.slice('/workspace/'.length))), bytes);
+  assert.equal((await env.post('conversations', { projectId: 'api', projectUid: 'old' })).status, 409);
+  const create = { projectId: 'api', projectUid: remote.projectUid, sendId: 'create-0001' };
+  const chat = (await env.post('conversations', create)).body.id;
+  assert.equal((await env.post('conversations', create)).body.id, chat);
+  const path = 'conversations/' + chat + '/turns';
+  const input = { prompt: 'one send', sendId: 'turn-0001' };
+  const [first, dup] = await Promise.all([env.post(path, input), env.post(path, input)]);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(dup.body.turn.id, first.body.turn.id);
+  await until(
+    () => lastTurn(env, chat),
+    (x) => x.status === 'done',
+    'remote done'
+  );
   await env.restart();
   await wait('online');
-  assert.equal((await env.post(path,input)).body.turn.id,first.body.turn.id);
-  assert.equal((await env.post(path,{...input,prompt:'changed'})).status,409);
-  const ids=[];
-  for(const scope of [{projectId:'api',account:'b'},{conversation:chat}]){
-    const result=await env.post('schedules',{...scope,prompt:'once',rule:{kind:'daily',time:'09:00'},confirmed:true});
-    assert.equal(result.status,201,JSON.stringify(result.body));
-    assert.equal(result.body.hostId,id);
+  assert.equal((await env.post(path, input)).body.turn.id, first.body.turn.id);
+  assert.equal((await env.post(path, { ...input, prompt: 'changed' })).status, 409);
+  const ids = [];
+  for (const scope of [{ projectId: 'api', account: 'b' }, { conversation: chat }]) {
+    const result = await env.post('schedules', { ...scope, prompt: 'once', rule: { kind: 'daily', time: '09:00' }, confirmed: true });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.hostId, id);
     ids.push(result.body.id);
   }
   await stop();
   await wait('offline');
   for (const key of ids) {
-    const path='schedules/'+key;
-    await env.post(path+'/run');
-    const scheduled=(await env.get(path)).body;
-    assert.equal(scheduled.last.result,'failed',JSON.stringify(scheduled.last));
+    const path = 'schedules/' + key;
+    await env.post(path + '/run');
+    const scheduled = (await env.get(path)).body;
+    assert.equal(scheduled.last.result, 'failed', JSON.stringify(scheduled.last));
   }
 });
 
+test('remote Git branch uses a real worktree and refuses mounts of the host credential directory', { timeout: 60000 }, async (t) => {
+  const { env, project, host, id } = await fixture(t, jobCodex);
+  const git = (...args) => execFileSync('git', ['-C', project, ...args]);
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=test@example.com', '-c', 'user.name=Tester', 'commit', '--allow-empty', '-m', 'initial');
+  const refused = await env.put('projects/api/mounts', { mounts: [host + ':/host:ro'] });
+  assert.ok(refused.status >= 400, JSON.stringify(refused));
+  const chat = (await env.post('conversations', { projectId: 'api' })).body.id;
+  const response = await env.post('conversations/' + chat + '/turns', { prompt: 'write hello.txt remote', job: true });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  await until(
+    () => lastTurn(env, chat),
+    (x) => x.status === 'done' || x.status === 'failed',
+    'branch done'
+  );
+  const job = (await env.get('conversations/' + chat + '/job')).body.job;
+  assert.equal(job.hostId, id);
+  assert.equal(readFileSync(join(project, '.coderfleet-work', job.id, 'hello.txt'), 'utf8').trim(), 'remote');
+  assert.ok(!existsSync(join(env.project, '.coderfleet-work', job.id)));
+  assert.equal((await env.get('conversations/' + chat + '/job/changes')).status, 200);
+});
+
+test('questions, interruption, mid-turn messages and stale bindings after recreation', { timeout: 60000 }, async (t) => {
+  const { env, id, project, stop, start, wait } = await fixture(t);
+  const chat = (await env.post('conversations', { projectId: 'api' })).body.id;
+  const send = (prompt, sendId) => env.post('conversations/' + chat + '/turns', { prompt, sendId });
+  const last = () => lastTurn(env, chat);
+  await send('question');
+  const turn = await until(last, (t) => t.permission, 'question');
+  await stop();
+  await wait('offline');
+  const answer = () =>
+    env.post('turns/' + turn.id + '/permission', {
+      id: turn.permission.id,
+      answers: { '喜欢哪种颜色？（单选）': '蓝', '要哪些水果？': '梨' },
+    });
+  assert.ok((await answer()).status >= 400);
+  await start();
+  const answered = await answer();
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  await until(last, (t) => t.status === 'done', 'answered');
+  await send('slow');
+  await until(last, (t) => t.answer === 'working' && t.controlReady, 'working');
+  const steer = await send('also this', 'midturn-1');
+  assert.equal(steer.body.delivered, 'message', JSON.stringify(steer.body));
+  await send('also this', 'midturn-1');
+  const done = await until(last, (t) => t.status === 'done', 'steered');
+  assert.equal(done.answer.match(/steered:also this/g)?.length, 1);
+  await send('slow');
+  const running = await until(last, (t) => t.status === 'running' && t.controlReady, 'ready');
+  assert.equal((await env.post('turns/' + running.id + '/cancel')).status, 200);
+  await until(last, (t) => t.status === 'cancelled', 'interrupted');
+  const before = (await env.get('projects')).body.find((p) => p.id === 'api');
+  const removing = await env.delete('projects/api');
+  assert.equal(removing.status, 200, JSON.stringify(removing.body));
+  await until(
+    async () => (await env.get('operations/' + removing.body.id)).body,
+    (op) => op.status === 'succeeded',
+    'removed'
+  );
+  const recreated = await env.post('projects', { name: 'api', account: 'b', hostId: id, path: project, start: false });
+  assert.equal(recreated.status, 201, JSON.stringify(recreated.body));
+  const after = (await env.get('projects')).body.find((p) => p.id === 'api');
+  assert.notEqual(before.projectUid, after.projectUid);
+  assert.equal((await send('reject')).status, 409);
+});

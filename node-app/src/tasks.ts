@@ -698,7 +698,7 @@ export class TaskRunner {
         const offset=this.positions.get(turn.id)??turn.logOffset??0;
         const sample=await execution.sample(p,turn,offset);
         if (sample.pending) throw new Uncertain('正在确认是否已启动');
-        if (turn.launchPending && !sample.data && sample.exit===undefined) throw new Uncertain('正在确认是否已启动');
+        if (turn.launchPending && !sample.data && !sample.failure && sample.exit===undefined) throw new Uncertain('正在确认是否已启动');
         this.receive(turn,sample);
         if (turn.launchPending || turn.syncIssue) {
           turn.launchedAt??=turn.createdAt;

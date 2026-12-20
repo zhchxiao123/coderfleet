@@ -399,7 +399,7 @@ extension _Accounts on _WorkbenchState {
           'POST',
           'accounts',
           body: {
-            'hostId': host['id'],
+            if (host['id'] != 'local') 'hostId': host['id'],
             'name': data['name'].trim(),
             'type': type['id'],
             'proxy': data['proxy'],

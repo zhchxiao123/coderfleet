@@ -52,15 +52,11 @@ export function transcript(workspace: string, account: string, sessionId: string
  * the fork inherits the source's own inherited turns plus its finished turns up
  * to and including `turn`.
  */
-export function forkOf(workspace: string, source: Conversation, ownTurns: readonly Turn[], turn: Turn, log: string, id: string, name: string): Conversation {
+export function forkOf(workspace: string, source: Conversation, ownTurns: readonly Turn[], turn: Turn, log: string, id: string, name: string, checkedOnSite=false): Conversation {
   if (source.type !== 'claude') throw new ForkError('只有 Claude 对话可以分叉');
   if (turn.conversationId !== source.id || (source.account && turn.account !== source.account)) throw new ForkError('这轮回答不属于这个对话或账号');
   const uuid = checkpoint(turn, log);
-  const path = transcript(workspace, turn.account ?? '', turn.sessionId ?? '');
-  if (!path) throw new ForkError('找不到这个会话的 Claude 记录，无法分叉');
-  if (!readFileSync(path, 'utf8').split('\n').some(line => { try { return record(JSON.parse(line)).uuid === uuid; } catch { return false; } })) {
-    throw new ForkError('分叉点不在 Claude 会话记录里，无法分叉');
-  }
+  if (!checkedOnSite) checkTranscript(workspace, turn.account ?? '', turn.sessionId ?? '', uuid);
   const time = (value: Turn): number => Date.parse(value.finishedAt ?? value.createdAt) || 0;
   const inherited = [...(source.fork?.inherited_task_ids ?? [])];
   for (const item of [...ownTurns].sort((a, b) => time(a) - time(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))) {
@@ -73,7 +69,15 @@ export function forkOf(workspace: string, source: Conversation, ownTurns: readon
     target_session_id: randomUUID(), inherited_task_ids: inherited, model: turn.model ?? turn.requestedModel ?? '',
   };
   return {
-    id, projectId: source.projectId, name: name.trim().slice(0, 100) || source.name + ' · 分叉', createdAt: new Date().toISOString(),
+    id, projectUid:source.projectUid,hostId:source.hostId,projectId: source.projectId, name: name.trim().slice(0, 100) || source.name + ' · 分叉', createdAt: new Date().toISOString(),
     account: source.account, type: source.type, project: source.project, fork,
   };
+}
+
+export function checkTranscript(workspace:string, account:string, sessionId:string, uuid:string) {
+  const path = transcript(workspace, account, sessionId);
+  if (!path) throw new ForkError('找不到这个会话的 Claude 记录，无法分叉');
+  if (!readFileSync(path, 'utf8').split('\n').some(line => { try { return record(JSON.parse(line)).uuid === uuid; } catch { return false; } })) {
+    throw new ForkError('分叉点不在 Claude 会话记录里，无法分叉');
+  }
 }

@@ -1,4 +1,5 @@
 import { receive,transfer,type Download } from './host-files.js';
+import { lockService } from './fleet-migration.js';
 import { SendLedger } from './send-ledger.js';
 import { Fleet,hostOf } from './hosts.js';
 import { SiteError } from './host-protocol.js';
@@ -24,7 +25,7 @@ import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.j
 import { MessageRefused } from './tasks.js';
 import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
-import { ForkError, forkOf, transcript } from './fork.js';
+import { ForkError, forkOf, transcript, checkpoint } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { LeadNotifications, reminders } from './lead-notifications.js';
 import { ChangeFeed } from './change-feed.js';
@@ -54,7 +55,7 @@ import { WorkspaceStore } from './store.js';
 import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { ProjectBrowsers } from './project-browser.js';
 import { Terminals } from './terminal.js';
-import { NoContainerError, UsageTracker, usageSupported, usageWindows } from './usage.js';
+import { NoContainerError, UsageTracker, usageSupported, usageWindows, type AccountUsage } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
 import { Updates } from './updates.js';
 
@@ -196,7 +197,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  * backend's main token, which stays on the computer.
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^updates$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands|job-support)$/],
+  ['GET', /^sends\/[\w-]+$/], ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^updates$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands|job-support)$/],
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
@@ -253,7 +254,7 @@ export interface ServeOptions {
 /** Host-scoped handlers shared by the local site and the outbound agent. No account secrets or Docker handles leave this scope. */
 export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Terminals, browsers:ProjectBrowsers,
   usage:UsageTracker, helper:HelperHost, liveTurns:()=>readonly Turn[], defaultAccount:(p:WorkspaceProject)=>Account|undefined,
-  removeRoom:()=>void):[string, RegExp, Handler][] {
+  removeRoom:()=>void,remote=false):[string, RegExp, Handler][] {
   const chatAccount = (item: Account): boolean => chatSupported(item.type) && item.runtime === 'container';
   const project = (name:string) => {
     const found=readWorkspace(workspace).projects.find(p=>p.name===name);
@@ -418,7 +419,8 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
       const target = project(name as string);
       const input = (await body(request)).mounts;
       const specs = (Array.isArray(input) ? input : []).map(item => text(item).trim()).filter(Boolean);
-      projectMounts(target.name, specs.join(','), target.accounts.map(item => accountType(item.type).authDir));
+      const mounts=projectMounts(target.name, specs.join(','), target.accounts.map(item => accountType(item.type).authDir));
+      if(remote) for(const mount of mounts) assertProjectDirectory(workspace,mount.host);
       setProjectMounts(workspace, target.name, specs);
       return { mounts: specs };
     }],
@@ -535,6 +537,17 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
 
 export async function serve(configPath: string, options: ServeOptions = {}): Promise<Server> {
   const config = readConfig(configPath);
+  const release = lockService(config);
+  try {
+    const server = await startService(config, options);
+    server.once('close',release);
+    return server;
+  } catch(error) {
+    release();
+    throw error;
+  }
+}
+async function startService(config: ReturnType<typeof readConfig>, options: ServeOptions): Promise<Server> {
   const workspace = config.workspace;
   let projectPaths = { at: 0, map: new Map<string, string>() };
   const projectForPath = (path: string): string | undefined => {
@@ -558,7 +571,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const template = fileURLToPath(new URL('../template/', import.meta.url));
   /** How full the account's fullest subscription window is, in percent; null when it has none or none was read yet. */
   const usedMost = (item: Account): number | null => {
-    const known = usageSupported(item) ? usage.cached(item.name) : undefined;
+    const known = hostOf(item)!=='local' ? fleet.usage(item.name,hostOf(item)) as AccountUsage|undefined :
+      usageSupported(item) ? usage.cached(item.name) : undefined;
     const all = usageWindows(known).map(window => window.used);
     return all.length ? Math.round(Math.max(...all)) : null;
   };
@@ -568,7 +582,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const defaultAccount = (target: WorkspaceProject): Account | undefined => {
     const usable = target.accounts.filter(chatAccount);
     if (usable.length < 2) return usable[0];
-    const last = store.conversations().filter(item => item.projectId === target.name).sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    const last = store.conversations().filter(item => item.projectId === target.name && (item.hostId??'local')===hostOf(target) && (!item.projectUid || item.projectUid===target.record.UID)).sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .flatMap(item => usable.find(entry => entry.name === item.account) ?? [])[0];
     return last ?? usable[0];
   };
@@ -594,6 +608,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const host=target.record.HOST??'local';
     if (binding?.projectUid && binding.projectUid!==target.record.UID || binding?.hostId && binding.hostId!==host)
       throw new HttpError(409,'项目已重建或执行机已变更，只能查看历史');
+    if (binding && !binding.hostId && host!=='local') throw new HttpError(409,'缺少原执行机绑定');
     if (!host || target.accounts.some(a=>(a.record.HOST??'local')!==host)) throw new HttpError(409,'项目和账号的执行机不一致');
     fleet.require(target);
     return target;
@@ -779,7 +794,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const reminders = own ? new Map<string, string>() : lead.reminders();
     return store.conversations({ archived }).map(item => {
       const summary = summaries.get(item.id);
-      const owner = projects.get(item.projectId);
+      const current=projects.get(item.projectId);
+      const owner=current && (item.hostId??'local')===hostOf(current) && (!item.projectUid || item.projectUid===current.record.UID) ? current : undefined;
       // 轮到谁, one reading for every place that shows a conversation: `you` (the next move is the user's), `ai` (it is
       // working, or 领航 is dealing with what it stopped on), '' (at rest). `says`: what it waits for, in a few words.
       const stopped = summary?.attention ?? false;
@@ -792,7 +808,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // A turn that failed is the user's to look at, for a day: older ones are history.
         : status === 'failed' && !waved.has(item.id) && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
         : ['', ''];
-      return { id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
+      return { ...fleet.info(item.hostId??'local'),projectUid:item.projectUid,id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
         // The account its next turn runs as; '' when the project no longer holds one for it (it can only be read).
         account: (owner && conversationAccount(owner, item)?.name) ?? '',
         forkedFrom: item.fork ? { conversationId: item.fork.source_conversation_id, turnId: item.fork.source_task_id } : null,
@@ -1041,6 +1057,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { throw new HttpError(409, message(error)); }
     if(hostOf(target)==='local') try { retireBundledSkills(join(workspace, 'accounts', target.account.name), target.account.type); }
     catch (error) { console.error('Could not retire bundled skills:', message(error)); }
+    const remote=hostOf(target)!=='local';
+    const remoteModel=remote && target.account.type==='dsh'?await fleet.call<string>(target,'selectModel',{
+      model:input.model,previous:turnsOf(conversation.id).at(-1)?.requestedModel}):undefined;
+    const resumedFork=remote && conversation.fork && await fleet.call<boolean>(target,'transcript',{session:conversation.fork.target_session_id});
     // A look at whether its branch closed finishes first (`settleJob`).
     await settled(conversation.id);
     // Re-read after the await: the check and the save below run without yielding.
@@ -1066,7 +1086,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const fork = conversation.fork;
     let forkAt: Turn['forkAt'];
     if (fork && !resume) {
-      if (transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
+      if (remote?resumedFork:transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
       else { resume = fork.source_session_id; forkAt = { sessionId: fork.target_session_id, messageId: fork.message_uuid }; }
     }
     const queueId = input.instruction?.queueId;
@@ -1081,13 +1101,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       instruction,
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: !EXPLICIT_ACCOUNTS.has(target.account.type) && (input.auto || Boolean(job)),
-      requestedModel: target.account.type === 'dsh' ? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
+      requestedModel: target.account.type === 'dsh' ? remoteModel ?? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
         input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
-      status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
+      launchPending:false, status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
       ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.role ? { role: by.role } : by.review ? { role: 'review' as const } : {}),
     };
     store.createTurn(turn, target.path);
+    sends.record(turn.id,'turn');
     titles.observe(turn);
     if (turns.length === 0 && conversation.name === '新对话') {
       store.saveConversation({ ...conversation, name: fallbackTitle(input.text) });
@@ -1105,18 +1126,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
 
   /** Starts the next follow-up of conversations whose turn has ended. */
-  let draining = false;
+  const draining = new Set<string>();
   const retryAt = new Map<string, number>();
   const drainFollowUps = async (): Promise<void> => {
-    if (draining) return;
-    draining = true;
-    try {
-      for (const conversationId of followUps.conversations()) {
+    await Promise.all(followUps.conversations().map(async conversationId=>{
+      if(draining.has(conversationId)) return;
+      draining.add(conversationId);
+      try {
         const conversation = store.conversation(conversationId);
-        if (!conversation) { for (const item of followUps.list(conversationId)) followUps.remove(conversationId, item.id); continue; }
-        if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued')) continue;
+        if (!conversation) { for (const item of followUps.list(conversationId)) followUps.remove(conversationId, item.id); return; }
+        if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued')) return;
         const next = followUps.list(conversationId)[0];
-        if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) continue;
+        if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) return;
         const instruction = { ...next.instruction ?? { source: 'legacy' as const }, queueId: next.id };
         try {
           if (!turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) {
@@ -1125,11 +1146,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
             await startTurn(conversation, { ...next, instruction, sentAt: next.createdAt });
           }
         } catch (error) {
-          if (error instanceof HoldInstruction) continue;
+          if (error instanceof HoldInstruction) return;
           if (!(error instanceof ObsoleteInstruction)) {
             retryAt.set(next.id, Date.now());
             console.error('Follow-up not started:', conversationId, message(error));
-            continue;
+            return;
           }
           if (followUps.list(conversationId).some(entry => entry.id === next.id) && !turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) lead.relayEnded(conversationId, next.id, error.message);
         }
@@ -1137,8 +1158,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         retryAt.delete(next.id);
         invalidate();
         turnFeed.change();
-      }
-    } finally { draining = false; }
+      } finally { draining.delete(conversationId); }
+    }));
   };
 
   const newConversation = (target: WorkspaceProject, name: string): Conversation => {
@@ -1209,8 +1230,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
-    const sender = conversationProject(conversation).account;
-    const selected = sender.type === 'dsh' ? harnessSelection(sender, model, turnsOf(conversation.id).at(-1)?.requestedModel) : model;
+    const site = conversationProject(conversation);
+    const sender = site.account;
+    const previous = turnsOf(conversation.id).at(-1)?.requestedModel;
+    const selected = sender.type !== 'dsh' ? model : hostOf(site)==='local' ? harnessSelection(sender,model,previous)
+      : await fleet.call<string>(site,'selectModel',{model,previous});
     // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
     const effort = input.effort ?? '';
     if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
@@ -1242,7 +1266,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // A slash command is never put into a running answer: it waits and runs as a turn of its own.
     if ((!instruction.readOnly || running.instruction?.readOnly) && !slash && running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
       try {
-        await runner.message(running, { text: prompt, images });
+        await runner.message(running, { text: prompt, images },sends.commandId());
+        sends.record(running.id,'message');
         titles.observeMessage(running, prompt, randomUUID());
         return { delivered: 'message', turn: publicTurn(running) };
       } catch (error) {
@@ -1251,6 +1276,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     try {
       const followUp = followUps.add(conversation.id, message_);
+      sends.record(followUp.id,'queued');
       turnFeed.change();
       return { delivered: 'queued', followUp: publicFollowUp(followUp) };
     }
@@ -1897,6 +1923,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const plan = planSchedule(change);
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
+    if(change.action==='change' && next.hostId==='history' && next.enabled && next.projectId===scheduleOf(change.id).projectId)
+      throw new HttpError(409,'迁入的定时需先核对目标项目，原对话定时需重新创建');
     const bind = () => {
       const target=project(next.projectId);
       return {hostId:hostOf(target),projectUid:target.record.UID};
@@ -2035,7 +2063,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         backend: { build: VERSION, buildId: BUILD_ID, pid: process.pid, host: config.host, port: config.port },
         python: python.value ?? null,
         accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper }) => ({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper })),
-        operations: lifecycle.recent(),
+        operations: [...lifecycle.recent(),...fleet.recent()],
         timeZone: timeZoneView(), containerLocales: CONTAINER_LOCALES,
       };
     }],
@@ -2232,7 +2260,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const target = chatProject(text(input.projectId), input.account === undefined ? undefined : text(input.account));
       if (!target) throw new HttpError(404, input.account === undefined ? '项目不存在或不支持对话' : '项目里没有这个账号，或它不支持对话');
       if (input.projectUid && input.projectUid !== target.record.UID) throw new HttpError(409,'项目已重建，请刷新');
-      return newConversation(target, text(input.name));
+      const created=newConversation(target, text(input.name));
+      sends.record(created.id);
+      return created;
     }],
     ['PUT', /^conversations\/([\w-]+)$/, async (request, [id]) => {
       const conversation = store.conversation(identifier(id));
@@ -2334,7 +2364,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       let log = '';
       try { log = readFileSync(store.logPath(turn.id), 'utf8'); } catch { /* checked below */ }
       try {
-        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name));
+        const site=conversationProject(source);
+        const remote=hostOf(site)!=='local';
+        if(remote) await fleet.call(site,'checkTranscript',{session:turn.sessionId,uuid:checkpoint(turn,log)});
+        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name),remote);
         store.saveConversation(child);
         return child;
       } catch (error) {
@@ -2351,7 +2384,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), effort: text(input.effort).trim(), images: await uploads(conversation,input.images), auto: input.auto === true, job: input.job === true });
     }],
     // 在独立分支上做: the job of a conversation and what it changed.
-    ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, conversation: store.conversation(job.conversationId)?.name ?? '' }))],
+    ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, ...fleet.info(job.hostId??'local'), conversation: store.conversation(job.conversationId)?.name ?? '' }))],
     ['GET', /^projects\/([\w.-]+)\/job-support$/, async (_request, [name], url) => {
       const named = url.searchParams.get('account');
       const target = named === null ? chatProject(name as string) ?? project(name as string) : chatProject(name as string, named);
@@ -2672,8 +2705,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
             const turn=store.turn(id);
             return {delivered:receipt.delivered,turn:turn?publicTurn(turn):{id}};
           }):await run();
+          if(method==='GET' && path==='operations' && Array.isArray(result)) result=[...result,...fleet.recent()];
           if(method==='GET' && (path==='accounts'||path==='projects') && Array.isArray(result)){
             const remote=fleet.views(path);
+            if(path==='projects') for(const view of remote) {
+              const target=project(text(record(view).id));
+              Object.assign(view,{defaultAccount:defaultAccount(target)?.name??''});
+            }
             result=[...result.map(item=>({...item,...fleet.info('local')})),...remote];
           }
         } else {
@@ -2691,7 +2729,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           turnFeed.change();
           if (/^lead\/(board|asks|follow|model|limits)(\/|$)/.test(path)) lead.changed();
         }
-        if(record(result).streamKey){
+        if((host!=='local' || path.startsWith('turns/')) && record(result).streamKey){
           const source=path.startsWith('turns/')?hostOf(project(store.turn(identifier(match[1]))!.projectId)):host;
           const dir=mkdtempSync(join(config.stateDirectory,'preview-'));
           response.once('close',()=>rmSync(dir,{recursive:true,force:true}));

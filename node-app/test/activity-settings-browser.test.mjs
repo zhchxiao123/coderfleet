@@ -32,9 +32,15 @@ const binary = chrome();
 
 /** Runs in the page before the App's scripts: the preload bridge, answering from fixed data; one image build runs. */
 function bridge() {
+  const hosts = [
+    { id: 'local', name: '本机', projectCount: 1, accountCount: 1 },
+    { id: 'remote', name: '编译机', projectCount: 0, accountCount: 1, docker: '27.0', arch: 'arm64', platform: 'linux' },
+    { id: 'away', name: '离线机', reason: '离线机 离线', projectCount: 1, accountCount: 1 },
+  ];
   const answers = {
+    hosts,
     settings: { CONTAINER_LOCALE: '' },
-    overview: { initialized: true, containerLocales: { 'ja_JP.UTF-8': '日本語' }, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
+    overview: { hosts, initialized: true, containerLocales: { 'ja_JP.UTF-8': '日本語' }, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, accounts: [] }],
     accounts: [],
     conversations: [{ id: 'c1', name: '定时任务', projectId: 'p', account: 'a', status: 'done', updatedAt: '2026-12-01T00:00:00Z' }],
@@ -144,6 +150,22 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       assert.match(await evaluate(`document.querySelector('dialog[open]').textContent`), /后台任务[\s\S]*构建镜像/);
       await evaluate(`document.querySelector('dialog[open] .activity-item').click()`);
       await until(`[...document.querySelectorAll('dialog[open]')].some(node => node.textContent.includes('构建镜像') && !node.querySelector('.activity-item'))`, 'a row did not open its log');
+
+      // The site is chosen before any fields are edited. Only the selected machine's accounts appear.
+      await evaluate(`document.querySelectorAll('dialog[open]').forEach(node => node.close())`);
+      await until(`[...document.querySelectorAll('.set-section')].some(node=>node.textContent.includes('编译机') && node.textContent.includes('arm64'))`, 'no host manager');
+      await evaluate(`CF.state.accounts = ['local','remote'].map(hostId=>({name:hostId+'-account',type:'codex',typeLabel:'Codex',runtime:'container',hostId}));
+        CF.projects.create();`);
+      const picker = `document.querySelector('dialog[aria-label="选择执行机"]')`;
+      await until(`!!${picker}`, 'no host picker');
+      assert.equal(await evaluate(`${picker}.querySelectorAll('.set-row button')[2].disabled`), true);
+      await evaluate(`${picker}.querySelectorAll('.set-row button')[1].click()`);
+      const form = `document.querySelector('dialog[open][aria-label="新建项目"]')`;
+      await until(`!!${form}`, 'no project editor');
+      assert.match(await evaluate(`${form}.textContent`), /remote-account/);
+      assert.doesNotMatch(await evaluate(`${form}.textContent`), /local-account/);
+      await evaluate(`${form}.querySelector('input').value = 'keep-me'; CF.app.renderCurrent()`);
+      assert.equal(await evaluate(`${form}.querySelector('input').value`), 'keep-me');
 
       // Leaving the settings page leaves no entry behind.
       await evaluate(`document.querySelectorAll('dialog[open]').forEach(node => node.close())`);

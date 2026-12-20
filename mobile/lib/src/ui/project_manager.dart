@@ -431,7 +431,7 @@ extension _Projects on _WorkbenchState {
     String location = '~/coderfleet-projects';
     await run(() async {
       try {
-        location = asMap(await api.manage('GET', "settings?hostId=${host['id']}"))['PROJECTS_ROOT'] ?? location;
+        location = asMap(await api.manage('GET', host['id'] == 'local' ? 'settings' : "settings?hostId=${host['id']}"))['PROJECTS_ROOT'] ?? location;
       } on BackendError catch (_) {
         location = '工作区配置的默认目录';
       }
@@ -452,7 +452,7 @@ extension _Projects on _WorkbenchState {
       validate: (data) => chosen.isEmpty ? '至少选择一个账号' : '',
       save: '创建',
       submit: (data) async {
-        result = asMap(await api.manage('POST', 'projects', body: {...projectRequest(data, chosen), 'hostId': host['id']}));
+        result = asMap(await api.manage('POST', 'projects', body: {...projectRequest(data, chosen), if (host['id'] != 'local') 'hostId': host['id']}));
       },
     );
     if (!mounted || v == null || result == null) return;
@@ -493,7 +493,7 @@ class _BrowserState extends State<_Browser> {
   String get base => 'projects/${widget.project}/files';
   late Future<Object?> data = request();
   Future<Object?> request() =>
-      widget.api.manage('GET', "${picker ? 'project-directories' : base}?hostId=${widget.host}&path=${Uri.encodeQueryComponent(path)}");
+      widget.api.manage('GET', "${picker ? 'project-directories' : base}?${widget.host == 'local' ? '' : 'hostId=${widget.host}&'}path=${Uri.encodeQueryComponent(path)}");
   void enter(String next) {
     setState(() {
       stack.add(path);

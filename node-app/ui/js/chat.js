@@ -835,13 +835,32 @@
         taskButton.title = task?.title || '转为任务或加入已有任务';
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)
-        current.readOnly = Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
+        current.readOnly = record?.hostId === 'history' || Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
         textarea.disabled = current.readOnly;
         renderAccountChip();
         renderEffort();
         if (current.readOnly) {
+          const carry = h('button.btn.small', { on: { click: () => {
+            const targets = CF.state.projects.filter(item => item.chat && item.active && !item.reason);
+            if (!targets.length) { CF.toast('请先准备可用的项目和账号'); return; }
+            CF.menu(carry, targets.map(item => ({
+              label: [item.name, item.hostName].filter(Boolean).join(' · '),
+              run: () => {
+                const key = 'new:' + item.id;
+                const last = current.turns.at(-1);
+                const context = [record.name, last?.prompt, last?.answer].filter(Boolean).join('\n').slice(0, 4000);
+                drafts.set(key, [drafts.get(key), '参考旧对话的最后一轮，请先核对新项目的实际情况。\n' + context].filter(Boolean).join('\n'));
+                CF.app.go({ name: 'chat', projectId: item.id });
+              },
+            })));
+          } } }, '带摘要新建对话');
           notice.replaceChildren(h('div.banner', h('span.banner-icon', CF.icon('chat', 16)),
-            h('div.text', h('strong', '这段对话只能查看'), h('span', '它用的 ' + record.type + ' 账号已经不在这个项目里。'))));
+            h('div.text', h('strong', '这段对话只能查看'), h('span', '原项目或账号绑定已失效。新对话草稿可编辑，确认后再发送。')), carry));
+          updateComposer();
+          return;
+        }
+        if (info?.reason) {
+          notice.replaceChildren(h('div.banner', h('div.text', h('strong', info.reason), h('span', '历史可以继续查看。'))));
           updateComposer();
           return;
         }
@@ -1235,7 +1254,7 @@
 
       const more = h('button.btn.ghost.icon', { title: '更多', on: { click: () => CF.menu(more, [
         // The third column's tabs (terminal.js): the current project's tools.
-        ...(projectId ? [
+        ...(projectId && !project()?.reason && !current.readOnly ? [
           { label: '文件', icon: 'folder', checked: CF.dock.filesShown(), run: () => CF.dock.toggleFiles() },
           CF.dock.browserItem(projectId),
           { label: '终端', icon: 'terminal', hint: 'Ctrl+`', checked: CF.dock.terminalShown(projectId), run: () => CF.dock.toggle(projectId) },

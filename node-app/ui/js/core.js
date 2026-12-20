@@ -1164,7 +1164,9 @@
   });
 
   /** Form for adding (or reinstalling) a remote Docker host over SSH. */
-  CF.addSshBackend = () => new Promise(resolve => {
+  CF.addSshBackend = (executionHost = false) => new Promise(resolve => {
+    const backendId = CF.state.backendId;
+    const address = h('input', { placeholder: 'https://fleet.example.com', spellcheck: false });
     const name = h('input', { placeholder: '例如 构建服务器', maxLength: 100 });
     const host = h('input', { placeholder: 'user@192.168.1.20 或 ~/.ssh/config 里的别名', spellcheck: false, 'aria-label': 'SSH 主机' });
     const port = h('input', { placeholder: '22', inputMode: 'numeric', style: 'width:90px', 'aria-label': 'SSH 端口' });
@@ -1175,11 +1177,12 @@
     } } }, '选择…') : null;
     let started = false;
     const sheet = CF.sheet({
-      title: '通过 SSH 添加远程机器',
-      subtitle: 'App 会把后端装到这台 Linux 机器上并作为服务运行，再通过 SSH 隧道连接，不需要对外开放端口。',
+      title: executionHost ? '通过 SSH 加入执行机' : '通过 SSH 添加远程机器',
+      subtitle: executionHost ? '安装独立执行服务。远端必须能持续访问当前后端的 HTTPS 地址。' : 'App 会把后端装到这台 Linux 机器上并作为服务运行，再通过 SSH 隧道连接，不需要对外开放端口。',
       onClose: () => { if (!started) resolve(undefined); },
     }, () => [
       h('label.field', h('span', '名称'), name),
+      executionHost ? h('label.field', h('span', '当前后端的 HTTPS 地址'), address) : null,
       h('div.field', h('span', 'SSH 主机', h('span.hint', ' 需要已配置密钥登录')), h('div.input-row', host, port)),
       h('div.field', h('span', '密钥文件', h('span.hint', ' 可选')), h('div.input-row', identity, pick)),
       h('p', { style: 'margin:4px 0 0;color:var(--text-3);font-size:12.5px' }, '要求：Linux x86_64 或 arm64，已安装 Docker，且登录用户可以使用 Docker。'),
@@ -1187,10 +1190,10 @@
     const submit = h('button.btn.primary', { on: { click: () => CF.busy(submit, async () => {
       sheet.error('');
       try {
-        const jobId = await CF.transport.addSsh({ name: name.value, host: host.value, port: port.value, identityFile: identity.value });
+        const jobId = await CF.transport.addSsh({ ...(executionHost ? { executionHost: true, address: address.value, backendId } : {}), name: name.value, host: host.value, port: port.value, identityFile: identity.value });
         started = true;
         sheet.close();
-        resolve(await CF.followJob(jobId, '安装远程后端', host.value.trim()));
+        resolve(await CF.followJob(jobId, executionHost ? '安装执行机' : '安装远程后端', host.value.trim()));
       } catch (error) { sheet.error(error); }
     }) } }, '连接并安装');
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), submit);
