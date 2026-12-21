@@ -45,7 +45,7 @@ test('agent retries when WebSocket upgrades but no session is returned', { timeo
   }
 });
 
-async function fixture(t, codex = fakeCodex, agentEnv = {}, { separateDocker = false } = {}) {
+async function fixture(t, codex = fakeCodex, agentEnv = {}, { separateDocker = false, projectName = 'api' } = {}) {
   const env = await environment({
     accounts: 'NAME=a TYPE=codex\n',
     projects: (path) => 'NAME=home UID=local-project ACCOUNT=a PATH=' + path + '\n',
@@ -92,9 +92,9 @@ async function fixture(t, codex = fakeCodex, agentEnv = {}, { separateDocker = f
   await start();
   const account = await env.post('accounts', { hostId: id, name: 'b', type: 'codex' });
   assert.equal(account.status, 201, JSON.stringify(account.body));
-  const created = await env.post('projects', { hostId: id, name: 'api', account: 'b', path: project, start: false });
+  const created = await env.post('projects', { hostId: id, name: projectName, account: 'b', path: project, start: false });
   assert.equal(created.status, 201, JSON.stringify(created.body));
-  writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', api: 'b' }));
+  writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', [projectName]: 'b' }));
   return { env, id, host, project, start, stop, status, wait };
 }
 
@@ -551,6 +551,103 @@ test('领航 resolves the same relative file against the named project or curren
   await stop();
   await wait('offline');
   assert.match(await read('重新分析 api 项目的入口'), /离线/);
+});
+
+test('领航 grounds the current code and API question even when the OpenAI-compatible model never calls tools', {timeout: 60000}, async t => {
+  const { env, project, wait, stop, start } = await fixture(t, fakeCodex, { FAKE_ROOM_FAIL: 'no room' }, { projectName: 'demo' });
+  await env.restart(() => {
+    const path = join(env.root, 'config.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path)), dockerPath: '/usr/bin/false' }));
+  });
+  await wait('online');
+  const entry = join(project, 'fastapi-demo', 'app', 'main.py');
+  mkdirSync(join(project, 'fastapi-demo', 'app'), { recursive: true });
+  mkdirSync(join(project, 'other-checkout'));
+  writeFileSync(join(project, 'fastapi-demo', '.env'), 'never-read-env');
+  writeFileSync(join(project, 'private.txt'), 'never-read-private');
+  writeFileSync(entry, 'API_KEY="never-return-key-987654321"\n@app.get("/fresh-first")\n');
+  const question = '分析一下 demo 项目的当前代码结构，看看有哪些接口。';
+  const requests = [];
+  const model = createServer((req, res) => {
+    let raw = '';
+    req.on('data', b => raw += b);
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      const content = JSON.stringify(body.messages.at(-1));
+      if (body.tools?.length) requests.push(body);
+      const text = content.match(/\/fresh-\w+/)?.[0] || '没有 ls 和 read，只能复述旧交付 /outdated';
+      const chunk = delta => 'data: ' + JSON.stringify({id:'c',object:'chat.completion.chunk',model:body.model,
+        choices:[{index:0,delta,finish_reason:delta.content ? null : 'stop'}]}) + '\n\n';
+      res.writeHead(200, {'content-type':'text/event-stream'});
+      res.end(chunk({role:'assistant',content:text}) + chunk({}) + 'data: [DONE]\n\n');
+    });
+  });
+  await new Promise(resolve => model.listen(0, '127.0.0.1', resolve));
+  t.after(() => { model.closeAllConnections(); model.close(); });
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m PROVIDER=openai MODEL=deepseek-harness API_KEY=fake BASE_URL=http://127.0.0.1:' + model.address().port + '/v1\n');
+  await env.put('lead/settings', {enabled:true});
+  const ask = async text => {
+    const { item } = (await env.post('lead/messages', { text })).body;
+    const { items } = await until(async () => (await env.get('lead')).body,
+      v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+    return { reply:items.find(x => x.type === 'lead' && x.requestId === item.id).text,
+      steps:items.find(x => x.id === item.id).progress ?? [] };
+  };
+  assert.match((await ask('之前交付了什么')).reply, /outdated/);
+  const first = await ask(question);
+  const initial = requests.at(-1);
+  const names = initial.tools.map(t => t.function.name);
+  assert.deepEqual(names.sort(), ['find', 'grep', 'ls', 'read']);
+  assert.match(first.reply, /fresh-first/);
+  assert.ok(first.steps.some(s => s.title === '查看目录' && s.status === 'completed'));
+  assert.ok(first.steps.some(s => s.title === '读取文件' && s.status === 'completed'));
+  assert.doesNotMatch(JSON.stringify(initial), /never-read-env|never-read-private|never-return-key|outdated/);
+  assert.doesNotMatch(JSON.stringify(initial.messages.at(-1)), /\.env/);
+  const structure = await ask('分析一下 demo 项目的当前代码结构。');
+  assert.ok(structure.steps.some(s => s.title === '查看目录'));
+  assert.ok(!structure.steps.some(s => s.title === '读取文件'));
+  assert.doesNotMatch(structure.reply, /outdated/);
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /fresh-first/);
+  const ignored = await ask('不要读取磁盘，仅根据之前的交付分析 demo 的当前代码结构和接口');
+  assert.equal(ignored.steps.length, 0);
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages.at(-1)), /fresh-first/);
+  await stop();
+  await wait('offline');
+  const before = requests.length;
+  const offline = await ask(question);
+  assert.match(offline.reply, /离线/);
+  assert.doesNotMatch(offline.reply, /fresh-first|outdated/);
+  assert.equal(requests.length, before);
+  writeFileSync(entry, '@app.get("/fresh-second")\n');
+  await start();
+  const second = await ask(question);
+  assert.match(second.reply, /fresh-second/);
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages.at(-1)), /fresh-first/);
+});
+
+test('领航 grounds the current code question locally and confines follow-up reads to this project', { timeout: 60000 }, async t => {
+  const { env, project } = await fixture(t, fakeCodex, {}, { separateDocker: true });
+  writeFileSync(join(env.project, 'main.py'), '@app.get("/local-only")\n');
+  writeFileSync(join(project, 'main.py'), 'wrong-project');
+  symlinkSync(join(project, 'main.py'), join(env.project, 'server.py'));
+  const model = await systemModel((prompt, results) => {
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    return results ? '核对完成' : [['read', { path: '/projects/api/main.py' }], ['read', { path: '/lead/work/test.md' }]];
+  });
+  t.after(() => model.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + model.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  const text = '分析一下 home 项目的当前代码结构，看看有哪些接口。';
+  const { item } = (await env.post('lead/messages', { text })).body;
+  await until(async () => (await env.get('lead')).body,
+    v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+  assert.match(model.requests.find(r => r.prompt.includes(text)).prompt, /local-only/);
+  assert.doesNotMatch(JSON.stringify(model.requests), /wrong-project/);
+  const blocked = model.requests.find(r => r.results).results;
+  assert.equal(blocked.length, 2);
+  for (const message of blocked) assert.match(message, /只能查看当前项目/);
 });
 
 test('领航 uses identical relative tools in a local and a remote project and keeps /lead on the controller', { timeout: 60000 }, async t => {

@@ -216,6 +216,7 @@ function workspaceTools(sdk: Pi, { box, cwd, fileBase = cwd, state }: WorkspaceR
     { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在 ' + fileBase + ' 里跑一条 bash 命令，可查看 git 记录和改动、做统计或对比。工作间里的项目只读，没有网络。一次查看一个项目，测试和构建交给项目对话。输出太长只留最后一段。可以给 timeout（秒）。' },
     { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ') + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
   ];
+  if (state?.inspection) return tools.filter(tool => ['ls', 'read', 'grep', 'find'].includes(tool.name));
   return state?.localError ? tools.filter(tool => tool.name !== 'write') : tools;
 }
 

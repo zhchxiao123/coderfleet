@@ -50,7 +50,7 @@ export type LeadQuestion = Question & { readonly lean?: string };
 /** `run`: the run of the model that wrote it (its steps name it too, lead-steps.ts); not on lines an older version wrote, nor on what no run wrote. */
 export interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
 /** One thing 领航 looked at itself to check something: a command it ran in its 工作间 (or what it read, listed, searched there) and what that showed; `screenshot`: a picture a conversation sent, opened with read_file. */
-export interface Evidence { readonly screenshot?: string; readonly command: string; readonly output: string }
+export interface Evidence { readonly failed?: boolean; readonly screenshot?: string; readonly command: string; readonly output: string }
 export interface SendReceipt {
   turnId: string;
   toolId?: string;

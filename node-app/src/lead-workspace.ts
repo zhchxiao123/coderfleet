@@ -112,6 +112,8 @@ export interface WorkspaceState {
     list(project: string, relative: string): Promise<readonly FileEntry[]>;
     read(project: string, relative: string): Promise<Buffer | undefined>;
   };
+  /** A fresh, read-only project analysis cannot access home, other projects or shell. */
+  readonly inspection?: string;
   readonly allowed?: readonly string[];
   readonly bindings?: ReadonlyMap<string, ProjectBinding>;
 }
@@ -405,6 +407,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
     if (!fleet) return;
     if (root(path)) throw new Error(separate);
     const name = workspaceProject(path);
+    if (fleet.inspection && (name !== fleet.inspection || posix.resolve(path) !== path)) throw new Error('只能查看当前项目');
     if (name && fleet.allowed && !fleet.allowed.includes(name)) throw new Error('当前范围没有这个项目');
     const excluded = name && fleet.left.find(item => item.id === name);
     if (excluded) throw new Error(name + ' 无法查看：' + excluded.why);
@@ -415,7 +418,13 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
   };
   /** A short command whose output is wanted whole: what it printed, apart from what it complained of. */
   const sh = async (script: string, options: { sourcePath?:string; cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
-    check(options.sourcePath || options.cwd || WORKSPACE_HOME);
+    const path = options.sourcePath || options.cwd || WORKSPACE_HOME;
+    check(path);
+    if (fleet?.inspection) {
+      // A link below a local mount could otherwise resolve into a different project or /lead.
+      const target = quote(path);
+      script = '[ "$(realpath -e -- ' + target + ')" = ' + target + ' ] || exit 3; ' + script;
+    }
     const chunks: Buffer[] = [];
     let size = 0, err = '', over = false;
     if (signal?.aborted) throw new Error('Operation aborted');
