@@ -201,7 +201,7 @@ void main() {
     say(fake, mine, 'you', says: '批准');
     await settle(tester);
     expect(polls(fake), closed, reason: 'the drawer closed: quiet again');
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     expect(find.text('等你回'), findsOneWidget);
     await shot(tester, 'iphone-list');

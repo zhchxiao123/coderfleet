@@ -17,7 +17,7 @@ import 'fake_backend.dart';
 import 'test_app.dart';
 
 Future<void> openChat(WidgetTester tester, String name) async {
-  await tester.tap(find.text(name));
+  await tester.tap(find.text(name).last);
   await settle(tester);
 }
 
@@ -154,8 +154,7 @@ void main() {
     await check();
     expect(find.text('使用了 4 个工具'), findsOneWidget);
     // Back out and in again: the same lines, once each.
-    await tester.pageBack();
-    await settle(tester);
+    await workspacePage(tester, '对话');
     await openChat(tester, '调研报告复审');
     await check();
     await teardown(tester);

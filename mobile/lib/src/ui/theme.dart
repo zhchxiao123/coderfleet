@@ -247,3 +247,24 @@ String relativeTime(DateTime time, {DateTime? now}) {
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
   return '${local.month}月${local.day}日';
 }
+
+/// 我知道了: one tap, no confirmation; what it waves off comes back when something newer happens (home, drawer and 领航 lists share it).
+class DismissButton extends StatelessWidget {
+  const DismissButton({super.key, required this.onPressed});
+  final VoidCallback onPressed;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            minimumSize: const Size(0, 30),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            foregroundColor: context.palette.text2,
+            textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+          ),
+          child: const Text('我知道了'),
+        ),
+      );
+}

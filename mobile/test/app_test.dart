@@ -313,8 +313,7 @@ void main() {
     await settle(tester, 10);
     final created = backend.requests.firstWhere((item) => item['method'] == 'POST' && item['path'] == 'conversations');
     expect(created['body'], {'projectId': 'coderfleet', 'account': 'codex-team'});
-    await tester.pageBack();
-    await settle(tester, 3);
+    await workspacePage(tester, '对话');
     // In the list, the conversation says which account it is with.
     expect(find.text('coderfleet · Codex'), findsOneWidget);
     await teardown(tester);

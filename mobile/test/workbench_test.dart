@@ -281,10 +281,15 @@ void main() {
 
     const shots = String.fromEnvironment('WORKBENCH_SHOTS');
     await openMenu(tester);
-    const pages = ['领航', '对话', '任务', '频道', '项目', '账号', '设置'];
+    const pages = ['领航', '任务', '频道', '定时', '项目', '账号', '设置', '对话'];
     final drawer = find.byType(Drawer);
     final entries = find.descendant(of: drawer, matching: find.byType(Text));
     expect(tester.widgetList<Text>(entries).map((e) => e.data).where(pages.contains).toList(), pages);
+    final projY = tester.getCenter(find.descendant(of: drawer, matching: find.text('项目'))).dy;
+    final acctY = tester.getCenter(find.descendant(of: drawer, matching: find.text('账号'))).dy;
+    final setY = tester.getCenter(find.descendant(of: drawer, matching: find.text('设置'))).dy;
+    expect((projY - acctY).abs(), lessThan(2));
+    expect((projY - setY).abs(), lessThan(2));
     final navShots = Platform.environment['CF_NAV_SHOTS'] ?? '';
     if (navShots.isNotEmpty) await screenshot(tester, '$navShots/phone-full.png');
     await tap('项目');

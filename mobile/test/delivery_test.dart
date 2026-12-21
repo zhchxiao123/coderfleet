@@ -226,8 +226,7 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await pumpApp(tester, b);
-    await tester.tap(find.byTooltip('领航'));
-    await settle(tester);
+    await workspacePage(tester, '领航');
     await tester.tap(find.byKey(const ValueKey('leadWait')));
     await settle(tester);
     // The sheet's lines: what happened, not the job's title again (the line names the conversation already).

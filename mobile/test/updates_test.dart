@@ -78,7 +78,7 @@ void main() {
     addTearDown(tester.view.reset);
     debugDefaultTargetPlatformOverride = platform;
     final backend = FakeBackend()..updates = updates;
-    await pumpApp(tester, backend);
+    await pumpApp(tester, backend, openHistory: false);
     await settle(tester);
     return backend;
   }

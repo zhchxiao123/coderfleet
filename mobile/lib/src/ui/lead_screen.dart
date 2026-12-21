@@ -156,7 +156,7 @@ String leadTally(Iterable<LeadItem> list) {
 
 /// 领航's pages, in 柔卡 ([softTheme]): the page and every sheet and dialog it opens; the side menu keeps the App's own look.
 class LeadScreen extends StatelessWidget {
-  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.onWorkspace, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
+  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.onWorkspace, this.drawerBuilder, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
   /// The conversation list: a conversation opened from here is looked up in it, and the chat page reads its projects.
@@ -167,6 +167,7 @@ class LeadScreen extends StatelessWidget {
   /// What the workspace shows beside 领航: the rail page, the board and the context list. `settled` is false
   /// until the first request for the board has an answer (a board, a failure, or no 领航 on this backend).
   final void Function(Destination active, LeadBoard? board, Widget? contextList, bool settled)? onWorkspace;
+  final Widget Function(Destination active, LeadBoard? board, String channel, ValueChanged<Destination> select, ValueChanged<String> openChannel)? drawerBuilder;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -222,11 +223,21 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   Destination get _activeDestination =>
       _tab == '任务' ? Destination.tasks : _tab == '频道' ? Destination.channels : Destination.lead;
 
-  WorkspaceDrawer get _sidebar => WorkspaceDrawer(
-    feed: widget.feed, board: lead.view?.board, select: _select, channel: _channel,
-    active: _activeDestination,
-    openChannel: (id) => _navigate('对话', channel: id),
-  );
+  Widget get _sidebar => widget.screen.drawerBuilder?.call(
+        _activeDestination,
+        lead.view?.board,
+        _channel,
+        _select,
+        (id) => _navigate('对话', channel: id),
+      ) ??
+      WorkspaceDrawer(
+        feed: widget.feed,
+        board: lead.view?.board,
+        select: _select,
+        channel: _channel,
+        active: _activeDestination,
+        openChannel: (id) => _navigate('对话', channel: id),
+      );
 
   late String _selectedTask = widget.initialTask;
 
@@ -2907,14 +2918,6 @@ class _WatchRow extends StatelessWidget {
   final cut = note.indexOf(' · ');
   final head = cut < 0 ? note : note.substring(0, cut), detail = cut < 0 ? '' : note.substring(cut + 3);
   return (stopping ? '正在停下' : head, detail);
-}
-
-/// 我知道了: one tap, no confirmation; what it waves off comes back when something newer happens (the home list and 领航's list both use it).
-class DismissButton extends StatelessWidget {
-  const DismissButton({super.key, required this.onPressed});
-  final VoidCallback onPressed;
-  @override
-  Widget build(BuildContext context) => _RowButton(label: '我知道了', onPressed: onPressed);
 }
 
 /// A small outlined button at the end of a list row; null [onPressed] shows it greyed out.

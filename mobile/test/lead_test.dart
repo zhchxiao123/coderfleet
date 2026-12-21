@@ -34,8 +34,7 @@ Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester t
   final named = backend.seedLead();
   prepare?.call(backend, named);
   await pumpApp(tester, backend);
-  await tester.tap(find.byTooltip('领航'));
-  await settle(tester);
+  await workspacePage(tester, '领航');
   return (backend, named);
 }
 
@@ -1807,8 +1806,7 @@ void main() {
     final backend = FakeBackend();
     backend.seedLead();
     await pumpApp(tester, backend);
-    await tester.tap(find.byTooltip('领航'));
-    await settle(tester);
+    await workspacePage(tester, '领航');
     final box = find.widgetWithText(TextField, leadPlaceholder);
     expect(tester.takeException(), isNull);
     // Empty: no line of hints over the box (nor any room kept for one), the hint is one line, the clip and the button sit beside the words.
@@ -1835,8 +1833,7 @@ void main() {
         {'id': 'x$index', 'name': '另一个等你的对话 $index', 'projectId': 'p$index', 'account': 'claude-1', 'status': 'waiting', 'note': '有事要你定', 'at': ''},
     ]);
     await pumpApp(tester, backend);
-    await tester.tap(find.byTooltip('领航'));
-    await settle(tester);
+    await workspacePage(tester, '领航');
     // Nine conversations wait: counted in the bar, none of them on the page.
     expect(find.text('等你 9'), findsOneWidget);
     expect(find.textContaining('另一个等你的对话'), findsNothing);

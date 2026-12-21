@@ -81,7 +81,7 @@ void main() {
         ),
       );
       Rect hit(Finder finder) => tester.getRect(finder.hitTestable());
-      final back = find.byType(BackButton);
+      final menu = find.byTooltip('打开侧栏');
       final toggle = find.byType(SidebarToggle);
       Future<void> resize(double width) async {
         tester.view.physicalSize = Size(width, 650);
@@ -93,35 +93,29 @@ void main() {
       await tester.enterText(find.byType(TextField), '未发送');
       await settle(tester);
       final composer = tester.getRect(find.byType(TextField));
-      expect(hit(back).left, greaterThanOrEqualTo(78));
-      expect(hit(back).width, greaterThanOrEqualTo(44));
-      expect(hit(back).top, lessThan(52));
+      expect(hit(menu).left, greaterThanOrEqualTo(78));
+      expect(hit(menu).width, greaterThanOrEqualTo(44));
+      expect(hit(menu).top, lessThan(52));
       corner.value = Size.zero;
       await settle(tester);
-      expect(hit(back).left, lessThan(10));
+      expect(hit(menu).left, lessThan(10));
       expect(tester.getRect(find.byType(TextField)), composer);
       corner.value = const Size(96, 52);
       await resize(320);
-      expect(hit(back).left, greaterThanOrEqualTo(96));
+      expect(hit(menu).left, greaterThanOrEqualTo(96));
       expect(find.byTooltip('新对话').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('对话选项'));
       await settle(tester);
       expect(find.text('重命名'), findsOneWidget);
       await tester.tapAt(const Offset(100, 400));
       await settle(tester);
-      await tester.tap(back);
-      await settle(tester);
-      // Four actions on the compact history page need the row below the controls.
-      expect(hit(find.byTooltip('打开侧栏')).top, greaterThanOrEqualTo(52));
-      await tester.tap(find.byTooltip('打开侧栏'));
+      await tester.tap(menu);
       await settle(tester);
       expect(hit(find.byTooltip('收起侧栏')).left, greaterThanOrEqualTo(96));
       await tester.tap(find.byTooltip('收起侧栏'));
       await settle(tester);
-      await tester.tap(find.text(title));
-      await settle(tester);
       await resize(599);
-      expect(hit(back).left, greaterThanOrEqualTo(96));
+      expect(hit(menu).left, greaterThanOrEqualTo(96));
       await resize(600);
       expect(find.text('CF'), findsNothing);
       expect(hit(find.byTooltip('搜索对话')).top, greaterThanOrEqualTo(52));

@@ -188,12 +188,8 @@ void main() {
     expect(actions, [{'action':'done', 'id':'t1', 'checkCommit': true}]);
     expect(find.text('已完成'), findsOneWidget);
     await workspacePage(tester, '对话');
-    await tester.tap(find.text('领航派发'));
-    await settle(tester);
     expect(find.text('领航派发 · $title'), findsOneWidget);
-    await tester.tap(find.text('我发起的'));
-    await settle(tester);
-    expect(find.text('领航派发 · $title'), findsNothing);
+    expect(find.text('我发起的'), findsNothing);
     await teardown(tester);
   });
 
@@ -245,7 +241,7 @@ void main() {
 
     List<String> rows() =>
         tester.widgetList<Text>(find.textContaining('项目 · ')).map((e) => e.data!).toList();
-    await tap(find.byTooltip('领航'));
+    await workspacePage(tester, '领航');
     await tap(find.text('全部'));
     const orig = ['项目 · orbit-stopped', '项目 · tasks-only', '项目 · coderfleet'];
     expect(rows(), orig);

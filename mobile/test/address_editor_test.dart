@@ -33,7 +33,7 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final backend = FakeBackend(reachable: {lan, tunnel});
-    final state = await pumpApp(tester, backend);
+    final state = await pumpApp(tester, backend, openHistory: false);
     expect(state.client!.address, lan);
 
     await openEditor(tester);

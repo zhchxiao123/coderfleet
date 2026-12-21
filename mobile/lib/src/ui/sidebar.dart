@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../backend.dart';
+import '../clock.dart';
 import '../models.dart';
 import '../state.dart';
 import 'glass.dart';
@@ -1477,7 +1478,156 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
   }
 }
 
-/// Compact phone glass drawer (<600pt).
+/// The section a conversation is listed under, by 轮到谁 as on the desktop: what waits for the user, what is at work, the rest by day.
+String conversationDateSection(Conversation conversation, DateTime now) {
+  if (conversation.waits) return '等你回';
+  if (conversation.working) return '在跑';
+  final local = wallTime(conversation.updatedAt), today = wallDay(wallTime(now));
+  if (!local.isBefore(today)) return '今天';
+  if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
+  return '更早';
+}
+
+/// Where a conversation runs: its project, and which account when the project holds several.
+String conversationPlace(Project? project, Conversation conversation) {
+  if (project == null) return conversation.projectId;
+  final account = project.accounts.length > 1 ? project.account(conversation.account) : null;
+  return account == null ? project.name : '${project.name} · ${account.shortType}';
+}
+
+/// A spinner at the end of a list that has more: `onShown` runs when it scrolls into view.
+class LoadMoreSpinner extends StatefulWidget {
+  const LoadMoreSpinner({super.key, required this.onShown});
+  final VoidCallback onShown;
+  @override
+  State<LoadMoreSpinner> createState() => _LoadMoreSpinnerState();
+}
+
+class _LoadMoreSpinnerState extends State<LoadMoreSpinner> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onShown();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))),
+      );
+}
+
+/// Shared compact timeline row used by both the phone glass drawer and the tablet context list.
+class ConversationTimelineTile extends StatelessWidget {
+  const ConversationTimelineTile({
+    super.key,
+    required this.item,
+    required this.place,
+    required this.selected,
+    required this.onTap,
+    this.onDismiss,
+    this.surfaceSelection = false,
+  });
+
+  final Conversation item;
+  final String place;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onDismiss;
+  /// True on tablets (white card over the tinted list pane); false in the phone drawer (soft accent fill).
+  final bool surfaceSelection;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final dot = item.waits ? p.amber : item.working ? p.accent : null;
+    final statusColor = item.waits ? p.amber : item.working ? p.accent : null;
+    final statusText = (item.waits || item.working) ? item.standing : '';
+    final placeText = item.schedule.isEmpty ? place : '$place · ${item.schedule}';
+    return Material(
+      color: selected ? (surfaceSelection ? p.surface : p.accent.withValues(alpha: .10)) : Colors.transparent,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (dot != null) ...[
+                    Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+                    const SizedBox(width: 7),
+                  ],
+                  Expanded(
+                    child: Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? p.accent : p.text,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(relativeTime(item.updatedAt), style: TextStyle(fontSize: 11, color: p.text3)),
+                ],
+              ),
+              const SizedBox(height: 2.5),
+              Row(
+                children: [
+                  if (item.dispatched) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 5),
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+                      decoration: BoxDecoration(color: p.fill, borderRadius: BorderRadius.circular(5)),
+                      child: Text('领航', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: p.text2)),
+                    ),
+                  ],
+                  if (statusText.isNotEmpty && statusColor != null) ...[
+                    Text(statusText, style: TextStyle(fontSize: 11.5, color: statusColor, fontWeight: FontWeight.w600)),
+                    Text(' · ', style: TextStyle(fontSize: 11.5, color: p.text3)),
+                  ],
+                  if (item.schedule.isNotEmpty) ...[
+                    Icon(Icons.alarm, size: 12, color: p.text3, semanticLabel: '定时开的'),
+                    const SizedBox(width: 3),
+                  ],
+                  Expanded(
+                    child: Text(
+                      placeText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: p.text3),
+                    ),
+                  ),
+                  if (onDismiss != null) DismissButton(onPressed: onDismiss!),
+                ],
+              ),
+              if (item.taskTitle.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 1.5),
+                  child: Text(
+                    '${item.dispatched ? '领航派发' : '关联任务'} · ${item.taskTitle}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.accent),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact phone glass drawer (<600pt): streamlined workspace navigation + live conversation timeline directly below.
 class WorkspaceDrawer extends StatefulWidget {
   const WorkspaceDrawer({
     super.key,
@@ -1487,6 +1637,13 @@ class WorkspaceDrawer extends StatefulWidget {
     this.board,
     this.channel = '',
     this.active = Destination.history,
+    this.activeConversationId,
+    this.onOpenConversation,
+    this.onCompose,
+    this.projectScope = '',
+    this.onProjectScopeChanged,
+    this.onDismiss,
+    this.onArchive,
   });
   final ConversationFeed feed;
   final ValueChanged<Destination> select;
@@ -1494,6 +1651,13 @@ class WorkspaceDrawer extends StatefulWidget {
   final Destination active;
   final String channel;
   final LeadBoard? board;
+  final String? activeConversationId;
+  final ValueChanged<Conversation>? onOpenConversation;
+  final VoidCallback? onCompose;
+  final String projectScope;
+  final ValueChanged<String>? onProjectScopeChanged;
+  final ValueChanged<Conversation>? onDismiss;
+  final VoidCallback? onArchive;
 
   @override
   State<WorkspaceDrawer> createState() => _WorkspaceDrawerState();
@@ -1501,6 +1665,7 @@ class WorkspaceDrawer extends StatefulWidget {
 
 class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
   LeadBoard? board;
+  late String _projectScope = widget.projectScope;
 
   @override
   void initState() {
@@ -1522,6 +1687,38 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
   void didUpdateWidget(WorkspaceDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.board != null) board = widget.board;
+    if (widget.projectScope != oldWidget.projectScope) _projectScope = widget.projectScope;
+  }
+
+  Future<void> _pickProject(BuildContext context) async {
+    final eligible = widget.feed.projects.where((item) => item.canChat).toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: Icon(_projectScope.isEmpty ? Icons.check : Icons.layers_outlined),
+              title: const Text('全部项目'),
+              onTap: () => Navigator.pop(sheet, ''),
+            ),
+            for (final item in eligible)
+              ListTile(
+                leading: Icon(_projectScope == item.id ? Icons.check : Icons.folder_outlined),
+                title: Text(item.name),
+                onTap: () => Navigator.pop(sheet, item.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _projectScope = picked);
+      widget.onProjectScopeChanged?.call(picked);
+    }
   }
 
   @override
@@ -1536,130 +1733,407 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
     }
 
     final pending = data?.tasks.where((t) => t.needsDecision || t.status == 'wait').length ?? 0;
-    final offline = feed.loaded && feed.error != null;
     final pins = data?.channels.where((c) => c.pinned).toList() ?? [];
     final selectedPin = active == Destination.lead && pins.any((c) => c.id == widget.channel);
-    Widget link(IconData icon, String name, Destination to, {String? channel}) => ListTile(
+
+    Widget link(IconData icon, String name, Destination to) => ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       minLeadingWidth: 24,
       horizontalTitleGap: 12,
-      minTileHeight: 46,
-      selected: selectedPin ? channel == widget.channel : channel == null && active == to,
+      minTileHeight: 42,
+      selected: !selectedPin && active == to,
       selectedColor: p.accent,
       selectedTileColor: p.accent.withValues(alpha: .10),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      leading: SizedBox(width: 24, child: Icon(icon, size: 21)),
+      leading: SizedBox(width: 24, child: Icon(icon, size: 20)),
       title: Text(
         name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
       ),
       trailing: to == Destination.tasks && pending > 0
           ? Badge(backgroundColor: p.amber.withValues(alpha: .15), textColor: p.amber, label: Text('$pending'))
           : null,
-      onTap: () {
-        if (channel == null) return go(to);
-        Navigator.pop(context);
-        widget.openChannel(channel);
-      },
+      onTap: () => go(to),
     );
-    final content = SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Column(
-          children: [
-            Padding(
-              padding: EdgeInsets.only(
-                top: 4, bottom: 4,
-                left: max(0, WindowControls.of(context).width - MediaQuery.paddingOf(context).left - 4),
-              ),
+
+    Widget managePill(IconData icon, String name, Destination to) {
+      final selected = active == to;
+      return Expanded(
+        child: Material(
+          color: selected ? p.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(9),
+            onTap: () => go(to),
+            child: SizedBox(
+              height: 36,
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const SidebarButton(close: true),
-                  const SizedBox(width: 4),
-                  const Expanded(
+                  Icon(icon, size: 15, color: selected ? p.accent : p.text2),
+                  const SizedBox(width: 5),
+                  Flexible(
                     child: Text(
-                      'CoderFleet',
+                      name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '搜索对话',
-                    onPressed: () => go(Destination.search),
-                    icon: const Icon(CupertinoIcons.search),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                primary: false,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                children: [
-                  link(CupertinoIcons.sparkles, '领航', Destination.lead),
-                  link(CupertinoIcons.bubble_left_bubble_right, '对话', Destination.history),
-                  link(CupertinoIcons.checkmark_square, '任务', Destination.tasks),
-                  link(CupertinoIcons.number, '频道', Destination.channels),
-                  link(CupertinoIcons.clock, '定时', Destination.schedules),
-                  if (manage) ...[
-                    const Divider(height: 32),
-                    link(CupertinoIcons.cube, '项目', Destination.projects),
-                    link(CupertinoIcons.person_2, '账号', Destination.accounts),
-                    link(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
-                  ],
-                  if (pins.isNotEmpty) ...[
-                    const Divider(height: 32),
-                    Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Text('置顶频道', style: TextStyle(color: p.text3, fontSize: 13)),
-                    ),
-                    for (final c in pins)
-                      link(
-                        c.automatic ? CupertinoIcons.folder : CupertinoIcons.number,
-                        c.name,
-                        Destination.lead,
-                        channel: c.id,
-                      ),
-                  ],
-                ],
-              ),
-            ),
-            const Divider(),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-              minLeadingWidth: 24,
-              horizontalTitleGap: 12,
-              leading: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(CupertinoIcons.rectangle_stack, color: p.text),
-                  Positioned(
-                    right: -3,
-                    bottom: -2,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: offline ? p.amber : p.green,
-                        shape: BoxShape.circle,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? p.accent : p.text2,
                       ),
                     ),
                   ),
                 ],
               ),
-              title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                '${manage ? '完整管理' : '仅对话'}${offline ? ' · 连接异常' : ''}',
-                style: TextStyle(color: offline ? p.amber : p.text2, fontSize: 12),
-              ),
-              trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
-              onTap: () => go(Destination.servers),
             ),
-          ],
+          ),
         ),
+      );
+    }
+
+    final content = SafeArea(
+      child: ListenableBuilder(
+        listenable: feed,
+        builder: (context, _) {
+          final offline = feed.loaded && feed.error != null;
+          final scoped = _projectScope.isEmpty
+              ? feed.conversations
+              : feed.conversations.where((c) => c.projectId == _projectScope).toList();
+          final scopeName = _projectScope.isEmpty ? '全部项目' : (feed.project(_projectScope)?.name ?? _projectScope);
+          final now = currentTime();
+          final sectionCounts = <String, int>{};
+          for (final item in scoped) {
+            final sec = conversationDateSection(item, now);
+            sectionCounts[sec] = (sectionCounts[sec] ?? 0) + 1;
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Column(
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: 4,
+                    bottom: 4,
+                    left: max(0, WindowControls.of(context).width - MediaQuery.paddingOf(context).left - 4),
+                  ),
+                  child: Row(
+                    children: [
+                      const SidebarButton(close: true),
+                      const SizedBox(width: 4),
+                      const Expanded(
+                        child: Text(
+                          'CoderFleet',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '搜索对话',
+                        onPressed: () => go(Destination.search),
+                        icon: Icon(iosGlass(context) ? CupertinoIcons.search : Icons.search),
+                      ),
+                      IconButton(
+                        tooltip: '新对话',
+                        onPressed: () {
+                          Navigator.pop(context);
+                          if (widget.onCompose != null) {
+                            widget.onCompose!();
+                          } else {
+                            widget.select(Destination.compose);
+                          }
+                        },
+                        icon: const Icon(CupertinoIcons.square_pencil),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    primary: false,
+                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
+                    itemCount: 1 +
+                        (!feed.loaded || (scoped.isEmpty && !feed.hasMore)
+                            ? 1
+                            : scoped.length + (feed.hasMore ? 1 : 0)) +
+                        (manage ? 1 : 0),
+                    itemBuilder: (ctx, index) {
+                      if (index == 0) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            link(CupertinoIcons.sparkles, '领航', Destination.lead),
+                            link(CupertinoIcons.checkmark_square, '任务', Destination.tasks),
+                            link(CupertinoIcons.number, '频道', Destination.channels),
+                            link(CupertinoIcons.clock, '定时', Destination.schedules),
+                            if (manage)
+                              Container(
+                                margin: const EdgeInsets.only(top: 6),
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(color: p.fill, borderRadius: BorderRadius.circular(12)),
+                                child: Row(
+                                  children: [
+                                    managePill(CupertinoIcons.cube, '项目', Destination.projects),
+                                    managePill(CupertinoIcons.person_2, '账号', Destination.accounts),
+                                    managePill(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
+                                  ],
+                                ),
+                              ),
+                            if (pins.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final c in pins) ...[
+                                        Material(
+                                          color: selectedPin && c.id == widget.channel
+                                              ? p.accent.withValues(alpha: .12)
+                                              : p.fill,
+                                          borderRadius: BorderRadius.circular(15),
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(15),
+                                            onTap: () {
+                                              Navigator.pop(context);
+                                              widget.openChannel(c.id);
+                                            },
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    c.automatic ? CupertinoIcons.folder : CupertinoIcons.number,
+                                                    size: 13,
+                                                    color: selectedPin && c.id == widget.channel ? p.accent : p.text2,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    c.name,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight: selectedPin && c.id == widget.channel
+                                                          ? FontWeight.w600
+                                                          : FontWeight.w500,
+                                                      color: selectedPin && c.id == widget.channel ? p.accent : p.text2,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            const Divider(height: 18),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 0, 2, 4),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    '对话',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text2),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                    decoration: BoxDecoration(color: p.fill, borderRadius: BorderRadius.circular(99)),
+                                    child: Text('${scoped.length}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.text3)),
+                                  ),
+                                  const Spacer(),
+                                  Material(
+                                    color: _projectScope.isEmpty ? p.fill : p.accent.withValues(alpha: .12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () => unawaited(_pickProject(context)),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(maxWidth: 124),
+                                              child: Text(
+                                                scopeName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: _projectScope.isEmpty ? FontWeight.w500 : FontWeight.w600,
+                                                  color: _projectScope.isEmpty ? p.text2 : p.accent,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Icon(
+                                              CupertinoIcons.chevron_down,
+                                              size: 11,
+                                              color: _projectScope.isEmpty ? p.text3 : p.accent,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      final convCount = (!feed.loaded || (scoped.isEmpty && !feed.hasMore))
+                          ? 1
+                          : scoped.length + (feed.hasMore ? 1 : 0);
+                      if (index == 1 + convCount) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              Navigator.pop(context);
+                              if (widget.onArchive != null) {
+                                widget.onArchive!();
+                              } else {
+                                widget.select(Destination.archive);
+                              }
+                            },
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line, width: .5))),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.archive_outlined, size: 15, color: p.text2),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '已归档对话',
+                                      style: TextStyle(fontSize: 12.5, color: p.text2, fontWeight: FontWeight.w500),
+                                    ),
+                                  ),
+                                  Icon(CupertinoIcons.chevron_right, size: 13, color: p.text3),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      final convIndex = index - 1;
+                      if (!feed.loaded) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+                          child: Center(
+                            child: feed.error != null
+                                ? Text(feed.error!, style: TextStyle(color: p.text3, fontSize: 12.5))
+                                : const CircularProgressIndicator.adaptive(),
+                          ),
+                        );
+                      }
+                      if (scoped.isEmpty && !feed.hasMore) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+                          child: Center(
+                            child: Text('暂无对话', style: TextStyle(color: p.text3, fontSize: 13)),
+                          ),
+                        );
+                      }
+                      if (convIndex == scoped.length) return LoadMoreSpinner(onShown: feed.loadMore);
+                      final item = scoped[convIndex];
+                      final sec = conversationDateSection(item, now);
+                      final first = convIndex == 0 || conversationDateSection(scoped[convIndex - 1], now) != sec;
+                      final selected = active == Destination.history &&
+                          widget.activeConversationId != null &&
+                          widget.activeConversationId == item.id;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (first)
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(8, convIndex == 0 ? 4 : 11, 8, 4),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    sec,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${sectionCounts[sec] ?? 0}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: (item.waits ? p.amber : item.working ? p.accent : p.text3)
+                                          .withValues(alpha: .72),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ConversationTimelineTile(
+                            item: item,
+                            place: conversationPlace(feed.project(item.projectId), item),
+                            selected: selected,
+                            onTap: () {
+                              Navigator.pop(context);
+                              widget.onOpenConversation?.call(item);
+                            },
+                            onDismiss: widget.onDismiss != null && item.waits && item.reminder.isNotEmpty
+                                ? () => widget.onDismiss!(item)
+                                : null,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                const Divider(),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                  minLeadingWidth: 24,
+                  horizontalTitleGap: 12,
+                  leading: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(CupertinoIcons.rectangle_stack, color: p.text),
+                      Positioned(
+                        right: -3,
+                        bottom: -2,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: offline ? p.amber : p.green,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    '${manage ? '完整管理' : '仅对话'}${offline ? ' · 连接异常' : ''}',
+                    style: TextStyle(color: offline ? p.amber : p.text2, fontSize: 12),
+                  ),
+                  trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
+                  onTap: () => go(Destination.servers),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
     return Drawer(

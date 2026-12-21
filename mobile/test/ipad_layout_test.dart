@@ -253,7 +253,7 @@ void main() {
     expect(find.byType(WorkspaceRail), findsNothing);
     expect(find.byTooltip('收起侧栏'), findsNothing);
     await workspacePage(tester, '对话');
-    expect(find.byTooltip('定时'), findsOneWidget);
+    expect(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('定时')), findsOneWidget);
     await teardown(tester);
   });
 
@@ -296,5 +296,50 @@ void main() {
 
     await teardown(tester);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('iPhone drawer embeds live conversation list with project filter and no 对话 menu item', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()
+      ..conversation('coderfleet', '排查移动端抽屉')
+      ..conversation('reminis-app', '整理 iPad 布局');
+    await pumpApp(tester, fake, openHistory: false);
+
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    final drawer = find.byType(WorkspaceDrawer);
+    expect(drawer, findsOneWidget);
+    // Primary nav omits 对话; chat-only connection hides management shortcuts.
+    expect(find.descendant(of: drawer, matching: find.widgetWithText(ListTile, '对话')), findsNothing);
+    for (final label in ['领航', '任务', '频道', '定时']) {
+      expect(find.descendant(of: drawer, matching: find.widgetWithText(ListTile, label)), findsOneWidget);
+    }
+    for (final label in ['项目', '账号', '设置']) {
+      expect(find.descendant(of: drawer, matching: find.text(label)), findsNothing);
+    }
+
+    // No origin filter tabs; live conversations appear directly below the 对话 header + project filter.
+    expect(find.descendant(of: drawer, matching: find.text('我发起的')), findsNothing);
+    expect(find.descendant(of: drawer, matching: find.text('全部项目')), findsOneWidget);
+    expect(find.descendant(of: drawer, matching: find.text('排查移动端抽屉')), findsOneWidget);
+    expect(find.descendant(of: drawer, matching: find.text('整理 iPad 布局')), findsOneWidget);
+
+    // Project filter narrows the list without closing the drawer.
+    await tester.tap(find.descendant(of: drawer, matching: find.text('全部项目')));
+    await settle(tester, 3);
+    await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('coderfleet')));
+    await settle(tester, 3);
+    expect(drawer, findsOneWidget);
+    expect(find.descendant(of: drawer, matching: find.text('排查移动端抽屉')), findsOneWidget);
+    expect(find.descendant(of: drawer, matching: find.text('整理 iPad 布局')), findsNothing);
+
+    // Tapping a conversation closes the drawer and opens the thread.
+    await tester.tap(find.descendant(of: drawer, matching: find.text('排查移动端抽屉')));
+    await settle(tester);
+    expect(find.byType(WorkspaceDrawer), findsNothing);
+    expect(find.text('排查移动端抽屉'), findsOneWidget);
+    await teardown(tester);
   });
 }

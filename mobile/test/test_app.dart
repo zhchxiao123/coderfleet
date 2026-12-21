@@ -94,10 +94,11 @@ Future<void> workspacePage(WidgetTester tester, String name) async {
     }
   }
   final open = find.byTooltip('打开侧栏');
-  if (open.evaluate().isNotEmpty) {
+  if (find.byType(WorkspaceDrawer).evaluate().isEmpty && open.evaluate().isNotEmpty) {
     await tester.tap(open);
     await settle(tester);
   }
-  await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text(name)));
+  if (name == '对话') return;
+  await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text(name)).first);
   await settle(tester);
 }

@@ -23,8 +23,7 @@ FakeBackend withAccounts() => FakeBackend()
   ..projects[0]['defaultAccount'] = 'claude-a';
 
 Future<void> openSchedules(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('schedules')));
-  await settle(tester);
+  await workspacePage(tester, '定时');
 }
 
 /// A row of the list opens that 定时's own screen.

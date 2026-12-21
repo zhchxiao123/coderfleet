@@ -681,6 +681,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     screen = LeadScreen(
       key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
       initialPage: page, initialChannel: channel, select: _select,
+      drawerBuilder: (active, board, ch, sel, openCh) => _Covering(
+        child: _ListPresence(
+          onShown: _listPresence,
+          always: true,
+          child: _menu(current, active: active, board: board, channel: ch, select: sel, openChannel: openCh),
+        ),
+      ),
       onWorkspace: (active, board, contextList, settled) {
         if (mounted && _section == screen) {
           _railState.value = (active: active, board: board ?? _railState.value.board);
@@ -919,7 +926,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                           final item = items[i];
                           return _Row(
                             conversation: item,
-                            project: _place(current.project(item.projectId), item),
+                            project: conversationPlace(current.project(item.projectId), item),
                             onTap: () {
                               Navigator.pop(sheet);
                               _returnToChat();
@@ -1089,10 +1096,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                               padding: const EdgeInsets.fromLTRB(8, 6, 8, 16),
                               itemCount: scoped.length + (current.hasMore ? 1 : 0),
                               itemBuilder: (ctx, index) {
-                                if (index == scoped.length) return _More(onShown: current.loadMore);
+                                if (index == scoped.length) return LoadMoreSpinner(onShown: current.loadMore);
                                 final item = scoped[index];
-                                final sec = _dateSection(item, now);
-                                final first = index == 0 || _dateSection(scoped[index - 1], now) != sec;
+                                final sec = conversationDateSection(item, now);
+                                final first = index == 0 || conversationDateSection(scoped[index - 1], now) != sec;
                                 final selected = _active != null && _activeId == item.id;
                                 final dot = item.waits ? p.amber : item.working ? p.accent : null;
                                 return Column(
@@ -1147,7 +1154,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
-                                                _place(current.project(item.projectId), item),
+                                                conversationPlace(current.project(item.projectId), item),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(fontSize: 11.5, color: p.text3),
@@ -1201,12 +1208,45 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }));
   }
 
-  WorkspaceDrawer _menu(ConversationFeed current, {Destination active = Destination.history}) => WorkspaceDrawer(
-    active: active,
-    feed:current, select:_select, openChannel:(id)=>_lead('',Destination.lead,id),
-  );
+  WorkspaceDrawer _menu(
+    ConversationFeed current, {
+    Destination active = Destination.history,
+    LeadBoard? board,
+    String channel = '',
+    ValueChanged<Destination>? select,
+    ValueChanged<String>? openChannel,
+  }) {
+    return WorkspaceDrawer(
+      active: active,
+      board: board ?? _railState.value.board,
+      channel: channel,
+      feed: current,
+      select: select ?? _select,
+      openChannel: openChannel ?? (id) => _lead('', Destination.lead, id),
+      activeConversationId: _section == null && _active != null ? _activeId : null,
+      onOpenConversation: (conv) {
+        _returnToChat();
+        _open(conversation: conv);
+      },
+      onCompose: () {
+        _returnToChat();
+        unawaited(_newChat());
+      },
+      projectScope: _projectScope,
+      onProjectScopeChanged: (id) {
+        if (mounted) setState(() => _projectScope = id);
+      },
+      onDismiss: (conv) => unawaited(_dismiss(conv)),
+      onArchive: current.client.canManage
+          ? () {
+              _returnToChat();
+              unawaited(_archive());
+            }
+          : null,
+    );
+  }
 
-  /// The phone's drawer (built only while open) shows the list's counts: open, it keeps the list asking.
+  /// The phone's drawer (built only while open) shows the live conversation timeline: open, it keeps the list asking.
   Widget _drawer(ConversationFeed current) => _Covering(child: _ListPresence(onShown: _listPresence, always: true, child: _menu(current)));
 
   void _select(Destination destination) {
@@ -1474,16 +1514,16 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             itemCount: list.length + (current.hasMore ? 1 : 0),
                             itemBuilder: (context, index) {
                               // The row after the last conversation: reaching it asks for the next page.
-                              if (index == list.length) return _More(onShown: current.loadMore);
+                              if (index == list.length) return LoadMoreSpinner(onShown: current.loadMore);
                               final item = list[index], now = currentTime();
-                              final section = _dateSection(item, now), first = index == 0 || _dateSection(list[index - 1], now) != section;
+                              final section = conversationDateSection(item, now), first = index == 0 || conversationDateSection(list[index - 1], now) != section;
                               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 if (first)
                                   Padding(padding: EdgeInsets.fromLTRB(16, index == 0 ? 8 : 20, 16, 4),
                                       child: Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: item.waits ? palette.amber : palette.text3)))
                                 else
                                   Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
-                                _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item),
+                                _Row(conversation: item, project: conversationPlace(current.project(item.projectId), item), onTap: () => _open(conversation: item),
                                     onDismiss: item.waits && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
                               ]);
                             })))),
@@ -1491,35 +1531,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             }),
     );
   }
-}
-
-/// A spinner at the end of a list that has more: `onShown` runs when it scrolls into view.
-class _More extends StatefulWidget {
-  const _More({required this.onShown});
-  final VoidCallback onShown;
-  @override
-  State<_More> createState() => _MoreState();
-}
-
-class _MoreState extends State<_More> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onShown(); });
-  }
-
-  @override
-  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))));
-}
-
-/// The section a conversation is listed under, by 轮到谁 as on the desktop: what waits for the user, what is at work, the rest by day.
-String _dateSection(Conversation conversation, DateTime now) {
-  if (conversation.waits) return '等你回';
-  if (conversation.working) return '在跑';
-  final local = wallTime(conversation.updatedAt), today = wallDay(wallTime(now));
-  if (!local.isBefore(today)) return '今天';
-  if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
-  return '更早';
 }
 
 /// One conversation: its name and time, the line its latest answer ended on, then its state (in words) and project.
@@ -1569,13 +1580,6 @@ class _Row extends StatelessWidget {
       ]),
     ));
   }
-}
-
-/// Where a conversation runs: its project, and which account when the project holds several.
-String _place(Project? project, Conversation conversation) {
-  if (project == null) return conversation.projectId;
-  final account = project.accounts.length > 1 ? project.account(conversation.account) : null;
-  return account == null ? project.name : '${project.name} · ${account.shortType}';
 }
 
 /// Which of the project's accounts a new conversation is with; the one used last comes checked.

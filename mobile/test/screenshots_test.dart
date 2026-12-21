@@ -46,10 +46,9 @@ void main() {
       await screenshot(tester, '$out/$name-5-tool.png');
       await tester.tapAt(const Offset(200, 80));
       await settle(tester, 2);
-      await tester.pageBack();
-      await settle(tester, 2);
+      await workspacePage(tester, '对话');
 
-      await tester.tap(find.byTooltip('新对话'));
+      await tester.tap(find.byTooltip('新对话').last);
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-6-project-picker.png');
       await tester.tap(find.text('coderfleet').last);
@@ -65,8 +64,7 @@ void main() {
 
       final lead = FakeBackend()..seedLead();
       await pumpApp(tester, lead, mode: mode);
-      await tester.tap(find.byTooltip('领航'));
-      await settle(tester);
+      await workspacePage(tester, '领航');
       await screenshot(tester, '$out/$name-8-lead.png');
       // 等你 · 在跑's sheet: what waits, one tap each, and what runs.
       await tester.tap(find.text('等你 3'));
@@ -126,8 +124,7 @@ void main() {
       backend.schedules.add({'id': 's3', 'title': '回头看修好没有', 'projectId': on['projectId'], 'account': '', 'prompt': '看看刚才列出的问题修好没有，没修好就接着修', 'rule': {'kind': 'once', 'at': at},
         'label': '一次', 'job': false, 'merge': false, 'enabled': true, 'busy': false, 'conversationId': on['id'], 'nextAt': at, 'last': null, 'runs': [], 'summary': ['什么时候：一次']});
       await pumpApp(tester, backend, mode: mode);
-      await tester.tap(find.byIcon(Icons.alarm).first);
-      await settle(tester);
+      await workspacePage(tester, '定时');
       await screenshot(tester, '$out/$name-13-schedules.png');
       await tester.tap(find.text('审查打开的 PR，列出问题和建议'));
       await settle(tester);
