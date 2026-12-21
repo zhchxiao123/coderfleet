@@ -125,7 +125,11 @@
     if (!Number.isFinite(at)) return '';
     const zone = { timeZone: CF.timeZone.current() };
     const time = new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, ...zone });
-    if (at - Date.now() < 20 * 3600_000) return time + ' 重置';
+    const hours = (at - Date.now()) / 3600_000;
+    if (hours >= 7 * 24 || hours < 0) {
+      return new Date(at).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', ...zone }) + ' ' + time + ' 重置';
+    }
+    if (hours < 20) return time + ' 重置';
     return new Date(at).toLocaleDateString('zh-CN', { weekday: 'short', ...zone }) + ' ' + time + ' 重置';
   };
   const level = used => used >= 90 ? '.red' : used >= 75 ? '.amber' : '';
@@ -133,6 +137,7 @@
     unauthorized: '登录已过期，重新登录后才能查额度', no_credentials: '还没有登录', rate_limited: '额度查询太频繁，稍后再试', network_error: '容器里连不上额度接口',
     no_running_container: '启动这个账号的一个项目后显示额度', probe_failed: '容器里的额度查询没有跑起来',
     token_stale: '下次对话时更新额度',
+    usage_unavailable: '这个账号没有返回套餐额度',
   };
   /** Trying again cannot help these: the account has to be started or signed in first. */
   const USAGE_NEEDS_ACTION = new Set(['unauthorized', 'no_credentials', 'no_running_container', 'token_stale']);
@@ -143,7 +148,7 @@
   const poolMatches = (pool, model) => Boolean(model)
     && (pool.prefixes?.length ? pool.prefixes : [pool.id]).some(prefix => model.startsWith(prefix));
   const poolPeak = pool => Math.max(pool.used, pool.sevenDay?.used ?? -1);
-  /** What an account's usage is measured in: Antigravity's pools (5h + weekly per model family), else the two windows. */
+  /** Labelled pools (Grok, Antigravity) or the fixed windows. */
   const windows = usage => usage?.pools ? usage.pools.flatMap(poolWindows)
     : [['5 小时', usage?.fiveHour], ['本周', usage?.sevenDay]].filter(([, value]) => value);
 

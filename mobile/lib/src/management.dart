@@ -73,6 +73,7 @@ String usageProblem(String error) =>
       'no_running_container': '启动这个账号的一个项目后显示额度',
       'probe_failed': '容器里的额度查询没有跑起来',
       'token_stale': '下次对话时更新额度',
+      'usage_unavailable': '这个账号没有返回套餐额度',
     }[error] ??
     (RegExp(r'^http_\d+$').hasMatch(error) ? '额度没查到（额度接口返回 ${error.substring(5)}）' : '额度没查到（$error）');
 
@@ -92,8 +93,11 @@ String resetLabel(String? iso) {
   final at = DateTime.tryParse(iso ?? '');
   if (at == null) return '';
   final wall = wallTime(at);
-  final weekday = at.difference(currentTime()).inHours < 20 ? '' : '周${"一二三四五六日"[wall.weekday - 1]} ';
-  return '$weekday${wall.toString().substring(11, 16)} 重置';
+  final delta = at.difference(currentTime());
+  final time = wall.toString().substring(11, 16);
+  if (delta.inDays >= 7 || delta.isNegative) return '${wall.month}月${wall.day}日 $time 重置';
+  if (delta.inHours < 20) return '$time 重置';
+  return '周${"一二三四五六日"[wall.weekday - 1]} $time 重置';
 }
 
 String usageLabel(Json account) {

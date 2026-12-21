@@ -359,7 +359,7 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     }],
     ['POST', /^accounts\/([\w-]+)\/usage$/, async (_request, [name]) => {
       const item = account(name as string);
-      if (!usageSupported(item)) throw new HttpError(400, '只有登录的 Claude Code、Codex 和 Antigravity 账号有套餐额度');
+      if (!usageSupported(item)) throw new HttpError(400, '只有在容器里登录的 Claude Code、Codex、Antigravity 和 Grok Build 账号可以查询套餐额度');
       try { return await usage.refresh(item, readWorkspace(workspace).projects); } catch (error) {
         if (error instanceof NoContainerError) throw new HttpError(409, '先启动这个账号的一个项目，额度要从它的容器里查询');
         throw error;
