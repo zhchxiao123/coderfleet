@@ -1,5 +1,5 @@
 // Run a second development desktop with its own loopback backend and no Mac Docker.
-// See docs/multi-host.md. Only "link" contacts the explicitly named SSH host.
+// See docs/multi-host.md. Only "link" and "stop-pull" contact the explicitly named SSH host.
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -72,12 +72,72 @@ async function api(config, path, body) {
   return path === 'shutdown' ? undefined : res.json();
 }
 
-async function link(config) {
+function trialSSH() {
   if (target !== validateTarget({ host: target || '' }).host) throw Error('SSH 目标不能包含空白字符');
   const args = ['-S', 'none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ExitOnForwardFailure=yes',
     '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=15'];
   const shell = (cmd, input, extra = []) => execFileSync('ssh', [...args, '-T', ...extra, target, 'set -eu; umask 077; ' + cmd],
     { input, stdio: ['pipe', 'pipe', 'inherit'], timeout: 300000 }).toString().trim();
+  const id = createHash('sha256').update(target).digest('hex').slice(0, 16);
+  return { args, shell, id, path: join(profile, 'site-' + id + '.json') };
+}
+
+function readSite(path) {
+  const site = read(path);
+  if (site.target !== target || !/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(site.dir) ||
+      site.dir.includes('/../') || !Number.isInteger(site.port)) throw Error('试用机记录异常。');
+  return site;
+}
+
+// Recovery for Linux trials predating operation cancellation. Never accept a PID, command or
+// arbitrary path from the UI. Require a fresh controller result and an exact operation ID.
+async function stopPull(config) {
+  const { shell, path } = trialSSH();
+  if (!existsSync(path)) throw Error('找不到这个 SSH 目标的试用记录，请使用接入时的目标。');
+  const site = readSite(path);
+  if ((site.system ?? 'Linux') !== 'Linux') throw Error('仅支持 Linux 试用执行机。');
+  const [, , , , flag, confirmed] = process.argv;
+  if (process.argv.length !== 4 && (process.argv.length !== 6 || flag !== '--confirm' || !confirmed)) {
+    throw Error('用法：try-fleet.mjs stop-pull user@host [--confirm 操作编号]');
+  }
+  const probe = readFileSync(join(root, 'scripts/trial-pull.py'));
+  const inspect = data => shell('cd ' + site.dir + ' && python3 - ' + Buffer.from(JSON.stringify(data)).toString('base64'), probe);
+  const host = inspect({});
+  if (!/^[a-zA-Z0-9_-]+$/.test(host)) throw Error('执行机身份异常。');
+  const active = (await api(config, 'operations')).filter(op =>
+    op.hostId === host && op.availability === 'online' && op.kind === 'pull' && op.status === 'running');
+  if (active.length !== 1) throw Error('未找到唯一的在线 Worker 镜像下载，请核对后台任务。');
+  const id = active[0].id;
+  if (!/^[0-9a-f-]{36}$/.test(id) || (confirmed && confirmed !== id)) throw Error('下载任务已变更，未执行停止。');
+  const query = () => api(config, 'operations/' + id + '?hostId=' + host);
+  const op = await query();
+  if (op.id !== id || op.status !== 'running' || op.kind !== 'pull') throw Error('下载已结束或状态已变更。');
+  if (op.cancellable !== undefined) throw Error('执行端支持取消，请在后台任务中操作。');
+  const request = (await api(config, 'hosts/' + host + '/requests')).find(r =>
+    r.status === 'running' && r.operation === id && r.kind === 'image' && r.method === 'POST');
+  if (!request) throw Error('还没有匹配的运行回执，请等待执行机同步。');
+  const cmd = op.output.split('\n').filter(line => line.startsWith('$ docker ')).at(-1);
+  const match = /^\$ docker pull --platform (linux\/(?:amd64|arm64)) ([\w./:-]+)$/.exec(cmd || '');
+  if (!match) throw Error('无法确认 Docker 命令，未执行停止。');
+  const [, platform, image] = match;
+  const pid = inspect({ host, id, request: request.id, platform, image, stop: !!confirmed });
+  console.log(target, image, '任务', id, 'Docker PID', pid);
+  if (!confirmed) {
+    console.log('只读核对完成。确认停止这条下载及其自动重试时运行');
+    console.log('node scripts/try-fleet.mjs stop-pull ' + target + ' --confirm ' + id);
+    return;
+  }
+  for (let i = 0; i < 10; i++) {
+    const result = await query();
+    if (result.status === 'failed') { console.log('下载已结束，旧执行端记为失败。'); return; }
+    if (result.status !== 'running') { console.log('执行端最终状态', result.status); return; }
+    await sleep(300);
+  }
+  throw Error('已发出停止信号，执行端尚未确认结束，请查看后台任务。');
+}
+
+async function link(config) {
+  const { args, shell, id, path } = trialSSH();
   const system = shell('uname -s');
   const mac = system === 'Darwin';
   if (!mac && system !== 'Linux') throw Error('执行机需要 Linux 或 macOS。');
@@ -92,8 +152,6 @@ async function link(config) {
   if (!['x64', 'arm64'].includes(arch)) throw Error('需要 x64 或 arm64 的执行机。');
   const build = BUILD_ID.split('+')[1];
   if (!/^[0-9a-f]{12}$/.test(build)) throw Error('请先构建分支后端。');
-  const id = createHash('sha256').update(target).digest('hex').slice(0, 16);
-  const path = join(profile, 'site-' + id + '.json');
   if (!existsSync(path)) {
     remote(`names=$(docker ps -a --format '{{.Names}}')
       if printf '%s\\n' "$names" | grep -Eq '^(coderfleet-|codex-|claude-|agy-)'; then
@@ -103,9 +161,8 @@ async function link(config) {
     if (!/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(dir)) throw Error('无法使用测试目录。');
     create(path, { dir, target, system, port: 30000 + randomBytes(2).readUInt16BE() % 25000 });
   }
-  const site = read(path);
-  if ((site.system ?? 'Linux') !== system || site.target !== target || !/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(site.dir) ||
-      !Number.isInteger(site.port)) throw Error('试用机记录异常。');
+  const site = readSite(path);
+  if ((site.system ?? 'Linux') !== system) throw Error('试用机系统已改变。');
   console.log('远端试用目录', site.dir, '仅使用前台进程，请保留此终端。');
   const setup = `cd ${site.dir}; export CODERFLEET_HOST_HOME="$PWD/site" CODERFLEET_HELPER_HOME="$PWD/helper"; `;
   const node = mac ? 'node' : './coderfleet-backend/node/node';
@@ -167,13 +224,14 @@ async function link(config) {
 try {
   const config = await configuration();
   if (mode === 'desktop' || mode === 'control') await launch(config);
+  else if (mode === 'stop-pull') await stopPull(config);
   else if (mode === 'stop') {
     await api(config, 'shutdown', {});
     console.log('已请求停止试用后端，保留试用数据。');
   } else if (mode === 'link') {
     if ((await api(config, 'health')).buildId !== BUILD_ID) throw Error('请先重启同一构建的试用桌面。');
     await link(config);
-  } else throw Error('用法：try-fleet.mjs [desktop | link user@host | stop | control]');
+  } else throw Error('用法：try-fleet.mjs [desktop | link user@host | stop-pull user@host [--confirm 操作编号] | stop | control]');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

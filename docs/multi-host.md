@@ -31,6 +31,20 @@ node scripts/try-fleet.mjs link user@mac-b.local
 
 当前的 macOS 接入测试使用真实 OpenSSH 和独立进程，在 Linux 上模拟 Darwin 命令输出。第二台 Mac 的 Docker Desktop 文件共享、系统休眠和唤醒仍待真机验证。
 
+### 旧版 Linux 试用机的下载一直重试，界面没有取消按钮
+
+如果界面显示「执行端未提供取消功能」，点击「如何停止」查看任务编号。只升级桌面界面无法接管旧执行端已经启动的下载。旧版没有上报最后一行日志的时间，任务开始于四小时前也可能仍在传输。
+
+仅适用于用 `try-fleet.mjs link` 接入的 Linux 试用执行机上的 Worker 镜像下载。保留试用桌面和连接终端，在 Mac 的分支 `node-app` 下另开终端，使用接入时的 SSH 目标运行只读预检。
+
+```sh
+node scripts/try-fleet.mjs stop-pull user@linux-b
+```
+
+核对打印的执行机、镜像和任务编号。确定要停止时执行预检打印的带 `--confirm` 和任务编号的命令。命令再次核对控制端状态、执行机回执、父进程、工作目录和 Docker 参数，通过 Linux pidfd 只对匹配的下载进程发送 SIGTERM。旧版失败后可能自动拉取一次 `latest`，工具也会检查并停止同一任务的这次重试。无需重启 Docker、终止执行端或删除缓存。旧版界面会把结束状态记为「失败」，可在日志里核对。
+
+需要执行机有 Python 3.9+ 和支持 pidfd 的 Linux 内核。身份不匹配、状态无法核对或缺少支持时，保留现场并查看提示。工具不会按进程名批量停止，也不处理构建、Relay 或其他安装方式。
+
 ### 容器在运行，对话却停在「正在启动」
 
 旧版试用端可能在一分钟后显示 `The worker did not start in the container`。先在执行机上用容器的默认用户检查实际挂载权限。将下方容器名替换为项目的容器名，在至少发送过一次消息后执行。

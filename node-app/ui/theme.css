@@ -1113,6 +1113,7 @@ dialog:has(.machine-settings) .sheet-foot > :first-child { margin-right: auto; }
 .activity-entry .activity-text { gap: 4px; }
 .activity-entry strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; font-size: 13.5px; }
 .activity-entry small { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }
+.activity-entry .activity-hint { color: var(--accent); font-weight: 540; }
 .activity-entry .activity-bar { left: 10px; right: 10px; }
 @media (max-width: 620px) {
   .machine-grid { grid-template-columns: minmax(0, 1fr); }

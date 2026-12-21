@@ -53,6 +53,7 @@ function bridge() {
     operations: [{ id: 'o1', kind: 'build', hostId: 'remote', hostName: '编译机', cancellable: true, status: 'running', startedAt: new Date().toISOString(), step: { current: 1, total: 4 }, lastLine: 'RUN apt-get' }],
   };
   const answer = path => new Promise(resolve => {
+    if (path.includes('/operations/old')) return resolve(answers.operations[0]);
     if (path.includes('project-roots?')) {
       window.browsePath = path;
       if (path.endsWith('code')) return resolve({ path: '/home/dev/code', parent: '/home/dev', directories: [], selectable: true });
@@ -66,9 +67,15 @@ function bridge() {
     const route = path.replace(/^\/v1\//, '').split('?')[0];
     setTimeout(() => resolve(route in answers ? answers[route] : []), 5);
   });
+  window.legacyPull = () => {
+    answers.operations = [{ id: 'old', kind: 'pull', hostId: 'remote', hostName: '编译机',
+      status: 'running', step: { current: 1, total: 41 }, target: 'coderfleet:latest',
+      startedAt: new Date(Date.now() - 4 * 3600000).toISOString(), lastLine: 'Retrying in 1 second' }];
+    window.CF.activity.refresh();
+  };
   window.coderFleet = new Proxy({
     platform: 'darwin',
-    list: async () => [{ id: 'local', kind: 'local', name: '本机' }],
+    list: async () => [{ id: 'trial', kind: 'local', name: '多机试用' }],
     connect: async () => undefined,
     request: async (_id, method, path, data) => {
       if (method === 'PUT' && path === '/v1/settings') {
@@ -174,6 +181,18 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       await until("!!document.querySelector('dialog[open] .sheet-foot button.btn.small')", 'cancel action missing');
       await evaluate("document.querySelector('dialog[open] .sheet-foot button.btn.small').click()");
       await until("document.querySelector('#settings-operations').textContent.includes('已取消')", 'cancel state missing');
+      assert.match(await evaluate('window.cancelPath'), /operations\/o1\/cancel\?hostId=remote$/);
+      await evaluate("document.querySelectorAll('dialog[open]').forEach(node => node.close()); window.legacyPull()");
+      await until("document.querySelector('#settings-operations').textContent.includes('如何停止')", 'missing legacy help');
+      const legacy = "document.querySelector('#settings-operations .activity-entry')";
+      assert.doesNotMatch(await evaluate(legacy + '.textContent'), /上次更新|取消下载/);
+      assert.match(await evaluate(legacy + '.textContent'), /未提供取消功能/);
+      await evaluate(legacy + ".querySelector('.btn').click()");
+      await until("!!document.querySelector('dialog[aria-label=如何停止]')", 'missing recovery steps');
+      assert.match(await evaluate("document.querySelector('dialog[aria-label=如何停止]').textContent"), /stop-pull user@host[\s\S]*任务编号old/);
+      await evaluate("document.querySelector('dialog[aria-label=如何停止]').close()");
+      await evaluate(legacy + ".querySelector('.activity-item').click()");
+      await until("document.querySelector('dialog[open] .sheet-foot')?.textContent.includes('如何停止')", 'legacy log help');
       assert.match(await evaluate('window.cancelPath'), /operations\/o1\/cancel\?hostId=remote$/);
       await tab('fleet');
 

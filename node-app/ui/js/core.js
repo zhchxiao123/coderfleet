@@ -698,7 +698,34 @@
   const hostQuery = op => '?hostId=' + encodeURIComponent(op.hostId || 'local');
   const hostLabel = op => op.hostName || op.hostId || '本机';
   const pendingActions = new Set();
+  function stopHint(op) {
+    if (op.status !== 'running' || !['pull', 'relay-pull', 'build'].includes(op.kind) || op.cancelRequestedAt) return '';
+    if (op.availability === 'offline') return '重新连接后才能核对和停止';
+    if (op.cancellable === false) return '当前步骤无法取消';
+    if (op.cancellable !== true) return '执行端未提供取消功能';
+    return '';
+  }
+
+  function stopHelp(op) {
+    const trial = CF.state.backendId === 'trial' && op.hostId && op.hostId !== 'local' && op.kind === 'pull' &&
+      CF.state.overview?.hosts?.some(item => item.id === op.hostId && item.platform === 'linux');
+    const sheet = CF.sheet({ title: '如何停止', subtitle: hostLabel(op) + ' · ' + CF.operationLabel(op) }, () => [
+      h('p', '这条操作由旧版执行端启动，无法在此窗口直接取消。关闭窗口不会停止它。'),
+      trial ? h('div', h('p', '在 Mac 的分支 node-app 目录运行下方命令，将 user@host 换成接入时的 SSH 目标。先核对任务编号，再按终端提示确认停止。'),
+        h('p.mono', 'node scripts/try-fleet.mjs stop-pull user@host'),
+        h('p.hint', '旧版可能自动改拉 latest。工具会检查同一任务的重试。停止后旧版会显示下载失败。'))
+        : h('p', '请在执行机上核对并停止对应的 Docker 客户端。不要停止整个 Docker 服务。'),
+      h('p', '任务编号'), h('p.mono', op.id),
+      h('p.hint', '升级控制端和执行端后，新下载和构建可以直接在这里取消。'),
+    ]);
+    sheet.foot(h('button.btn', { on: { click: () => CF.copyText(op.id) } }, '复制任务编号'),
+      h('button.btn.primary', { on: { click: sheet.close } }, '知道了'));
+  }
+
   function operationAction(op, done) {
+    if (stopHint(op) && op.availability !== 'offline' && op.cancellable == null) {
+      return h('button.btn.small', { on: { click: () => stopHelp(op) } }, '如何停止');
+    }
     const cancel = op.status === 'running' && op.cancellable && !op.cancelRequestedAt;
     const retry = ['failed', 'cancelled'].includes(op.status) &&
       ({ pull: 'image/pull', 'relay-pull': 'relay/image/pull' })[op.kind];
@@ -730,10 +757,11 @@
   CF.operationLog = (operation, title) => {
     const log = h('pre.log');
     const status = h('span.badge');
+    const hint = h('small.hint');
     const backend = CF.state.backendId;
     let stopped = false;
     const sheet = CF.sheet({ title, wide: true, subtitle: [hostLabel(operation), operation.source || operation.target].filter(Boolean).join(' · '),
-      onClose: () => { stopped = true; } }, () => [h('div', { style: 'margin-bottom:10px' }, status), log]);
+      onClose: () => { stopped = true; } }, () => [h('div', { style: 'margin-bottom:10px' }, status, ' ', hint), log]);
     const close = h('button.btn', { on: { click: () => sheet.close() } }, '关闭');
     sheet.foot(close);
     let previous = '';
@@ -747,6 +775,7 @@
         if (log.textContent !== current.output) log.textContent = current.output || '…';
         if (atBottom) log.scrollTop = log.scrollHeight;
         status.replaceChildren(current.status === 'running' ? h('span.spinner') : statusDot(current), CF.operationProgress(current) || '未知');
+        hint.textContent = stopHint(current);
         const key = current.status + ':' + current.cancellable + ':' + current.cancelRequestedAt;
         if (previous !== key) {
           previous = key;
@@ -757,6 +786,7 @@
       } catch (error) {
         previous = '';
         sheet.error(error);
+        hint.textContent = '';
         status.textContent = '状态待核对';
         sheet.foot(h('button.btn', { on: { click: () => void poll() } }, '重新查询'), close);
       }
@@ -867,15 +897,16 @@
         const running = op.status === 'running';
         const percent = running && op.step?.total ? Math.round(op.step.current / op.step.total * 100) : null;
         const detail = running ? op.lastLine : op.status === 'failed' ? op.error || op.lastLine : '';
-        const last = op.updatedAt || op.startedAt;
-        const stale = running && Date.now() - Date.parse(last) > 60000;
+        const last = op.updatedAt;
+        const stale = running && last && Date.now() - Date.parse(last) > 60000;
         const line = [CF.operationProgress(op), stale ? '上次更新于' + CF.relative(last) : '', detail].filter(Boolean).join(' · ');
         return h('div.activity-entry',
           h('button.activity-item', { title: line, on: { click: () => CF.operationLog(op, CF.operationLabel(op)) } },
             running && op.availability !== 'offline' ? h('span.spinner') : statusDot(op),
             h('span.activity-text', h('strong', CF.operationLabel(op), h('span.badge', hostLabel(op))),
-              op.source || op.target ? h('small', op.source || op.target) : null, h('small', line)),
-            h('span.activity-when', CF.relative(op.startedAt)),
+              op.source || op.target ? h('small', op.source || op.target) : null, h('small', line),
+              stopHint(op) ? h('small.activity-hint', stopHint(op)) : null),
+            h('span.activity-when', CF.relative(op.startedAt) + (running ? '开始' : '')),
             percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' }))),
           operationAction(op));
       }) : [h('p.activity-empty', CF.activity.unsupported() ? '后端版本过旧，请先升级。'
