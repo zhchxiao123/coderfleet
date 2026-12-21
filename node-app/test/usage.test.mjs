@@ -2,10 +2,80 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parseProbe, usageSupported } from '../dist/usage.js';
 import { environment, until } from './helpers.mjs';
 
 const response = (status, body) => JSON.stringify({ status, body: JSON.stringify(body) });
 const probes = env => !existsSync(join(env.root, 'docker.log')) ? 0 : readFileSync(join(env.root, 'docker.log'), 'utf8').split('\n').filter(line => line.includes('"python3"')).length;
+
+// Redacted DashboardService fields observed with Grok Build 2.0.21.
+const monthly = {
+  billingCycleEnd: '1799197374000',
+  planUsage: { totalPercentUsed: 10.755555555555556, includedSpend: 2000, limit: 2000 },
+  planInfo: { planName: 'Pro', includedUsagePeriod: 'INCLUDED_USAGE_PERIOD_MONTHLY', billingCycleEnd: '1799197374000' },
+};
+
+test('Grok Build reads the included percentage and millisecond reset for the actual period', () => {
+  const account = { type: 'grok', runtime: 'container', auth: 'login' };
+  assert.equal(usageSupported(account), true);
+  assert.equal(usageSupported({ ...account, runtime: 'local' }), false);
+  assert.equal(usageSupported({ ...account, auth: 'env' }), false);
+  const parse = raw => parseProbe('grok', response(200, raw), 'now');
+  const reset = '2027-01-06T01:02:54.000Z';
+  assert.deepEqual(parse(monthly), {
+    plan: 'Pro', fetchedAt: 'now', error: '',
+    pools: [{ id: 'grok', label: '月度', used: monthly.planUsage.totalPercentUsed, resetsAt: reset }],
+  });
+  assert.equal(parse({ ...monthly, billingCycleEnd: '0' }).pools[0].resetsAt, reset);
+  const weekly = { includedUsagePeriod: 'INCLUDED_USAGE_PERIOD_WEEKLY', includedUsageResetsAt: 1795900000000 };
+  assert.deepEqual(parse({ ...monthly, planInfo: weekly, planUsage: { totalPercentUsed: 0 } }).sevenDay,
+    { used: 0, resetsAt: new Date(weekly.includedUsageResetsAt).toISOString() });
+  assert.deepEqual(parse({ ...monthly, planInfo: { ...weekly, includedUsageResetsAt: 'bad' }, planUsage: { includedSpend: 3, limit: 4 } }).sevenDay,
+    { used: 75, resetsAt: reset });
+  for (const billingCycleEnd of [null, '', 'bad', -1, '0', 9e15]) {
+    assert.deepEqual(parse({ billingCycleEnd, planUsage: { totalPercentUsed: 123 } }).pools,
+      [{ id: 'grok', label: '套餐', used: 100, resetsAt: '' }]);
+  }
+  for (const planUsage of [undefined, {}, { totalPercentUsed: '0' }, { limit: 0, includedSpend: 0 }, { limit: 20 }]) {
+    const result = parse({ planUsage, spendLimitUsage: { individualUsed: 100 }, nextUpgrade: { includedAmountCents: 7000 } });
+    assert.equal(result.error, 'usage_unavailable');
+    assert.equal(result.pools, undefined);
+  }
+  for (const [status, error] of [[401, 'unauthorized'], [403, 'unauthorized'], [429, 'rate_limited'], [503, 'http_503']]) {
+    assert.equal(parseProbe('grok', response(status, {}), 'now').error, error);
+  }
+  assert.equal(parseProbe('grok', '{"status":200,"body":"oops"}', 'now').error, 'invalid_json');
+});
+
+test('Grok login container probes and caches its own monthly pool until signed out', async () => {
+  const env = await environment();
+  try {
+    await env.post('workspace/init');
+    await env.post('accounts', { name: 'build', type: 'grok' });
+    const created = await env.post('projects', { name: 'tool', account: 'build', path: env.project });
+    await until(() => env.get('operations/' + created.body.operation.id), value => value.body.status !== 'running', 'start tool');
+    const refresh = async stdout => {
+      process.env.FAKE_USAGE = stdout;
+      return (await env.post('accounts/build/usage')).body;
+    };
+    const fresh = await refresh(response(200, monthly));
+    assert.equal(fresh.pools[0].used, monthly.planUsage.totalPercentUsed);
+    const log = readFileSync(join(env.root, 'docker.log'), 'utf8');
+    assert.match(log, /grok-tool.*"python3","-c".*\/home\/byclaw\/\.grok\/auth\.json.*GetCurrentPeriodUsage.*GetPlanInfo/);
+    assert.deepEqual((await env.get('accounts')).body[0].usage.pools, fresh.pools);
+    for (const error of ['token_stale', 'network_error']) {
+      const stale = await refresh(JSON.stringify({ error }));
+      assert.equal(stale.error, error);
+      assert.deepEqual(stale.pools, fresh.pools);
+    }
+    assert.deepEqual((await refresh(response(429, {}))).pools, fresh.pools);
+    assert.equal((await refresh(response(401, {}))).pools, undefined);
+    assert.equal((await refresh('{"error":"no_credentials"}')).error, 'no_credentials');
+  } finally {
+    delete process.env.FAKE_USAGE;
+    await env.close();
+  }
+});
 
 test('subscription usage is asked from the account\'s own container', async () => {
   const env = await environment();

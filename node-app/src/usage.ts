@@ -1,5 +1,5 @@
 // Subscription usage of logged-in accounts: the 5-hour and 7-day windows of
-// Claude Code and Codex, and Antigravity's quota pools (one per model family);
+// Claude Code and Codex, Antigravity's model pools and Grok Build's plan period;
 // a port of coderfleet/usage_probe.py and the scheduler's polling. The request is made inside one of the account's running containers
 // with the container's python3, so it leaves through the container's network
 // (the relay) like the account's own traffic; this service never calls the
@@ -16,7 +16,7 @@ export interface UsageWindow {
   readonly resetsAt: string;
 }
 
-/** One of Antigravity's quotas: every model of a family draws on the same one. */
+/** A labelled quota shared by a family of models. */
 export interface UsagePool extends UsageWindow {
   /** What the IDs of the family's models start with: `gemini`, `claude`, … */
   readonly id: string;
@@ -30,7 +30,7 @@ export interface UsagePool extends UsageWindow {
 export interface AccountUsage {
   readonly fiveHour?: UsageWindow;
   readonly sevenDay?: UsageWindow;
-  /** Antigravity only, in place of the two windows. */
+  /** Labelled quotas in place of the two fixed windows. */
   readonly pools?: readonly UsagePool[];
   readonly plan: string;
   readonly fetchedAt: string;
@@ -130,7 +130,58 @@ except Exception:
 req = request("fetchAvailableModels")
 ` + REQUEST;
 
-const SCRIPTS: Readonly<Record<string, string>> = { claude: CLAUDE_SCRIPT, codex: CODEX_SCRIPT, antigravity: ANTIGRAVITY_SCRIPT };
+// Unified Grok Build's agent host uses Cursor's DashboardService. Only send
+// the included plan fields back to the host, never the credentials or error body.
+const GROK_SCRIPT = `
+import datetime, json, sys, urllib.request, urllib.error
+def fail(error):
+    print(json.dumps({"error": error}))
+    sys.exit(0)
+try:
+    with open("/home/byclaw/.grok/auth.json") as f:
+        session = json.load(f)["cursor::session"]
+    token = session["key"]
+    if session.get("auth_mode") != "oidc" or not isinstance(token, str) or not token.strip():
+        fail("no_credentials")
+    if session.get("expires_at"):
+        expiry = datetime.datetime.fromisoformat(session["expires_at"].replace("Z", "+00:00"))
+        if expiry <= datetime.datetime.now(datetime.timezone.utc):
+            fail("token_stale")
+except Exception:
+    fail("no_credentials")
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+opener = urllib.request.build_opener(NoRedirect)
+def read(method):
+    req = urllib.request.Request("https://api2.cursor.sh/aiserver.v1.DashboardService/" + method,
+        data=b"{}", headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1", "x-cursor-client-type": "cli"})
+    with opener.open(req, timeout=10) as resp:
+        return json.load(resp)
+
+try:
+    current = read("GetCurrentPeriodUsage")
+    plan = read("GetPlanInfo").get("planInfo") or {}
+    usage = current.get("planUsage") or {}
+    body = {
+        "billingCycleEnd": current.get("billingCycleEnd"),
+        "planUsage": {k: usage[k] for k in ("totalPercentUsed", "includedSpend", "limit") if k in usage},
+        "planInfo": {k: plan[k] for k in ("planName", "includedUsagePeriod", "includedUsageResetsAt", "billingCycleEnd") if k in plan}
+    }
+    print(json.dumps({"status": 200, "body": json.dumps(body, allow_nan=False)}))
+except urllib.error.HTTPError as e:
+    print(json.dumps({"status": e.code}))
+except (ValueError, AttributeError, TypeError):
+    fail("invalid_json")
+except Exception:
+    fail("network_error")
+`;
+
+const SCRIPTS: Readonly<Record<string, string>> = {
+  claude: CLAUDE_SCRIPT, codex: CODEX_SCRIPT, antigravity: ANTIGRAVITY_SCRIPT, grok: GROK_SCRIPT,
+};
 
 export function usageSupported(account: Account): boolean {
   return account.type in SCRIPTS && account.auth === 'login' && account.runtime === 'container';
@@ -151,6 +202,30 @@ function codexWindow(value: unknown): UsageWindow | undefined {
   const used = percent(raw.used_percent);
   if (used === undefined) return undefined;
   return { used, resetsAt: typeof raw.reset_at === 'number' ? new Date(raw.reset_at * 1000).toISOString() : '' };
+}
+
+function grokReset(value: unknown): string {
+  const ms = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) return '';
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : '';
+}
+
+// Follow the CLI's includedUsedPercent and includedResetsAtMs. On-demand
+// spending and upgrade offers aren't usage of the current subscription.
+function grokUsage(data: Record<string, unknown>, fetchedAt: string): AccountUsage {
+  const info = record(data.planInfo);
+  const { totalPercentUsed, includedSpend, limit } = record(data.planUsage);
+  const used = totalPercentUsed === undefined && typeof includedSpend === 'number' && typeof limit === 'number' && limit > 0
+    ? percent(includedSpend / limit * 100) : percent(totalPercentUsed);
+  const base = { plan: text(info.planName), fetchedAt, error: '' };
+  if (used === undefined) return { ...base, error: 'usage_unavailable' };
+  const end = grokReset(data.billingCycleEnd);
+  if (info.includedUsagePeriod === 'INCLUDED_USAGE_PERIOD_WEEKLY') {
+    return { ...base, sevenDay: { used, resetsAt: grokReset(info.includedUsageResetsAt) || end } };
+  }
+  const label = info.includedUsagePeriod === 'INCLUDED_USAGE_PERIOD_MONTHLY' ? '月度' : '套餐';
+  return { ...base, pools: [{ id: 'grok', label, used, resetsAt: end || grokReset(info.billingCycleEnd) }] };
 }
 
 const FAMILIES: Readonly<Record<string, string>> = { MODEL_PROVIDER_GOOGLE: 'Gemini', MODEL_PROVIDER_ANTHROPIC: 'Claude' };
@@ -288,11 +363,12 @@ export function parseProbe(type: string, stdout: string, fetchedAt: string): Acc
   const status = response.status;
   // Antigravity's token expires within the hour and is renewed by the next turn, not by a new login.
   if (status === 401 && type === 'antigravity') return failed('token_stale');
-  if (status === 401 || (type === 'codex' && status === 403)) return failed('unauthorized');
+  if (status === 401 || ((type === 'codex' || type === 'grok') && status === 403)) return failed('unauthorized');
   if (status === 429) return failed('rate_limited');
   if (status !== 200) return failed('http_' + String(status));
   let data: Record<string, unknown>;
   try { data = record(JSON.parse(text(response.body))); } catch { return failed('invalid_json'); }
+  if (type === 'grok') return grokUsage(data, fetchedAt);
   if (type === 'antigravity') {
     const summary = antigravitySummaryPools(data.groups);
     return { pools: summary.length ? summary : antigravityPools(data.models), plan, fetchedAt, error: '' };
