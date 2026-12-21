@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectLiveQueries, compileRichUi, computeLineDiff, evaluateDecisionEstimates, parseLiveQuery, richUiSummary } from '../dist/rich-ui.js';
 import { deviceAllowed } from '../dist/server.js';
-import { until } from './helpers.mjs';
+import { environment, systemModel, until } from './helpers.mjs';
 import { rig, sleep } from './lead-world.mjs';
 
 const past = new Date(Date.now() - 3_600_000).toISOString();
@@ -410,6 +410,154 @@ test('compileRichUi compiles decision, sanitized diagram, live blocks, checklist
   assert.equal(compileRichUi({ blocks: [{ type: 'diagram', source: '%%{init:{}}%%\nclick A href "x"' }] }).ok, false);
 });
 
+const sales = { path: '/lead/deliverables/sales.csv', columns: ['月份', '销售额'], chart: 'line', unit: '万', aggregate: 'sum' };
+
+test('dataset: present_ui binds a named file inside a tab, survives restart and refreshes without a model', async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const dir = join(r.directory, 'lead/home/deliverables');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'sales.csv');
+    writeFileSync(file, '\uFEFF月份,销售额,说明\r\n"一,月",1.2,"跨\n行"\r\n二月,2.1,"含""引号"\r\n');
+    const live = { type: 'live', source: 'dataset', binding: sales, limit: 2 };
+    r.w.script = ({ results }) => results ? '看图。' : [['present_ui', { blocks: [
+      { type: 'tabs', tabs: [{ label: '销售', blocks: [live] }, { label: '明细', blocks: [
+        { ...live, binding: { path: sales.path, columns: ['说明'] } },
+      ] }] },
+    ] }]];
+    lead.say('在对话里展示销售趋势和说明');
+    await r.settle(lead);
+    const reloaded = r.lead();
+    const panel = reloaded.view().items.find(i => i.type === 'lead')?.ui;
+    const [chart, details] = panel.blocks[0].tabs.map(tab => tab.blocks[0]);
+    assert.deepEqual(chart.binding, sales);
+    assert.deepEqual(chart.blocks[1].categories, ['一,月', '二月']);
+    assert.equal(chart.blocks[0].items[1].value, '3.3万');
+    assert.deepEqual(details.blocks.at(-1).rows, [['跨\n行'], ['含"引号']]);
+    writeFileSync(file, '月份,销售额\n一月,1\n二月,3\n三月,5');
+    const fresh = await reloaded.resolveLiveUi(chart);
+    assert.deepEqual(fresh.blocks[1].series[0].values, [3, 5]);
+    assert.equal(fresh.blocks[0].items[1].value, '9万');
+    assert.deepEqual(fresh.blocks[2].rows, [['二月', '3'], ['三月', '5']]);
+    assert.match(fresh.blocks[2].title, /末尾 2/);
+    assert.ok(compileRichUi({ blocks: [fresh] }).ok);
+    writeFileSync(file, '月份,价格\n一月,10');
+    await assert.rejects(reloaded.resolveLiveUi(chart), /销售额/);
+    writeFileSync(file, '月份,销售额\n一月,1万');
+    await assert.rejects(reloaded.resolveLiveUi(chart), /数值/);
+    writeFileSync(file, '月份,销售额\n');
+    assert.equal((await reloaded.resolveLiveUi(chart)).blocks[0].type, 'callout');
+  } finally { await r.close(); }
+});
+
+test('dataset: only sent files, lead attachments and contained deliverables are available', async () => {
+  const r = await rig();
+  try {
+    const upload = '/lead/uploads/0123456789abcdef-test.json';
+    r.seed([{ id: 'file', type: 'user', at: past, text: '数据', attachments: [upload] },
+      { id: 'done', type: 'lead', at: past, requestId: 'file', text: '已收到' }], on);
+    const lead = r.lead();
+    const dir = join(r.directory, 'lead');
+    mkdirSync(join(dir, 'uploads'), { recursive: true });
+    const file = join(r.directory, upload);
+    writeFileSync(file, '[{"名字":"甲","数量":42,"其他":"不展示"}]');
+    const read = (path, extra = {}) => lead.resolveLiveUi({ source: 'dataset', binding: { path, columns: ['名字', '数量'], ...extra } });
+    assert.deepEqual((await read(upload)).blocks.at(-1).rows, [['甲', '42']]);
+    const conv = r.w.conv('文件');
+    r.w.turn(conv, { answer: '<!-- CF_SEND: report.json -->' });
+    r.host.file = () => file;
+    assert.equal((await read('report.json', { conversationId: conv.id, chart: 'bar' })).blocks[1].items[0].value, 42);
+    await assert.rejects(read('secret.json', { conversationId: conv.id }));
+    mkdirSync(join(dir, 'home/deliverables'), { recursive: true });
+    symlinkSync(file, join(dir, 'home/deliverables/link.json'));
+    for (const path of ['/etc/file.json', '/lead/deliverables/../secret.json', '/lead/deliverables/link.json', '/lead/uploads/no.json']) {
+      await assert.rejects(read(path));
+    }
+    for (const binding of [{ ...sales, url: 'https://invalid' }, { ...sales, sql: 'SELECT 1' }, { ...sales, columns: [] },
+      { ...sales, name: 'a' }, { ...sales, columns: ['x', 'x'] }, { ...sales, chart: 'pie' }]) {
+      assert.equal(typeof parseLiveQuery({ source: 'dataset', binding }), 'string');
+    }
+  } finally { await r.close(); }
+});
+
+test('dataset: HTTP refresh accepts a sent upload only and never trusts supplied rows', async () => {
+  const env = await environment();
+  let path;
+  const llm = await systemModel((prompt, results) => results ? '看图。' : [['present_ui', {
+    blocks: [{ type: 'live', source: 'dataset', binding: { ...sales, path } }],
+  }]]);
+  try {
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    const upload = await env.upload(null, 'sales.csv', Buffer.from('月份,销售额\n一月,3\n二月,7'));
+    assert.equal(upload.status, 200);
+    path = upload.body.path;
+    const query = { source: 'dataset', binding: { ...sales, path }, blocks: [{ type: 'callout', text: 'forged' }] };
+    const refresh = () => env.post('lead/ui/live', query);
+    assert.equal((await refresh()).status, 409);
+    assert.equal((await env.post('lead/messages', { text: '显示销售额', attachments: [path] })).status, 200);
+    const item = await until(async () => (await env.get('lead')).body.items.find(i => i.type === 'lead'), Boolean, 'dataset reply');
+    assert.equal(item.ui.blocks[0].binding.path, path);
+    const reply = await refresh();
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.blocks[0].items[1].value, '10万');
+    assert.doesNotMatch(JSON.stringify(reply.body), /forged/);
+    assert.equal((await env.as('invalid', 'POST', 'lead/ui/live', query)).status, 401);
+    writeFileSync(join(env.root, 'state', path), '月份,销售额\n一月,3\n二月,8');
+    assert.equal((await refresh()).body.blocks[0].items[1].value, '11万');
+  } finally { await env.close(); await llm.close(); }
+});
+
+test('dataset: registered HTTPS and read-only SQLite queries refresh, with only approved columns visible', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { datasetHint } = await import('../dist/lead-data-sources.js');
+  const r = await rig();
+  const database = join(r.directory, 'private.sqlite');
+  const db = new DatabaseSync(database);
+  try {
+    const lead = r.lead();
+    db.exec("CREATE TABLE sales (month TEXT, value REAL); INSERT INTO sales VALUES ('Jan', 1)");
+    const dir = join(r.directory, 'lead');
+    mkdirSync(dir, { recursive: true });
+    const columns = ['month', 'value'];
+    const query = name => ({ source: 'dataset', binding: { name, columns } });
+    const config = join(dir, 'data-sources.json');
+    const url = 'https://example.invalid/sales?key=private';
+    const sources = {
+      remote: { kind: 'https', url, rowsKey: 'rows', columns },
+      report: { kind: 'sqlite', database, select: 'SELECT month, value FROM sales ORDER BY month', columns },
+    };
+    writeFileSync(config, JSON.stringify(sources));
+    assert.match(datasetHint(dir), /remote.*month.*value/);
+    assert.doesNotMatch(datasetHint(dir), /SELECT|private/);
+    const fetch = t.mock.method(globalThis, 'fetch', async (endpoint, opts) => {
+      assert.equal(endpoint, url);
+      assert.equal(opts.redirect, 'error');
+      return Response.json({ rows: [{ month: 'Jan', value: 2, secret: 'private' }] });
+    });
+    const first = await lead.resolveLiveUi(query('remote'));
+    assert.deepEqual(first.blocks.at(-1).rows, [['Jan', '2']]);
+    assert.doesNotMatch(JSON.stringify(first), /private|https|secret/);
+    await assert.rejects(lead.resolveLiveUi({ source: 'dataset', binding: { name: 'remote', columns: ['secret'] } }), /未开放/);
+    await assert.rejects(lead.resolveLiveUi(query('unknown')), /未配置/);
+    assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.mockImplementation(async () => new Response('private', { status: 503 }));
+    await assert.rejects(lead.resolveLiveUi(first), /HTTP 503/);
+    fetch.mock.mockImplementation(async () => new Response('x'.repeat(1024 * 1024 + 1)));
+    await assert.rejects(lead.resolveLiveUi(first), /1 MiB/);
+    const report = await lead.resolveLiveUi(query('report'));
+    assert.deepEqual(report.blocks.at(-1).rows, [['Jan', '1']]);
+    db.exec('UPDATE sales SET value=3');
+    assert.deepEqual((await lead.resolveLiveUi(report)).blocks.at(-1).rows, [['Jan', '3']]);
+    writeFileSync(config, JSON.stringify({ report: { ...sources.report, select: 'DELETE FROM sales' } }));
+    await assert.rejects(lead.resolveLiveUi(report), /配置有误/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sales').get().n, 1);
+    writeFileSync(config, '{}');
+    await assert.rejects(lead.resolveLiveUi(report), /未配置/);
+  } finally { db.close(); await r.close(); }
+});
+
 test('Lead live UI resolution, deviceAllowed route, and deterministic daily brief cockpit', { timeout: 60_000 }, async () => {
   assert.equal(deviceAllowed('POST', 'lead/ui/live'), true, 'phone device token must be allowed to refresh live UI blocks');
   assert.equal(deviceAllowed('GET', 'lead/ui/live'), false);
@@ -732,6 +880,9 @@ test('desktop Chromium: live refresh, ask action, decision form, checklist submi
         title: '账号池额度实况',
       },
       {
+        id: 'live-data', type: 'live', source: 'dataset', binding: sales, limit: 5,
+      },
+      {
         id: 'live-pending',
         type: 'live',
         source: 'pending_decisions',
@@ -769,6 +920,7 @@ test('desktop Chromium: live refresh, ask action, decision form, checklist submi
     ],
   }, {
     resolveLive: query => {
+      if (query.source === 'dataset') return { blocks: [{ id: 'count', type: 'metrics', items: [{ label: '合计', value: '42' }] }] };
       if (query.source === 'accounts_quota') {
         return {
           resolvedAt: '2026-12-20T06:00:00.000Z',
@@ -815,6 +967,10 @@ test('desktop Chromium: live refresh, ask action, decision form, checklist submi
     CF.api = async (method, path, body) => {
       if (method === 'POST' && path === 'lead/ui/live') {
         result.liveRequests.push(body);
+        if (body.source === 'dataset') {
+          if (result.liveRequests.length === 3) throw new Error('缺少列');
+          return { blocks: [{ id: 'count', type: 'metrics', items: [{ label: '合计', value: '987万' }] }] };
+        }
         return {
           id: 'refreshed', type: 'live', source: body.source, title: body.title,
           resolvedAt: '2026-12-20T06:15:00.000Z',
@@ -849,6 +1005,13 @@ test('desktop Chromium: live refresh, ask action, decision form, checklist submi
       latest.querySelector('[data-live-refresh="live-quota"]').click();
       await new Promise(resolve => setTimeout(resolve, 40));
       result.quotaAfterRefresh = latest.querySelector('[data-block-id="live-quota"] .rui-bar-value')?.textContent || '';
+
+      const dataPanel = latest.querySelector('[data-block-id="live-data"]');
+      for (let i = 0; i < 2; i++) {
+        dataPanel.querySelector('[data-live-refresh]').click();
+        await new Promise(resolve => setTimeout(resolve, 35));
+      }
+      result.staleData = dataPanel.textContent;
 
       // 2. Decision validation (missing required single field) then fill and submit
       latest.querySelector('[data-decision-submit="dec-rollout"]').click();
@@ -952,7 +1115,10 @@ test('desktop Chromium: live refresh, ask action, decision form, checklist submi
     assert.equal(res.midExpanded, true, '2nd-latest panel stays expanded');
     assert.equal(res.newExpanded, true, 'latest panel stays expanded');
     assert.equal(res.oldExpandedAfterClick, true);
-    assert.equal(res.liveRequests.length, 1);
+    assert.equal(res.liveRequests.length, 3);
+    assert.deepEqual(res.liveRequests[1].binding, sales);
+    assert.equal(res.liveRequests[1].limit, 5);
+    assert.match(res.staleData, /仍显示上次数据.*987万/s);
     assert.equal(res.liveRequests[0].source, 'accounts_quota');
     assert.equal(res.quotaAfterRefresh, '50%');
     assert.match(res.decValidationError, /请先选择：发布节奏/);

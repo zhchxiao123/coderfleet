@@ -12,7 +12,8 @@ export type RichUiLiveSource =
   | 'project_tasks'
   | 'branch_changes'
   | 'schedules_status'
-  | 'spend_trends';
+  | 'spend_trends'
+  | 'dataset';
 export type RichUiLiveTaskStatus = 'wait' | 'run' | 'done' | 'held' | 'all';
 export type RichUiChartVariant = 'bar' | 'line' | 'stacked';
 
@@ -136,7 +137,18 @@ export interface RichUiEstimate {
   };
 }
 
+export interface RichUiBinding {
+  readonly name?: string;
+  readonly path?: string;
+  readonly conversationId?: string;
+  readonly columns: readonly string[];
+  readonly chart?: 'line' | 'bar';
+  readonly aggregate?: 'sum' | 'avg';
+  readonly unit?: string;
+}
+
 export interface RichUiLiveQuery {
+  readonly binding?: RichUiBinding;
   readonly source: RichUiLiveSource;
   readonly title?: string;
   readonly projectId?: string;
@@ -242,6 +254,7 @@ export const LIVE_SOURCES: ReadonlySet<RichUiLiveSource> = new Set([
   'branch_changes',
   'schedules_status',
   'spend_trends',
+  'dataset',
 ]);
 const LIVE_TASK_STATUSES = new Set<RichUiLiveTaskStatus>(['wait', 'run', 'done', 'held', 'all']);
 export const LIVE_DEFAULT_TITLES: Readonly<Record<RichUiLiveSource, string>> = {
@@ -251,6 +264,7 @@ export const LIVE_DEFAULT_TITLES: Readonly<Record<RichUiLiveSource, string>> = {
   branch_changes: '开放分支变更审查',
   schedules_status: '定时任务实况',
   spend_trends: '近期花费趋势',
+  dataset: '数据明细',
 };
 
 const MAX_BLOCKS = 16;
@@ -340,6 +354,32 @@ function parseActionsList(raw: unknown, path: string, max = 6): RichUiAction[] |
   return out;
 }
 
+const DATASET_FIELDS = new Set(['name', 'path', 'conversationId', 'columns', 'chart', 'aggregate', 'unit']);
+export function validColumns(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= MAX_TABLE_COLS && new Set(value).size === value.length
+    && value.every(v => typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= 48 && !/[\x00-\x1f]/.test(v));
+}
+
+/** Keep only the data reference and projection. No connection settings, executable expressions or raw rows. */
+function parseBinding(raw: unknown, path: string): RichUiBinding | string {
+  if (!isRecord(raw) || Object.keys(raw).some(k => !DATASET_FIELDS.has(k))) return path + ' 仅支持 ' + [...DATASET_FIELDS].join('、');
+  const { name, path: file, conversationId, columns, chart, aggregate, unit } = raw;
+  if (!validColumns(columns)) return path + '.columns 需要 1–10 个不重复的列名';
+  if (chart !== undefined && chart !== 'line' && chart !== 'bar') return path + '.chart 仅支持 line、bar';
+  if (aggregate !== undefined && aggregate !== 'sum' && aggregate !== 'avg') return path + '.aggregate 仅支持 sum、avg';
+  if ((chart || aggregate) && columns.length < 2) return path + ' 第一列为标签，第二列为数值';
+  if (unit !== undefined && (typeof unit !== 'string' || unit.length > 16)) return path + '.unit 最多 16 字';
+  const view = { columns, chart, aggregate, unit } as const;
+  if (name !== undefined) {
+    if (typeof name !== 'string' || !ID_SAFE.test(name) || file !== undefined || conversationId !== undefined) return path + '.name 必须是单独的已配置数据源名';
+    return { name, ...view };
+  }
+  if (typeof file !== 'string' || file.length > 512 || /[\\\x00-\x1f]/.test(file) || file.split('/').some(p => p === '.' || p === '..')
+    || !/\.(csv|json)$/i.test(file)) return path + '.path 需要有效的 CSV 或 JSON 文件路径';
+  if (conversationId !== undefined && (typeof conversationId !== 'string' || !ID_SAFE.test(conversationId))) return path + '.conversationId 无效';
+  return { path: file, conversationId, ...view };
+}
+
 /** Shared validator for host-backed `live` block queries (used by both `present_ui` compiler and `POST /api/lead/ui/live`). */
 export function parseLiveQuery(raw: unknown, path = 'live'): RichUiLiveQuery | string {
   if (!isRecord(raw)) return `${path} 必须是对象`;
@@ -348,6 +388,13 @@ export function parseLiveQuery(raw: unknown, path = 'live'): RichUiLiveQuery | s
     return `${path}.source 仅支持 ${[...LIVE_SOURCES].join('、')}`;
   }
   const title = cleanText(raw.title, 80);
+  if (source === 'dataset') {
+    const binding = parseBinding(raw.binding, path + '.binding');
+    if (typeof binding === 'string') return binding;
+    const limit = raw.limit ?? 20;
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20) return path + '.limit 需要 1–20 的整数';
+    return { source, binding, limit, ...(title ? { title } : {}) };
+  }
   const projectId = cleanText(raw.projectId ?? raw.project, 96);
   if (projectId && !ID_SAFE.test(projectId)) return `${path}.projectId 无效`;
   const rawStatus = cleanText(raw.status, 16) as RichUiLiveTaskStatus;
@@ -368,7 +415,7 @@ export function parseLiveQuery(raw: unknown, path = 'live'): RichUiLiveQuery | s
 
 /** Stable cache key for a parsed live query, used when pre-resolving async live sources before compilation. */
 export function liveQueryKey(query: RichUiLiveQuery): string {
-  return JSON.stringify([query.source, query.projectId ?? '', query.status ?? '', query.days ?? '', query.limit, query.title ?? '']);
+  return JSON.stringify([query.source, query.projectId ?? '', query.status ?? '', query.days ?? '', query.limit, query.title ?? '', query.binding]);
 }
 
 /** Collects all valid `live` queries inside raw `present_ui` input (top-level and inside `tabs`) for async pre-resolution. */
@@ -1216,6 +1263,9 @@ export const PRESENT_UI: ToolSpec = {
         description:
           '原语块数组（1–16 个）。每个块有 type：' +
           'live（宿主实况块，零幻觉且支持一键刷新：source "accounts_quota"|"pending_decisions"|"project_tasks"|"branch_changes"|"schedules_status"|"spend_trends", title?, projectId?, status?, days?(3-30), limit?）、' +
+          'live 自定义数据：{type:"live",source:"dataset",title?,limit?:1–20,binding:{path 或 name,conversationId?,columns:["月份","销售额"],chart?:"line"|"bar",aggregate?:"sum"|"avg",unit?:"万"}}。' +
+          'path 照抄用户 /lead/uploads/ 附件或 /lead/deliverables/ 成果的 CSV/JSON 路径，对话附件或已发文件另填 conversationId。name 仅用已配置数据源名。' +
+          '按原顺序展示末尾 limit 行（默认 20），第一列作标签，第二列为绘图的非负数字和全量统计值，其余列仅展示。单纯表格省略 chart 和 aggregate。不要填 URL、SQL 或数据行。' +
           'master_detail（主从联动工作台，适合多文件审查/多分支对比：title?, layout? "split"|"stacked", items[{id?,title,subtitle?,badge?,tone?,blocks:[...]}]）、' +
           'decision（条件联动拍板与实时推演表单：title?, submitLabel?, submitPrefix?, fields[{id?,kind:"single"|"multi"|"toggle"|"text"|"number",label,options?,defaultValue?,defaultValues?,min?,max?,step?,unit?,required?,placeholder?,note?,showWhen?:{field,equals}}], estimates?:[{label,unit?,tone?,decimals?,formula:{op:"linear"|"product",base?,terms:[{field,weight?,whenEquals?,add?}]}}]）、' +
           'diagram（安全 Mermaid 架构/流程图，桌面原生缩放 SVG、手机原生流程图绘制：title?, caption?, source）、' +

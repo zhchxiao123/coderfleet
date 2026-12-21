@@ -353,6 +353,55 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('Dataset refresh keeps the binding and marks stale rows until recovery', (tester) async {
+    const binding = {'name': 'sales', 'columns': ['月份', '金额'], 'chart': 'line', 'aggregate': 'sum'};
+    final requests = <Map<String, dynamic>>[];
+    Map<String, dynamic> table(String value) => {
+      'type': 'table', 'id': 'rows', 'columns': ['月份', '金额'],
+      'rows': [['一月', value], if (value == '100') for (int i = 2; i <= 6; i++) ['$i月', '10']],
+    };
+    final store = RichUiStateStore();
+    Widget panel(String name) => _wrap(RichUiPanel(
+      spec: {
+        'version': 1, 'summary': '初始数据',
+        'blocks': [
+          {'id': 'data', 'type': 'live', 'source': 'dataset', 'binding': {...binding, 'name': name},
+            'title': '月度销售额', 'limit': 5, 'blocks': [table('100')]},
+        ],
+      },
+      stateKey: 'refresh',
+      store: store,
+      onRefreshLive: (query) async {
+        requests.add(query);
+        if (requests.length == 2) throw Exception('缺少列');
+        return {'blocks': [table(requests.length == 1 ? '200' : '300')]};
+      },
+    ), width: 330);
+    await tester.pumpWidget(panel('sales'));
+    Future<void> refresh() async {
+      await tester.tap(find.byKey(const ValueKey('rui-live-refresh:data')));
+      await tester.pumpAndSettle();
+    }
+    final filter = find.byKey(const ValueKey('rui-filter:rows'));
+    await tester.enterText(filter, '一月');
+    await tester.pump();
+    await refresh();
+    expect(tester.widget<TextField>(filter).controller!.text, '一月');
+    expect(requests.single, {'source': 'dataset', 'binding': binding, 'limit': 5, 'title': '月度销售额'});
+    expect(find.text('200'), findsOneWidget);
+    expect(find.text('复制原始摘要'), findsOneWidget);
+    await refresh();
+    expect(find.textContaining('仍显示上次数据'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
+    expect(find.text('复制原始摘要'), findsOneWidget);
+    await refresh();
+    expect(find.textContaining('仍显示上次数据'), findsNothing);
+    expect(find.text('300'), findsOneWidget);
+    await tester.pumpWidget(panel('another-source'));
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('300'), findsNothing);
+  });
+
   testWidgets('RichUiPanel supports live refresh, ask action, decision form, checklist submit, diagram, and collapsible history', (tester) async {
     final store = RichUiStateStore();
     final events = <String>[];

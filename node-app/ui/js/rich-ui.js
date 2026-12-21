@@ -522,7 +522,7 @@
     const headers = [];
     const chipBar = chipValues.length ? h('div.rui-table-chips', { role: 'group', 'aria-label': '按状态筛选' }) : null;
     const countLabel = h('span.rui-table-count');
-    const filterable = entries.length >= 6 || chipValues.length > 0;
+    const filterable = entries.length >= 6 || chipValues.length > 0 || Boolean(tableState.query);
     let clearBtn = null;
 
     const drawChips = () => {
@@ -1167,7 +1167,7 @@
   }
 
   function renderLive(block, ctx) {
-    const stateKey = ctx.key + ':live:' + block.id;
+    const stateKey = ctx.key + ':live:' + block.id + (block.binding ? JSON.stringify([block.binding, block.limit]) : '');
     let current = state.get(stateKey) || block;
     const stamp = h('span.rui-live-stamp');
     const content = h('div.rui-live-body');
@@ -1175,7 +1175,9 @@
     const draw = () => {
       const clock = shortClock(current.resolvedAt);
       stamp.textContent = clock ? `实况 · ${clock}` : '实况';
-      content.replaceChildren(...(current.blocks || []).map(child => renderStaticLeaf(child, { ...ctx, key: ctx.key + ':' + block.id })).filter(Boolean));
+      const children = (current.blocks || []).map(child => renderStaticLeaf(child, { ...ctx, key: block.binding ? stateKey : ctx.key + ':' + block.id })).filter(Boolean);
+      if (current.refreshWarning) children.unshift(renderCallout({ tone: 'warn', text: current.refreshWarning }));
+      content.replaceChildren(...children);
     };
 
     const refreshBtn = ctx.onRefreshLive
@@ -1190,20 +1192,25 @@
               try {
                 const fresh = await ctx.onRefreshLive({
                   source: block.source,
+                  ...(block.binding ? { binding: block.binding } : {}),
                   title: block.title,
                   ...(block.projectId ? { projectId: block.projectId } : {}),
                   ...(block.status ? { status: block.status } : {}),
                   ...(typeof block.days === 'number' ? { days: block.days } : {}),
                   limit: block.limit || 8,
                 });
-                if (fresh && Array.isArray(fresh.blocks)) {
-                  current = { ...block, ...fresh };
+                if (!fresh || !Array.isArray(fresh.blocks)) throw new Error('未收到数据');
+                current = { ...block, ...fresh };
+                remember(stateKey, current);
+                draw();
+                btn.disabled = false;
+                flashButton(btn, '已刷新', '刷新');
+              } catch (error) {
+                if (block.binding) {
+                  current = { ...current, refreshWarning: '刷新失败，仍显示上次数据。' + (error?.message || '') };
                   remember(stateKey, current);
                   draw();
                 }
-                btn.disabled = false;
-                flashButton(btn, '已刷新', '刷新');
-              } catch {
                 btn.disabled = false;
                 flashButton(btn, '刷新失败', '刷新');
               }
@@ -1338,13 +1345,16 @@
             on: { click: () => options.onPin() },
           }, '固定')
         : null;
+      // Refresh updates this view only. The stored message summary still describes the original data.
+      const hasDataset = spec.blocks.some(b => b.binding || b.tabs?.some(tab => tab.blocks?.some(child => child.binding)));
+      const copyLabel = hasDataset ? '复制原始摘要' : '复制摘要';
       const copySummaryBtn = summaryText
         ? h('button.rui-mini-btn.rui-copy-summary', {
             type: 'button',
-            title: '复制视图的纯文本摘要',
+            title: hasDataset ? '复制生成回复时的摘要，不含手动刷新后的变动' : '复制视图的纯文本摘要',
             dataset: { copySummary: '1' },
-            on: { click: event => copyWithFeedback(summaryText, event.currentTarget, '复制摘要') },
-          }, '复制摘要')
+            on: { click: event => copyWithFeedback(summaryText, event.currentTarget, copyLabel) },
+          }, copyLabel)
         : null;
       const tools = [foldBtn, pinBtn, copySummaryBtn].filter(Boolean);
 

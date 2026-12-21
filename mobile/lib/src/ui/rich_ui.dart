@@ -2,6 +2,7 @@
 // Zero WebView, zero arbitrary JS: every primitive maps to native Flutter widgets inheriting SoftLook & Palette,
 // and interactive local state is preserved across thread refreshes via [RichUiStateStore].
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 // ignore: deprecated_member_use
@@ -243,6 +244,8 @@ class _RichUiPanelState extends State<RichUiPanel> {
     final title = _str(widget.spec['title']);
     final subtitle = _str(widget.spec['subtitle']);
     final summary = _str(widget.spec['summary']).trim();
+    final hasDataset = blocks.any((block) => block['binding'] != null ||
+        _maps(block['tabs']).any((tab) => _maps(tab['blocks']).any((child) => child['binding'] != null)));
     final summaryKey = 'summary:${widget.stateKey}';
     final expandKey = '${widget.stateKey}:expanded';
     final isExpanded = !widget.collapsible
@@ -335,7 +338,7 @@ class _RichUiPanelState extends State<RichUiPanel> {
                   _miniButton(
                     context,
                     key: ValueKey('rui-copy-summary:${widget.stateKey}'),
-                    label: _copiedKeys.contains(summaryKey) ? '已复制' : '复制摘要',
+                    label: _copiedKeys.contains(summaryKey) ? '已复制' : (hasDataset ? '复制原始摘要' : '复制摘要'),
                     active: _copiedKeys.contains(summaryKey),
                     onTap: () => _copy(summaryKey, summary),
                   ),
@@ -1148,7 +1151,7 @@ class _RichUiPanelState extends State<RichUiPanel> {
     final state = stored != null
         ? (col: stored.col, dir: stored.dir, query: stored.query, chip: chipCounts.containsKey(stored.chip) ? stored.chip : '')
         : (col: -1, dir: 0, query: '', chip: '');
-    final searchEnabled = entries.length >= 6;
+    final searchEnabled = entries.length >= 6 || state.query.isNotEmpty;
     final needle = state.query.trim().toLowerCase();
     final rows = [
       for (final entry in entries)
@@ -2382,7 +2385,9 @@ class _RichUiPanelState extends State<RichUiPanel> {
     final palette = context.palette;
     final soft = context.soft;
     final blockId = _str(block['id']);
-    final stateKey = '${widget.stateKey}:live:$blockId';
+    final binding = block['binding'];
+    final suffix = binding == null ? '' : jsonEncode([binding, block['limit']]);
+    final stateKey = '${widget.stateKey}:live:$blockId$suffix';
     final current = _store.read<Map<String, dynamic>>(stateKey) ?? block;
     final children = _maps(current['blocks']);
     final title = _str(current['title']).isNotEmpty ? _str(current['title']) : (_str(block['title']).isNotEmpty ? _str(block['title']) : '实况');
@@ -2435,6 +2440,7 @@ class _RichUiPanelState extends State<RichUiPanel> {
                     try {
                       final fresh = await widget.onRefreshLive!({
                         'source': _str(block['source']),
+                        'binding': ?binding,
                         if (_str(block['title']).isNotEmpty) 'title': _str(block['title']),
                         if (_str(block['projectId']).isNotEmpty) 'projectId': _str(block['projectId']),
                         if (_str(block['status']).isNotEmpty) 'status': _str(block['status']),
@@ -2442,14 +2448,15 @@ class _RichUiPanelState extends State<RichUiPanel> {
                         'limit': block['limit'] is int ? block['limit'] : 8,
                       });
                       if (!mounted) return;
-                      if (fresh != null && fresh['blocks'] is List) {
-                        _store.write(stateKey, {...block, ...fresh});
-                        _flash(flashKey, '已刷新');
-                      } else {
-                        _flash(flashKey, '刷新失败');
+                      if (fresh == null || fresh['blocks'] is! List) throw StateError('未收到数据');
+                      _store.write(stateKey, {...block, ...fresh});
+                      _flash(flashKey, '已刷新');
+                    } catch (error) {
+                      if (!mounted) return;
+                      if (binding != null) {
+                        _store.write(stateKey, {...current, 'refreshWarning': '刷新失败，仍显示上次数据。$error'});
                       }
-                    } catch (_) {
-                      if (mounted) _flash(flashKey, '刷新失败');
+                      _flash(flashKey, '刷新失败');
                     } finally {
                       if (mounted) setState(() => _refreshingLive.remove(stateKey));
                     }
@@ -2458,11 +2465,15 @@ class _RichUiPanelState extends State<RichUiPanel> {
               ],
             ],
           ),
+          if (current['refreshWarning'] != null) ...[
+            const SizedBox(height: 10),
+            _buildCallout(context, {'tone': 'warn', 'text': current['refreshWarning']}),
+          ],
           if (children.isNotEmpty) ...[
             const SizedBox(height: 10),
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: 10),
-              _buildStaticLeaf(context, children[i], keyPrefix: '${widget.stateKey}:$blockId'),
+              _buildStaticLeaf(context, children[i], keyPrefix: binding != null ? stateKey : '${widget.stateKey}:$blockId'),
             ],
           ],
         ],
