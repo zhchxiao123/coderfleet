@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort, validateTarget } from '../dist/remote.js';
 import { initWorkspace } from '../dist/conf.js';
@@ -136,12 +136,36 @@ async function stopPull(config) {
   throw Error('已发出停止信号，执行端尚未确认结束，请查看后台任务。');
 }
 
+const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+const linkCommand = (script, reuse) => 'node ' + quote(relative(process.cwd(), script)) + ' link ' + quote(target)
+  + (reuse ? ' --reuse-build ' + reuse : '');
+
+// A prepared trial can be running alongside an older development dist. Never execute
+// code selected by a health response. Print a verified local path for the user instead.
+function checkLauncher(active, reuse) {
+  if (active === BUILD_ID) return;
+  const id = typeof active === 'string' && /^\d+\.\d+\.\d+\+([0-9a-f]{12})$/.exec(active)?.[1];
+  const reason = '试用桌面构建 ' + (id ? active : '未知') + '，当前连接脚本构建 ' + BUILD_ID + '。尚未发起 SSH 连接。';
+  if (id) {
+    const dir = join(root, '.cache', 'trial-' + id);
+    const script = join(dir, 'scripts', 'try-fleet.mjs');
+    let matches = false;
+    try {
+      matches = existsSync(script) && read(join(dir, 'package.json')).version + '+' + id === active &&
+        readFileSync(join(dir, 'dist', 'build-id'), 'utf8').trim() === id;
+    } catch { /* No complete local copy of this desktop. */ }
+    if (matches) throw Error(reason + '\n保留当前窗口，改用桌面同目录的脚本连接：\n' + linkCommand(script, reuse));
+  }
+  throw Error(reason + '\n请使用启动当前试用桌面的那份 try-fleet.mjs 执行 link。');
+}
+
 async function link(config) {
   const { args, shell, id, path } = trialSSH();
   const flags = process.argv.slice(4);
   const reuse = flags[1];
   if (flags.length && (flags.length !== 2 || flags[0] !== '--reuse-build' || !/^[0-9a-f]{12}$/.test(reuse)))
     throw Error('复用已配对的执行端需要 --reuse-build 和原来的 12 位构建号。');
+  checkLauncher((await api(config, 'health')).buildId, reuse);
   if (reuse && !existsSync(path)) throw Error('没有这个试用机的配对记录，无法复用。');
   const system = shell('uname -s');
   const mac = system === 'Darwin';
@@ -178,15 +202,17 @@ async function link(config) {
     : `ss -H -ltn 'sport = :${site.port}' | awk '{print $4}'`;
   const check = `test "$(${listeners})" = '127.0.0.1${mac ? '.' : ':'}${site.port}' || { echo '需要仅监听回环地址的 SSH 隧道' >&2; exit 1; }; `;
   const installed = remote(setup + 'test ! -f ready || cat ready');
+  if (installed && !/^[0-9a-f]{12}$/.test(installed)) throw Error('试用机构建号异常，请检查远端目录。');
+  if (installed && installed !== (reuse || build)) {
+    const retry = linkCommand(fileURLToPath(import.meta.url), installed);
+    throw Error('执行端构建为 ' + installed + '，与本次指定的构建不一致。未上传程序。\n如需复用已配对的执行端，请运行：\n' + retry);
+  }
   if (reuse) {
     // A control-only update can reuse a paired agent. Never upload, re-pair or change
     // its files here. The normal protocol/version and instance checks still apply.
     if (installed !== reuse || remote(setup + 'test -f site/host.json && cat coderfleet-backend/dist/build-id || true') !== reuse)
       throw Error('已配对的执行端与指定构建号不一致，未启动。');
     console.log('使用已配对的试用执行端', reuse);
-  } else if (installed && installed !== build) {
-    if (!/^[0-9a-f]{12}$/.test(installed)) throw Error('试用机构建号异常，请检查远端目录。');
-    throw Error('试用机已使用其他构建，请另行升级。仅更新控制端时，可在原命令后加 --reuse-build ' + installed + ' 复用已配对的程序。');
   } else if (!installed) {
     // Ship only compiled JS, vendored dependencies and templates to a Mac. Node runs natively.
     const bundle = mac
@@ -244,7 +270,6 @@ try {
     await api(config, 'shutdown', {});
     console.log('已请求停止试用后端，保留试用数据。');
   } else if (mode === 'link') {
-    if ((await api(config, 'health')).buildId !== BUILD_ID) throw Error('请先重启同一构建的试用桌面。');
     await link(config);
   } else throw Error('用法：try-fleet.mjs [desktop | link user@host [--reuse-build 构建号] | stop-pull user@host [--confirm 操作编号] | stop | control]');
 } catch (error) {
