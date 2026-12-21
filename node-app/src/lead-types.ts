@@ -298,6 +298,7 @@ export interface LeadConversation {
   readonly scheduled?: boolean;
 }
 export interface LeadProject {
+  readonly execution?: { hostId: string; hostName: string; reason: string };
   readonly id: string;
   /** Verifiable aliases for the project (configured alias, README heading, package/repo/dir name). */
   readonly aliases?: readonly string[];
@@ -386,7 +387,7 @@ export interface LeadHost {
    * and changes nothing, `create` creates (what it made is taken back when a clone or init fails).
    */
   readonly projectCreation?: {
-    accounts(): { name: string; type: string; proxy: string }[];
+    accounts(): { name: string; type: string; proxy: string; remoteHost?: string }[];
     plan(input: CreateProjectInput): ProjectPlan|Promise<ProjectPlan>;
     /** Throws at once when it cannot start (nothing made); else the outcome: '' or a warning, or the reason it failed. */
     create(plan: ProjectPlan): Promise<string>;

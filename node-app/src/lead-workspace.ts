@@ -64,6 +64,8 @@ export const leadHome = (stateDirectory: string): string => join(stateDirectory,
 /** Where a project is in the 工作间. */
 export const projectPath = (projectId: string): string => WORKSPACE_PROJECTS + '/' + projectId;
 
+export const workspaceProject = (path: string): string | undefined => /^\/projects\/([\w.-]+)(?:\/|$)/.exec(path)?.[1];
+
 export interface WorkspaceExec {
   readonly sourcePath?:string;
   /** A directory inside the 工作间; its home when not given. */
@@ -80,7 +82,14 @@ export interface WorkspaceExec {
 /** `stopped`: it did not end by itself (`exitCode` is then null). */
 export interface WorkspaceResult { readonly exitCode: number | null; readonly stopped?: 'timeout' | 'aborted' }
 /** What is in the 工作间: the projects mounted, and those left out with the reason. */
-export interface WorkspaceState { readonly projects: readonly string[]; readonly left: readonly { readonly id: string; readonly why: string }[] }
+export interface WorkspaceState {
+  readonly projects: readonly string[];
+  readonly left: readonly { readonly id: string; readonly why: string }[];
+  /** Remote mounts are checked lazily on their host, never on the control plane. */
+  readonly remote?: readonly string[];
+  readonly localError?: string;
+}
+export interface WorkspaceRun { readonly box: LeadWorkspace; readonly cwd: string; readonly state?: WorkspaceState }
 export interface LeadWorkspace {
   /** Makes sure it runs (made, or made again, when it has to be). Throws a `WorkspaceDown` when it cannot. */
   start(): Promise<WorkspaceState>;
@@ -335,9 +344,27 @@ function imageType(head: Buffer, path: string): string | undefined {
  * What pi's read, ls, find, bash and write tools run on (their `operations`), and a search for its grep, all carried out in
  * the 工作间. Paths are absolute paths in there. `signal`: the run's, so nothing goes on after it was stopped.
  */
-export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
+export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, state?: WorkspaceState) {
+  const fleet = state?.remote?.length ? state : undefined;
+  const root = (path: string) => !!fleet && posix.resolve(path) === WORKSPACE_PROJECTS;
+  const separate = '请逐个项目查询，给出明确的 /projects/<项目名> 路径。';
+  const listing = (view: WorkspaceState) => {
+    if (!view.projects.length && view.left.length) throw new Error(view.left.map(p => p.id + '：' + p.why).join('，'));
+    return [...view.projects];
+  };
+  const check = (path: string) => {
+    if (!fleet) return;
+    if (root(path)) throw new Error(separate);
+    const name = workspaceProject(path);
+    const excluded = name && fleet.left.find(item => item.id === name);
+    if (excluded) throw new Error(name + ' 无法查看：' + excluded.why);
+    if (fleet.localError && !(name && fleet.remote?.includes(name))) {
+      throw new Error('本机工作间不可用（' + fleet.localError + '）。' + separate);
+    }
+  };
   /** A short command whose output is wanted whole: what it printed, apart from what it complained of. */
   const sh = async (script: string, options: { sourcePath?:string; cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
+    check(options.sourcePath || options.cwd || WORKSPACE_HOME);
     const chunks: Buffer[] = [];
     let size = 0, err = '', over = false;
     if (signal?.aborted) throw new Error('Operation aborted');
@@ -382,8 +409,9 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       },
     },
     ls: {
-      exists: (path: string): Promise<boolean> => test('-e', path),
+      exists: async (path: string): Promise<boolean> => root(path) || test('-e', path),
       stat: async (path: string): Promise<{ isDirectory: () => boolean }> => {
+        if (root(path)) return { isDirectory: () => true };
         const known = kinds.get(path);
         if (known !== undefined) { kinds.delete(path); return { isDirectory: () => known }; }
         if (!await test('-e', path)) throw new Error('没有这个路径：' + path);
@@ -391,6 +419,11 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
         return { isDirectory: () => directory };
       },
       readdir: async (path: string): Promise<string[]> => {
+        if (fleet && root(path)) {
+          const names = listing(fleet);
+          for (const id of names) kinds.set(projectPath(id), true);
+          return names;
+        }
         // `-p` marks the directories, so each entry need not be asked about.
         const listed = await sh('ls -1Ap -- ' + quote(path), { sourcePath:path, most: SEARCH_MOST });
         if (listed.code !== 0) throw new Error(listed.err || '列不出来');
@@ -419,6 +452,22 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
     bash: {
       /** Hands over the end of what the command printed, once it is over. */
       exec: async (command: string, cwd: string, options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number }): Promise<{ exitCode: number | null }> => {
+        if (fleet) {
+          if (/^ls\s+\/projects\/?$/.test(command.trim())) {
+            options.onData(Buffer.from(listing(fleet).sort().join('\n') + '\n'));
+            return { exitCode: 0 };
+          }
+          // Only a literal, unambiguous project path can change the execution site. This is
+          // routing, not a shell sandbox. Commands still run inside the read-only workspace.
+          const names = new Set(Array.from(command.matchAll(/\/projects\/([\w.-]+)(?=\/|[\s'"|;&)]|$)/g), m => m[1]!));
+          const own = workspaceProject(cwd);
+          if (own) names.add(own);
+          if (names.size > 1 || /\/projects(?:\/|\b)/.test(command) && !names.size) throw new Error(separate);
+          const [name] = names;
+          if (name && !fleet.projects.includes(name) && !fleet.left.some(item => item.id === name)) throw new Error('未知项目：' + name);
+          if (name && fleet.remote?.includes(name) && !own) cwd = projectPath(name);
+          check(name ? projectPath(name) : cwd);
+        }
         const no = commandRefusal(command, cwd);
         if (no) { options.onData(Buffer.from(no)); return { exitCode: 1 }; }
         let kept = Buffer.alloc(0);
@@ -479,7 +528,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       const grep = ['grep', '-rnHI', '--null', '--exclude-dir=.git', '--exclude-dir=node_modules', input.literal ? '-F' : '-E',
         ...(input.ignoreCase ? ['-i'] : []), ...(glob ? ['--include=' + quote(glob)] : []), ...(context ? ['-C', String(context)] : [])];
       const found = await sh('p=' + quote(input.path) + '; if [ -d "$p" ]; then cd -- "$p" && t=.; elif [ -e "$p" ]; then t=$p; else exit 3; fi; '
-        + 'if command -v rg >/dev/null 2>&1; then ' + rg.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; else ' + grep.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; fi', { most: SEARCH_MOST });
+        + 'if command -v rg >/dev/null 2>&1; then ' + rg.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; else ' + grep.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; fi', { sourcePath: input.path, most: SEARCH_MOST });
       if (found.code === 3) throw new Error('没有这个路径：' + input.path);
       if (found.code !== 0 && found.code !== 1 && !found.over) throw new Error(found.err || '搜不了');
       const lines: string[] = [];

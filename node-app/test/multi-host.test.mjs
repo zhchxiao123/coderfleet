@@ -404,6 +404,73 @@ test('stop and approval bypass a backpressured upload and have reserved request 
   }
 });
 
+test('领航 sees the remote checkout without Docker on the control plane, including after reconnect', { timeout: 60000 }, async t => {
+  const { env, project, wait, stop, start } = await fixture(t);
+  // Match the trial desktop. Only the agent has a working Docker handler.
+  await env.restart(() => {
+    const path = join(env.root, 'config.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path)), dockerPath: '/usr/bin/false' }));
+  });
+  await wait('online');
+  mkdirSync(join(project, 'src'));
+  const file = join(project, 'src', 'live.py');
+  writeFileSync(file, 'return "remote-v1"\n');
+  writeFileSync(join(project, '.env'), 'SECRET=never-show-this');
+  const calls = [
+    ['ls', { path: '/projects' }],
+    ['ls', { path: '/projects/api' }],
+    ['read', { path: '/projects/api/src/live.py' }],
+    ['grep', { path: '/projects/api', pattern: 'remote-v' }],
+    ['find', { path: '/projects/api', pattern: '*.py' }],
+    ['bash', { command: 'cat /projects/api/src/live.py' }],
+    ['read', { path: '/projects/api/.env' }],
+    ['ls', { path: '/projects/home' }],
+    ['bash', { command: 'ls /projects/home /projects/api' }],
+  ];
+  const llm = await systemModel((prompt, results) => {
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    if (results) return '核对结束';
+    return prompt.includes('首次检查') ? calls : [calls[2]];
+  });
+  t.after(() => llm.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  async function ask(text) {
+    const before = llm.requests.length;
+    assert.equal((await env.post('lead/messages', { text })).status, 200);
+    const requests = () => llm.requests.slice(before).filter(r => r.prompt.includes(text));
+    const first = await until(() => requests()[0], Boolean, text);
+    assert.match(first.prompt, /远程执行机.*linux-b/);
+    assert.ok(first.body.tools.some(tool => tool.name === 'read'));
+    assert.ok(!first.body.tools.some(tool => tool.name === 'write'));
+    return until(() => requests().find(r => r.results), Boolean, '读目录和文件', 300);
+  }
+  const { results, prompt } = await ask('首次检查，api 是远程项目吗？看一下代码');
+  assert.match(prompt, /本机工作间.*Docker 没有响应/);
+  assert.match(prompt, /- api（.*远程执行机 linux-b，在线/);
+  assert.match(prompt, /- b（codex，.*远程执行机 linux-b/);
+  assert.match(results[0], /api\//);
+  assert.doesNotMatch(results[0], /home\//);
+  assert.match(results[1], /src\//);
+  assert.match(results[2], /remote-v1/);
+  assert.match(results[3], /src\/live.py:1:.*remote-v1/);
+  assert.match(results[4], /src\/live.py/);
+  assert.match(results[5], /remote-v1/);
+  assert.match(results[6], /密钥/);
+  assert.match(results[7], /本机工作间/);
+  assert.match(results[8], /逐个项目/);
+  assert.doesNotMatch(results.join(' '), /never-show-this/);
+  await stop();
+  await wait('offline');
+  const offline = await ask('掉线检查，再读一次 api 的文件');
+  assert.match(offline.prompt, /linux-b.*离线/);
+  assert.match(offline.results[0], /离线/);
+  writeFileSync(file, 'return "remote-v2"\n');
+  await start();
+  assert.match((await ask('已重连，重新读 api 最新代码')).results[0], /remote-v2/);
+});
+
 test('lead dispatch, review, merge on B and archive on A remain accessible after disconnect', { timeout: 120000 }, async (t) => {
   const { env, project, id, stop, wait } = await fixture(t, deliveryCodex);
   const git = (...args) =>

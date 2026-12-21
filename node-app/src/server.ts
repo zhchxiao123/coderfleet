@@ -32,7 +32,7 @@ import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
-import { Workspace, homeFile, leadHome } from './lead-workspace.js';
+import { Workspace, homeFile, leadHome, workspaceProject } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { spendCapOf } from './lead-spend.js';
 import { BRIEF_SAID, briefTime } from './lead-patrol.js';
@@ -1384,15 +1384,29 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     workspace: {
-      async start(){
-        const local=await leadWorkspace.start();
-        const remote=fleet.workspaceView().projects.filter(p=>hostOf(p)!=='local');
-        return {projects:[...local.projects,...remote.filter(p=>fleet.info(hostOf(p)).availability==='online').map(p=>p.name)],
-          left:[...local.left,...remote.filter(p=>fleet.info(hostOf(p)).reason).map(p=>({id:p.name,why:fleet.info(hostOf(p)).reason}))]};
+      async start() {
+        const all = fleet.workspaceView().projects;
+        const remote = all.filter(p => hostOf(p) !== 'local');
+        if (!remote.length) return leadWorkspace.start();
+        const local = await leadWorkspace.start().catch(error => {
+          const localError = message(error).slice(0, 200);
+          return { projects: [], localError, left: all.filter(p => hostOf(p) === 'local')
+            .map(p => ({ id: p.name, why: '本机工作间不可用（' + localError + '）' })) };
+        });
+        const projects = [...local.projects], left = [...local.left];
+        for (const p of remote) {
+          try {
+            requireSite(p);
+            projects.push(p.name);
+          } catch (error) {
+            left.push({ id: p.name, why: message(error) });
+          }
+        }
+        return { ...local, projects, left, remote: remote.map(p => p.name) };
       },
       async exec(command,options={}){
         const source=options.sourcePath||options.cwd||'';
-        const name=/^\/projects\/([\w.-]+)(\/|$)/.exec(source)?.[1];
+        const name = workspaceProject(source);
         if(!name) return leadWorkspace.exec(command,options);
         const p=requireSite(project(name));
         if(hostOf(p)==='local') return leadWorkspace.exec(command,options);
@@ -1411,7 +1425,10 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {
-      accounts: () => fleet.workspaceView().accounts.filter(chatAccount).map(item => ({ name: item.name, type: item.type, proxy: item.proxy })),
+      accounts: () => fleet.workspaceView().accounts.filter(chatAccount).map(item => ({
+        name: item.name, type: item.type, proxy: item.proxy,
+        remoteHost: hostOf(item) === 'local' ? undefined : fleet.info(hostOf(item)).hostName,
+      })),
       plan: input => {
         const all=fleet.workspaceView();
         const host=all.accounts.find(a=>a.name===input.accounts[0])?.record.HOST??'local';
@@ -1570,6 +1587,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       return target;
     },
     projects: () => fleet.workspaceView().projects.map(item => ({
+      execution: fleet.info(hostOf(item)),
       id: item.name, aliases: hostOf(item)==='local'?projectAliases(item.path, item.name, item.record):fleet.aliases(item), defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
