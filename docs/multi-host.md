@@ -2,6 +2,19 @@
 
 本分支提供多机试用。A 运行完整后端，B 是安装了 Docker 的独立 Linux 执行机。B 主动连接 A。桌面和手机都连接 A。项目、账号、工作树和登录数据留在各自的机器，调度和历史归 A。单机用户无需执行下列步骤。
 
+## 在开发用 Mac 上并排试跑
+
+一台 Mac 加一台空闲 Linux 即可。Mac 运行独立的开发窗口和控制端，试用后端禁用本机 Docker。整个流程不迁移日常数据，不安装系统服务。准备 Node 24、分支构建产物和 Mac 版 Electron。全新检出可在独立目录的 `node-app` 下执行 `npm ci` 和 `npm run package:backend`。共享 worktree 已备好 `dist`、`ui/vendor` 和 `bundles` 时跳过构建。
+
+1. 在 Mac 终端进入本分支的 `node-app`，执行 `node scripts/try-fleet.mjs`。窗口左下角应显示「多机试用」，初始对话为空。试用数据在 `~/.coderfleet-multi-host-trial`，后端只监听回环地址。接入前可能提示本机 Docker 不可用。
+2. 在 Mac 另一个终端进入同一目录。先核对 SSH 主机指纹，配置免密登录。Linux 需要 Docker、Compose 插件、Git、tar、sha256sum、ss 和 SSH 回环反向转发。执行 `node scripts/try-fleet.mjs link user@linux-b`，替换成实际登录目标。脚本上传并校验对应架构的包，自动配对，打印远端私有目录。保留这个终端，重连时使用相同的 SSH 目标。
+3. 打开「设置 → 执行机」，刷新，找到 `linux-` 开头的机器，确认在线且 Docker 正常。在该行点「管理」，检查镜像平台，按需下载镜像。访问模型服务使用执行机的网络。服务器可以直接访问时，添加账号选「直连」。使用 relay 时先配置执行机能连到的代理。
+4. 「账号 → 添加账号」选 Linux，添加专用测试账号并登录。「项目 → 新建项目」选同一台机器，选择「新建空仓库」，用全新名称和默认目录。容器启动后，让模型新建一个文件，从文件栏读回内容。真实模型会消耗账号额度。
+5. 再让模型执行一次 `sleep 30 && echo done >> check.txt` 并读回文件。看到命令运行后，在第二个终端按 Ctrl+C，确认离线期间能读历史。等命令完成后重跑同一条 `link` 命令，确认原对话恢复且文件只增加一行。不要重复派发。
+6. 结束时先在线停止测试项目，按需退出账号。第二个终端按 Ctrl+C，用 ⌘Q 退出试用窗口，再执行 `node scripts/try-fleet.mjs stop` 停止试用后端。两端数据保留。断开连接不会停止容器或删除凭证。继续试用时不要撤销机器或删除私有目录。
+
+Linux 上的容器名、镜像和网络与同一 Docker 服务上的其他工作区共享。请勿在有其他 CoderFleet 工作区运行的服务器上试跑。常驻服务使用下文的正式安装流程。
+
 ## 先准备控制面
 
 A 和 B 使用相同版本。A 需要一个从 B 长期可达的 HTTPS 基址。反向代理必须转发 `/v1/hosts/join`、`/v1/hosts/connect` 和 WebSocket Upgrade，空闲超时应大于 30 秒。加入时填写基址，省略 `/v1`。只有回环地址可以走 HTTP。两台机器的时间差须在 30 秒以内。
@@ -20,7 +33,7 @@ coderfleet-backend fleet preflight
 
 ## 添加执行机
 
-1. 启动 A。在桌面「通用 → 执行机」选择「SSH 安装」，填写 B 的 SSH 地址、密钥和 A 的 HTTPS 基址。也可在 A 上运行 `coderfleet-backend host install user@linux-b https://fleet.example.com /path/to/bundles linux-b`，指定存放安装包的目录。已有「后端连接」入口继续用于安装独立后端。
+1. 启动 A。在桌面「设置 → 执行机」选择「SSH 安装」，填写 B 的 SSH 地址、密钥和 A 的 HTTPS 基址。也可在 A 上运行 `coderfleet-backend host install user@linux-b https://fleet.example.com /path/to/bundles linux-b`，指定存放安装包的目录。已有「后端连接」入口继续用于安装独立后端。
 2. 手动安装时，在 A 运行 `coderfleet-backend host invite --name linux-b`，或在桌面邀请，复制十分钟内一次有效的加入码。在 B 解压对应架构的包，进入解压后的 coderfleet-backend 目录，运行下面的安装命令，在提示时输入加入码。不要把加入码写在命令参数、脚本或日志里。
 3. B 使用独立目录 `~/.coderfleet-host` 和 `coderfleet-host` 服务。不要与完整后端共用 Docker 资源。已有完整后端或容器冲突时，请另外准备一台空闲机器。systemd 模式需要 systemd-notify，执行端完成初始化后才报告就绪。没有可用 systemd 时安装输出会提示手动启动。用户服务还需核对退出登录后是否持续运行。
 

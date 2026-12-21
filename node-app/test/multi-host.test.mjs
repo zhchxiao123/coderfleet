@@ -126,6 +126,20 @@ test(
   }
 );
 
+test('bulk commands use the selected site and never fall back to local when offline', async t => {
+  const { env, id, stop, wait } = await fixture(t);
+  const path = 'containers/start?hostId=' + id;
+  const op = await env.post(path);
+  assert.equal(op.body.target, '全部容器', JSON.stringify(op.body));
+  await until(() => env.get('operations/' + op.body.id), r => r.body.status === 'succeeded', 'remote start');
+  const receipts = async () => (await env.get('hosts/' + id + '/requests')).body.filter(r => r.kind === 'containers');
+  assert.equal((await receipts()).length, 1);
+  await stop();
+  await wait('offline');
+  assert.ok((await env.post(path)).status >= 400);
+  assert.equal((await receipts()).length, 1);
+});
+
 test('only the owner can pair or revoke hosts', () => {
   for (const access of ['chat', 'full']) {
     assert.equal(deviceAllowed('POST', 'hosts/invites', access), false);

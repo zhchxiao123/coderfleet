@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer as httpsServer } from 'node:https';
@@ -71,6 +72,62 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
 
     const before = await probe(ssh, target);
     assert.deepEqual([before.arch, before.docker, before.installed], [bundleArch, '27.0.0', '']);
+
+    // The trial launcher must not use the normal profile, helper or local Docker.
+    if (process.platform === 'linux' && existsSync('/usr/bin/ss')) {
+      const trial = join(root, 'scripts/try-fleet.mjs');
+      const trialHome = join(dir, 'trial');
+      await mkdir(trialHome);
+      const trialEnv = { ...process.env, HOME: trialHome, PATH: bin + ':' + process.env.PATH };
+      const known = join(dir, 'trial-hosts');
+      writeFileSync(known, '[127.0.0.1]:' + sshPort + ' ' + readFileSync(join(dir, 'host_key.pub'), 'utf8'));
+      writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -i "' + target.identityFile +
+        '" -p ' + sshPort + ' -o UserKnownHostsFile="' + known + '" "$@"\n', {mode:0o755});
+      const startTrial = (...args) => spawn(process.execPath, [trial, ...args], {
+        env: trialEnv, stdio: ['pipe', 'inherit', 'inherit'], timeout: 60000,
+      });
+      const control = startTrial('control');
+      const waitFor = async (proc, fn) => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          assert.equal(proc.exitCode, null, 'unexpected exit ' + proc.exitCode);
+          const value = await fn();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw Error('trial timeout');
+      };
+      try {
+        const file = join(trialHome, '.coderfleet-multi-host-trial', 'local-backend.json');
+        await waitFor(control, () => existsSync(file));
+        const config = JSON.parse(readFileSync(file, 'utf8'));
+        assert.equal(config.dockerPath, '/usr/bin/false');
+        assert.equal(config.host, '127.0.0.1');
+        await waitPort(config.port);
+        const hosts = async () => (await fetch('http://127.0.0.1:' + config.port + '/v1/hosts', {
+          headers: { Authorization: 'Bearer ' + config.token },
+        })).json();
+        assert.equal((await hosts()).length, 1);
+        let previous;
+        for (let i=0; i<2; i++) {
+          const link = startTrial('link', target.host);
+          try {
+            const online = await waitFor(link, async () => (await hosts()).find(h => h.id !== 'local' && h.availability === 'online'));
+            const settings = await (await fetch('http://127.0.0.1:' + config.port + '/v1/settings?hostId=' + online.id, {
+              headers: { Authorization: 'Bearer ' + config.token },
+            })).json();
+            assert.ok(settings.PROJECTS_ROOT.startsWith(dir + '/.cf-trial-') && settings.PROJECTS_ROOT.endsWith('/projects'));
+            if (i) assert.equal(online.id, previous);
+            previous = online.id;
+            link.stdin.write('\x03');
+            await waitFor(control, () => link.exitCode !== null);
+            await waitFor(control, async () => (await hosts()).some(h => h.id === previous && h.availability === 'offline'));
+          } finally { if (link.exitCode === null) link.kill(); }
+        }
+        const stopped = once(control, 'exit');
+        execFileSync(process.execPath, [trial, 'stop'], { env: trialEnv });
+        assert.equal((await stopped)[0], 0);
+      } finally { if (control.exitCode === null) control.kill(); }
+    }
 
     // First exercise the execution-only SSH path. No full backend, listener or user service should appear.
     const joinCode='one-use-code-for-loopback-test';

@@ -33,17 +33,19 @@
     restart: { label: '重启', title: '重启全部容器？', danger: true,
       text: active => (active ? '有 ' + active + ' 个对话正在进行，会被中断。' : '') + '所有容器先停下再启动，环境变量和挂载目录的修改随之生效。' },
   };
-  const all = async (action, button) => {
+  const site = item => item.hostId || 'local';
+  const applies = (op, project) => site(op) === site(project) && (op.target === project.id || op.target === '全部容器');
+  const all = async (action, button, host, prefix) => {
     const { label, title, text, danger = false } = ALL[action];
-    const active = CF.state.conversations.filter(item => ['starting', 'running'].includes(item.status)).length;
-    if (!await CF.confirm(title, text(active), { danger, label: '全部' + label })) return;
-    const operation = await CF.busy(button, () => CF.api('POST', 'containers/' + action));
+    const active = CF.state.conversations.filter(item => site(item) === host.id && ['starting', 'running'].includes(item.status)).length;
+    if (!await CF.confirm(prefix + title, text(active), { danger, label: '全部' + label })) return;
+    const operation = await CF.busy(button, () => CF.api('POST', 'containers/' + action + (host.id === 'local' ? '' : '?hostId=' + encodeURIComponent(host.id))));
     if (!operation) return;
     const affected = { start: item => item.active && item.state !== 'running', stop: item => item.state === 'running', restart: item => item.active || item.state === 'running' }[action];
-    const ids = CF.state.projects.filter(item => item.runtime === 'container' && affected(item)).map(item => item.id);
+    const ids = CF.state.projects.filter(item => site(item) === host.id && item.runtime === 'container' && affected(item)).map(item => item.id);
     for (const id of ids) pending.set(id, label);
     CF.app.renderCurrent();
-    await CF.trackOperation(operation, '全部容器 · ' + label, () => void CF.app.refreshProjects());
+    await CF.trackOperation(operation, prefix + '全部容器 · ' + label, () => void CF.app.refreshProjects());
     for (const id of ids) pending.delete(id);
     await CF.app.refreshProjects();
   };
@@ -105,8 +107,8 @@
 
   CF.projects = {
     canBrowse(project) {
-      return project?.runtime === 'container' && project.active && project.state === 'running' && !pending.has(project.id)
-        && !inFlight(CF.state.overview?.operations).some(op => op.target === project.id || op.target === '全部容器');
+      return project?.runtime === 'container' && !project.reason && project.active && project.state === 'running' && !pending.has(project.id)
+        && !inFlight(CF.state.overview?.operations).some(op => applies(op, project));
     },
     /**
      * What the projects page asks the owner to fix: projects whose last create/start/restart failed or whose
@@ -117,12 +119,12 @@
     attention({ projects, accounts, operations, containers = true, busy = () => '' }) {
       const latest = new Map();
       for (const op of operations || []) if (['create', 'start', 'restart'].includes(op.kind) && !latest.has(op.target)) latest.set(op.target, op);
-      const broken = (containers ? projects : []).filter(item => item.active && item.state !== 'running' && !busy(item.id) && latest.get(item.id)?.status !== 'running').flatMap(project => {
+      const broken = projects.filter(item => (containers || site(item) !== 'local') && !item.reason && item.active && item.state !== 'running' && !busy(item.id) && latest.get(item.id)?.status !== 'running').flatMap(project => {
         const operation = latest.get(project.id);
         if (operation?.status === 'failed') return [{ kind: 'failed', project, operation }];
         return ['dead', 'restarting'].includes(project.state) ? [{ kind: 'broken', project }] : [];
       });
-      const blocked = accounts.filter(account => !CF.accounts.available(account)).map(account => ({ kind: 'account', account,
+      const blocked = accounts.filter(account => !account.reason && !CF.accounts.available(account)).map(account => ({ kind: 'account', account,
         uses: projects.filter(item => item.active && (item.accounts || [{ name: item.account }]).some(entry => entry.name === account.name)).length }));
       return [...broken, ...blocked.sort((left, right) => right.uses - left.uses)];
     },
@@ -459,12 +461,17 @@
     mount(container) {
       const { projects, overview } = CF.state;
       const current = inFlight(overview?.operations);
+      const byId = new Map(projects.map(item => [item.id, item]));
       const busyFor = id => {
-        const op = current.find(item => item.target === id || item.target === '全部容器');
+        const op = current.find(item => applies(item, byId.get(id)));
         return pending.get(id) || (op ? CF.operationLabel(op) : '');
       };
       const banners = [];
-      if (overview && !overview.docker) banners.push(h('div.banner', h('span.banner-icon', CF.icon('box', 16)), h('div.text', h('strong', '连不上 Docker'), h('span', '请先启动 Docker Desktop 或 OrbStack。'))));
+      const fleet = overview?.hosts?.some(item => item.id !== 'local' && !item.revoked);
+      const localProjects = projects.some(item => site(item) === 'local');
+      if (overview && !overview.docker && fleet) {
+        if (localProjects) banners.push(h('div.banner', h('div.text', h('strong', '本机 Docker 未连接'), h('span', '远端项目使用各自执行机上的 Docker。'))));
+      } else if (overview && !overview.docker) banners.push(h('div.banner', h('span.banner-icon', CF.icon('box', 16)), h('div.text', h('strong', '连不上 Docker'), h('span', '请先启动 Docker Desktop 或 OrbStack。'))));
       else if (overview && !overview.initialized) banners.push(CF.settings.initBanner());
       else if (overview?.image && !overview.image.exists) banners.push(CF.settings.imageBanner());
 
@@ -526,12 +533,21 @@
 
       const running = projects.filter(item => item.state === 'running').length;
       const containers = projects.filter(item => item.runtime === 'container');
-      const startable = containers.some(item => item.active && item.state !== 'running');
-      const allButton = containers.length ? h('button.btn.small', { disabled: pending.size > 0 || current.length > 0 || (!startable && !running), on: { click: () => CF.menu(allButton, [
-        startable ? { label: '全部启动', icon: 'play', run: () => all('start', allButton) } : null,
-        running ? { label: '全部重启', icon: 'restart', run: () => all('restart', allButton) } : null,
-        running ? { label: '全部停止', icon: 'stop', danger: true, run: () => all('stop', allButton) } : null,
-      ]) } }, CF.icon('box', 13), '全部容器') : null;
+      // A bulk route always targets one machine. Never default a remote action to the controller.
+      const actions = [];
+      for (const host of overview?.hosts?.length ? overview.hosts : [{ id: 'local', name: '本机' }]) {
+        const group = containers.filter(item => site(item) === host.id);
+        if (!group.length || host.reason || host.revoked) continue;
+        const prefix = fleet ? host.name + ' · ' : '';
+        const disabled = current.some(op => site(op) === host.id) || group.some(item => pending.has(item.id)) ||
+          !(host.id === 'local' ? overview?.docker : host.docker);
+        const add = (action, icon) => actions.push({ label: prefix + '全部' + ALL[action].label, icon, disabled,
+          danger: ALL[action].danger, run: () => all(action, allButton, host, prefix) });
+        if (group.some(item => item.active && item.state !== 'running')) add('start', 'play');
+        if (group.some(item => item.state === 'running')) { add('restart', 'restart'); add('stop', 'stop'); }
+      }
+      const allButton = containers.length ? h('button.btn.small', { disabled: actions.every(item => item.disabled),
+        on: { click: () => CF.menu(allButton, actions) } }, CF.icon('box', 13), fleet ? '按执行机管理' : '全部容器') : null;
       const active = CF.state.conversations.filter(item => ['starting', 'running'].includes(item.status)).length;
       // 等你: the one reading every place uses (`turn`, as the sidebar and 领航 count it).
       const waiting = CF.state.conversations.filter(item => item.turn === 'you').length;

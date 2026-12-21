@@ -173,6 +173,21 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       await until(`CF.state.view.name === 'projects'`, 'did not leave the settings page');
       await pause(300);
       assert.equal(await evaluate(`${ENTRIES}.length`), 0);
+      // A controller without Docker can still manage projects on a worker.
+      await evaluate(`CF.state.overview.docker = '';
+        CF.state.projects = [{id:'api', name:'api', runtime:'container', hostId:'remote', hostName:'编译机',
+          accounts:[], type:'codex', state:'running', active:true, path:'/api'}];
+        CF.api = async (method,path) => {window.bulk=[method,path];};
+        CF.confirm = async title => {window.confirmTitle=title; return true;};
+        CF.app.renderCurrent();`);
+      const manage = `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('按执行机管理'))`;
+      await until(`!!${manage}`, 'missing per-host control');
+      assert.doesNotMatch(await evaluate('document.body.innerText'), /连不上 Docker/);
+      await evaluate(`${manage}.click()`);
+      await evaluate(`[...document.querySelectorAll('[role=menuitem]')].find(b=>b.textContent.includes('编译机 · 全部停止')).click()`);
+      await until('!!window.bulk', 'stop command not sent');
+      assert.deepEqual(await evaluate('window.bulk'), ['POST', 'containers/stop?hostId=remote']);
+      assert.match(await evaluate('window.confirmTitle'), /编译机/);
     } finally { close(); }
   } finally {
     // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
