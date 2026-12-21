@@ -45,7 +45,7 @@ test('agent retries when WebSocket upgrades but no session is returned', { timeo
   }
 });
 
-async function fixture(t, codex = fakeCodex, agentEnv = {}) {
+async function fixture(t, codex = fakeCodex, agentEnv = {}, { separateDocker = false } = {}) {
   const env = await environment({
     accounts: 'NAME=a TYPE=codex\n',
     projects: (path) => 'NAME=home UID=local-project ACCOUNT=a PATH=' + path + '\n',
@@ -55,6 +55,13 @@ async function fixture(t, codex = fakeCodex, agentEnv = {}) {
   const host = join(env.root, 'site-b'),
     project = join(env.root, 'code-b');
   mkdirSync(project);
+  // Tests running both workspaces must not share the namespaced Docker mounts.
+  if (separateDocker) {
+    const state = join(env.root, 'docker-b');
+    mkdirSync(state);
+    writeFileSync(join(state, 'containers.json'), JSON.stringify({ 'codex-api': 'running' }));
+    agentEnv = { ...agentEnv, FAKE_STATE: state };
+  }
   const invite = await env.post('hosts/invites', { name: 'linux-b' });
   const base = 'http://127.0.0.1:' + env.port;
   const id = await joinSite(host, base, invite.body.code, join(env.bin, 'docker'));
@@ -544,6 +551,61 @@ test('领航 resolves the same relative file against the named project or curren
   await stop();
   await wait('offline');
   assert.match(await read('重新分析 api 项目的入口'), /离线/);
+});
+
+test('领航 uses identical relative tools in a local and a remote project and keeps /lead on the controller', { timeout: 60000 }, async t => {
+  const { env, project, stop, wait } = await fixture(t, fakeCodex, {}, { separateDocker: true });
+  writeFileSync(join(env.project, 'main.py'), 'marker-local\n');
+  writeFileSync(join(project, 'main.py'), 'marker-remote\n');
+  const tools = [
+    ['ls', {}], ['read', { path: 'main.py' }], ['find', { pattern: 'main.py' }],
+    ['grep', { pattern: 'marker-' }], ['bash', { command: 'cat main.py' }],
+    ['bash', { command: 'cat /lead/work/note.txt' }],
+    ['bash', { command: 'cat main.py /lead/work/note.txt' }],
+    ['read', { path: '/lead/work/note.txt' }],
+  ];
+  const llm = await systemModel((prompt, results) => {
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    return results ? '读完了' : tools;
+  });
+  t.after(() => llm.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  const home = join(env.root, 'state', 'lead', 'home');
+  mkdirSync(join(home, 'work'), { recursive: true });
+  writeFileSync(join(home, 'work', 'note.txt'), 'controller-note');
+  writeFileSync(join(home, 'main.py'), 'wrong-fallback');
+  const ask = async (text, channel) => {
+    const before = llm.requests.length;
+    const { item } = (await env.post('lead/messages', { text, channel })).body;
+    await until(async () => (await env.get('lead')).body,
+      v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+    const requests = llm.requests.slice(before);
+    const results = requests.find(r => r.results).results;
+    assert.doesNotMatch(results.join(' '), /wrong-fallback/);
+    assert.match(results[5], /controller-note/);
+    assert.match(results[7], /controller-note/);
+    return { results, tools: requests.find(r => r.prompt.includes(text)).body.tools.filter(x => tools.some(([key]) => key === x.name)) };
+  };
+  const local = await ask('看看 home 项目的入口和笔记');
+  const remote = await ask('看看项目的入口和笔记', 'project:api');
+  assert.match(local.results[6], /marker-local\s+controller-note/);
+  assert.match(remote.results[6], /分开查看/);
+  for (const [{ results }, expected] of [[local, 'marker-local'], [remote, 'marker-remote']]) {
+    assert.match(results[0], /main.py/);
+    assert.equal(results[1].trim(), expected);
+    assert.match(results[2], /main.py/);
+    assert.ok(results[3].includes(expected), results[3]);
+    assert.equal(results[4].trim(), expected);
+  }
+  assert.deepEqual(local.tools.map(x => x.name), ['read', 'ls', 'grep', 'find', 'bash']);
+  const normalized = list => JSON.stringify(list).replaceAll(/\/projects\/(?:api|home)\b/g, '/projects/PROJECT');
+  assert.equal(normalized(local.tools), normalized(remote.tools));
+  await stop();
+  await wait('offline');
+  const lost = await ask('再看 api 项目的入口和笔记');
+  for (const result of lost.results.slice(0, 5)) assert.match(result, /离线/);
 });
 
 test('领航 sees the remote checkout without Docker on the control plane, including after reconnect', { timeout: 60000 }, async t => {

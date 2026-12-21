@@ -5455,23 +5455,23 @@ export class Lead {
     if (this.read().roomDown) this.update(state => { state.roomDown = ''; });
     if (allowed?.length) state = { ...state, allowed, projects: state.projects.filter(id => allowed.includes(id)),
       left: state.left.filter(item => allowed.includes(item.id)) };
-    const { projects, left, localError, remote } = state;
+    const { projects, left, localError } = state;
     const selected = about?.projectId || preferred;
     // Keep the intended base even when the host is offline. A relative read
     // must report that failure, never silently switch to /lead on this computer.
-    const own = selected && (projects.includes(selected) || (preferred && left.some(item => item.id === selected))) ? projectPath(selected) : '';
+    const own = selected && (projects.includes(selected) || left.some(item => item.id === selected)) ? projectPath(selected) : '';
     const job = about && own ? this.host.job(about.id)?.job : undefined;
     // (A branch's checkout is under the project, where the project's container has it at /workspace.)
     const checkout = job && own ? own + job.directory.replace(/^\/workspace(?=\/)/, '') : '';
     return { run: { box, cwd: about && own ? own : WORKSPACE_HOME, fileBase: own || WORKSPACE_HOME, state }, note: [
       '# 工作间',
-      localError ? '本机工作间不可用（' + localError + '），本机文件和 /lead 暂不可用。' + (projects.length ? '仍可直接用 ls 和 read 查看在线远程项目的目录和普通文本。' : '当前也没有可读取的远程项目。')
-        : remote?.length ? '每台执行机有独立的只读项目工作间。用 read、ls、grep、find、bash 查看项目，write 只写本机 /lead 下自己的文件。'
-        : '你有一个自己的工作间（一个容器）：用 read、ls、grep、find、bash 在里面看东西，用 write 写你自己的文件。',
-      ...(preferred && own ? ['- 当前问题对应项目 ' + preferred + '，相对文件路径从 ' + own + ' 开始。'] : []),
+      '用 read、ls、grep、find、bash 在工作间查看项目。' + (localError
+        ? '/lead 暂不可用（' + localError + '），仍可查看以下可用项目。'
+        : '用 write 在 /lead 里写自己的文件。'),
+      ...(preferred && own ? ['- 当前项目是 ' + own + '，相对路径和命令从这里开始。'] : []),
       '- 项目在 /projects/<项目名>，只读' + (projects.length ? '：' + projects.map(projectPath).join('、') : '（现在一个都没有）') + '。'
         + (left.length ? '没放进来的：' + left.map(item => item.id + '（' + item.why + '）').join('、') + '。' : ''),
-      ...(remote?.length ? ['- 工具能力以本轮为准，忽略历史里关于工具缺失的判断。用 ls 查看 /projects 汇总目录，逐个项目用 /projects/<项目名> 的绝对路径查询。只需确定项目，后端会把请求发到该项目登记的执行机。未指明项目且无法从当前任务、频道或上下文唯一判断时先问用户，不能猜一台机器。源码用 read，read_file 只用于对话交付物。远程列目录和读取普通文本不依赖 Docker，grep、find、bash 需要工作间。bash 命令里只写一个项目路径。要核实现有目录或最新代码，直接查工作间。对话附件和历史交付不能证明磁盘现状，离线或工具报错要说明原因，不能据此说文件不存在。'] : []),
+      '- 工具以本轮为准。要核对项目现状，直接用 ls、read 查工作间。read_file 只读对话交付物，不能证明磁盘现状。项目不明确时先问用户。跨项目时分开查询后汇总。工具报错时说明原因，不要据此说文件不存在。',
       '- 看改动和历史用 git，如 git -C /projects/<项目名> log --oneline -20、git -C /projects/<项目名> diff main...<分支>。在独立分支上做的活，文件在 /projects/<项目名>/.coderfleet-work/<活的 ID>/ 里，直接读。',
       ...(about && own ? ['- 这一轮说的对话在项目 ' + own + '，命令从那里跑。' + (job && checkout ? '它在独立分支 ' + job.branch + ' 上做，检出目录是 ' + checkout + '；连同没提交的改动一起看：git --git-dir=' + own + '/.git/worktrees/' + job.id
         + ' --work-tree=' + checkout + ' diff ' + (job.base || 'HEAD') + '。' : '')] : []),

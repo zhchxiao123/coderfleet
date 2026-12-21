@@ -204,17 +204,16 @@ const written = (message: PiMessage): string => (Array.isArray(message.content) 
  * nothing is opened.)
  */
 function workspaceTools(sdk: Pi, { box, cwd, fileBase = cwd, state }: WorkspaceRun, signal?: AbortSignal): PiTool[] {
-  const on = workspaceBackends(box, signal, state);
-  const where = state?.localError ? '本机工作间不可用，请用 /projects/<项目名> 下的绝对路径查看在线远程项目。' : '路径是工作间里的路径：项目在 /projects/<项目名>（只读），你自己的目录是 ' + WORKSPACE_HOME + '；相对路径从 ' + fileBase + ' 算起。';
+  const on = workspaceBackends(box, signal, state, fileBase);
+  const where = '项目在 /projects/<项目名>（只读）。相对路径从 ' + fileBase + ' 算起。';
   const grep = sdk.createGrepToolDefinition(fileBase);
   const tools: PiTool[] = [
-    { ...sdk.createReadToolDefinition(fileBase, { operations: on.read }), description: '读项目当前磁盘上的文件，按项目绑定自动选择本机或远程执行机。文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
+    { ...sdk.createReadToolDefinition(fileBase, { operations: on.read }), description: '读工作间里当前磁盘上的文件。文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
     { ...sdk.createLsToolDefinition(fileBase, { operations: on.ls }), description: '列出工作间里一个目录的内容（目录名后带 /，含隐藏文件）。' + where },
     { ...grep, description: '在工作间的一个目录或文件里按内容搜索，给出匹配的行（文件:行号: 内容）。默认最多 100 处，按 .gitignore 跳过不相干的文件。' + where,
       execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(fileBase, text(input.path) || '.') } as GrepInput) }] }) },
     { ...sdk.createFindToolDefinition(fileBase, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
-    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: state?.localError ? '在远程项目只读工作间里运行 bash。命令中写明唯一的 /projects/<项目名> 路径，如 git -C /projects/demo log。' : '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name).join('、')
-      + ' 下整理你自己的文件。在 ' + cwd + ' 里跑。项目只读，没有网络，跑不了项目的测试和构建（那些交给项目对话）。输出太长只留最后一段。可以给 timeout（秒）。' },
+    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在 ' + fileBase + ' 里跑一条 bash 命令，可查看 git 记录和改动、做统计或对比。工作间里的项目只读，没有网络。一次查看一个项目，测试和构建交给项目对话。输出太长只留最后一段。可以给 timeout（秒）。' },
     { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ') + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
   ];
   return state?.localError ? tools.filter(tool => tool.name !== 'write') : tools;

@@ -118,7 +118,7 @@ export interface WorkspaceState {
 export interface WorkspaceRun {
   readonly box: LeadWorkspace;
   readonly cwd: string;
-  /** Base for project file tools only. A question must not redirect shell commands or writes. */
+  /** Base for relative project lookups and commands. Writes still resolve from cwd. */
   readonly fileBase?: string;
   readonly state?: WorkspaceState;
 }
@@ -381,11 +381,18 @@ function imageType(head: Buffer, path: string): string | undefined {
   return undefined;
 }
 
+const homeLookup = (command: string): boolean => {
+  const [program, ...args] = command.trim().split(/\s+/);
+  if (!program || !['ls', 'cat', 'head', 'tail', 'stat', 'wc'].includes(program)) return false;
+  const paths = args.filter(arg => !/^--?[\w-]*$/.test(arg));
+  return paths.length > 0 && paths.every(path => /^\/lead(?:\/[\p{L}\p{N}_./-]*)?$/u.test(path) && !path.split('/').includes('..'));
+};
+
 /**
  * pi sees one virtual project tree. Remote listings and ordinary text use the site's
  * file service. Commands, searches and local files stay in the isolated 工作间.
  */
-export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, state?: WorkspaceState) {
+export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, state?: WorkspaceState, projectBase?: string) {
   const fleet = state?.remote?.length || state?.allowed ? state : undefined;
   const root = (path: string) => !!fleet && posix.resolve(path) === WORKSPACE_PROJECTS;
   const separate = '请逐个项目查询，给出明确的 /projects/<项目名> 路径。';
@@ -540,6 +547,10 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
     bash: {
       /** Hands over the end of what the command printed, once it is over. */
       exec: async (command: string, cwd: string, options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number }): Promise<{ exitCode: number | null }> => {
+        // Relative commands share the project tools' base. Absolute project paths
+        // retain the usual explicit routing, including the virtual /projects list.
+        const absoluteProject = /\/projects(?:\/|\b)/.test(command);
+        if (projectBase && !absoluteProject) cwd = projectBase;
         if (fleet) {
           if (/^ls\s+\/projects\/?$/.test(command.trim())) {
             options.onData(Buffer.from(listing(fleet).sort().join('\n') + '\n'));
@@ -548,13 +559,22 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
           // Only a literal, unambiguous project path can change the execution site. This is
           // routing, not a shell sandbox. Commands still run inside the read-only workspace.
           const names = new Set(Array.from(command.matchAll(/\/projects\/([\w.-]+)(?=\/|[\s'"|;&)]|$)/g), m => m[1]!));
+          const home = /(?:^|[\s'"=<>|(])\/lead(?:\/|[\s'"|;&)]|$)/.test(command);
           const own = workspaceProject(cwd);
           if (own) names.add(own);
-          if (names.size > 1 || /\/projects(?:\/|\b)/.test(command) && !names.size) throw new Error(separate);
+          if (names.size > 1 || absoluteProject && !names.size) throw new Error(separate);
           const [name] = names;
           if (name && !fleet.projects.includes(name) && !fleet.left.some(item => item.id === name)) throw new Error('未知项目：' + name);
-          if (name && fleet.remote?.includes(name) && !own) cwd = projectPath(name);
-          check(name ? projectPath(name) : cwd);
+          if (name && fleet.remote?.includes(name) && home) {
+            // Only an explicit lookup entirely under /lead may change the target.
+            // In particular "cat main.py > /lead/work/x" must not read a local main.py.
+            if (absoluteProject || !homeLookup(command)) throw new Error('请分开查看项目和 /lead。使用 read 读取笔记，write 写入交付物。');
+            cwd = WORKSPACE_HOME;
+            check(cwd);
+          } else {
+            if (name && !own && (fleet.remote?.includes(name) || projectBase === projectPath(name))) cwd = projectPath(name);
+            check(name ? projectPath(name) : cwd);
+          }
         }
         const no = commandRefusal(command, cwd);
         if (no) { options.onData(Buffer.from(no)); return { exitCode: 1 }; }
