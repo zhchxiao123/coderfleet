@@ -278,6 +278,36 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('任务会话的草稿和最终回复都渲染 Markdown，提问保留原文', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final b = FakeBackend()..seedLead();
+    b.lead!['board'] = boardWith([
+      {'id': 't1', 'title': title, 'status': 'run', 'phase': 'work'},
+    ]);
+    b.leadItems.add({'type': 'user', 'id': 'q', 'taskId': 't1', 'text': '列出 **重点**'});
+    b.lead!['chatTurns'] = [{'id': 'q', 'phase': 'reply', 'draft': '**正在检查'}];
+    await pumpApp(tester, b);
+    await workspacePage(tester, '任务');
+    await tester.tap(find.text(title).first);
+    await settle(tester);
+    Finder inTalk(String text) => find.descendant(
+      of: find.byKey(const ValueKey('taskTalk')),
+      matching: find.text(text, findRichText: true),
+    );
+    expect(inTalk('列出 **重点**'), findsOneWidget);
+    expect(inTalk('正在检查'), findsOneWidget);
+    b.lead!['chatTurns'] = [];
+    b.leadItems.add({'type': 'lead', 'id': 'a', 'taskId': 't1', 'requestId': 'q',
+      'text': '**1. 审批卡快超时前提醒**\n\n- 检查 `timeout`'});
+    b.changed();
+    await settle(tester);
+    expect(inTalk('1. 审批卡快超时前提醒'), findsOneWidget);
+    expect(inTalk('检查 timeout'), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('阅读任务历史时持续刷新保留展开的依据，另一任务从顶部打开', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

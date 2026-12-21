@@ -746,6 +746,35 @@ test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds 
   assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
 });
 
+test('task replies render Markdown while writing and after the answer arrives', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const task = { id: 't', title: '检查提醒', state: 'active', status: 'run', phase: 'work', workers: [], history: [], conversations: [], deliverables: [] };
+    const question = { id: 'u', type: 'user', taskId: 't', text: '列出 **重点**' };
+    const draft = '**1. 审批卡快超时前提醒**';
+    const lead = CF.state.lead = { board: { tasks: [task], channels: [] }, items: [question], chatTurns: [{ id: 'u', draft: draft.slice(0, -2) }] };
+    CF.state.backendId = 'local';
+    CF.app = { rerender() {} };
+    const boardNode = CF.h('div.lb-host');
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(lead, { boardNode, composerWrap: {}, transcript: {} }, draw);
+    CF.leadBoard.navigate({ section: '任务', taskId: 't' });
+    draw();
+    const reply = selector => boardNode.querySelector('.pn-line.lead .assistant ' + selector)?.textContent;
+    const writing = reply('strong');
+    lead.chatTurns = [];
+    lead.items.push({ id: 'a', type: 'lead', taskId: 't', requestId: 'u', text: '## 建议\n\n' + draft + '\n\n- 检查 `timeout`\n- [看说明](https://example.org/)' });
+    draw();
+    const reference = CF.lead.words('## 建议');
+    document.body.append(reference);
+    document.querySelector('#result').textContent = JSON.stringify({
+      sameHeading: getComputedStyle(boardNode.querySelector('.pn-talk h2')).font === getComputedStyle(reference.querySelector('h2')).font,
+      writing, kept: reply('strong'), code: reply('li code'), link: reply('li a'), user: boardNode.querySelector('.pn-line.you div').textContent,
+    });
+  });
+  assert.deepEqual(result, { sameHeading: true, writing: '1. 审批卡快超时前提醒', kept: '1. 审批卡快超时前提醒', code: 'timeout', link: '看说明', user: '列出 **重点**' });
+});
+
 test('focused task never becomes a different task on completion, and back restores the search', {skip: !binary}, () => {
   const result=checkBoard(()=>{
     const {CF,document}=window;

@@ -412,9 +412,11 @@
       (i.type==='lead' || i.type==='note') && i.requestId===(said.into||said.id)) ||
       (!state.items.some(i=>i.taskId===t.id && i.requestId) &&
         t.history.findLast(n=>n.kind==='lead' && n.at>=said.at && n.text!==said.text)));
-    const live = answering ? ((!answering.draftInProgress && answering.draft) || answering.step || '在想…') : answer?.text;
+    const draft = answering && !answering.draftInProgress && answering.draft;
+    const text = answering ? draft && CF.stream.tidy(draft) : answer?.text;
+    const body = text ? CF.lead.words(text) : answering ? h('div',answering.step || '在想…') : null;
     return h('div.pn-talk',h('div.pn-line.you',h('small','你'),h('div',said.text)),
-      live ? h('div.pn-line.lead',h('small','这件任务的会话'+(answering?' · 正在回':'')),h('div',live)) : null);
+      body ? h('div.pn-line.lead',h('small','这件任务的会话'+(answering?' · 正在回':'')),body) : null);
   }
   // The task's budget, changed in place: what is typed stays through a redraw until it is saved or put away.
   function budgetEdit(t, act) {

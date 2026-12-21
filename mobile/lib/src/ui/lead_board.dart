@@ -8,6 +8,7 @@ import '../state.dart';
 import 'file_view.dart';
 import 'operation_screen.dart';
 import 'sidebar.dart';
+import 'streaming_answer.dart';
 import 'theme.dart';
 
 // The groups of the list, in order: what is the user's (a card, or a result to accept), what stands still, what goes on.
@@ -1092,7 +1093,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final request = said.into.isNotEmpty ? said.into : said.id;
     final answer = view.items.where((i) => (i.type == 'lead' || i.type == 'note') && i.requestId == request).lastOrNull;
     final legacy = !view.items.any((i) => i.taskId == t.id && i.requestId.isNotEmpty);
-    final live = answering ? (turn.draft.isNotEmpty ? turn.draft : turn.step.isNotEmpty ? turn.step : '在想…')
+    final live = answering ? turn.draft
         : answer?.text ?? (legacy ? t.history.where((n) => n.kind == 'lead' && n.at.compareTo(at) >= 0 && n.text != said.text).lastOrNull?.text : null);
     final p = context.palette;
     return Padding(
@@ -1107,7 +1108,10 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         if (live != null) ...[
           const SizedBox(height: 8),
           _hint(answering ? '这件任务的会话 · 正在回' : '这件任务的会话'),
-          Text(live),
+          if (answering && live.isEmpty)
+            Text(turn.step.isNotEmpty ? turn.step : '在想…')
+          else
+            StreamingAnswer(text: live, live: answering, immediate: true, onConversation: widget.open),
         ],
       ]),
     );

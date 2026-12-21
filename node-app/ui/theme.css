@@ -2194,7 +2194,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-caption span,.lb-muted { color:var(--text-3); font-size:13px; }
 .lb-panes { flex:1; min-height:0; display:grid; grid-template-columns:clamp(278px,43%,504px) minmax(0,1fr); }
 .lb-list { padding:22px clamp(14px,1.8vw,26px); border-right:1px solid var(--line); }
-.lb-host h2 { margin:0; font-size:22px; font-weight:720; letter-spacing:-.02em; }
+.lb-host :where(.lb-row,.lb-detail)>h2 { margin:0; font-size:22px; font-weight:720; letter-spacing:-.02em; }
 .lb-quick .lb-row textarea { min-width:0; flex:1; resize:none; }
 .lb-quick .lb-row+.lb-row { margin-top:8px; }
 .lb-quick .lb-row select { min-width:0; flex:1 1 84px; background:transparent; box-shadow:none; color:var(--text-2); padding:5px; }
@@ -2205,7 +2205,7 @@ dialog.lightbox::backdrop { background: transparent; }
 }
 .lb-host>.pn-detail { display:flex; flex-direction:column; gap:14px; }
 .lb-host>.pn-detail>* { flex:none; min-width:0; }
-.lb-host>.pn-detail h2 { font-size:23px; margin:0; line-height:1.4; }
+.lb-host>.pn-detail>h2 { font-size:23px; margin:0; line-height:1.4; }
 .lb-index-tools { display:flex; align-items:center; gap:10px; margin:18px 0 12px; flex-wrap:wrap; }
 .lb-index-tools input { width:164px; height:32px; font-size:13px; }
 .lb-tabs { display:flex; align-items:center; flex:1; gap:20px; overflow:auto; border-bottom:1px solid var(--line); }
@@ -2233,7 +2233,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-signal.failed { border:none; background:var(--red); }
 .lb-signal.review,.lb-signal.done { color:var(--green); background:var(--green-soft); width:15px; height:15px; margin:2px 0 0 -2px; border:0; }
 .lb-detail { padding:16px clamp(16px,3vw,44px) 0; overflow-wrap:anywhere; }
-.lb-detail h2 { font-size:clamp(24px,2.2vw,30px); font-weight:740; letter-spacing:-.03em; margin:0 0 8px; line-height:1.25; }
+.lb-detail>h2 { font-size:clamp(24px,2.2vw,30px); font-weight:740; letter-spacing:-.03em; margin:0 0 8px; line-height:1.25; }
 .lb-detail h4 { color:var(--text-2); font-size:13px; font-weight:600; margin:26px 0 10px; }
 /* Where a task stands: a pill in the colour of its state, with a dot and the state in words. */
 .lb-status { display:inline-flex; align-items:center; gap:7px; border-radius:999px; background:color-mix(in srgb,currentColor 10%,transparent); padding:4px 11px 4px 9px; }

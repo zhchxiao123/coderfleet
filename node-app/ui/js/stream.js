@@ -96,6 +96,7 @@
   }
 
   window.CF.stream = {
+    tidy,
     /**
      * render(source) draws one block of Markdown. `revealed`: the text given here is
      * shown at once (an answer opened midway); otherwise it is written out from the start.

@@ -2316,7 +2316,7 @@
   }
 
   CF.lead = {
-    waitingAsks, openPending,
+    waitingAsks, openPending, words,
     /** What goes under a thread line: what its run did, folded (null for a line without steps). */
     process,
     /** 等你 / 在跑, as its drawer shows it. */
