@@ -242,12 +242,15 @@ export class HostAgent {
     const operations = this.lifecycle.recent();
     const { accounts, projects } = readWorkspace(this.root);
     void this.usage.poll(accounts, projects, new Set([...this.running.values()].map((item) => item.account))).catch(() => {});
-    const [accountViews, projectViews] = await Promise.all([this.site('GET', 'accounts', {}), this.site('GET', 'projects', {})]);
+    const [accountViews, projectViews, docker, image] = await Promise.all([
+      this.site('GET', 'accounts', {}), this.site('GET', 'projects', {}),
+      this.lifecycle.dockerAvailable(), this.lifecycle.image(),
+    ]);
     return {
       instance: this.instance,
       platform: process.platform,
       arch: process.arch,
-      docker: await this.lifecycle.dockerAvailable(),
+      docker, image,
       accounts: accounts.map((a) => ({ NAME: a.name, TYPE: a.type, AUTH: a.auth, PROXY: a.proxy, RUNTIME: a.runtime })),
       projects: projects.map((p) =>
         Object.fromEntries(

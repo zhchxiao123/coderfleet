@@ -6,7 +6,7 @@ import type { Lifecycle } from './lifecycle.js';
 
 export interface Receipt {
   id: string;
-  status: 'unknown' | 'running' | 'succeeded' | 'failed';
+  status: 'unknown' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   operation?: string;
 }
 

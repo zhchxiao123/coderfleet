@@ -1041,12 +1041,12 @@ img.preview-full { display: block; max-width: 100%; max-height: calc(100vh - 220
    a card is lines of one setting each (what it is on the left, its value or control on the right), parted by hairlines
    that stop short of the card's edges. The page is as wide as the other pages (定时, 项目, 账号). */
 .set-section { margin-top: 34px; }
-.page-head + .set-section, details.advanced > .set-section:first-of-type { margin-top: 0; }
+.page-head + .set-section, .set-panel > .set-section:first-child { margin-top: 0; }
 .set-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 0 4px; margin-bottom: 10px; }
 .set-head > div:first-child { min-width: 0; }
 .set-head h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .set-head p { margin: 3px 0 0; color: var(--text-3); font-size: 12.5px; line-height: 1.55; }
-.set-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.set-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
 .set-actions:empty { display: none; }
 .set-sublabel { margin: 18px 4px 8px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .set-stack > .card + .card, .set-section > .card + .card { margin-top: 10px; }
@@ -1085,13 +1085,6 @@ img.preview-full { display: block; max-width: 100%; max-height: calc(100vh - 220
 .set-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .set-fields .field { gap: 6px; }
 .set-form .btn-row { justify-content: flex-end; }
-/* What is set up once and then left alone, folded below the everyday sections. */
-details.advanced { margin-top: 34px; border-top: 1px solid var(--line); padding-top: 6px; }
-details.advanced > summary { display: flex; align-items: center; gap: 10px; padding: 12px 4px; margin-bottom: 8px; cursor: default; list-style: none; color: var(--text-3); font-size: 12.5px; border-radius: 10px; }
-details.advanced > summary::-webkit-details-marker { display: none; }
-details.advanced > summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(-45deg); transition: transform 0.12s; margin: 0 2px; }
-details.advanced[open] > summary::before { transform: rotate(45deg); }
-details.advanced > summary strong { font-size: 15px; font-weight: 650; color: var(--text); }
 @media (max-width: 760px) {
   .set-head { flex-direction: column; align-items: stretch; }
   .set-row { flex-wrap: wrap; gap: 10px 16px; }
@@ -1099,9 +1092,41 @@ details.advanced > summary strong { font-size: 15px; font-weight: 650; color: va
   .set-control select, .set-control input { width: 100%; max-width: 260px; }
   .set-fields, .set-remote { grid-template-columns: 1fr; }
 }
-.set-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 22px; }
-.set-nav button { border: 0; background: var(--fill); color: var(--text-2); padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 540; cursor: pointer; }
-.set-nav button:hover { background: var(--active); color: var(--text); }
+.set-nav { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: -6px 0 22px; border-bottom: 1px solid var(--line); }
+.set-nav button { background: transparent; color: var(--text-2); padding: 9px 8px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; font-size: 13px; font-weight: 550; cursor: pointer; }
+.set-nav button:hover { color: var(--text); background: var(--hover); }
+.set-nav button[aria-selected=true] { border-color: var(--accent); color: var(--accent); font-weight: 650; }
+.set-panel[hidden] { display: none; }
+.set-panel .set-label strong { flex-wrap: wrap; overflow-wrap: anywhere; }
+.set-panel .set-control, dialog:has(.machine-settings) .sheet-foot { flex-wrap: wrap; }
+.machine-settings .field, .machine-settings input, .machine-settings select { min-width: 0; width: 100%; }
+.machine-settings .hint { margin: -6px 0 22px; line-height: 1.6; }
+.machine-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 16px; }
+dialog:has(.machine-settings) .sheet-foot > :first-child { margin-right: auto; }
+.root-list { display: grid; justify-items: start; overflow-wrap: anywhere; gap: 6px; }
+.root-list button { max-width: 100%; white-space: normal; height: auto; min-height: 32px; }
+.activity-panel { min-width: 0; }
+.activity-panel .activity-list { margin: 12px 0; grid-template-columns: minmax(0, 1fr); }
+.activity-panel select { height: 32px; font-size: 13px; width: auto; max-width: 100%; }
+.activity-entry { display: flex; align-items: center; gap: 6px; padding: 6px 14px 6px 4px; border: 1px solid var(--line); border-radius: 13px; }
+.activity-entry .activity-item { flex: 1; min-width: 0; }
+.activity-entry .activity-text { gap: 4px; }
+.activity-entry strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.activity-entry small { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }
+.activity-entry .activity-bar { left: 10px; right: 10px; }
+@media (max-width: 620px) {
+  .machine-grid { grid-template-columns: minmax(0, 1fr); }
+  .activity-entry .activity-when { display: none; }
+  .activity-entry { flex-wrap: wrap; }
+}
+/* Keep the native select's keyboard, focus and popup behaviour. */
+@media (forced-colors: none) {
+  :is(.settings, .sheet) select:not([multiple]):not([size]) {
+    appearance: none; padding-inline-end: 34px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23798499' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-size: 16px 16px; background-repeat: no-repeat; background-position: right 12px center;
+  }
+}
 .mobile-label { font-size: 12px; font-weight: 600; color: var(--text-3); margin: 16px 0 6px; }
 .mobile-none { color: var(--text-3); font-size: 13px; padding: 4px 0; }
 ul.addresses, ol.pair-addresses { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

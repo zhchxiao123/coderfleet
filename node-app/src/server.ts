@@ -38,7 +38,7 @@ import { spendCapOf } from './lead-spend.js';
 import { BRIEF_SAID, briefTime } from './lead-patrol.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
-import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { assertProjectDirectory, checkProjectsRoot, projectRoots, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { projectAliases } from './project-match.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
@@ -218,7 +218,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['POST', /^schedules\/[\w-]+\/run$/],
 ];
 /** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
-const OWNER_ROUTES: readonly [string, RegExp][] = [['POST',/^hosts\/invites$/],['DELETE',/^hosts\/[\w-]+$/],['PATCH',/^hosts\/[\w-]+$/],['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
+const OWNER_ROUTES: readonly [string, RegExp][] = [['GET', /^project-roots$/], ['POST',/^hosts\/invites$/],['DELETE',/^hosts\/[\w-]+$/],['PATCH',/^hosts\/[\w-]+$/],['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
 const matches = (routes: readonly [string, RegExp][], method: string, path: string): boolean => routes.some(([allowed, pattern]) => allowed === method && pattern.test(path));
 
 /** What a device token may call. Another computer's App (`full`): all but OWNER_ROUTES. A phone (`chat`): DEVICE_ROUTES. */
@@ -278,6 +278,8 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     ['GET', /^settings$/, async () => readSettings(workspace)],
     ['PUT', /^settings$/, async request => {
       const input = await body(request);
+      if ('PROJECTS_ROOT' in input && text(input.PROJECTS_ROOT).trim() !== readSettings(workspace).PROJECTS_ROOT)
+        checkProjectsRoot(workspace, text(input.PROJECTS_ROOT).trim());
       writeSettings(workspace, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, text(value).trim()])));
       return readSettings(workspace);
     }],
@@ -292,6 +294,11 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
       const operation = lifecycle.operation(id as string);
       if (!operation) throw new HttpError(404, '操作不存在');
       return operation;
+    }],
+
+    ['POST', /^operations\/([\w-]+)\/cancel$/, async (_request, [id]) => {
+      if (!lifecycle.operation(id as string)) throw new HttpError(404, '操作不存在');
+      return lifecycle.cancel(id as string);
     }],
 
     // Accounts
@@ -353,6 +360,7 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     }],
 
     // Projects and containers
+    ['GET', /^project-roots$/, async (_request, _params, url) => projectRoots(workspace, url.searchParams.get('path') ?? '')],
     ['GET', /^project-directories$/, async (_request, _params, url) => projectDirectories(workspace, url.searchParams.get('path') ?? '')],
     ['GET', /^projects$/, async () => {
       const { projects } = readWorkspace(workspace);
@@ -460,11 +468,14 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     // The machine helper: main token only (none of these is in DEVICE_ROUTES).
     ['GET', /^helper$/, () => helper.status()],
     ['POST', /^helper\/(install|start|stop|upgrade)$/, async (_request, [action]) => {
-      if (action === 'install') { await helper.install(); await helper.start(); }
-      else if (action === 'start') await helper.start();
-      else if (action === 'stop') await helper.stop();
-      else await helper.upgrade();
-      return helper.status();
+      const label = action === 'install' ? '安装并启动' : action === 'start' ? '启动' : action === 'stop' ? '停止' : '升级';
+      return lifecycle.manageHelper(label, async () => {
+        if (action === 'install') { await helper.install(); await helper.start(); }
+        else if (action === 'start') await helper.start();
+        else if (action === 'stop') await helper.stop();
+        else await helper.upgrade();
+        return helper.status();
+      });
     }],
     ['POST', /^helper\/restart-relay$/, async () => lifecycle.restartRelay()],
     ['GET', /^helper\/policy$/, () => helper.policy()],
@@ -2689,7 +2700,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
         delete request.headers['x-site-uid'];
         const deviceId=device?.id??'owner';
         const host=create && input.hostId!==undefined ? identifier(input.hostId)
-          :fleet.find(method,path,deviceId,url.searchParams.get('hostId')??'local');
+          :fleet.find(method,path,deviceId,url.searchParams.get('hostId')??undefined);
         if(create && host==='local' && fleet.enabled) fleet.reserve(path as 'accounts'|'projects',text(input.name).trim(),host);
         if(method==='DELETE' && path.startsWith('projects/') && jobs.list().some(j=>j.projectId===match[1] && jobOpen(j)))
           throw new HttpError(409,'请先处理项目的独立分支');
@@ -2706,7 +2717,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
             const turn=store.turn(id);
             return {delivered:receipt.delivered,turn:turn?publicTurn(turn):{id}};
           }):await run();
-          if(method==='GET' && path==='operations' && Array.isArray(result)) result=[...result,...fleet.recent()];
+          if(method==='GET' && path==='operations' && Array.isArray(result)) result=[...result,...await fleet.liveOperations()];
           if(method==='GET' && (path==='accounts'||path==='projects') && Array.isArray(result)){
             const remote=fleet.views(path);
             if(path==='projects') for(const view of remote) {

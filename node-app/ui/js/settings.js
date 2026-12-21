@@ -10,7 +10,7 @@
     BUILD_PLATFORM: ['镜像平台', '下载镜像时自动设置；自己构建时 Apple 芯片用 linux/arm64'],
     IMAGE_NAME: ['镜像名', ''],
     IMAGE_TAG: ['镜像标签', ''],
-    IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
+    IMAGE_SOURCE: ['镜像下载来源', '支持仓库名、带标签或摘要的完整镜像引用'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
   };
 
@@ -40,6 +40,82 @@
     return true;
   };
 
+  // Keep each panel mounted, including unsaved inputs and in-flight requests.
+  function tabs(prefix, initial, changed) {
+    const nav = h('div.set-nav', { role: 'tablist', 'aria-label': '设置分组' });
+    const panels = h('div.set-panels');
+    const entries = new Map();
+    const activate = key => {
+      for (const [id, { button, panel }] of entries) {
+        button.setAttribute('aria-selected', String(id === key));
+        button.tabIndex = id === key ? 0 : -1;
+        panel.hidden = id !== key;
+      }
+    };
+    const add = (key, label, ...content) => {
+      const id = prefix + '-' + key;
+      const panel = h('div.set-panel', { id, role: 'tabpanel', 'aria-labelledby': id + '-tab', hidden: true }, content);
+      const button = h('button', { id: id + '-tab', type: 'button', role: 'tab', 'aria-controls': id, on: { click: () => {
+        initial = key;
+        activate(key);
+        changed?.(key);
+      } } }, label);
+      nav.append(button);
+      panels.append(panel);
+      entries.set(key, { button, panel });
+      activate(entries.has(initial) ? initial : entries.keys().next().value);
+      return panel;
+    };
+    nav.onkeydown = event => {
+      const items = [...nav.children];
+      const index = items.indexOf(event.target);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const target = items[(next + items.length) % items.length];
+      target.focus();
+      target.click();
+    };
+    return { nav, panels, add };
+  }
+
+  function browseRoot(item, input) {
+    const pick = async () => {
+      if (item.id === 'local' && CF.app.isLocal() && CF.transport.pickDirectory) {
+        const path = await CF.transport.pickDirectory();
+        if (path) input.value = path;
+        return;
+      }
+      const backend = CF.state.backendId;
+      const list = h('div.root-list');
+      const sheet = CF.sheet({ title: '选择项目父目录', subtitle: item.name + ' · 其他位置可以在设置中手动输入绝对路径。' }, () => list);
+      const show = async path => {
+        if (backend !== CF.state.backendId) return sheet.close();
+        list.textContent = '正在读取…';
+        sheet.foot();
+        sheet.error('');
+        const go = (label, target) => h('button.btn.ghost.small', { on: { click: () => show(target) } }, label);
+        try {
+          const dir = await CF.get('project-roots?hostId=' + encodeURIComponent(item.id) + '&path=' + encodeURIComponent(path));
+          list.replaceChildren(h('div.set-actions', go('主目录', ''), dir.root && go('当前默认目录', dir.root),
+            dir.parent && go('上一级', dir.parent)), h('p.mono', dir.path),
+            ...dir.directories.map(child => go([CF.icon('folder', 14), child.split('/').pop()], child)));
+          if (!dir.selectable) list.append(h('small.hint', '此位置不可选，请进入可写的子目录。'));
+          sheet.foot(h('button.btn', { on: { click: sheet.close } }, '取消'),
+            h('button.btn.primary', { disabled: !dir.selectable, on: { click: () => { input.value = dir.path; sheet.close(); } } }, '选择此目录'));
+        } catch (error) {
+          sheet.error(error);
+          list.replaceChildren(go('返回主目录', ''));
+        }
+      };
+      await show('');
+    };
+    return h('button.btn.small', { type: 'button', on: { click: event => CF.busy(event.currentTarget, pick) } }, CF.icon('folder', 14), '浏览');
+  }
+
+  const changes = (fields, settings) => Object.fromEntries(Object.entries(fields)
+    .filter(([key, field]) => field.value.trim() !== (settings[key] || '')).map(([key, field]) => [key, field.value.trim()]));
+
   function fleetSettings() {
     const backend = CF.state.backendId;
     const card = h('div.card');
@@ -60,39 +136,89 @@
     const manage = async item => {
       const suffix = '?hostId=' + item.id;
       const settings = await CF.get('settings' + suffix);
-      const fields = Object.keys(LABELS).map(key => [key, h('input', { value: settings[key] || '' })]);
-      const actions = [['下载镜像','image/pull'], ['构建镜像','image/build'], ['下载 Relay','relay/image/pull'],
-        ['安装助手','helper/install'], ['启动助手','helper/start'], ['停止助手','helper/stop'], ['升级助手','helper/upgrade']];
-      const sheet = CF.sheet({ title: item.name, subtitle: '保存设置后重启该机项目才会生效。' }, () => [
-        ...fields.map(([key, field]) => h('label.field', LABELS[key][0], field)),
-        h('div.set-actions', actions.map(([title, path]) => button(title, async () => {
-          const result = await CF.api('POST', path + suffix);
-          CF.toast(result.id ? '已提交，操作编号 ' + result.id : '已执行');
-        }))),
-      ]);
-      sheet.foot(button('保存', async () => {
-        await CF.api('PUT', 'settings' + suffix, Object.fromEntries(fields.map(([key, field]) => [key, field.value])));
-        sheet.close();
-      }));
+      if (backend !== CF.state.backendId) return;
+      const fields = {};
+      const field = (key, label = LABELS[key][0]) => {
+        const value = settings[key] || '';
+        const input = fields[key] = key === 'BUILD_PLATFORM'
+          ? h('select', [...new Set([value, 'linux/amd64', 'linux/arm64'])].map(v => h('option', { value: v }, v || '默认')))
+          : h('input', { value, spellcheck: false });
+        input.setAttribute('aria-label', label);
+        return h('div.field', h('span', label), key === 'PROJECTS_ROOT' ? h('div.input-row', input, browseRoot(item, input)) : input);
+      };
+      const layout = tabs('machine', 'project');
+      layout.add('project', '项目与网络',
+        field('PROJECTS_ROOT', '新项目的默认父目录'),
+        h('p.hint', '新建和克隆时在此目录下创建项目文件夹。修改后已有项目保留原位置。'),
+        h('div.machine-grid', field('PROXY_HOST'), field('PROXY_HTTP_PORT')),
+        h('p.hint', '容器通过 Relay 访问的代理。项目重启后生效。Docker 下载镜像使用执行机自己的网络设置。'));
+      const run = (label, route) => button(label, async () => {
+        sheet.error('');
+        if (backend !== CF.state.backendId) return sheet.close();
+        if (Object.keys(changes(fields, settings)).length) return sheet.error('请先保存修改，再执行操作。');
+        try {
+          const result = await CF.api('POST', route + suffix);
+          if (backend !== CF.state.backendId) return;
+          if (result.id) CF.operationLog({ ...result, hostId: item.id, hostName: item.name }, label);
+          else drawHelper(result);
+        } catch (error) { sheet.error(error); }
+        finally { CF.activity.refresh(); }
+      });
+      layout.add('image', '容器镜像',
+        field('IMAGE_SOURCE', '镜像下载来源'),
+        h('p.hint', '只填仓库名会匹配当前版本，也可指定 :标签 或 @sha256 摘要。'),
+        h('div.machine-grid', field('IMAGE_NAME', '保存到这台执行机的镜像名'), field('IMAGE_TAG', '本地标签')),
+        field('BUILD_PLATFORM', '构建平台'),
+        h('p.hint', '下载会自动匹配执行机的 Docker 架构，并更新构建平台。'),
+        h('div.set-actions', run('下载镜像', 'image/pull'), run('构建镜像', 'image/build'), run('下载 Relay', 'relay/image/pull')));
+      const helper = h('div.card', row('机器助手', '正在读取…'));
+      const drawHelper = value => {
+        helper.replaceChildren(row('机器助手', [!value.installed ? '未安装' : value.running ? '运行中' : '已停止', value.version].filter(Boolean).join(' · '),
+          !value.installed ? run('安装并启动', 'helper/install') : value.running ? run('停止助手', 'helper/stop') : run('启动助手', 'helper/start'),
+          value.installed && value.upgrade ? run('升级助手', 'helper/upgrade') : null));
+      };
+      layout.add('helper', '机器助手', helper);
+      const sheet = CF.sheet({ title: item.name, wide: true,
+        subtitle: [item.platform, item.arch, item.docker ? 'Docker ' + item.docker : 'Docker 未就绪'].filter(Boolean).join(' · ') },
+        () => h('div.machine-settings', layout.nav, layout.panels));
+      void CF.get('helper' + suffix).then(drawHelper).catch(error => helper.replaceChildren(row('机器助手', CF.errorText(error))));
+      sheet.foot(button('查看后台任务', () => CF.activitySheet(item.id)), button('关闭', sheet.close),
+        h('button.btn.primary', { on: { click: event => CF.busy(event.currentTarget, async () => {
+          if (backend !== CF.state.backendId) return sheet.close();
+          try {
+            const delta = changes(fields, settings);
+            if (Object.keys(delta).length) Object.assign(settings, await CF.api('PUT', 'settings' + suffix, delta));
+            sheet.error('');
+            CF.toast(item.name + ' 的设置已保存');
+          } catch (error) { sheet.error(error); }
+        }) } }, '保存设置'));
     };
     const refresh = async () => {
       const hosts = await CF.get('hosts');
       if (CF.state.backendId !== backend) return;
       CF.state.overview.hosts = hosts;
-      card.replaceChildren(...hosts.filter(item => !item.revoked).map(item => row(item.name,
-        [item.reason || '在线', item.platform, item.arch, item.docker ? 'Docker 正常' : 'Docker 未就绪',
+      card.replaceChildren(...hosts.filter(item => !item.revoked).map(item => {
+        const docker = item.docker ?? (item.id === 'local' ? CF.state.overview.docker : '');
+        const image = item.id === 'local' ? CF.state.overview.image : item.image;
+        const state = !docker ? 'Docker 未就绪' : !image ? 'Docker 正常' : image.exists ? '镜像就绪' : '缺少镜像';
+        const platform = ({ darwin: 'macOS', linux: 'Linux' })[item.platform] || item.platform;
+        return row([item.name, h('span.badge' + (item.reason ? '' : '.green'), { title: item.reason }, item.reason ? '离线' : '在线'),
+          !item.reason && h('span.badge' + (docker && image?.exists !== false ? '' : '.amber'), { title: image?.name }, state)],
+        [platform, item.arch, item.reason || (docker && 'Docker ' + docker),
           item.projectCount + ' 个项目', item.accountCount + ' 个账号'].filter(Boolean).join(' · '),
-        ...(item.id === 'local' ? [] : [
+        button('后台任务', () => CF.activitySheet(item.id)),
+        ...(item.id === 'local' ? [button('管理', () => document.getElementById('settings-workspace-tab').click())] : [
           item.reason ? null : button('管理', () => manage(item)), button('改名', () => edit(item)),
           button('撤销', async () => {
             if (!await CF.confirm('撤销 ' + item.name + '？', '保留本机历史和远端目录。撤销后无法再控制该机的容器。', { danger: true, label: '撤销' })) return;
             await CF.api('DELETE', 'hosts/' + item.id);
             await refresh();
           }),
-        ]))));
+        ]));
+      }));
     };
     void refresh().catch(error => { card.textContent = error.message; });
-    return section('执行机', '加入当前舰队，共用本后端的对话、领航和定时。', [button('刷新', refresh),
+    return section('执行机', '项目和容器在所选执行机上运行。各台机器共用当前后端的对话、领航和定时。', [button('刷新', refresh),
       CF.transport.addSsh ? button('SSH 安装', async () => {
         const result = await CF.addSshBackend(true);
         if (result?.manual) CF.toast('需要手动启动执行机，详见安装日志');
@@ -231,7 +357,7 @@
         : h('input', { value: model?.[key] ?? '', spellcheck: false, type: key === 'apiKey' ? 'password' : 'text', autocomplete: 'off' })]));
       const close = () => { editing = false; add.disabled = false; draw(view); };
       const save = h('button.btn.primary.small', { on: { click: () => CF.busy(save, async () => {
-        const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]));
+        const values = changes(inputs, values);
         const next = model ? await CF.api('PUT', 'models/' + encodeURIComponent(model.name), values) : await CF.api('POST', 'models', values);
         CF.chat.translationChanged();
         view = next;
@@ -338,12 +464,16 @@
 
     async mount(container) {
       const { overview, profiles, backendId } = CF.state;
-      const nav = h('div.set-nav', { role: 'navigation', 'aria-label': '设置分组' });
-      const jump = (label, el) => h('button', { type: 'button', on: { click: () => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) } }, label);
-      const page = h('div.page-inner.settings', h('div.page-head', h('h1', '设置')), nav);
+      const view = CF.state.view;
+      const layout = tabs('settings', view.tab || (!overview ? 'connections' : 'general'), key => {
+        view.tab = key;
+        page.parentElement.scrollTop = 0;
+      });
+      const page = h('div.page-inner.settings', h('div.page-head', h('h1', '设置')), layout.nav, layout.panels);
       container.replaceChildren(h('div.page', page));
+      const general = layout.add('general', '通用');
       const notice = CF.pythonNotice(overview);
-      if (notice) page.append(notice);
+      if (notice) general.append(notice);
 
       // 检查新版本: a backend older than this has no such answer, and then the page says nothing of it.
       const versions = h('div');
@@ -360,7 +490,7 @@
         }))] : []));
       };
       drawUpdates();
-      page.append(versions);
+      general.append(versions);
       void CF.app.refreshUpdates().then(drawUpdates);
 
       // Connections
@@ -430,8 +560,7 @@
           h('summary', '用服务地址和令牌添加'),
           h('div.set-remote', name, url, token, addRemote),
           h('p', '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。'))));
-      page.append(connSec);
-      nav.append(jump('后端连接', connSec));
+      const connections = layout.add('connections', '连接与配对', connSec);
 
       // The workspace's one time zone (CONTAINER_TIMEZONE): what every page shows, what 定时 runs by, the containers' TZ.
       const zoneLabel = () => {
@@ -468,22 +597,17 @@
             else CF.toast('通知没有发出：' + result.error, { error: true, timeout: 8000 });
           } } }, '发一条测试通知')),
         ] : [])));
-      page.append(displaySec);
-      nav.append(jump('显示', displaySec));
+      general.append(displaySec);
 
       if (!current || !overview) {
-        page.append(h('div.banner', { style: 'margin-top:20px' }, h('span.banner-icon', CF.icon('server', 16)),
+        connections.append(h('div.banner', { style: 'margin-top:20px' }, h('span.banner-icon', CF.icon('server', 16)),
           h('div.text', h('strong', '当前后端未连接'), h('span', '连接并切到可用后端后，才能管理手机配对、模型、机器助手与高级设置。'))));
         return;
       }
 
-      // Background operations of this backend: opened only from here (the sidebar still shows one while it runs).
-      page.append(section('后台任务', '构建或下载镜像、启动和停止容器这类要等一会儿的操作，点开看进度和日志。', [CF.activityButton()]));
-
-      // Phones
-      const mobileSec = CF.mobileCard(current);
-      page.append(mobileSec);
-      nav.append(jump('多端配对', mobileSec));
+      connections.append(CF.mobileCard(current));
+      if (overview.hosts) layout.add('fleet', '执行机', fleetSettings());
+      layout.add('operations', '后台任务', section('后台任务', '按执行机查看近期操作。点击记录查看日志，关闭窗口后操作会继续。', [CF.activityButton()], CF.activityPanel()));
 
       // The settings file exists once the workspace is initialized.
       let values;
@@ -493,41 +617,19 @@
         zoneRow.after(localeRow(overview.containerLocales, values.CONTAINER_LOCALE));
       }
 
-      // Models: what 领航, translation and titles call, and which one each takes.
-      if (overview.initialized) {
-        const modelsSec = modelsCard();
-        page.append(modelsSec);
-        nav.append(jump('模型', modelsSec));
-      }
-
-      // 派活选模型: which account type and model new work 领航 opens goes to.
-      if (overview.initialized) {
-        const dispatchSec = CF.dispatchCard();
-        page.append(dispatchSec);
-        nav.append(jump('派活规则', dispatchSec));
-      }
-
-      // Machine helper: managed by the backend on its own machine.
-      if (CF.state.overview?.hosts) {
-        const fleet = fleetSettings();
-        page.append(fleet);
-        nav.append(jump('执行机', fleet));
-      }
-      const helperSec = CF.helperCard();
-      page.append(helperSec);
-      nav.append(jump('机器助手', helperSec));
-
-      // Advanced: what is set up once and then left alone. Open while something there still needs doing.
-      const advanced = h('details.advanced', { open: !overview.initialized || !overview.docker || !overview.image?.exists },
-        h('summary', h('strong', '高级'), h('span', '工作区、Docker、容器镜像和代理，一般不用改')));
-      page.append(advanced);
-      nav.append(jump('高级', advanced));
+      if (overview.initialized) layout.add('models', '模型与派活', modelsCard(), CF.dispatchCard());
+      layout.add('helper', '机器助手', CF.helperCard());
+      const advanced = layout.add('workspace', '工作区与镜像');
 
       // Workspace & image
       let image = overview.image;
       // These parts follow background operations live; the rest of the page (and what is typed in it) stays.
-      const buildButton = overview.initialized && overview.docker ? h('button.btn.small', { on: { click: event => build(event.currentTarget) } }) : null;
-      const pullButton = buildButton ? h('button.btn.small', { on: { click: event => pull(event.currentTarget) } }) : null;
+      const startImage = (button, action) => {
+        if (values && Object.keys(changes(inputs, values)).length) return CF.toast('请先保存修改，再执行操作。');
+        return action(button);
+      };
+      const buildButton = overview.initialized && overview.docker ? h('button.btn.small', { on: { click: event => startImage(event.currentTarget, build) } }) : null;
+      const pullButton = buildButton ? h('button.btn.small', { on: { click: event => startImage(event.currentTarget, pull) } }) : null;
       const imageValue = h('span');
       // The name and tag are edited in the card below; here only whether it is there (and the name, before there are settings).
       const drawImage = () => imageValue.replaceChildren(...(image ? [...(overview.initialized ? [] : [h('span.mono', image.name), ' · ']), image.exists ? '已就绪' : '还没有'] : ['—']));
@@ -536,6 +638,7 @@
       let syncPlatform = () => undefined;
       const drawOperations = operations => {
         if (!page.isConnected && lastBuild) return false;
+        operations = operations.filter(op => !op.hostId || op.hostId === 'local');
         const building = operations.find(item => item.kind === 'build' && item.status === 'running');
         const pulling = operations.find(item => item.kind === 'pull' && item.status === 'running');
         if (buildButton) buildButton.replaceChildren(...(building
@@ -572,11 +675,13 @@
       const fields = Object.entries(LABELS).map(([key, [label, hint]]) => {
         const value = values[key] ?? '';
         inputs[key] = h('input', { value, spellcheck: false, 'aria-label': label });
-        return row(label, hint, inputs[key]);
+        return row(label, hint, inputs[key], key === 'PROJECTS_ROOT' ? browseRoot({ id: 'local', name: current.name }, inputs[key]) : null);
       });
-      syncPlatform = () => void CF.get('settings').then(next => { inputs.BUILD_PLATFORM.value = next.BUILD_PLATFORM; }).catch(() => undefined);
+      syncPlatform = () => void CF.get('settings').then(next => {
+        if (inputs.BUILD_PLATFORM.value === values.BUILD_PLATFORM) inputs.BUILD_PLATFORM.value = values.BUILD_PLATFORM = next.BUILD_PLATFORM;
+      }).catch(() => undefined);
       const saveProxy = button => CF.busy(button, async () => {
-        await CF.api('PUT', 'settings', Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()])));
+        await CF.api('PUT', 'settings', changes(inputs, values));
         CF.toast('已保存，重启项目后生效');
         await CF.app.refreshOverview();
       });

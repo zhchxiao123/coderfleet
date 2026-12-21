@@ -275,9 +275,9 @@ try {
         const op=JSON.parse(readFileSync(join(dir,file),'utf8'));
         if(file.startsWith('start-') && ['failed','finished'].includes(op.phase)) continue;
         if(file.startsWith('request-')) {
-          if(['failed','succeeded'].includes(op.status)) continue;
+          if(['failed','succeeded','cancelled'].includes(op.status)) continue;
           const result=op.operation && join(dir,'result-'+identifier(op.operation)+'.json');
-          if(result && existsSync(result) && ['failed','succeeded'].includes(JSON.parse(readFileSync(result,'utf8')).status)) continue;
+          if(result && existsSync(result) && ['failed','succeeded','cancelled'].includes(JSON.parse(readFileSync(result,'utf8')).status)) continue;
         }
         throw new Error('执行机有未完成操作 '+op.id);
       }

@@ -34,20 +34,34 @@ const binary = chrome();
 function bridge() {
   const hosts = [
     { id: 'local', name: '本机', projectCount: 1, accountCount: 1 },
-    { id: 'remote', name: '编译机', projectCount: 0, accountCount: 1, docker: '27.0', arch: 'arm64', platform: 'linux' },
+    { id: 'remote', name: '编译机', projectCount: 0, accountCount: 1, docker: '27.0', image: { name: 'coderfleet:0.7.0', exists: false }, arch: 'arm64', platform: 'linux' },
     { id: 'away', name: '离线机', reason: '离线机 离线', projectCount: 1, accountCount: 1 },
   ];
   const answers = {
     hosts,
-    settings: { CONTAINER_LOCALE: '' },
+    models: { models: [], uses: { lead: {}, translate: {}, titles: {} } },
+    settings: { CONTAINER_LOCALE: '', BUILD_PLATFORM: 'linux/arm64', IMAGE_SOURCE: 'ghcr.io/zhchxiao123/coderfleet-worker:0.7.0',
+      IMAGE_NAME: 'coderfleet', IMAGE_TAG: '0.7.0', PROXY_HOST: 'host.docker.internal', PROXY_HTTP_PORT: '7890', PROJECTS_ROOT: '/home/dev/projects' },
+    'project-roots': { path: '/home/dev', parent: '', directories: ['/home/dev/code'], selectable: false },
+    'dispatch-rules': { order: [], models: {} },
+    'dispatch-rules/choices': [{ id: 'dsh', label: 'DeepSeek Harness', takes: true, models: [] }],
     overview: { hosts, initialized: true, containerLocales: { 'ja_JP.UTF-8': '日本語' }, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, accounts: [] }],
     accounts: [],
     conversations: [{ id: 'c1', name: '定时任务', projectId: 'p', account: 'a', status: 'done', updatedAt: '2026-12-01T00:00:00Z' }],
     'lead/changes': { etag: '1', enabled: false, configured: false, items: [], watching: [] },
-    operations: [{ id: 'o1', kind: 'build', status: 'running', startedAt: new Date().toISOString(), step: { current: 1, total: 4 }, lastLine: 'RUN apt-get' }],
+    operations: [{ id: 'o1', kind: 'build', hostId: 'remote', hostName: '编译机', cancellable: true, status: 'running', startedAt: new Date().toISOString(), step: { current: 1, total: 4 }, lastLine: 'RUN apt-get' }],
   };
   const answer = path => new Promise(resolve => {
+    if (path.includes('project-roots?')) {
+      window.browsePath = path;
+      if (path.endsWith('code')) return resolve({ path: '/home/dev/code', parent: '/home/dev', directories: [], selectable: true });
+    }
+    if (path.includes('/operations/o1/cancel')) {
+      window.cancelPath = path;
+      Object.assign(answers.operations[0], { status: 'cancelled', cancellable: false });
+    }
+    if (path.includes('/operations/o1')) return resolve(answers.operations[0]);
     if (/[?&]wait=[1-9]/.test(path)) return;
     const route = path.replace(/^\/v1\//, '').split('?')[0];
     setTimeout(() => resolve(route in answers ? answers[route] : []), 5);
@@ -145,15 +159,41 @@ test('后台任务 opens only from the settings page: no clock in the window bar
         await until(`${language}.textContent === '${label}'`, 'language selection did not update');
         assert.deepEqual(await evaluate('window.savedSettings'), { CONTAINER_LOCALE: locale });
       }
+      const tab = key => evaluate(`document.querySelector('#settings-${key}-tab').click()`);
+      await tab('models');
+      await until("document.querySelectorAll('.dispatch-select').length === 3", 'no model choices');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dispatch-select')).paddingRight"), '34px');
+      await tab('operations');
+      assert.equal(await evaluate("document.querySelectorAll('.settings > .set-panels > [role=tabpanel]:not([hidden])').length"), 1);
       await evaluate(`document.querySelector('.activity-open').click()`);
       await until(`!!document.querySelector('dialog[open] .activity-item')`, 'the entry did not open the list');
       assert.match(await evaluate(`document.querySelector('dialog[open]').textContent`), /后台任务[\s\S]*构建镜像/);
       await evaluate(`document.querySelector('dialog[open] .activity-item').click()`);
       await until(`[...document.querySelectorAll('dialog[open]')].some(node => node.textContent.includes('构建镜像') && !node.querySelector('.activity-item'))`, 'a row did not open its log');
 
+      await until("!!document.querySelector('dialog[open] .sheet-foot button.btn.small')", 'cancel action missing');
+      await evaluate("document.querySelector('dialog[open] .sheet-foot button.btn.small').click()");
+      await until("document.querySelector('#settings-operations').textContent.includes('已取消')", 'cancel state missing');
+      assert.match(await evaluate('window.cancelPath'), /operations\/o1\/cancel\?hostId=remote$/);
+      await tab('fleet');
+
       // The site is chosen before any fields are edited. Only the selected machine's accounts appear.
       await evaluate(`document.querySelectorAll('dialog[open]').forEach(node => node.close())`);
       await until(`[...document.querySelectorAll('.set-section')].some(node=>node.textContent.includes('编译机') && node.textContent.includes('arm64'))`, 'no host manager');
+      await evaluate("[...document.querySelectorAll('#settings-fleet .set-row')].find(row=>row.textContent.includes('编译机')).querySelectorAll('button')[1].click()");
+      await until("!!document.querySelector('#machine-project')", 'configuration did not open');
+      await evaluate("document.querySelector('#machine-project .input-row button').click()");
+      await until("!!document.querySelector('.root-list button')", 'directory picker did not open');
+      assert.match(await evaluate("window.browsePath"), /hostId=remote/);
+      await evaluate("[...document.querySelectorAll('.root-list button')].find(node=>node.textContent==='code').click()");
+      await until("document.querySelector('.root-list .mono')?.textContent === '/home/dev/code'", 'directory not entered');
+      await evaluate("document.querySelector('dialog[aria-label=选择项目父目录] .primary').click()");
+      await evaluate("document.querySelector('#machine-image-tab').click()");
+      assert.equal(await evaluate("document.querySelector('#machine-project .input-row input').value"), '/home/dev/code');
+      await page('Emulation.setDeviceMetricsOverride', { width: 550, height: 680, deviceScaleFactor: 1, mobile: false });
+      assert.equal(await evaluate("document.querySelector('.machine-settings').closest('.sheet-body').scrollWidth <= document.querySelector('.machine-settings').closest('.sheet-body').clientWidth"), true);
+      await page('Emulation.clearDeviceMetricsOverride');
+      await evaluate("document.querySelector('dialog[aria-label=编译机]').close()");
       await evaluate(`CF.state.accounts = ['local','remote'].map(hostId=>({name:hostId+'-account',type:'codex',typeLabel:'Codex',runtime:'container',hostId}));
         CF.projects.create();`);
       const picker = `document.querySelector('dialog[aria-label="选择执行机"]')`;

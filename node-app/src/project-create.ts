@@ -6,7 +6,7 @@
 // files belong to the same user an existing directory would, and a clone leaves the machine the way
 // that account's container does (through the relay, or directly for PROXY=off accounts).
 // Nothing here adds a remote or pushes: a repository created from scratch stays on the backend's machine.
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertConfPath, expandHome, loadConfig, NAME, parseConf, projectAccounts, projectNameTaken, SETTINGS, WorkspaceError } from './conf.js';
@@ -103,6 +103,39 @@ export function cloneAddress(raw: string): string {
 /** Where a new project's directory goes when none is given. */
 export function projectsRoot(workspace: string): string {
   return expandHome((loadConfig(workspace).PROJECTS_ROOT || SETTINGS.PROJECTS_ROOT as string).trim());
+}
+
+export function checkProjectsRoot(workspace: string, value: string): string {
+  const path = expandHome(value || SETTINGS.PROJECTS_ROOT as string);
+  if (!isAbsolute(path) || path.includes(':')) throw new WorkspaceError('填写执行机上的绝对路径或 ~/ 下的目录');
+  assertConfPath(path);
+  assertProjectDirectory(workspace, path);
+  const target = real(path);
+  let parent = target;
+  while (!existsSync(parent)) parent = dirname(parent);
+  if (!statSync(parent).isDirectory()) throw new WorkspaceError('所选路径不是目录');
+  try { accessSync(parent, constants.W_OK | constants.X_OK); }
+  catch { throw new WorkspaceError('执行机用户无法写入该目录'); }
+  return target;
+}
+
+// Owner-only configuration picker. Never expand the project creation picker's scope.
+export function projectRoots(workspace: string, value: string) {
+  const home = real(homedir());
+  const root = real(projectsRoot(workspace));
+  if (value && !isAbsolute(expandHome(value))) throw new WorkspaceError('请选择绝对路径');
+  const target = value ? real(expandHome(value)) : home;
+  const base = inside(target, root) && !inside(home, root) ? root : home;
+  if (!inside(target, base) || relative(base, target).split('/').some(part => part.startsWith('.')))
+    throw new WorkspaceError('只可浏览执行机的主目录和默认项目目录，其他位置请手动填写');
+  if (target !== home) assertProjectDirectory(workspace, target);
+  let selectable = false;
+  try { checkProjectsRoot(workspace, target); selectable = true; } catch { /* navigation only */ }
+  const directories = readdirSync(target, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry => join(target, entry.name)).sort();
+  return { path: target, parent: target === base ? '' : dirname(target), selectable, directories,
+    root: existsSync(root) && statSync(root).isDirectory() ? root : '' };
 }
 
 // The mobile picker only lists ordinary directories under the configured projects root.

@@ -6,6 +6,7 @@ import { acceptor, Channel, PROTOCOL, SiteError } from './host-protocol.js';
 import { VERSION } from './version.js';
 import { atomicJSON, identifier, message, record, text, type RecordValue, type Turn } from './state.js';
 import { readWorkspace, workspaceFromRecords, NAME, type ConfRecord, type WorkspaceProject } from './conf.js';
+import { summarize, type Operation } from './lifecycle.js';
 import type { Execution } from './execution.js';
 
 import type { Receipt } from './host-receipts.js';
@@ -26,6 +27,7 @@ interface Snapshot {
   platform: string;
   arch: string;
   docker: string;
+  image?: { name: string; exists: boolean };
   accounts: ConfRecord[];
   projects: ConfRecord[];
   accountViews: RecordValue[];
@@ -73,6 +75,9 @@ export class Fleet {
     this.file = join(state, 'hosts.json');
     mkdirSync(state, { recursive: true, mode: 0o700 });
     this.hosts = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : [];
+    for (const host of this.hosts) {
+      for (const op of host.snapshot?.operations ?? []) this.operations.set(identifier(op.id), host.id);
+    }
     this.timer = setInterval(() => {
       for (const id of this.channels.keys()) void this.refresh(id).catch(() => {});
       for (const [key, invite] of this.invites) if (invite.expires <= Date.now()) this.invites.delete(key);
@@ -124,6 +129,7 @@ export class Fleet {
         platform: h ? h.snapshot?.platform : process.platform,
         arch: h ? h.snapshot?.arch : process.arch,
         docker: h?.snapshot?.docker,
+        image: h?.snapshot?.image,
         projectCount: all.projects.filter((x) => hostOf(x) === id).length,
         accountCount: all.accounts.filter((x) => hostOf(x) === id).length,
       };
@@ -232,6 +238,7 @@ export class Fleet {
     const h = this.host(id),
       c = this.channels.get(id);
     if (!c || h.revoked) throw new SiteError(this.info(id).reason);
+    const previous = h.snapshot?.operations;
     const pending = c
       .call<Snapshot>('snapshot', { requests: h.requests?.filter(unresolved).map((r) => r.id) })
       .then((s) => {
@@ -274,6 +281,11 @@ export class Fleet {
           known?.accounts.some((a) => own.has(a.NAME!) && !accounts.some((x) => x.NAME === a.NAME))
         )
           throw new SiteError('执行机名册与登记不一致');
+        // A task may have started or been cancelled while Docker probes were running.
+        if (h.snapshot && previous !== h.snapshot.operations) {
+          const newer = h.snapshot.operations;
+          s.operations = [...newer, ...s.operations.filter(op => !newer.some(entry => entry.id === op.id))];
+        }
         h.instance = s.instance;
         h.snapshot = {
           ...s,
@@ -314,7 +326,29 @@ export class Fleet {
     );
   }
   recent() {
-    return this.hosts.flatMap((h) => (h.snapshot?.operations ?? []).map((op) => ({ ...op, ...this.info(h.id) })));
+    return this.hosts.filter(h => !h.revoked).flatMap(h =>
+      (h.snapshot?.operations ?? []).map(op => ({ ...op, ...this.info(h.id) })));
+  }
+
+  // Refresh just the operations being watched. A Docker inventory can take seconds.
+  async liveOperations() {
+    await Promise.all(this.hosts.map(async h => {
+      const channel = this.channels.get(h.id);
+      const previous = h.snapshot?.operations;
+      if (!channel || h.revoked || this.issues.has(h.id) || !previous?.some(op => op.status === 'running')) return;
+      try {
+        const next = await channel.call<RecordValue[]>('site', {
+          method: 'GET', path: 'operations', instance: h.instance, body: {}
+        }, 2000);
+        if (channel !== this.channels.get(h.id) || h.revoked || !h.snapshot || previous !== h.snapshot.operations) return;
+        for (const op of next) this.operations.set(identifier(op.id), h.id);
+        const rosterChanged = next.some(op => ['create', 'remove'].includes(text(op.kind)) && op.status !== 'running' &&
+          previous.some(entry => entry.id === op.id && entry.status === 'running'));
+        if (rosterChanged) await this.refresh(h.id, true);
+        else h.snapshot.operations = next;
+      } catch { /* retain last known progress until the next snapshot */ }
+    }));
+    return this.recent();
   }
   usage(account: string, id: string) {
     return this.host(id).snapshot?.accountViews.find((v) => v.name === account)?.usage;
@@ -350,7 +384,7 @@ export class Fleet {
     control: (p, t, control) => this.call(p, 'control', { id: t.id, control }),
     stop: (p, t) => this.call(p, 'stop', { id: t.id, ready: t.controlReady }),
   };
-  find(method: string, path: string, device: string, selected: string) {
+  find(method: string, path: string, device: string, selected?: string) {
     const [kind, name, action] = path.split('/');
     if (kind === 'terminals' || kind === 'browsers') {
       const stream = this.streams.get(path.split('/').slice(0, 2).join('/'));
@@ -358,12 +392,16 @@ export class Fleet {
       if (stream.device !== device) throw new SiteError('会话不属于这台设备', 403);
       return stream.host;
     }
-    if (kind === 'operations' && name) return this.operations.get(name) ?? 'local';
+    if (kind === 'operations' && name) {
+      const host = this.operations.get(name) ?? 'local';
+      if (selected !== undefined && selected !== host) throw new SiteError('操作不属于这台执行机');
+      return host;
+    }
     if ((kind === 'projects' || kind === 'accounts') && name && !['commands', 'models', 'job-support'].includes(action ?? '')) {
       const item = this.workspaceView()[kind].find((x) => x.name === name);
       if (item) return hostOf(item);
     }
-    if (['image', 'relay', 'helper', 'settings', 'containers', 'project-directories'].includes(kind ?? '')) return selected;
+    if (['image', 'relay', 'helper', 'settings', 'containers', 'project-roots', 'project-directories'].includes(kind ?? '')) return selected ?? 'local';
     return 'local';
   }
   reserve(kind: 'projects' | 'accounts', name: string, id: string) {
@@ -448,6 +486,18 @@ export class Fleet {
     const operation = record(value.operation).id ?? (value.status ? value.id : undefined);
     if (operation) {
       this.operations.set(text(operation), id);
+      if (request) {
+        request.operation = text(operation);
+        request.status = 'running';
+      }
+      const op = value.id === operation ? value : record(value.operation);
+      if (h.snapshot && op.kind && typeof op.output === 'string') {
+        const summary = summarize(op as unknown as Operation);
+        h.snapshot.operations = [{ ...summary }, ...h.snapshot.operations.filter(entry => entry.id !== operation)]
+          .filter((entry, index) => index < 30 || entry.status === 'running');
+        Object.assign(op, this.info(id));
+        if (request) this.save();
+      }
     }
     if (
       method !== 'GET' &&
@@ -460,7 +510,10 @@ export class Fleet {
         if (request) throw new Uncertain('执行机已接收操作，等待核对名册，请求 ' + request.id);
         throw error;
       }
-    } else if (kind === 'operations' && value.status !== 'running') await this.refresh(id, true);
+    } else if (kind === 'operations' && value.status !== 'running' && ['remove', 'create'].includes(text(value.kind))) {
+      // A completed removal must release the name before an immediate recreation.
+      await this.refresh(id, true);
+    }
     return result;
   }
 }

@@ -48,6 +48,7 @@ if (command === 'build') {
   process.exit(0);
 }
 if (command === 'pull') {
+  if (process.env.FAKE_PULL_ERROR) { console.error(process.env.FAKE_PULL_ERROR); process.exit(1); }
   // FAKE_PULL_MISSING: a tag the registry does not have.
   if (process.env.FAKE_PULL_MISSING && args.at(-1).endsWith(':' + process.env.FAKE_PULL_MISSING)) { console.error('manifest unknown'); process.exit(1); }
   console.log('Pulling from ' + args.at(-1));

@@ -374,6 +374,9 @@ test('management receipts survive a lost reply, discard secrets and never rerun 
   lifecycle.operation = () => undefined;
   assert.equal(new ManagementReceipts(env.root, lifecycle).lookup(['remove'])[0].status, 'succeeded');
   assert.equal(deviceAllowed('GET', 'hosts/h1/requests', 'chat'), false);
+  assert.equal(deviceAllowed('GET', 'project-roots', 'chat'), false);
+  assert.equal(deviceAllowed('GET', 'project-roots', 'full'), false);
+  assert.equal(deviceAllowed('POST', 'operations/o1/cancel', 'chat'), false);
 });
 
 test('stop and approval bypass a backpressured upload and have reserved request slots', async () => {
@@ -532,4 +535,31 @@ test('a chat device can answer the remote helper card, and site B revokes the gr
       await exit;
     }
   }
+});
+
+test('remote activity is scoped to its execution host and the owner can browse its project root', async t => {
+  process.env.FAKE_PULL_MS = '30000';
+  const { env, id, project } = await fixture(t).finally(() => { delete process.env.FAKE_PULL_MS; });
+  const suffix = '?hostId=' + id;
+  mkdirSync(join(project, 'new'));
+  mkdirSync(join(project, '.hidden'));
+  assert.equal((await env.put('settings' + suffix, { PROJECTS_ROOT: project })).status, 200);
+  const roots = await env.get('project-roots' + suffix + '&path=' + encodeURIComponent(project));
+  assert.equal(roots.status, 200, JSON.stringify(roots.body));
+  assert.deepEqual(roots.body.directories, [join(project, 'new')]);
+  assert.equal(roots.body.selectable, true);
+  assert.ok((await env.get('project-roots' + suffix + '&path=/')).status >= 400);
+  assert.ok((await env.put('settings' + suffix, { PROJECTS_ROOT: '/' })).status >= 400);
+  const op = (await env.post('image/pull' + suffix)).body;
+  assert.equal(op.hostId, id);
+  await until(() => env.get('operations'), r => r.body.some(a => a.id === op.id && a.hostId === id && a.step && !a.output), 'remote progress');
+  const local = (await env.post('image/pull')).body;
+  assert.ok((await env.post('operations/' + local.id + '/cancel' + suffix)).status >= 400);
+  assert.ok((await env.post('operations/' + op.id + '/cancel?hostId=local')).status >= 400);
+  const cancel = await env.post('operations/' + op.id + '/cancel' + suffix);
+  assert.ok(cancel.body.cancelRequestedAt, JSON.stringify(cancel.body));
+  await until(() => env.get('operations'), r => r.body.some(a => a.id === op.id && a.status === 'cancelled'), 'remote cancel');
+  const remote = (await env.get('operations/' + op.id)).body;
+  assert.doesNotMatch(remote.output, /docker tag|改为下载/);
+  await until(() => env.get('operations/' + local.id), r => r.body.status === 'succeeded', 'independent local operation');
 });
