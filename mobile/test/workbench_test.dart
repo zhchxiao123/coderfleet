@@ -434,12 +434,24 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final data = jsonDecode(File('test/fixtures/management.json').readAsStringSync());
     final fake = FakeBackend(reachable: {url});
+    final multi = data['multiHost'];
+    final lookups = <Map<String, String>>[];
     final sent = <Object>[];
     final bindings = <Object>[];
     final api = MockClient((request) async {
       final path = request.url.path.substring(4);
       if (path == 'device') return json({'access': 'full'});
-      if (path == 'settings') return json({'PROJECTS_ROOT': '/data'});
+      if (path == 'settings') {
+        if (request.url.queryParameters['hostId'] == 'site-b') return json({'PROJECTS_ROOT': '/srv'});
+        return json({'PROJECTS_ROOT': '/data'});
+      }
+      if (path == 'project-directories') {
+        final query = request.url.queryParameters;
+        lookups.add(query);
+        return query['path'] == '/srv/api'
+            ? json({'path': '/srv/api', 'directories': []})
+            : json({'path': '/srv', 'directories': ['/srv/api']});
+      }
       if (path == 'projects' && request.method == 'POST') {
         sent.add(jsonDecode(request.body));
         return json({'error': '该目录已绑定'}, 409);
@@ -498,10 +510,35 @@ void main() {
     expect(find.text('至少选择一个账号'), findsOneWidget);
     expect(bindings, isEmpty);
     await tap(checks.first);
+    // The post-save refresh picks up the newly paired hosts.
+    data['overview']['hosts'] = multi['hosts'];
+    data['accounts'].add(multi['account']);
     await tap(find.text('保存'));
     expect(bindings, [
       {'accounts': ['codex']},
     ]);
+    await tap(find.byTooltip('创建项目'));
+    expect(find.text('选择执行机'), findsOneWidget);
+    await tap(find.text('linux-off'));
+    expect(find.text('选择执行机'), findsOneWidget);
+    await tap(find.text('linux-b'));
+    expect(checks, findsOneWidget);
+    expect(find.textContaining('remote-account'), findsOneWidget);
+    await tap(find.byTooltip('选择服务器目录'));
+    await tap(find.text('/srv/api'));
+    await tap(find.text('选择'));
+    expect(lookups, [
+      {'hostId': 'site-b', 'path': ''},
+      {'hostId': 'site-b', 'path': '/srv/api'},
+    ]);
+    await tap(find.text('立即启动容器'));
+    await tap(find.text('仅添加目录').last);
+    await tap(find.text('创建'));
+    expect(sent, [data['expected'], multi['expected']]);
+    expect(find.text('该目录已绑定'), findsOneWidget);
+    expect(find.text('/srv/api'), findsOneWidget);
+    await tap(find.text('取消'));
+
     await openMenu(tester);
     await tap(find.text('账号'));
     expect(find.text('还没有登录'), findsOneWidget);
