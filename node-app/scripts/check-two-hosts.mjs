@@ -13,8 +13,9 @@ import { findBundle } from '../dist/remote.js';
 const [target, image, archive] = process.argv.slice(2);
 assert.ok(
   target && /^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$/.test(target) && image && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(image),
-  'Usage: node scripts/check-two-hosts.mjs trusted-ssh-alias existing-node-image'
+  'Usage: node scripts/check-two-hosts.mjs trusted-ssh-alias existing-node-image [--trial]'
 );
+const trial = archive === '--trial';
 const sshArgs = [
   '-T',
   '-o',
@@ -176,12 +177,18 @@ try {
   created = true;
   console.log('Created private test directory', root);
   await run('mkdir home project');
-  if (archive) {
+  if (trial) {
+    // Use the exact package already cached on the trial host. Never join the user's site.
+    const cached = await remote('set -eu; set -- "$HOME"/.cf-trial-*/bundle.tgz; test "$#" = 1; test -f "$1"; echo "$1"');
+    assert.match(cached, /^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+\/bundle\.tgz$/);
+    await run('ln -s ' + cached + ' bundle.tgz');
+  } else if (archive) {
     assert.match(archive, /^\/tmp\/cf-pack-[a-f0-9]+\/bundle\.tgz$/);
     await run('cp ' + archive + ' bundle.tgz');
   } else await run('cat > bundle.tgz', createReadStream(bundle.path), 300000);
   assert.equal((await run('sha256sum bundle.tgz')).split(' ')[0], sha(readFileSync(bundle.path)));
   await run('tar xzf bundle.tgz; test -x ' + cli + '; ' + cli + ' version');
+  assert.equal(await run('cat coderfleet-backend/dist/build-id'), readFileSync('dist/build-id', 'utf8').trim(), 'controller/worker build mismatch');
   const node = './coderfleet-backend/node/node';
   port = Number(
     await run(
@@ -241,11 +248,12 @@ exec "$REAL_DOCKER" "$@"
       if(!require('node:fs').existsSync('/workspace/release'))throw Error('gate timed out');
     }`;
   await run('cat > codex; chmod 755 codex', fakeCodex.replace('  const resume = resumed;', gate + '\n  const resume = resumed;'));
-  // Only the disposable project and the test executables enter this container.
-  await run(`docker run -d --pull never --rm --name ${container} --label cfcheck=${nonce} --network none --memory 320m --cpus 0.7 --pids-limit 80 \
+  // The official image runs as a non-root user. Only the disposable mount is writable.
+  if (trial) await run('chmod 755 project; touch project/launches; chmod 666 project/launches');
+  await run(`docker run -d --entrypoint sleep --pull never --rm --name ${container} --label cfcheck=${nonce} --network none --memory 320m --cpus 0.7 --pids-limit 80 \
     -e CODERFLEET_ACCOUNT_NAME=${account} -w /workspace -v ${root}/project:/workspace \
-    -v ${root}/codex:/usr/local/bin/codex:ro -v ${root}/coderfleet-backend/node/node:/usr/local/bin/node:ro ${image} sleep 240;
-    docker exec ${container} bash -c 'node --version && command -v setsid && command -v codex'`);
+    -v ${root}/codex:/usr/local/bin/codex:ro -v ${root}/coderfleet-backend/node/node:/usr/local/bin/node:ro ${image} 240;
+    docker exec ${container} bash -c 'node --version && command -v setsid && test "$(command -v codex)" = /usr/local/bin/codex'`);
   const upload = Buffer.alloc(750000, 33);
   assert.equal((await env.upload(name, 'chunk.txt', upload)).status, 200);
   assert.equal((await run('sha256sum project/.coderfleet-uploads/*')).split(' ')[0], sha(upload));
@@ -341,6 +349,40 @@ exec "$REAL_DOCKER" "$@"
   await until(last, (t) => t.status === 'cancelled', 'confirmed exit');
   assert.deepEqual((await run('cat project/launches')).split('\n'), ['offline-test', 'question', 'slow', 'slow']);
   console.log('One steering message and confirmed cancellation, no replay of offline schedules');
+  if (trial) {
+    const replies = [], recoveries = [], expected = ['offline-test', 'question', 'slow', 'slow'];
+    for (let i = 0; i < 12; i++) {
+      if (i % 4 === 0) {
+        await stop(tunnel);
+        tunnel = undefined;
+        await waitHost('offline');
+        assert.ok((await env.post(path, { prompt: 'must-not-run' })).status >= 400);
+        const begin = Date.now();
+        await connect();
+        assert.equal((await waitHost('online')).id, hostId);
+        recoveries.push(Date.now() - begin);
+      }
+      const request = { sendId: 'soak-' + nonce + '-' + i, prompt: '连续验证-' + i };
+      const begin = Date.now();
+      const sent = await post(path, request);
+      const turn = await complete(chat);
+      assert.equal(turn.id, sent.turn.id);
+      assert.equal(turn.answer.split(request.prompt).length, 2);
+      replies.push(Date.now() - begin);
+      assert.equal((await post(path, request)).turn.id, turn.id);
+      expected.push(request.prompt);
+    }
+    const actual = (await run('cat project/launches')).split('\n');
+    assert.deepEqual(actual, expected);
+    const hashes = await run('for f in project/.coderfleet-tasks/*.exit; do sha256sum "${f%.exit}.log"; done');
+    const rows = hashes.split('\n');
+    assert.equal(rows.length, expected.length);
+    for (const row of rows) {
+      const [, hash, file] = /^([a-f0-9]{64})  project\/\.coderfleet-tasks\/([a-zA-Z0-9_-]+\.log)$/.exec(row);
+      assert.equal(sha(readFileSync(join(env.workspace, 'tasks', file))), hash);
+    }
+    console.log(JSON.stringify({ repliesMs: replies, reconnectMs: recoveries, launches: actual.length, identicalLogs: rows.length }));
+  }
   assert.equal((await env.delete('hosts/' + hostId)).status, 200);
   console.log('Revoked test agent');
 } finally {

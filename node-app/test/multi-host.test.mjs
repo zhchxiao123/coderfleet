@@ -1,16 +1,48 @@
 import { test } from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
-import { Channel } from '../dist/host-protocol.js';
+import { acceptor, Channel } from '../dist/host-protocol.js';
 import { ManagementReceipts } from '../dist/host-receipts.js';
 import { once, EventEmitter } from 'node:events';
 import { environment, lastTurn, port, systemModel, until } from './helpers.mjs';
-import { fakeCodex, jobCodex, deliveryCodex } from './fakes.mjs';
+import { fakeAcpAgent, fakeCodex, jobCodex, deliveryCodex } from './fakes.mjs';
 import { machineCodex } from './machine-codex.mjs';
-import { joinSite, siteConfig } from '../dist/host-agent.js';
+import { HostAgent, joinSite, siteConfig } from '../dist/host-agent.js';
 import { deviceAllowed } from '../dist/server.js';
+
+test('agent retries when WebSocket upgrades but no session is returned', { timeout: 30000 }, async () => {
+  const env = await environment();
+  const server = createServer();
+  const ws = acceptor();
+  let attempts = 0;
+  server.on('upgrade', (req, socket, head) => ws.handleUpgrade(req, socket, head, peer => {
+    peer.on('error', () => peer.terminate());
+    peer.once('message', () => {
+      attempts++;
+      if (attempts > 1) peer.send(JSON.stringify({ session: 'reconnected' }));
+    });
+  }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const site = join(env.root, 'stall');
+  mkdirSync(site);
+  writeFileSync(join(site, 'host.json'), JSON.stringify({
+    address: 'http://127.0.0.1:' + server.address().port, id: 'test', token: 'fixture', dockerPath: join(env.bin, 'docker'),
+  }));
+  const agent = new HostAgent(site);
+  const done = agent.serve();
+  try {
+    await until(() => agent.online(), Boolean, 'a fresh session after a silent handshake', 400);
+    assert.equal(attempts, 2);
+  } finally {
+    agent.close();
+    await done;
+    await new Promise(resolve => server.close(resolve));
+    await env.close();
+  }
+});
 
 async function fixture(t, codex = fakeCodex) {
   const env = await environment({
@@ -57,6 +89,38 @@ async function fixture(t, codex = fakeCodex) {
   writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', api: 'b' }));
   return { env, id, host, project, start, stop, status, wait };
 }
+
+test('trial chat probe checks two remote Harness turns, session continuity and duplicate sends', {timeout: 45000}, async t => {
+  const { env, id, project } = await fixture(t);
+  const script = fakeAcpAgent.replace(
+    "chunk(name + ':' + params.prompt[0].text + ':' + model + (resumed ? ':resumed=' + resumed : ''));",
+    `const code = process.env.FAKE_STATE + '/session-code';
+     if (!resumed) (await import('node:fs')).writeFileSync(code, params.prompt[0].text.match(/[0-9a-f]{12}/)[0], { flag: 'wx' });
+     chunk(readFileSync(code, 'utf8'));`
+  );
+  writeFileSync(join(env.bin, 'dsh'), script, { mode: 0o755 });
+  writeFileSync(join(env.root, 'containers.json'), JSON.stringify({ 'codex-home': 'running', 'codex-api': 'running', 'dsh-demo': 'running' }));
+  writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', api: 'b', demo: 'ds' }));
+  const account = await env.post('accounts', { hostId: id, name: 'ds', type: 'dsh', auth: 'env', env: { DEEPSEEK_API_KEY: 'sk-fixture' } });
+  assert.equal(account.status, 201);
+  const created = await env.post('projects', { hostId: id, name: 'demo', account: 'ds', path: project, start: false });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const profile = join(env.root, '.coderfleet-multi-host-trial');
+  mkdirSync(profile);
+  const { token } = JSON.parse(readFileSync(join(env.root, 'config.json'), 'utf8'));
+  writeFileSync(join(profile, 'local-backend.json'), JSON.stringify({
+    host: '127.0.0.1', port: env.port, token, workspace: join(profile, 'workspace'),
+    stateDirectory: join(profile, 'node-state'), dockerPath: '/usr/bin/false',
+  }));
+  const child = spawn(process.execPath, ['scripts/check-trial-chat.mjs', 'demo'], {
+    env: { ...process.env, HOME: env.root }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 35000,
+  });
+  let output = '';
+  child.stdout.on('data', data => { output += data; });
+  assert.equal((await once(child, 'close'))[0], 0);
+  assert.deepEqual(output.trim().split('\n').map(line => JSON.parse(line).turn), [1, 2]);
+  assert.equal(readFileSync(join(env.root, 'docker.log'), 'utf8').split('--task-marker').length - 1, 2);
+});
 
 test('remote worker bundle survives SSH umask 077 and an inaccessible entry point fails before launch', {
   skip: process.platform !== 'linux', timeout: 60000,

@@ -81,7 +81,10 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
       const trialEnv = { ...process.env, HOME: trialHome, PATH: bin + ':' + process.env.PATH };
       const known = join(dir, 'trial-hosts');
       writeFileSync(known, '[127.0.0.1]:' + sshPort + ' ' + readFileSync(join(dir, 'host_key.pub'), 'utf8'));
-      writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -i "' + target.identityFile +
+      const lost = join(dir, 'fail-scheduled-tunnel');
+      writeFileSync(join(bin, 'ssh'), '#!/bin/sh\n' +
+        'for arg do if [ "$arg" = -tt ] && [ -e "' + lost + '" ]; then rm "' + lost + '"; exit 255; fi; done\n' +
+        'exec /usr/bin/ssh -F /dev/null -i "' + target.identityFile +
         '" -p ' + sshPort + ' -o UserKnownHostsFile="' + known + '" "$@"\n', {mode:0o755});
       const startTrial = (...args) => spawn(process.execPath, [trial, ...args], {
         env: trialEnv, stdio: ['pipe', 'inherit', 'inherit'], timeout: 60000,
@@ -107,21 +110,41 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
           headers: { Authorization: 'Bearer ' + config.token },
         })).json();
         assert.equal((await hosts()).length, 1);
-        let previous;
-        for (let i=0; i<2; i++) {
-          const link = startTrial('link', target.host);
-          try {
-            const online = await waitFor(link, async () => (await hosts()).find(h => h.id !== 'local' && h.availability === 'online'));
-            const settings = await (await fetch('http://127.0.0.1:' + config.port + '/v1/settings?hostId=' + online.id, {
-              headers: { Authorization: 'Bearer ' + config.token },
-            })).json();
-            assert.ok(settings.PROJECTS_ROOT.startsWith(dir + '/.cf-trial-') && settings.PROJECTS_ROOT.endsWith('/projects'));
-            if (i) assert.equal(online.id, previous);
-            previous = online.id;
-            link.stdin.write('\x03');
-            await waitFor(control, () => link.exitCode !== null);
-            await waitFor(control, async () => (await hosts()).some(h => h.id === previous && h.availability === 'offline'));
-          } finally { if (link.exitCode === null) link.kill(); }
+        for (const mac of [false, true]) {
+          // Real SSH forwarding and host processes. Emulate the Darwin tools and netstat address format.
+          if (mac) {
+            writeFileSync(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; *) exec /usr/bin/uname "$@";; esac\n', { mode: 0o755 });
+            writeFileSync(join(bin, 'netstat'), `#!/bin/sh
+ss -H -ltn | awk '{addr=$4; sub(/:[0-9]+$/, "", addr); n=split($4,a,":"); print "tcp4 0 0 " addr "." a[n] " *.* LISTEN"}'
+`, { mode: 0o755 });
+          }
+          let previous;
+          for (let i=0; i<2; i++) {
+            if (mac && i === 1) writeFileSync(lost, '');
+            const link = startTrial('link', mac ? '127.0.0.1' : target.host);
+            try {
+              const online = await waitFor(link, async () => (await hosts()).find(h => h.id !== 'local' && h.availability === 'online'));
+              const settings = await (await fetch('http://127.0.0.1:' + config.port + '/v1/settings?hostId=' + online.id, {
+                headers: { Authorization: 'Bearer ' + config.token },
+              })).json();
+              assert.ok(settings.PROJECTS_ROOT.startsWith(dir + '/.cf-trial-') && settings.PROJECTS_ROOT.endsWith('/projects'));
+              if (mac) {
+                assert.equal(existsSync(lost), false);
+                assert.match(online.name, /^mac-/);
+                assert.equal(settings.BUILD_PLATFORM, 'linux/arm64');
+                assert.equal(existsSync(join(settings.PROJECTS_ROOT, '../coderfleet-backend/node/node')), false);
+              }
+              if (i) assert.equal(online.id, previous);
+              previous = online.id;
+              link.stdin.write('\x03');
+              await waitFor(control, () => link.exitCode !== null);
+              await waitFor(control, async () => (await hosts()).some(h => h.id === previous && h.availability === 'offline'));
+            } finally { if (link.exitCode === null) link.kill(); }
+          }
+          if (mac) {
+            await rm(join(bin, 'uname'));
+            await rm(join(bin, 'netstat'));
+          }
         }
         const stopped = once(control, 'exit');
         execFileSync(process.execPath, [trial, 'stop'], { env: trialEnv });

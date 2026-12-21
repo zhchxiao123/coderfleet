@@ -1,10 +1,10 @@
 # 在同一套 CoderFleet 中使用多台机器
 
-本分支提供多机试用。A 运行完整后端，B 是安装了 Docker 的独立 Linux 执行机。B 主动连接 A。桌面和手机都连接 A。项目、账号、工作树和登录数据留在各自的机器，调度和历史归 A。单机用户无需执行下列步骤。
+本分支提供多机试用。A 运行完整后端，常驻执行机 B 使用 Linux 和 Docker。开发试用也支持经 SSH 接入另一台 Mac。B 主动连接 A。桌面和手机都连接 A。项目、账号、工作树和登录数据留在各自的机器，调度和历史归 A。单机用户无需执行下列步骤。
 
 ## 在开发用 Mac 上并排试跑
 
-一台 Mac 加一台空闲 Linux 即可。Mac 运行独立的开发窗口和控制端，试用后端禁用本机 Docker。整个流程不迁移日常数据，不安装系统服务。准备 Node 24、分支构建产物和 Mac 版 Electron。全新检出可在独立目录的 `node-app` 下执行 `npm ci` 和 `npm run package:backend`。共享 worktree 已备好 `dist`、`ui/vendor` 和 `bundles` 时跳过构建。
+一台 Mac 加一台空闲 Linux 或另一台 Mac 即可。Mac 运行独立的开发窗口和控制端，试用后端禁用本机 Docker。整个流程不迁移日常数据，不安装系统服务。准备 Node 24、分支构建产物和 Mac 版 Electron。全新检出可在独立目录的 `node-app` 下执行 `npm ci` 和 `npm run package:backend`。共享 worktree 已备好 `dist`、`ui/vendor` 和 `bundles` 时跳过构建。
 
 1. 在 Mac 终端进入本分支的 `node-app`，执行 `node scripts/try-fleet.mjs`。窗口左下角应显示「多机试用」，初始对话为空。试用数据在 `~/.coderfleet-multi-host-trial`，后端只监听回环地址。接入前可能提示本机 Docker 不可用。
 2. 在 Mac 另一个终端进入同一目录。先核对 SSH 主机指纹，配置免密登录。Linux 需要 Docker、Compose 插件、Git、tar、sha256sum、ss 和 SSH 回环反向转发。执行 `node scripts/try-fleet.mjs link user@linux-b`，替换成实际登录目标。脚本上传并校验对应架构的包，自动配对，打印远端私有目录。保留这个终端，重连时使用相同的 SSH 目标。
@@ -14,6 +14,22 @@
 6. 结束时先在线停止测试项目，按需退出账号。第二个终端按 Ctrl+C，用 ⌘Q 退出试用窗口，再执行 `node scripts/try-fleet.mjs stop` 停止试用后端。两端数据保留。断开连接不会停止容器或删除凭证。继续试用时不要撤销机器或删除私有目录。
 
 Linux 上的容器名、镜像和网络与同一 Docker 服务上的其他工作区共享。请勿在有其他 CoderFleet 工作区运行的服务器上试跑。常驻服务使用下文的正式安装流程。
+
+### 把另一台 Mac 接入试用控制端
+
+控制端 Mac A 可以同时连接 Linux 和 Mac B。每台执行机使用一个单独的前台终端。下面命令适用于开发试用，正式的 SSH 安装包和 systemd 服务仍仅适用于 Linux。
+
+1. 在 Mac B 为指定用户开启「系统设置 → 通用 → 共享 → 远程登录」。安装原生 Node 24 和 Docker Desktop，启动 Docker，确认当前 Docker 上下文使用 B 的本机引擎。不要复用正在跑另一套 CoderFleet 的 Docker 引擎。B 的 SSH 会话需要能够运行 `node`、`docker version` 和 `docker compose version`。使用默认目录时，Docker Desktop 需能共享 B 的用户目录。
+2. 在 Mac A 核对 B 的 SSH 主机指纹，配置免密登录和 SSH 回环反向转发。在 A 的分支 `node-app` 目录打开多机试用窗口后，另开终端运行下方命令，把登录名和主机名换成实际值。
+
+```sh
+node scripts/try-fleet.mjs link user@mac-b.local
+```
+
+3. 在「设置 → 执行机」确认 `mac-` 开头的机器在线。在该机上添加专用账号和测试项目。脚本只向 B 的私有试用目录发送编译后的程序、依赖和模板，使用 B 的 Node 运行执行端。项目和账号在 B 上。容器仍用 Linux 镜像，Apple 芯片默认选 `linux/arm64`，Intel 默认选 `linux/amd64`。
+4. 让 B 保持唤醒并保留终端。B 休眠时容器也可能暂停。SSH 因网络故障退出且返回 255 时，脚本等待 1、2、4、8、16、30 秒依次重试，每次都会检查反向端口是否仅监听回环地址。手动按 Ctrl+C 会结束连接。若重试耗尽，待 B 唤醒且 Docker 可用后，用同一 SSH 目标再次运行 `link`。先核对原对话状态，避免重复派工。
+
+当前的 macOS 接入测试使用真实 OpenSSH 和独立进程，在 Linux 上模拟 Darwin 命令输出。第二台 Mac 的 Docker Desktop 文件共享、系统休眠和唤醒仍待真机验证。
 
 ### 容器在运行，对话却停在「正在启动」
 
@@ -113,6 +129,14 @@ node scripts/check-two-hosts.mjs linux-test node:20-slim
 脚本为本轮创建独立的控制面和执行端，上传并校验对应架构的压缩包，使用临时账号执行脚本模型。开发机使用测试用 Docker 命令，Linux 上启动一个无外网的临时容器。测试只中断本轮隧道和进程，模拟启动回执丢失、控制面崩溃、执行端重启和离线定时，再核对启动次数、日志、搜索、问答、插话和停止。它不会安装系统服务或使用原有模型登录。
 
 正常结束和断言失败都会尝试清理。遇到 SSH 中断或进程被外部终止，请核对本次打印的 `/tmp/cf-check-<随机串>` 和带 `cfcheck=<同一随机串>` 标签的容器，仅清理确认属于该次测试的资源。
+
+已有 Linux 试用机缓存了唯一一份相同构建的压缩包时，追加 `--trial` 可免去重复上传。它只读取缓存包，另建临时执行机和无外网的容器，增加 12 轮中文对话，每轮重复提交相同的发送编号，另断开和恢复 3 次测试隧道。输出每轮耗时、重连耗时、实际启动数及内容一致的日志数。
+
+```sh
+node scripts/check-two-hosts.mjs linux-test ghcr.io/zhchxiao123/coderfleet-worker:0.7.0 --trial
+```
+
+如需检查真实 DeepSeek 账号，先确认愿意使用两轮模型额度。运行 `node scripts/check-trial-chat.mjs demo` 会在试用后端的远程 `demo` 项目新建测试对话，发送随机校验码，再要求模型回忆校验码。脚本核对原生会话 ID 和发送去重，保留该对话。它只连接试用后端，不打印模型密钥、原始回答或历史对话。
 
 ### 在隔离的 Linux 上演练系统服务
 

@@ -414,10 +414,14 @@ export class HostAgent {
       const socket = (this.socket = connect(url.href, this.config.token));
       const code = await new Promise<number>((resolve) => {
         socket.on('error', () => socket.terminate());
-        socket.once('open', () =>
-          socket.send(JSON.stringify({ id: this.config.id, protocol: PROTOCOL, version: VERSION, clock: Date.now() }))
-        );
+        // ws only times out the HTTP upgrade. Channel heartbeats start after the session reply.
+        let sessionTimeout: NodeJS.Timeout | undefined;
+        socket.once('open', () => {
+          sessionTimeout = setTimeout(() => socket.terminate(), 10_000);
+          socket.send(JSON.stringify({ id: this.config.id, protocol: PROTOCOL, version: VERSION, clock: Date.now() }));
+        });
         socket.once('message', (bytes: Buffer) => {
+          clearTimeout(sessionTimeout);
           try {
             const session = identifier(record(JSON.parse(bytes.toString())).session);
             new Channel(socket, session, (op, input) => this.handle(op, input));
@@ -427,7 +431,10 @@ export class HostAgent {
             socket.terminate();
           }
         });
-        socket.once('close', resolve);
+        socket.once('close', (code: number) => {
+          clearTimeout(sessionTimeout);
+          resolve(code);
+        });
       });
       this.files.close();
       this.connected = false;

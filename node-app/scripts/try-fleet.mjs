@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -74,16 +75,23 @@ async function api(config, path, body) {
 async function link(config) {
   if (target !== validateTarget({ host: target || '' }).host) throw Error('SSH 目标不能包含空白字符');
   const args = ['-S', 'none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ExitOnForwardFailure=yes',
-    '-o', 'ServerAliveInterval=10', '-o', 'ConnectTimeout=15'];
-  const remote = (cmd, input, extra = []) => execFileSync('ssh', [...args, '-T', ...extra, target, 'set -eu; umask 077; ' + cmd],
+    '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=15'];
+  const shell = (cmd, input, extra = []) => execFileSync('ssh', [...args, '-T', ...extra, target, 'set -eu; umask 077; ' + cmd],
     { input, stdio: ['pipe', 'pipe', 'inherit'], timeout: 300000 }).toString().trim();
-  const machine = remote('docker version >/dev/null; docker compose version >/dev/null; command -v ss >/dev/null; uname -m');
-  const arch = { x86_64: 'x64', aarch64: 'arm64' }[machine];
-  if (!['x64', 'arm64'].includes(arch)) throw Error('需要 Linux x64 或 arm64、Docker Compose 和 ss。');
-  const file = join(root, 'bundles', 'coderfleet-backend-' + VERSION + '-linux-' + arch + '.tar.gz');
-  const bundle = readFileSync(file);
-  if (!/^[0-9a-f]{12}$/.test(BUILD_ID.split('+')[1])) throw Error('请先构建分支后端。');
-  const digest = createHash('sha256').update(bundle).digest('hex');
+  const system = shell('uname -s');
+  const mac = system === 'Darwin';
+  if (!mac && system !== 'Linux') throw Error('执行机需要 Linux 或 macOS。');
+  // Non-interactive macOS SSH sessions do not source the Homebrew shell profile.
+  const pathEnv = mac ? 'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin"; ' : '';
+  const remote = (cmd, input, extra) => shell(pathEnv + cmd, input, extra);
+  const checkTools = mac
+    ? 'command -v netstat >/dev/null; command -v shasum >/dev/null; node -e \'const [major,minor]=process.versions.node.split(".").map(Number); if(major<22 || major===22 && minor<19) throw Error("需要 Node 22.19+，建议 Node 24")\'; '
+    : 'command -v ss >/dev/null; ';
+  const machine = remote(checkTools + 'docker version >/dev/null; docker compose version >/dev/null; uname -m');
+  const arch = { x86_64: 'x64', aarch64: 'arm64', arm64: 'arm64' }[machine];
+  if (!['x64', 'arm64'].includes(arch)) throw Error('需要 x64 或 arm64 的执行机。');
+  const build = BUILD_ID.split('+')[1];
+  if (!/^[0-9a-f]{12}$/.test(build)) throw Error('请先构建分支后端。');
   const id = createHash('sha256').update(target).digest('hex').slice(0, 16);
   const path = join(profile, 'site-' + id + '.json');
   if (!existsSync(path)) {
@@ -93,43 +101,67 @@ async function link(config) {
       fi`);
     const dir = remote('mktemp -d "$HOME/.cf-trial-XXXXXXXX"');
     if (!/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(dir)) throw Error('无法使用测试目录。');
-    create(path, { dir, target, port: 30000 + randomBytes(2).readUInt16BE() % 25000 });
+    create(path, { dir, target, system, port: 30000 + randomBytes(2).readUInt16BE() % 25000 });
   }
   const site = read(path);
-  if (site.target !== target || !/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(site.dir) ||
+  if ((site.system ?? 'Linux') !== system || site.target !== target || !/^\/[a-zA-Z0-9_./-]+\/\.cf-trial-[a-zA-Z0-9]+$/.test(site.dir) ||
       !Number.isInteger(site.port)) throw Error('试用机记录异常。');
   console.log('远端试用目录', site.dir, '仅使用前台进程，请保留此终端。');
   const setup = `cd ${site.dir}; export CODERFLEET_HOST_HOME="$PWD/site" CODERFLEET_HELPER_HOME="$PWD/helper"; `;
-  const cli = './coderfleet-backend/bin/coderfleet-backend';
+  const node = mac ? 'node' : './coderfleet-backend/node/node';
+  const cli = mac ? 'node ./coderfleet-backend/dist/cli.js' : './coderfleet-backend/bin/coderfleet-backend';
   const forward = ['-R', '127.0.0.1:' + site.port + ':127.0.0.1:' + config.port];
-  const check = `test "$(ss -H -ltn 'sport = :${site.port}' | awk '{print $4}')" = '127.0.0.1:${site.port}' || { echo '需要仅监听回环地址的 SSH 隧道' >&2; exit 1; }; `;
-  const build = BUILD_ID.split('+')[1];
+  const listeners = mac
+    ? `netstat -an -p tcp | awk '$NF == "LISTEN" && $4 ~ /[.]${site.port}$/ {print $4}'`
+    : `ss -H -ltn 'sport = :${site.port}' | awk '{print $4}'`;
+  const check = `test "$(${listeners})" = '127.0.0.1${mac ? '.' : ':'}${site.port}' || { echo '需要仅监听回环地址的 SSH 隧道' >&2; exit 1; }; `;
   if (remote(setup + 'test ! -f ready || cat ready') !== build) {
-    console.log('传输并校验 Linux 安装包…');
+    // Ship only compiled JS, vendored dependencies and templates to a Mac. Node runs natively.
+    const bundle = mac
+      ? execFileSync('tar', ['-czf', '-', 'package.json', 'dist', 'template'],
+          { cwd: root, env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 64 * 1024 * 1024 })
+      : readFileSync(join(root, 'bundles', 'coderfleet-backend-' + VERSION + '-linux-' + arch + '.tar.gz'));
+    const digest = createHash('sha256').update(bundle).digest('hex');
+    console.log('传输并校验 ' + system + ' 试用后端…');
     remote(setup + `test ! -e ready || { echo '试用机已使用其他构建，请另行升级' >&2; exit 1; }
       cat > bundle.tgz
-      echo '${digest}  bundle.tgz' | sha256sum -c -
-      tar xzf bundle.tgz
+      echo '${digest}  bundle.tgz' | ${mac ? 'shasum -a 256' : 'sha256sum'} -c -
+      ${mac ? 'mkdir -p coderfleet-backend; tar xzf bundle.tgz -C coderfleet-backend' : 'tar xzf bundle.tgz'}
       test "$(cat coderfleet-backend/dist/build-id)" = '${build}'
       echo '${build}' > ready`, bundle);
   }
   if (remote(setup + 'if test -f site/host.json; then echo joined; fi') !== 'joined') {
     // Give even a newly cloned project a private default location on B.
     remote(setup + `mkdir -p projects
-      ./coderfleet-backend/node/node --input-type=module -e '
+      ${node} --input-type=module -e '
         import { initWorkspace, writeSettings } from "./coderfleet-backend/dist/conf.js";
         const root = process.env.CODERFLEET_HOST_HOME;
         initWorkspace(root, "./coderfleet-backend/template");
-        writeSettings(root, { PROJECTS_ROOT: process.cwd() + "/projects" });
+        writeSettings(root, { PROJECTS_ROOT: process.cwd() + "/projects", BUILD_PLATFORM: "linux/${arch === "arm64" ? "arm64" : "amd64"}" });
       '`);
-    const invite = await api(config, 'hosts/invites', { name: 'linux-' + id.slice(0, 6) });
+    const invite = await api(config, 'hosts/invites', { name: (mac ? 'mac-' : 'linux-') + id.slice(0, 6) });
     remote(setup + check + cli + ' host join http://127.0.0.1:' + site.port, invite.code + '\n', forward);
   }
-  const command = 'set -eu; umask 077; ' + setup + check + 'exec ' + cli + ' host serve';
-  const ssh = spawn('ssh', [...args, '-tt', ...forward, target, command], { stdio: 'inherit' });
-  process.once('SIGTERM', () => ssh.kill());
-  const [code] = await once(ssh, 'exit');
-  process.exitCode = code ?? 1;
+  const command = 'set -eu; umask 077; ' + pathEnv + setup + check + 'exec ' + cli + ' host serve';
+  // Retry transport loss, never an intentional stop or an agent rejection. The same
+  // remote directory, registration and port stay bound to this foreground link.
+  const delays = [1, 2, 4, 8, 16, 30];
+  for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
+    const ssh = spawn('ssh', [...args, '-tt', ...forward, target, command], { stdio: 'inherit' });
+    let stopping = false;
+    const stop = () => { stopping = true; ssh.kill(); };
+    process.once('SIGTERM', stop);
+    const [code] = await once(ssh, 'exit');
+    process.off('SIGTERM', stop);
+    if (Date.now() - started >= 60000) attempt = 0;
+    if (stopping || code !== 255 || attempt >= delays.length) {
+      process.exitCode = code ?? 1;
+      return;
+    }
+    console.log('SSH 连接中断，' + delays[attempt] + ' 秒后重连，按 Ctrl+C 退出。');
+    await sleep(delays[attempt] * 1000);
+  }
 }
 
 try {
