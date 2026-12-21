@@ -6,12 +6,12 @@
 // saved log offset; the prompt is never replayed.
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type WorkspaceProject } from './conf.js';
 import { CHUNK, Uncertain, type Execution, type RunOptions, type WorkerRef, type WorkerSample, type ControlInput } from './execution.js';
 import { ControlMailbox } from './control.js';
-import { accountExec, assertContainer, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
+import { accountExec, assertContainer, checkWorkerAccess, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
 import { entries, message, questionsFrom, record, text, type PermissionEnd, type RecordValue, type ToolStatus, type Turn } from './state.js';
 import type { WorkspaceStore } from './store.js';
 
@@ -55,7 +55,8 @@ function workerBundle(): Bundle {
   const files = new Map<string, Buffer>();
   for (const name of BUNDLE_FILES) files.set(name, readFileSync(fileURLToPath(new URL('./' + name, import.meta.url))));
   addTree(files, fileURLToPath(new URL('./vendor/', import.meta.url)), '');
-  const hash = createHash('sha256');
+  // Do not reuse a complete but unreadable bundle copied by a previous agent under umask 077.
+  const hash = createHash('sha256').update('shared-bundle-v2\0');
   for (const [name, bytes] of [...files].sort(([left], [right]) => left.localeCompare(right))) hash.update(name).update('\0').update(bytes);
   bundle = { name: 'node-workers-' + hash.digest('hex').slice(0, 16), files };
   return bundle;
@@ -67,15 +68,23 @@ function installBundle(host: string): string {
   const target = join(host, current.name);
   if (existsSync(join(target, '.complete'))) return current.name;
   const staging = target + '.' + randomBytes(6).toString('hex') + '.tmp';
-  mkdirSync(staging, { recursive: true });
-  for (const [name, bytes] of current.files) {
-    mkdirSync(join(staging, name, '..'), { recursive: true, mode: 0o755 });
-    writeFileSync(join(staging, name), bytes, { mode: 0o644 });
+  mkdirSync(staging, { mode: 0o700 });
+  try {
+    // Set modes after creation: the agent keeps its private umask for credentials and state.
+    const directories = new Set([staging]);
+    const copy = (name: string, bytes: Buffer | string): void => {
+      const path = join(staging, name);
+      for (let dir = dirname(path); !directories.has(dir); dir = dirname(dir)) directories.add(dir);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes, { flag: 'wx' });
+      chmodSync(path, 0o644);
+    };
+    for (const [name, bytes] of current.files) copy(name, bytes);
+    copy('package.json', '{"type":"module"}\n');
+    copy('.complete', '');
+    for (const dir of directories) chmodSync(dir, 0o755);
+    renameSync(staging, target);
   }
-  writeFileSync(join(staging, 'package.json'), '{"type":"module"}\n', { mode: 0o644 });
-  writeFileSync(join(staging, '.complete'), '');
-  chmodSync(staging, 0o755);
-  try { renameSync(staging, target); }
   catch (error) {
     rmSync(staging, { recursive: true, force: true });
     if (!existsSync(join(target, '.complete'))) throw error;
@@ -397,7 +406,7 @@ export class LocalExecution implements Execution {
   }
 
 
-  async start(project:WorkspaceProject, turn:Turn, run:RunOptions):Promise<void> {
+  async start(project:WorkspaceProject, turn:Turn, run:RunOptions, beforeLaunch?: () => void):Promise<void> {
       const paths = this.paths(project, turn);
       mkdirSync(paths.host, { recursive: true });
       chmodSync(paths.host, 0o777);
@@ -419,12 +428,16 @@ export class LocalExecution implements Execution {
       }));
       const log = quote(inside(turn.id + '.log'));
       const exit = quote(inside(turn.id + '.exit'));
-      const body = '( setsid -w node ' + quote(inside(bundleName + '/' + workerFile)) + ' --spec ' + quote(inside(turn.id + '.sdk.json'))
+      const script = inside(bundleName + '/' + workerFile);
+      const spec = inside(turn.id + '.sdk.json');
+      await checkWorkerAccess(this.dockerPath, project, containerPath(TASKS), script, spec);
+      const body = '( setsid -w node ' + quote(script) + ' --spec ' + quote(spec)
         + ' --task-marker ' + quote('coderfleet-task-' + turn.id) + ' ) >> ' + log + ' 2>> ' + quote(inside(turn.id + '.sdk-diagnostic.log'))
         + '; cf_rc=$?; echo $cf_rc > ' + exit + '.tmp; mv ' + exit + '.tmp ' + exit;
       const extra = await this.taskEnv?.(project, turn) ?? {};
       // A container shared by several accounts carries no account's settings itself (compose.ts): the turn brings its own.
       const own = accountExec(project, turn.requestedModel);
+      beforeLaunch?.();
       await execDetached(this.dockerPath, project.container, { ...own.env, ...extra, CODERFLEET_TASK_ID: turn.id }, body, own.envFile);
 
   }

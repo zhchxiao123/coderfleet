@@ -15,6 +15,22 @@
 
 Linux 上的容器名、镜像和网络与同一 Docker 服务上的其他工作区共享。请勿在有其他 CoderFleet 工作区运行的服务器上试跑。常驻服务使用下文的正式安装流程。
 
+### 容器在运行，对话却停在「正在启动」
+
+旧版试用端可能在一分钟后显示 `The worker did not start in the container`。先在执行机上用容器的默认用户检查实际挂载权限。将下方容器名替换为项目的容器名，在至少发送过一次消息后执行。
+
+```sh
+docker exec --workdir / dsh-demo sh -ec '
+  id
+  ls -ldn /workspace /workspace/.coderfleet-tasks
+  test -x /workspace
+  test -w /workspace/.coderfleet-tasks
+  echo "任务目录可写"
+'
+```
+
+Linux 上以 root 运行执行端时，新建和克隆项目会把本次新建的挂载目录交给容器用户，并用该用户执行 Git。已有目录保留原属主。若检查失败，请按实际 UID 和 GID 给容器用户授予目录访问权限，修改代码时还需能写工作区和 Git 元数据。保留 SSH 试用进程的 `umask 077`，避免放开账号目录或整个仓库的权限。修好后重新发一条消息，已失败的回合不会自动重放。
+
 ## 先准备控制面
 
 A 和 B 使用相同版本。A 需要一个从 B 长期可达的 HTTPS 基址。反向代理必须转发 `/v1/hosts/join`、`/v1/hosts/connect` 和 WebSocket Upgrade，空闲超时应大于 30 秒。加入时填写基址，省略 `/v1`。只有回环地址可以走 HTTP。两台机器的时间差须在 30 秒以内。

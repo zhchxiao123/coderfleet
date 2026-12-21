@@ -205,10 +205,12 @@ export class HostAgent {
     try {
       await assertContainer(this.docker, p);
       retireBundledSkills(join(this.root, 'accounts', p.account.name), p.account.type);
-      row.phase = 'launching';
-      atomicJSON(path, row);
-      this.running.set(row.id, row);
-      await this.worker.start(p, { ...turn, controlToken: row.token }, run);
+      // Preparation failures are definitive. Only a lost Docker launch reply is uncertain.
+      await this.worker.start(p, { ...turn, controlToken: row.token }, run, () => {
+        row.phase = 'launching';
+        atomicJSON(path, row);
+        this.running.set(row.id, row);
+      });
       if (row.phase === 'launching') {
         row.phase = 'running';
         atomicJSON(path, row);
@@ -217,7 +219,9 @@ export class HostAgent {
       if (row.phase === 'launching') throw new Uncertain('启动结果待核对');
       row.phase = 'failed';
       row.error = message(error);
+      row.token = '';
       atomicJSON(path, row);
+      await this.helper.revoke(row.id).catch(() => {});
       throw error;
     }
   }

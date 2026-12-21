@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { generateCompose, imageName, LEAD_TOOLS_CONTAINER, LEAD_TOOLS_PROFILE, LEAD_TOOLS_RELAY, LEAD_TOOLS_SERVICE, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
@@ -371,18 +371,34 @@ export class Lifecycle {
     }
     return this.start('create', plan.name, async (log, exec, output) => {
       let added = false;
+      let made = false;
       try {
-        if (plan.makeDirectory) mkdirSync(plan.path, { recursive: true });
+        if (plan.makeDirectory) {
+          mkdirSync(dirname(plan.path), { recursive: true });
+          // Never take ownership of a directory another process created after planning.
+          mkdirSync(plan.path);
+          made = true;
+        }
         addProject(this.workspace, { uid:plan.uid, name: plan.name, accounts: plan.accounts, path: plan.path });
         added = true;
         log('已加入项目列表：' + plan.name + ' → ' + plan.path + '\n');
         const project = this.project(plan.name);
         await this.prepare(log, this.services(project));
         await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
-        // As the backend's own user, so the files are the owner's as in any directory they add. HOME is an empty place and the
-        // system config is not read: none of the container's git settings or helpers apply, and with no prompt nothing waits for
-        // a password (only public repositories).
-        const user = process.getuid && process.getgid ? ['--user', process.getuid() + ':' + process.getgid()] : [];
+        // Linux bind mounts keep numeric owners. When the agent runs as root, give only a
+        // newly created directory to the image's runtime user and run Git as that user too.
+        let user = process.getuid && process.getgid ? ['--user', process.getuid() + ':' + process.getgid()] : [];
+        if (process.platform === 'linux' && process.getuid?.() === 0) {
+          const { stdout } = await run(this.dockerPath, ['exec', '--workdir', '/', project.container,
+            'sh', '-ec', 'echo "$(id -u):$(id -g)"'], { timeout: 10_000 });
+          const owner = stdout.trim();
+          if (!/^\d+:\d+$/.test(owner)) throw new WorkspaceError('无法确认项目容器的运行用户');
+          if (made && owner !== '0:0') {
+            await exec(['exec', '--workdir', '/', '--user', '0:0', project.container, 'chown', '-h', owner, '/workspace']);
+          }
+          user = ['--user', owner];
+        }
+        // Ignore the image's Git settings and never prompt for credentials.
         const git = (...args: string[]) => exec(['exec', ...user, '-e', 'HOME=/tmp', '-e', 'GIT_TERMINAL_PROMPT=0', '-e', 'GIT_CONFIG_NOSYSTEM=1', project.container,
           'git', '-c', 'safe.directory=*', ...args]);
         // A transfer that stalls (the relay gone, say) gives up instead of holding the project's operations for good.
@@ -404,8 +420,8 @@ export class Lifecycle {
         }
         // Made here: taken away (only the directory itself: a parent made on the way may hold another one by now). Empty before:
         // emptied again (a clone or init that stopped half way). planProject made sure it is no other project's.
-        if (plan.makeDirectory) rmSync(plan.path, { recursive: true, force: true });
-        else if (existsSync(plan.path)) for (const entry of readdirSync(plan.path)) rmSync(join(plan.path, entry), { recursive: true, force: true });
+        if (made) rmSync(plan.path, { recursive: true, force: true });
+        else if (!plan.makeDirectory && existsSync(plan.path)) for (const entry of readdirSync(plan.path)) rmSync(join(plan.path, entry), { recursive: true, force: true });
         throw new Error((plan.mode === 'clone' ? '克隆没成功' : '建仓库没成功') + (said ? '：' + said : '') + '（' + (error instanceof Error ? error.message : String(error)) + '）');
       }
     });

@@ -49,6 +49,30 @@ test('a public HTTPS address is all a clone takes', () => {
     assert.throws(() => cloneAddress(bad), undefined, bad);
 });
 
+test('Linux root agent uses the image user for init and clone and only chowns new mounts', {
+  skip: process.platform !== 'linux', timeout: 60000,
+}, async t => {
+  const { env } = await rig({ bins: { git: fakeGit,
+    id: '#!/bin/sh\nif [ "$1" = -u ]; then echo 1777; else echo 1888; fi\n',
+    chown: '#!/bin/sh\nexit 0\n',
+  } });
+  t.after(() => env.close());
+  t.mock.method(process, 'getuid', () => 0);
+  const empty = join(env.root, 'empty');
+  mkdirSync(empty);
+  for (const input of [{ name: 'fresh', mode: 'init' }, { name: 'copied', mode: 'clone', url: 'https://git.test/hello.git' },
+    { name: 'given', mode: 'init', path: empty }]) {
+    const result = await env.post('projects', { ...input, accounts: ['claude-a'] });
+    const operation = await finished(env, result.body.operation.id);
+    assert.equal(operation.status, 'succeeded', operation.output);
+    const calls = dockerCalls(env).filter(call => call[0] === 'exec' && call.includes('claude-' + input.name));
+    assert.deepEqual(calls.filter(call => call.includes('chown')), input.path ? [] : [
+      ['exec', '--workdir', '/', '--user', '0:0', 'claude-' + input.name, 'chown', '-h', '1777:1888', '/workspace'],
+    ]);
+    assert.deepEqual(calls.find(call => call.includes('git')).slice(1, 3), ['--user', '1777:1888']);
+  }
+});
+
 test('from scratch: an empty Git repository under 新项目放在哪, no remote, no push; the project is listed and takes a conversation', { timeout: 60_000 }, async () => {
   const { env, root } = await rig();
   try {

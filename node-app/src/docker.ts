@@ -77,6 +77,16 @@ export async function accountMounted(dockerPath: string, container: string, acco
   } catch { return false; }
 }
 
+// docker exec -d can succeed even when the shell cannot open the worker's log.
+// Start outside the mount so an inaccessible /workspace also produces a useful diagnosis.
+export async function checkWorkerAccess(dockerPath: string, project: WorkspaceProject, tasks: string, script: string, spec: string): Promise<void> {
+  if (process.platform !== 'linux') return;
+  const { stdout } = await run(dockerPath, ['exec', '--workdir', '/', project.container, 'sh', '-c',
+    'test -x "$1" && test -w "$1" && test -r "$2" && test -r "$3" || echo denied',
+    'check-worker', tasks, script, spec], { timeout: 10_000 });
+  if (stdout.trim() === 'denied') throw new Error('容器用户无法读写项目的任务目录，请检查执行机上 ' + project.path + ' 和 .coderfleet-tasks 的权限');
+}
+
 /** Starts a detached command inside the container and returns once Docker accepted it. */
 export async function execDetached(dockerPath: string, container: string, env: Record<string, string>, script: string, envFile?: string): Promise<void> {
   const args = ['exec', '-d', '--workdir', CONTAINER_ROOT];

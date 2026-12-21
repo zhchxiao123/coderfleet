@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { Channel } from '../dist/host-protocol.js';
 import { ManagementReceipts } from '../dist/host-receipts.js';
@@ -57,6 +57,33 @@ async function fixture(t, codex = fakeCodex) {
   writeFileSync(join(env.root, 'primary.json'), JSON.stringify({ home: 'a', api: 'b' }));
   return { env, id, host, project, start, stop, status, wait };
 }
+
+test('remote worker bundle survives SSH umask 077 and an inaccessible entry point fails before launch', {
+  skip: process.platform !== 'linux', timeout: 60000,
+}, async (t) => {
+  const mask = process.umask(0o077);
+  const { env, project, host } = await fixture(t).finally(() => process.umask(mask));
+  const chat = (await env.post('conversations', { projectId: 'api' })).body.id;
+  const send = (prompt) => env.post('conversations/' + chat + '/turns', { prompt });
+  await send('first');
+  const turn = await until(() => lastTurn(env, chat), (x) => x.status === 'done' || x.status === 'failed', 'first turn');
+  assert.equal(turn.status, 'done', turn.error);
+  const tasks = join(project, '.coderfleet-tasks');
+  const bundle = join(tasks, readdirSync(tasks).find(name => name.startsWith('node-workers-')));
+  for (const name of readdirSync(bundle, { recursive: true })) {
+    const item = statSync(join(bundle, name));
+    assert.equal(item.mode & 0o777, item.isDirectory() ? 0o755 : 0o644, name);
+  }
+  assert.equal(statSync(join(host, 'host.json')).mode & 0o077, 0);
+  unlinkSync(join(bundle, 'codex-worker.js'));
+  await send('second');
+  const failed = await until(() => lastTurn(env, chat), (x) => x.status === 'failed', 'permission error');
+  assert.match(failed.error, /coderfleet-tasks.*权限/);
+  const row = JSON.parse(readFileSync(join(host, 'operations', 'start-' + failed.id + '.json'), 'utf8'));
+  assert.equal(row.phase, 'failed');
+  assert.equal(row.token, '');
+  assert.equal(readFileSync(join(env.root, 'docker.log'), 'utf8').split('--task-marker').length - 1, 1);
+});
 
 test(
   'two sites: registration, isolation, live commands, offline history, independent scheduling and recovery',
