@@ -3,6 +3,7 @@
 // build, another backend, or nothing) and starts, replaces or moves it.
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { freePort } from './remote.js';
 import { atomicJSON, localUrl, readConfig, record, text } from './state.js';
@@ -33,6 +34,25 @@ async function waitDown(url: string, token: string): Promise<boolean> {
     await sleep(200);
   }
   return false;
+}
+
+// server.close() stops accepting connections before its existing streams drain.
+// Wait only for the backend we just stopped. The service itself owns lock removal,
+// including stale-lock recovery when the CLI exits at its three-second deadline.
+async function waitForRelease(stateDirectory: string, pid: number): Promise<void> {
+  const lock = join(stateDirectory, 'service.lock');
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      if (record(JSON.parse(readFileSync(lock, 'utf8'))).pid !== pid) return;
+      process.kill(pid, 0);
+    } catch (error) {
+      const code = record(error).code;
+      if (code === 'ENOENT' || code === 'ESRCH') return;
+      throw error;
+    }
+    await sleep(100);
+  }
+  throw new Error('上一版本的后端仍在关闭连接，请稍后重新连接。');
 }
 
 /** Stops an older backend of this App: a graceful shutdown, else its recorded process. */
@@ -72,6 +92,7 @@ export async function ensureLocal(options: LocalBackend): Promise<unknown> {
   if (state.kind === 'ours' || state.kind === 'stale') {
     const pid = state.kind === 'stale' ? state.pid : record(state.health).pid as number | undefined;
     state = await stopLocal(url, config.token, options.pidPath, pid) ? { kind: 'down' } : { kind: 'foreign' };
+    if (state.kind === 'down' && pid && Number.isSafeInteger(pid) && pid > 0) await waitForRelease(config.stateDirectory, pid);
   }
   if (state.kind === 'foreign') {
     // Another backend holds the port. An App-managed configuration moves to a free port;
