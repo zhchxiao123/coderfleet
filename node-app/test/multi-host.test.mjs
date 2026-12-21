@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -44,7 +45,7 @@ test('agent retries when WebSocket upgrades but no session is returned', { timeo
   }
 });
 
-async function fixture(t, codex = fakeCodex) {
+async function fixture(t, codex = fakeCodex, agentEnv = {}) {
   const env = await environment({
     accounts: 'NAME=a TYPE=codex\n',
     projects: (path) => 'NAME=home UID=local-project ACCOUNT=a PATH=' + path + '\n',
@@ -66,7 +67,7 @@ async function fixture(t, codex = fakeCodex) {
   async function start() {
     child = spawn(process.execPath, ['dist/cli.js', 'host', 'serve'], {
       stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...process.env, FAKE_PROJECT: project, CODERFLEET_HOST_HOME: host, CODERFLEET_HELPER_HOME: join(env.root, 'site-helper') },
+      env: { ...process.env, ...agentEnv, FAKE_PROJECT: project, CODERFLEET_HOST_HOME: host, CODERFLEET_HELPER_HOME: join(env.root, 'site-helper') },
     });
     await wait('online');
   }
@@ -404,6 +405,41 @@ test('stop and approval bypass a backpressured upload and have reserved request 
   }
 });
 
+test('trial lead probe requires a live ls step even if history has the right answer', { timeout: 40000 }, async t => {
+  // Directory metadata is available through the agent even when its Docker room cannot start.
+  const { env, project } = await fixture(t, fakeCodex, { FAKE_ROOM_FAIL: 'room unavailable' });
+  mkdirSync(join(project, 'fastapi-demo/app'), { recursive: true });
+  const profile = join(env.root, '.coderfleet-multi-host-trial');
+  mkdirSync(profile);
+  const { token } = JSON.parse(readFileSync(join(env.root, 'config.json')));
+  writeFileSync(join(profile, 'local-backend.json'), JSON.stringify({
+    host: '127.0.0.1', port: env.port, token, workspace: join(profile, 'workspace'),
+    stateDirectory: join(profile, 'node-state'), dockerPath: '/usr/bin/false',
+  }));
+  const target = 'me@linux-b';
+  const key = createHash('sha256').update(target).digest('hex').slice(0, 16);
+  writeFileSync(join(profile, 'site-' + key + '.json'), JSON.stringify({ target, dir: '/tmp/.cf-trial-test' }));
+  let useTools = true;
+  const llm = await systemModel((prompt, results) => results || !useTools ? 'app/' : [['ls', { path: '/projects/api/fastapi-demo' }]]);
+  t.after(() => llm.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  for (const [expected, args] of [[0, []], [1, []], [0, ['--direct']]]) {
+    const before = llm.requests.length;
+    const child = spawn(process.execPath, ['scripts/check-trial-lead.mjs', target, 'api', ...args], {
+      env: { ...process.env, HOME: env.root }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000,
+    });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output += data; });
+    assert.equal((await once(child, 'close'))[0], expected, output);
+    assert.match(output, expected ? /未确认通过工具/ : /已验证远程 ls/);
+    if (args.length) assert.equal(llm.requests.length, before);
+    useTools = false;
+  }
+  assert.equal((await env.get('lead')).body.items.filter(x => x.type === 'user').length, 3);
+});
+
 test('领航 sees the remote checkout without Docker on the control plane, including after reconnect', { timeout: 60000 }, async t => {
   const { env, project, wait, stop, start } = await fixture(t);
   // Match the trial desktop. Only the agent has a working Docker handler.
@@ -446,6 +482,30 @@ test('领航 sees the remote checkout without Docker on the control plane, inclu
     assert.ok(!first.body.tools.some(tool => tool.name === 'write'));
     return until(() => requests().find(r => r.results), Boolean, '读目录和文件', 300);
   }
+  async function directory(text) {
+    const before = llm.requests.length;
+    const { item } = (await env.post('lead/messages', { text })).body;
+    const view = await until(async () => (await env.get('lead')).body,
+      v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+    assert.equal(llm.requests.length, before, 'direct directory requests do not depend on the model');
+    return { answer: view.items.find(x => x.requestId === item.id).text,
+      step: view.items.find(x => x.id === item.id).progress?.[0] };
+  }
+  const root = await directory('列出 api 项目当前磁盘上的目录结构');
+  assert.match(root.answer, /linux-b/);
+  assert.match(root.answer, /src\//);
+  assert.doesNotMatch(root.answer, /\.env/);
+  assert.equal(existsSync(join(env.root, 'lead-workspace.json')), false);
+  assert.equal(root.step.status, 'completed');
+  assert.equal(root.step.title, '查看目录');
+  assert.match((await directory('/ls api/src')).answer, /live.py/);
+  assert.match((await directory('/ls /projects/api/../home')).answer, /无效/);
+  assert.match((await directory('/ls api/.env')).answer, /无效/);
+  mkdirSync(join(project, '目录 #?&'));
+  writeFileSync(join(project, '目录 #?&', 'new.txt'), 'not returned');
+  assert.match((await directory('/ls api/目录 #?&')).answer, /new.txt/);
+  assert.equal((await directory('/ls api/missing')).step.status, 'failed');
+  assert.match((await directory('/ls missing')).answer, /没有这个项目/);
   const { results, prompt } = await ask('首次检查，api 是远程项目吗？看一下代码');
   assert.match(prompt, /本机工作间.*Docker 没有响应/);
   assert.match(prompt, /- api（.*远程执行机 linux-b，在线/);
@@ -463,11 +523,16 @@ test('领航 sees the remote checkout without Docker on the control plane, inclu
   assert.doesNotMatch(results.join(' '), /never-show-this/);
   await stop();
   await wait('offline');
+  const lost = await directory('/ls api/src');
+  assert.match(lost.answer, /离线/);
+  assert.equal(lost.step.status, 'failed');
   const offline = await ask('掉线检查，再读一次 api 的文件');
   assert.match(offline.prompt, /linux-b.*离线/);
   assert.match(offline.results[0], /离线/);
   writeFileSync(file, 'return "remote-v2"\n');
   await start();
+  writeFileSync(join(project, 'src', 'new.py'), '');
+  assert.match((await directory('/ls /projects/api/src')).answer, /new.py/);
   assert.match((await ask('已重连，重新读 api 最新代码')).results[0], /remote-v2/);
 });
 

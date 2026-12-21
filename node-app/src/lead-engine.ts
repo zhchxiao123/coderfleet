@@ -220,6 +220,15 @@ function workspaceTools(sdk: Pi, { box, cwd, state }: WorkspaceRun, signal?: Abo
   return state?.localError ? tools.filter(tool => tool.name !== 'write') : tools;
 }
 
+export async function listWorkspaceDirectory({ box, cwd, state }: WorkspaceRun, path: string, signal?: AbortSignal): Promise<string> {
+  const sdk = await pi();
+  const tool = sdk.createLsToolDefinition(cwd, { operations: workspaceBackends(box, signal, state).ls });
+  const result = await tool.execute('directory', { path }, signal);
+  const output = result.content.map(block => block.text).join('\n');
+  if (result.isError) throw new Error(output);
+  return output;
+}
+
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
 export async function run(options: RunOptions): Promise<{ text: string; ended: boolean; usage: Usage }> {
   const { llm } = options;
@@ -268,8 +277,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
         images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
     } catch (error) { return { output: masked(message(error)), failed: true }; }
   };
-  const given: readonly (ToolSpec & { native?: PiTool })[] = [...options.tools, ...(options.workspace
-    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : [])];
+  const given: readonly (ToolSpec & { native?: PiTool })[] = [...(options.workspace
+    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools];
   const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
     execute: async (id: string, input: unknown) => {

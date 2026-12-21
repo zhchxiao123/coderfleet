@@ -64,6 +64,16 @@ export const leadHome = (stateDirectory: string): string => join(stateDirectory,
 /** Where a project is in the 工作间. */
 export const projectPath = (projectId: string): string => WORKSPACE_PROJECTS + '/' + projectId;
 
+/** A stand-alone directory request is a read, never a command or a change to a task's requirements.
+ * Leave compound requests (e.g. "看目录并分析代码") to the normal session with its tools. */
+export function directoryRequest(words: string): string | undefined {
+  const raw = words.trim();
+  const command = /^\/ls(?:\s+([\s\S]*))?$/.exec(raw) ?? /^ls\s+(\/projects\/[^\s;&|]+)$/.exec(raw);
+  if (command) return (command[1] ?? '').replace(/^\/projects\//, '').replace(/\/$/, '');
+  const project = /^(?:请|帮我|请帮我)?(?:列出|查看|看看|列一下)\s*([\w-]+)\s*项目(?:的)?(?:当前|现在)?(?:磁盘上)?(?:的)?(?:根)?目录(?:结构|列表)?[。？！?!]?$/.exec(raw);
+  return project?.[1];
+}
+
 export const workspaceProject = (path: string): string | undefined => /^\/projects\/([\w.-]+)(?:\/|$)/.exec(path)?.[1];
 
 export interface WorkspaceExec {
@@ -93,6 +103,8 @@ export interface WorkspaceRun { readonly box: LeadWorkspace; readonly cwd: strin
 export interface LeadWorkspace {
   /** Makes sure it runs (made, or made again, when it has to be). Throws a `WorkspaceDown` when it cannot. */
   start(): Promise<WorkspaceState>;
+  /** Read directory metadata through the same project binding as the file browser. */
+  listRemote?(project: string, relative: string): Promise<readonly FileEntry[]>;
   /** Runs a bash command in it. */
   exec(command: string, options?: WorkspaceExec): Promise<WorkspaceResult>;
 }
@@ -386,6 +398,12 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
   // What `access` saw of a file's first bytes, for the question that follows it; and what `readdir` saw of its entries.
   const heads = new Map<string, string | undefined>();
   const kinds = new Map<string, boolean>();
+  // pi asks exists → stat → readdir → stat per child. For a remote directory the
+  // project files API checks existence and type and returns all metadata in one call.
+  const remoteDirectory = (path: string) => {
+    const id = workspaceProject(path);
+    return box.listRemote && id && fleet?.remote?.includes(id) ? id : undefined;
+  };
 
   return {
     read: {
@@ -409,11 +427,12 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
       },
     },
     ls: {
-      exists: async (path: string): Promise<boolean> => root(path) || test('-e', path),
+      exists: async (path: string): Promise<boolean> => root(path) || !!remoteDirectory(path) || test('-e', path),
       stat: async (path: string): Promise<{ isDirectory: () => boolean }> => {
         if (root(path)) return { isDirectory: () => true };
         const known = kinds.get(path);
         if (known !== undefined) { kinds.delete(path); return { isDirectory: () => known }; }
+        if (remoteDirectory(path)) return { isDirectory: () => true }; // validated by readdir
         if (!await test('-e', path)) throw new Error('没有这个路径：' + path);
         const directory = await test('-d', path);
         return { isDirectory: () => directory };
@@ -423,6 +442,22 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, stat
           const names = listing(fleet);
           for (const id of names) kinds.set(projectPath(id), true);
           return names;
+        }
+        const id = remoteDirectory(path);
+        if (id && box.listRemote) {
+          check(path);
+          const rel = path.slice(projectPath(id).length).replace(/^\//, '');
+          if (posix.resolve(path) !== path || secretPath(path) || rel.split('/').includes('.coderfleet-tasks'))
+            throw new Error('无效的项目目录');
+          signal?.throwIfAborted();
+          const entries = await box.listRemote(id, rel);
+          signal?.throwIfAborted();
+          return entries.flatMap(entry => {
+            const name = entry.name;
+            if (!name || name === '.' || name === '..' || /[\x00-\x1f/]/.test(name) || secretPath(posix.join(path, name))) return [];
+            kinds.set(posix.join(path, name), entry.isDir);
+            return [name];
+          });
         }
         // `-p` marks the directories, so each entry need not be asked about.
         const listed = await sh('ls -1Ap -- ' + quote(path), { sourcePath:path, most: SEARCH_MOST });

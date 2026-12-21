@@ -46,7 +46,7 @@ import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback,
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { retireBundledSkills } from './skills.js';
-import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type Preview } from './files.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type FileEntry, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, atomicJSON, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
@@ -1403,6 +1403,15 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
           }
         }
         return { ...local, projects, left, remote: remote.map(p => p.name) };
+      },
+      async listRemote(id, relative) {
+        const target = requireSite(project(id));
+        const host = hostOf(target);
+        if (host === 'local') throw new HttpError(409, '项目已变更，请刷新后重试');
+        const path = 'projects/' + id + '/files?path=' + encodeURIComponent(relative);
+        const entries = await fleet.site(host, 'owner', 'GET', path, { projectUid: target.record.UID });
+        if (!Array.isArray(entries)) throw new HttpError(502, '执行机未返回目录');
+        return entries as FileEntry[];
       },
       async exec(command,options={}){
         const source=options.sourcePath||options.cwd||'';

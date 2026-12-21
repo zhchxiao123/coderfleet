@@ -47,8 +47,8 @@ import { branchStand, commitPrompt, delivers, sameBinding, TARGET_FROM, type Can
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
-import { WORKSPACE_HOME, WORKSPACE_TOOLS, projectPath, type WorkspaceRun, type WorkspaceState } from './lead-workspace.js';
-import { priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
+import { WORKSPACE_HOME, WORKSPACE_TOOLS, directoryRequest, projectPath, type WorkspaceRun, type WorkspaceState } from './lead-workspace.js';
+import { listWorkspaceDirectory, priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
 import { LeadSteps, STEP_SUMMARY, stepTarget, stepTitle, type LeadStep, type StepNames } from './lead-steps.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { matchMentionedProjects, resolveProjectInput, type MatchableProject } from './project-match.js';
@@ -69,7 +69,7 @@ import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_P
 import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
 import { riskLevel } from './jobs.js';
 import { branchProof } from './lead-proof.js';
-import { PUSH_MAIN, commandOf, masked, onlyPushes } from './fixed-rules.js';
+import { PUSH_MAIN, commandOf, masked, onlyPushes, secretPath } from './fixed-rules.js';
 import { SourceBook, type Call as SourceCall } from './lead-sources.js';
 import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
@@ -1973,7 +1973,7 @@ export class Lead {
       return item;
     }
     this.usable();
-    const inquiry = !ci && !special && message.query;
+    const inquiry = !ci && !special && (message.query || (!attachments.length && directoryRequest(words) !== undefined));
     const going = this.going.get(this.sessionName(scope));
     const early = !task && going?.event.type === 'user' && restriction(going.event.text,words);
     const plain = Boolean(words) && !ci && !special && !inquiry && !separate(words,scope) && (early || (!message.resultOnly && !message.confirm && !message.additions.length))
@@ -5464,7 +5464,7 @@ export class Lead {
         : '你有一个自己的工作间（一个容器）：用 read、ls、grep、find、bash 在里面看东西，用 write 写你自己的文件。',
       '- 项目在 /projects/<项目名>，只读' + (projects.length ? '：' + projects.map(projectPath).join('、') : '（现在一个都没有）') + '。'
         + (left.length ? '没放进来的：' + left.map(item => item.id + '（' + item.why + '）').join('、') + '。' : ''),
-      ...(remote?.length ? ['- 用 ls 查看 /projects 汇总目录，逐个项目用 /projects/<项目名> 的绝对路径查询。远程项目在对应执行机上按需打开，bash 命令里只写一个项目路径。要核实现有目录或最新代码，直接查工作间。对话附件和历史交付不能证明磁盘现状，离线或工具报错要说明原因，不能据此说文件不存在。'] : []),
+      ...(remote?.length ? ['- 工具能力以本轮为准，忽略历史里关于工具缺失的判断。用 ls 查看 /projects 汇总目录，逐个项目用 /projects/<项目名> 的绝对路径查询。远程项目在对应执行机上按需打开，bash 命令里只写一个项目路径。要核实现有目录或最新代码，直接查工作间。对话附件和历史交付不能证明磁盘现状，离线或工具报错要说明原因，不能据此说文件不存在。'] : []),
       '- 看改动和历史用 git，如 git -C /projects/<项目名> log --oneline -20、git -C /projects/<项目名> diff main...<分支>。在独立分支上做的活，文件在 /projects/<项目名>/.coderfleet-work/<活的 ID>/ 里，直接读。',
       ...(own ? ['- 这一轮说的对话在项目 ' + own + '，命令从那里跑。' + (job && checkout ? '它在独立分支 ' + job.branch + ' 上做，检出目录是 ' + checkout + '；连同没提交的改动一起看：git --git-dir=' + own + '/.git/worktrees/' + job.id
         + ' --work-tree=' + checkout + ' diff ' + (job.base || 'HEAD') + '。' : '')] : []),
@@ -6072,6 +6072,35 @@ export class Lead {
       {first, mode, project:project.id, pick:plan.first, requested, delivery, files:at.sent});
   }
 
+  /** Use the same read-only workspace as the model. A past answer about missing tools is not a capability check. */
+  private async listDirectory(request: string, projects: readonly LeadProject[]): Promise<void> {
+    const parts = request.split('/');
+    const project = projects.find(p => p.id === parts[0]);
+    const say = (text: string) => this.append({ ...this.stamp(), type: 'lead', text });
+    if (!request || parts.some(p => !p || p === '.' || p === '..' || /[\x00-\x1f`\\]/.test(p)) || secretPath(request)) {
+      say('无效的项目目录。用 /ls 项目名 或 /ls 项目名/子目录。');
+      return;
+    }
+    if (!project) { say('当前范围没有这个项目。'); return; }
+    const path = projectPath(request);
+    const name = project.execution?.hostName ?? '本机';
+    const progress = this.beginStep(stepTitle('ls'), '', stepTarget({ path }, this.stepNames()));
+    const signal = this.halt?.signal;
+    let failed = true;
+    try {
+      const box = this.host.workspace;
+      if (!box) throw new LeadError('工作间不可用');
+      const state = await box.start();
+      if (!state.projects.includes(project.id)) throw new LeadError(state.left.find(item => item.id === project.id)?.why || '项目未挂载');
+      const output = await listWorkspaceDirectory({ box, cwd: WORKSPACE_HOME, state }, path, signal);
+      if (signal?.aborted) return;
+      failed = false;
+      say(masked(name + ' · `' + path + '`\n\n```text\n' + output.replaceAll('```', 'ˋˋˋ') + '\n```'));
+    } catch (error) {
+      if (!signal?.aborted) say('无法查看 ' + masked(name + ' · ' + path + '（' + clip(message(error), 300) + '）'));
+    } finally { progress?.finish(failed); }
+  }
+
   /** The user's own message: the only run that may open work, change the rules, or act on any conversation. */
   private async handleUser(words: string, attachments: readonly string[] = [], origin = 'u:', material = '', fromLine?: string): Promise<void> {
     // The user's line these words are from (for 记住？ and 打法 offers): the event's own, or, going on after a tool, the earlier one.
@@ -6133,6 +6162,9 @@ export class Lead {
     const task = this.board.task(scope.taskId || from);
     const allowed = channel?.projects ?? [];
     const projects = this.host.projects().filter(p => !allowed.length || allowed.includes(p.id));
+    const directory = !material && !attachments.length && !scope.targetProject && !scope.verify && !scope.transfer
+      ? directoryRequest(words) : undefined;
+    if (directory !== undefined) return this.listDirectory(directory, projects);
     const page = this.taskPage(scope);
     const source = this.items.find(item => item.id === from);
     const statusOnly = !material && (source?.type === 'user' && source.inquiry !== undefined
