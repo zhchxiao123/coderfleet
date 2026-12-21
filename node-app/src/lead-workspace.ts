@@ -64,7 +64,29 @@ export const leadHome = (stateDirectory: string): string => join(stateDirectory,
 /** Where a project is in the 工作间. */
 export const projectPath = (projectId: string): string => WORKSPACE_PROJECTS + '/' + projectId;
 
+/** A stand-alone project lookup is a read, never a command or a change to a task's requirements.
+ * Leave compound requests (e.g. "看目录并分析代码") to the normal session with its tools. */
+export interface ProjectLookup { tool: 'ls' | 'read'; relative: string; absolute?: boolean }
+export function projectLookup(words: string): ProjectLookup | undefined {
+  const raw = words.trim();
+  const command = /^\/(ls|read)(?:\s+([\s\S]*))?$/.exec(raw) ?? /^(ls)\s+(\/projects\/[^\s;&|]+)$/.exec(raw);
+  if (command) {
+    const tool = command[1] === 'read' ? 'read' : 'ls';
+    const path = (command[2] ?? '').replace(/^\/projects\//, '');
+    return { tool, absolute: command[2]?.startsWith('/'), relative: tool === 'ls' ? path.replace(/\/$/, '') : path };
+  }
+  const project = /^(?:请|帮我|请帮我)?(?:列出|查看|看看|列一下)\s*([\w-]+)\s*项目(?:的)?(?:当前|现在)?(?:磁盘上)?(?:的)?(?:根)?目录(?:结构|列表)?[。？！?!]?$/.exec(raw);
+  if (project?.[1]) return { tool: 'ls', relative: project[1] };
+  const file = /^(?:请|帮我|请帮我)?(?:读取|读一下|查看文件)\s+(?:\/projects\/)?([\w.-]+\/[\w.\-/]+)[。]?$/.exec(raw);
+  return file?.[1] ? { tool: 'read', absolute: raw.includes('/projects/'), relative: file[1] } : undefined;
+}
+
+export const workspaceProject = (path: string): string | undefined => /^\/projects\/([\w.-]+)(?:\/|$)/.exec(path)?.[1];
+
+interface ProjectBinding { readonly hostId: string; readonly projectUid?: string }
 export interface WorkspaceExec {
+  readonly binding?: ProjectBinding;
+  readonly sourcePath?:string;
   /** A directory inside the 工作间; its home when not given. */
   readonly cwd?: string;
   readonly signal?: AbortSignal;
@@ -79,7 +101,29 @@ export interface WorkspaceExec {
 /** `stopped`: it did not end by itself (`exitCode` is then null). */
 export interface WorkspaceResult { readonly exitCode: number | null; readonly stopped?: 'timeout' | 'aborted' }
 /** What is in the 工作间: the projects mounted, and those left out with the reason. */
-export interface WorkspaceState { readonly projects: readonly string[]; readonly left: readonly { readonly id: string; readonly why: string }[] }
+export interface WorkspaceState {
+  readonly projects: readonly string[];
+  readonly left: readonly { readonly id: string; readonly why: string }[];
+  /** Remote mounts are checked lazily on their host, never on the control plane. */
+  readonly remote?: readonly string[];
+  readonly localError?: string;
+  /** Bound once for this run. A same-named replacement is never a substitute. */
+  readonly files?: {
+    list(project: string, relative: string): Promise<readonly FileEntry[]>;
+    read(project: string, relative: string): Promise<Buffer | undefined>;
+  };
+  /** A fresh, read-only project analysis cannot access home, other projects or shell. */
+  readonly inspection?: string;
+  readonly allowed?: readonly string[];
+  readonly bindings?: ReadonlyMap<string, ProjectBinding>;
+}
+export interface WorkspaceRun {
+  readonly box: LeadWorkspace;
+  readonly cwd: string;
+  /** Base for relative project lookups and commands. Writes still resolve from cwd. */
+  readonly fileBase?: string;
+  readonly state?: WorkspaceState;
+}
 export interface LeadWorkspace {
   /** Makes sure it runs (made, or made again, when it has to be). Throws a `WorkspaceDown` when it cannot. */
   start(): Promise<WorkspaceState>;
@@ -313,6 +357,15 @@ export function writeRefusal(path: string): string {
 const OUTPUT_KEPT = 40_000;
 const LINES_KEPT = 1800;
 /** The most a file read, or a search's raw output, may be. */
+export const REMOTE_TEXT_LIMIT = 512 * 1024;
+/** Treat file-service input as project-relative, on both sides of the connection. */
+export function checkLeadPath(relative: string): void {
+  const parts = relative.split('/');
+  if (parts.some(p => !p || p === '.' || p === '..' || /[\x00-\x1f\\]/.test(p)))
+    throw new Error('无效的项目路径');
+  if (parts.some(p => secretPath(p) || /^(?:\.ssh|\.aws|\.git|\.coderfleet-tasks|\.gnupg)$/i.test(p)) || secretPath('/' + relative))
+    throw new Error('不读取密钥、登录信息和内部目录');
+}
 const READ_MOST = 32 * 1024 * 1024;
 const SEARCH_MOST = 4 * 1024 * 1024;
 const LINE_MOST = 500;
@@ -330,13 +383,48 @@ function imageType(head: Buffer, path: string): string | undefined {
   return undefined;
 }
 
+const homeLookup = (command: string): boolean => {
+  const [program, ...args] = command.trim().split(/\s+/);
+  if (!program || !['ls', 'cat', 'head', 'tail', 'stat', 'wc'].includes(program)) return false;
+  const paths = args.filter(arg => !/^--?[\w-]*$/.test(arg));
+  return paths.length > 0 && paths.every(path => /^\/lead(?:\/[\p{L}\p{N}_./-]*)?$/u.test(path) && !path.split('/').includes('..'));
+};
+
 /**
- * What pi's read, ls, find, bash and write tools run on (their `operations`), and a search for its grep, all carried out in
- * the 工作间. Paths are absolute paths in there. `signal`: the run's, so nothing goes on after it was stopped.
+ * pi sees one virtual project tree. Remote listings and ordinary text use the site's
+ * file service. Commands, searches and local files stay in the isolated 工作间.
  */
-export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
+export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal, state?: WorkspaceState, projectBase?: string) {
+  const fleet = state?.remote?.length || state?.allowed ? state : undefined;
+  const root = (path: string) => !!fleet && posix.resolve(path) === WORKSPACE_PROJECTS;
+  const separate = '请逐个项目查询，给出明确的 /projects/<项目名> 路径。';
+  const listing = (view: WorkspaceState) => {
+    if (!view.projects.length && view.left.length) throw new Error(view.left.map(p => p.id + '：' + p.why).join('，'));
+    return [...view.projects];
+  };
+  const binding = (path: string) => state?.bindings?.get(workspaceProject(path) ?? '');
+  const check = (path: string) => {
+    if (!fleet) return;
+    if (root(path)) throw new Error(separate);
+    const name = workspaceProject(path);
+    if (fleet.inspection && (name !== fleet.inspection || posix.resolve(path) !== path)) throw new Error('只能查看当前项目');
+    if (name && fleet.allowed && !fleet.allowed.includes(name)) throw new Error('当前范围没有这个项目');
+    const excluded = name && fleet.left.find(item => item.id === name);
+    if (excluded) throw new Error(name + ' 无法查看：' + excluded.why);
+    if (name && fleet.bindings && !fleet.bindings.has(name)) throw new Error('未知项目：' + name);
+    if (fleet.localError && !(name && fleet.remote?.includes(name))) {
+      throw new Error('本机工作间不可用（' + fleet.localError + '）。' + separate);
+    }
+  };
   /** A short command whose output is wanted whole: what it printed, apart from what it complained of. */
-  const sh = async (script: string, options: { cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
+  const sh = async (script: string, options: { sourcePath?:string; cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
+    const path = options.sourcePath || options.cwd || WORKSPACE_HOME;
+    check(path);
+    if (fleet?.inspection) {
+      // A link below a local mount could otherwise resolve into a different project or /lead.
+      const target = quote(path);
+      script = '[ "$(realpath -e -- ' + target + ')" = ' + target + ' ] || exit 3; ' + script;
+    }
     const chunks: Buffer[] = [];
     let size = 0, err = '', over = false;
     if (signal?.aborted) throw new Error('Operation aborted');
@@ -345,7 +433,8 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
     signal?.addEventListener('abort', stop, { once: true });
     try {
       const result = await box.exec(script, {
-        ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), signal: enough.signal, timeoutMs: options.timeoutMs ?? 60_000,
+        binding: binding(options.sourcePath || options.cwd || ''),
+        sourcePath:options.sourcePath, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), signal: enough.signal, timeoutMs: options.timeoutMs ?? 60_000,
         onData: chunk => { size += chunk.length; if (size > (options.most ?? READ_MOST)) { over = true; enough.abort(); } else chunks.push(chunk); },
         onError: chunk => { err = (err + chunk.toString()).slice(0, 2000); },
       });
@@ -354,17 +443,38 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       return { code: result.exitCode, out: Buffer.concat(chunks), err: err.trim(), over };
     } finally { signal?.removeEventListener('abort', stop); }
   };
-  const test = async (flag: string, path: string): Promise<boolean> => (await sh('test ' + flag + ' ' + quote(path))).code === 0;
-  // What `access` saw of a file's first bytes, for the question that follows it; and what `readdir` saw of its entries.
+  const test = async (flag: string, path: string): Promise<boolean> => (await sh('test ' + flag + ' ' + quote(path),{sourcePath:path})).code === 0;
+  // pi calls access then readFile for each read. Never cache a prior turn's bytes.
+  let remoteText: { path: string; bytes: Buffer } | undefined;
   const heads = new Map<string, string | undefined>();
   const kinds = new Map<string, boolean>();
+  // pi asks exists → stat → readdir → stat per child. For a remote directory the
+  // project files API checks existence and type and returns all metadata in one call.
+  const remoteDirectory = (path: string) => {
+    const id = workspaceProject(path);
+    return fleet?.files && id && fleet.remote?.includes(id) ? id : undefined;
+  };
 
   return {
     read: {
       access: async (path: string): Promise<void> => {
         const no = secretRefusal(path);
         if (no) throw new Error(no);
-        const seen = await sh('p=' + quote(path) + '; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; [ -r "$p" ] || exit 5; head -c 16 -- "$p" | od -An -tx1');
+        remoteText = undefined;
+        check(path);
+        const id = workspaceProject(path);
+        if (fleet?.files && id && fleet.remote?.includes(id)) {
+          const relative = path.slice(projectPath(id).length + 1);
+          checkLeadPath(relative);
+          signal?.throwIfAborted();
+          const bytes = await fleet.files.read(id, relative);
+          signal?.throwIfAborted();
+          if (bytes) {
+            remoteText = { path, bytes };
+            return;
+          }
+        }
+        const seen = await sh('p=' + quote(path) + '; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; [ -r "$p" ] || exit 5; head -c 16 -- "$p" | od -An -tx1',{sourcePath:path});
         if (seen.code === 3) throw new Error('没有这个文件：' + path);
         if (seen.code === 4) throw new Error(path + ' 是目录，用 ls 看');
         if (seen.code !== 0) throw new Error('读不了：' + path + (seen.err ? '（' + seen.err + '）' : ''));
@@ -374,24 +484,52 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       readFile: async (path: string): Promise<Buffer> => {
         const no = secretRefusal(path);
         if (no) throw new Error(no);
-        const file = await sh('cat -- ' + quote(path));
+        if (remoteText?.path === path) {
+          const { bytes } = remoteText;
+          remoteText = undefined;
+          signal?.throwIfAborted();
+          return bytes;
+        }
+        const file = await sh('cat -- ' + quote(path),{sourcePath:path});
         if (file.over) throw new Error('文件太大（超过 ' + READ_MOST / 1024 / 1024 + ' MB），用 bash 的 head、sed -n 看其中一段');
         if (file.code !== 0) throw new Error('读不了：' + path + (file.err ? '（' + file.err + '）' : ''));
         return file.out;
       },
     },
     ls: {
-      exists: (path: string): Promise<boolean> => test('-e', path),
+      exists: async (path: string): Promise<boolean> => root(path) || !!remoteDirectory(path) || test('-e', path),
       stat: async (path: string): Promise<{ isDirectory: () => boolean }> => {
+        if (root(path)) return { isDirectory: () => true };
         const known = kinds.get(path);
         if (known !== undefined) { kinds.delete(path); return { isDirectory: () => known }; }
+        if (remoteDirectory(path)) return { isDirectory: () => true }; // validated by readdir
         if (!await test('-e', path)) throw new Error('没有这个路径：' + path);
         const directory = await test('-d', path);
         return { isDirectory: () => directory };
       },
       readdir: async (path: string): Promise<string[]> => {
+        if (fleet && root(path)) {
+          const names = listing(fleet);
+          for (const id of names) kinds.set(projectPath(id), true);
+          return names;
+        }
+        const id = remoteDirectory(path);
+        if (id && fleet?.files) {
+          check(path);
+          const rel = path.slice(projectPath(id).length).replace(/^\//, '');
+          if (rel) checkLeadPath(rel);
+          signal?.throwIfAborted();
+          const entries = await fleet.files.list(id, rel);
+          signal?.throwIfAborted();
+          return entries.flatMap(entry => {
+            const name = entry.name;
+            if (!name || name === '.' || name === '..' || /[\x00-\x1f/]/.test(name) || secretPath(posix.join(path, name))) return [];
+            kinds.set(posix.join(path, name), entry.isDir);
+            return [name];
+          });
+        }
         // `-p` marks the directories, so each entry need not be asked about.
-        const listed = await sh('ls -1Ap -- ' + quote(path), { most: SEARCH_MOST });
+        const listed = await sh('ls -1Ap -- ' + quote(path), { sourcePath:path, most: SEARCH_MOST });
         if (listed.code !== 0) throw new Error(listed.err || '列不出来');
         return listed.out.toString().split('\n').filter(Boolean).map(entry => {
           const name = entry.replace(/\/$/, '');
@@ -418,12 +556,42 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
     bash: {
       /** Hands over the end of what the command printed, once it is over. */
       exec: async (command: string, cwd: string, options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number }): Promise<{ exitCode: number | null }> => {
+        // Relative commands share the project tools' base. Absolute project paths
+        // retain the usual explicit routing, including the virtual /projects list.
+        const absoluteProject = /\/projects(?:\/|\b)/.test(command);
+        if (projectBase && !absoluteProject) cwd = projectBase;
+        if (fleet) {
+          if (/^ls\s+\/projects\/?$/.test(command.trim())) {
+            options.onData(Buffer.from(listing(fleet).sort().join('\n') + '\n'));
+            return { exitCode: 0 };
+          }
+          // Only a literal, unambiguous project path can change the execution site. This is
+          // routing, not a shell sandbox. Commands still run inside the read-only workspace.
+          const names = new Set(Array.from(command.matchAll(/\/projects\/([\w.-]+)(?=\/|[\s'"|;&)]|$)/g), m => m[1]!));
+          const home = /(?:^|[\s'"=<>|(])\/lead(?:\/|[\s'"|;&)]|$)/.test(command);
+          const own = workspaceProject(cwd);
+          if (own) names.add(own);
+          if (names.size > 1 || absoluteProject && !names.size) throw new Error(separate);
+          const [name] = names;
+          if (name && !fleet.projects.includes(name) && !fleet.left.some(item => item.id === name)) throw new Error('未知项目：' + name);
+          if (name && fleet.remote?.includes(name) && home) {
+            // Only an explicit lookup entirely under /lead may change the target.
+            // In particular "cat main.py > /lead/work/x" must not read a local main.py.
+            if (absoluteProject || !homeLookup(command)) throw new Error('请分开查看项目和 /lead。使用 read 读取笔记，write 写入交付物。');
+            cwd = WORKSPACE_HOME;
+            check(cwd);
+          } else {
+            if (name && !own && (fleet.remote?.includes(name) || projectBase === projectPath(name))) cwd = projectPath(name);
+            check(name ? projectPath(name) : cwd);
+          }
+        }
         const no = commandRefusal(command, cwd);
         if (no) { options.onData(Buffer.from(no)); return { exitCode: 1 }; }
         let kept = Buffer.alloc(0);
         let dropped = 0;
         const stopping = options.signal ?? signal;
         const result = await box.exec(command, {
+          binding: binding(cwd),
           cwd, ...(stopping ? { signal: stopping } : {}), ...(options.timeout ? { timeoutMs: options.timeout * 1000 } : {}),
           onData: chunk => {
             kept = Buffer.concat([kept, chunk]);
@@ -478,7 +646,7 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
       const grep = ['grep', '-rnHI', '--null', '--exclude-dir=.git', '--exclude-dir=node_modules', input.literal ? '-F' : '-E',
         ...(input.ignoreCase ? ['-i'] : []), ...(glob ? ['--include=' + quote(glob)] : []), ...(context ? ['-C', String(context)] : [])];
       const found = await sh('p=' + quote(input.path) + '; if [ -d "$p" ]; then cd -- "$p" && t=.; elif [ -e "$p" ]; then t=$p; else exit 3; fi; '
-        + 'if command -v rg >/dev/null 2>&1; then ' + rg.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; else ' + grep.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; fi', { most: SEARCH_MOST });
+        + 'if command -v rg >/dev/null 2>&1; then ' + rg.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; else ' + grep.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; fi', { sourcePath: input.path, most: SEARCH_MOST });
       if (found.code === 3) throw new Error('没有这个路径：' + input.path);
       if (found.code !== 0 && found.code !== 1 && !found.over) throw new Error(found.err || '搜不了');
       const lines: string[] = [];

@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { generateCompose, imageName, LEAD_TOOLS_CONTAINER, LEAD_TOOLS_PROFILE, LEAD_TOOLS_RELAY, LEAD_TOOLS_SERVICE, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
@@ -17,9 +17,15 @@ import { VERSION } from './version.js';
 const run = promisify(execFile);
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export type OperationKind = 'build' | 'pull' | 'relay-pull' | 'create' | 'start' | 'stop' | 'restart' | 'remove';
-export type OperationStatus = 'running' | 'succeeded' | 'failed';
-export interface Operation {
+export type OperationKind = 'build' | 'pull' | 'relay-pull' | 'create' | 'start' | 'stop' | 'restart' | 'remove' | 'helper';
+export type OperationStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+interface OperationControls {
+  cancellable?: boolean;
+  cancelRequestedAt?: string;
+  updatedAt?: string;
+  source?: string;
+}
+export interface Operation extends OperationControls {
   readonly id: string;
   readonly kind: OperationKind;
   readonly target: string;
@@ -33,10 +39,10 @@ export interface Operation {
 /** Target of the operations on every container at once; never a project name (those are ASCII). */
 export const ALL_CONTAINERS = '全部容器';
 
-const LABELS: Readonly<Record<OperationKind, string>> = { build: '构建镜像', pull: '下载镜像', 'relay-pull': '下载 Goost 镜像', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
+const LABELS: Readonly<Record<OperationKind, string>> = { helper: '管理助手', build: '构建镜像', pull: '下载镜像', 'relay-pull': '下载 Goost 镜像', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
 
 /** What the App shows for a background operation without its full log. */
-export interface OperationSummary {
+export interface OperationSummary extends OperationControls {
   readonly id: string; readonly kind: OperationKind; readonly target: string; readonly status: OperationStatus;
   readonly startedAt: string; readonly finishedAt?: string; readonly error?: string;
   /** Build step from Docker's output (`[ 5/14]`), or the layers of a download that are in place, when it reports them. */
@@ -66,7 +72,7 @@ export function summarize(operation: Operation): OperationSummary {
 
 export interface ContainerState { readonly name: string; readonly state: string }
 
-/** The relay's image on the Docker host the backend uses (设置 → 高级 → Relay). */
+/** The relay's image on the Docker host the backend uses (设置 → 后台任务). */
 export interface RelayImageState {
   /** The image docker-compose.yml runs (RELAY_IMAGE, else gogost/gost:3). */
   readonly image: string;
@@ -84,7 +90,9 @@ export interface RelayImageState {
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export class Lifecycle {
+  public onFinished?: (operation: Operation) => void;
   private readonly operations = new Map<string, Operation>();
+  private readonly controllers = new Map<string, AbortController>();
   private readonly busy = new Map<string, string>();
   /** The latest relay image download (manual or the one a container start waits for). */
   private relayPullId = '';
@@ -93,7 +101,32 @@ export class Lifecycle {
 
   public operation(id: string): Operation | undefined { return this.operations.get(id); }
   public recent(): OperationSummary[] {
-    return [...this.operations.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt)).slice(0, 30).map(summarize);
+    return [...this.operations.values()].reverse().filter((op, index) => index < 30 || op.status === 'running').map(summarize);
+  }
+
+  public cancel(id: string): Operation {
+    const operation = this.operations.get(id);
+    if (!operation) throw new WorkspaceError('操作不存在');
+    if (operation.status !== 'running' || operation.cancelRequestedAt) return operation;
+    const control = this.controllers.get(id);
+    if (!control || !operation.cancellable) throw new WorkspaceError('此步骤不可取消');
+    operation.cancelRequestedAt = new Date().toISOString();
+    operation.cancellable = false;
+    control.abort();
+    return operation;
+  }
+
+  /** Helper APIs return the helper state synchronously. Also expose their work in the same activity list. */
+  public async manageHelper<T>(label: string, run: () => Promise<T>): Promise<T> {
+    let result: Promise<T> | undefined;
+    this.start('helper', label, async log => {
+      log('正在' + label + '机器助手\n');
+      result = run();
+      await result;
+      log('机器助手操作完成\n');
+    });
+    if (!result) throw new WorkspaceError('助手操作已在进行中');
+    return result;
   }
 
   /** States of all CoderFleet-related containers, from one `docker ps` call. */
@@ -180,11 +213,11 @@ export class Lifecycle {
     return [this.dockerPath, 'exec', '-i', ...localeExecArgs(locale), ...env.flatMap(name => ['-e', name]), LEAD_TOOLS_CONTAINER, ...command];
   }
 
-  private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string) => Promise<void>): Operation {
+  private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string, signal: AbortSignal) => Promise<void>, source?: string): Operation {
     // The relay's image has a lock of its own: downloading it never waits for, or holds up, the workspace image.
-    const key = kind === 'relay-pull' ? 'relay-image' : kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
+    const key = kind === 'helper' ? 'helper' : kind === 'relay-pull' ? 'relay-image' : kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
     // One project's operation and one on all containers would run `docker compose` on the same services.
-    const clash = key === 'all' ? [...this.busy.keys()].find(item => item.startsWith('project:')) : key === 'image' || key === 'relay-image' ? undefined : 'all';
+    const clash = key === 'all' ? [...this.busy.keys()].find(item => item.startsWith('project:')) : key === 'image' || key === 'relay-image' || key === 'helper' ? undefined : 'all';
     const current = this.operations.get(this.busy.get(key) ?? '') ?? this.operations.get(this.busy.get(clash ?? '') ?? '');
     if (current) {
       // Asking again for what is already running returns it, so the App can show its progress.
@@ -192,26 +225,78 @@ export class Lifecycle {
       throw new WorkspaceError('正在' + LABELS[current.kind] + (current.kind === 'build' || current.kind === 'pull' ? '' : ' ' + current.target) + '，等它完成后再试');
     }
     const operation: Operation = { id: randomUUID(), kind, target, startedAt: new Date().toISOString(), status: 'running', output: '' };
+    const control = new AbortController();
+    if (kind === 'pull' || kind === 'build' || kind === 'relay-pull') {
+      operation.cancellable = true;
+      this.controllers.set(operation.id, control);
+    }
+    if (source) operation.source = source;
     this.operations.set(operation.id, operation);
     this.busy.set(key, operation.id);
     const log = (text: string): void => {
+      operation.updatedAt = new Date().toISOString();
       operation.output += text;
       if (operation.output.length > MAX_OUTPUT) operation.output = operation.output.slice(-MAX_OUTPUT);
     };
     const exec = (args: string[]): Promise<void> => new Promise((resolve, reject) => {
+      control.signal.throwIfAborted();
+      // A tag change is a local commit point. Do not interrupt it or any subsequent config update.
+      if (args[0] === 'tag') operation.cancellable = false;
       log('$ docker ' + args.join(' ') + '\n');
-      const child = spawn(this.dockerPath, args, { cwd: this.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Buildx may run as a CLI plugin. Stop its process group, never the Docker daemon.
+      const group = operation.cancellable === true && process.platform !== 'win32';
+      const child = spawn(this.dockerPath, args, { cwd: this.workspace, stdio: ['ignore', 'pipe', 'pipe'], detached: group });
+      const stop = (signal: NodeJS.Signals) => {
+        if (!group || !child.pid) return child.kill(signal);
+        try { process.kill(-child.pid, signal); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') log('无法结束 Docker 进程组，请检查执行机权限。\n');
+        }
+      };
+      let force: NodeJS.Timeout | undefined;
+      const cancel = () => {
+        stop('SIGTERM');
+        force = setTimeout(() => stop('SIGKILL'), 3000);
+        force.unref();
+      };
+      control.signal.addEventListener('abort', cancel, { once: true });
       child.stdout.on('data', chunk => log(String(chunk)));
       child.stderr.on('data', chunk => log(String(chunk)));
-      child.once('error', reject);
-      child.once('close', code => code === 0 ? resolve() : reject(new Error('docker ' + args[0] + ' 退出码 ' + code)));
+      let failure: Error | undefined;
+      child.once('error', error => { failure = error; });
+      child.once('close', code => {
+        clearTimeout(force);
+        control.signal.removeEventListener('abort', cancel);
+        if (control.signal.aborted) reject(control.signal.reason);
+        else if (failure) reject(failure);
+        else if (code === 0) resolve();
+        else reject(new Error('docker ' + args[0] + ' 退出码 ' + code));
+      });
     });
-    void steps(log, exec, () => operation.output).then(
+    void steps(log, exec, () => operation.output, control.signal).then(
       () => { operation.status = 'succeeded'; },
-      error => { operation.status = 'failed'; operation.error = error instanceof Error ? error.message : String(error); log('\n' + operation.error + '\n'); },
+      error => {
+        if (control.signal.aborted) {
+          operation.status = 'cancelled';
+          log('\n已取消本次操作，保留 Docker 缓存。\n');
+        } else {
+          operation.status = 'failed';
+          operation.error = error instanceof Error ? error.message : String(error);
+          log('\n' + operation.error + '\n');
+        }
+      },
     ).finally(() => {
+      if (this.controllers.delete(operation.id)) operation.cancellable = false;
       operation.finishedAt = new Date().toISOString();
       this.busy.delete(key);
+      this.onFinished?.(operation);
+      // Bound retained log memory without evicting a long-running operation.
+      if (this.operations.size > 60) {
+        for (const [id, old] of this.operations) {
+          if (old.status !== 'running') this.operations.delete(id);
+          if (this.operations.size <= 60) break;
+        }
+      }
     });
     return operation;
   }
@@ -240,7 +325,7 @@ export class Lifecycle {
 
   /**
    * Downloads the relay's image, or returns the download already running: the one
-   * 设置 → 高级 → Relay starts and the one a container start waits for are the same.
+   * 设置 → 后台任务 starts and the one a container start waits for are the same.
    */
   public pullRelay(): Operation {
     const image = relayImage(loadConfig(this.workspace));
@@ -274,8 +359,9 @@ export class Lifecycle {
     const image = relayImage(loadConfig(this.workspace));
     if (await this.imageExists(image)) return result;
     const download = this.pullRelay();
-    log('先下载 Goost 镜像 ' + image + '（设置 → 高级 → Relay 里能看进度）\n');
+    log('先下载 Goost 镜像 ' + image + '（设置 → 后台任务 里能看进度）\n');
     while (download.status === 'running') await sleep(300);
+    if (download.status === 'cancelled') throw new Error('Goost 镜像下载已取消，未启动容器');
     if (download.status === 'failed') throw new Error('Goost 镜像 ' + image + ' 没有下载成功：' + (download.error ?? ''));
     log('Goost 镜像已下载\n');
     return result;
@@ -322,24 +408,36 @@ export class Lifecycle {
     const config = loadConfig(this.workspace);
     const image = imageName(config);
     const source = config.IMAGE_SOURCE || SETTINGS.IMAGE_SOURCE as string;
-    return this.start('pull', image, async (log, exec) => {
+    // A mirror can be pinned by tag or digest. A registry port is not a tag.
+    const pinned = source.includes('@') || source.lastIndexOf(':') > source.lastIndexOf('/');
+    const initial = pinned ? source : source + ':' + VERSION.replace(/[+-].*$/, '');
+    const operation = this.start('pull', image, async (log, exec, output, signal) => {
       const arch = (await run(this.dockerPath, ['version', '--format', '{{.Server.Arch}}'], { timeout: 10_000 })).stdout.trim();
+      signal.throwIfAborted();
       if (arch !== 'amd64' && arch !== 'arm64') throw new WorkspaceError('没有适用于 ' + (arch || '这台机器') + ' 的现成镜像，请自己构建');
       const platform = 'linux/' + arch;
       // The image of this App version; a build ahead of its release has none yet and takes the newest.
-      let reference = source + ':' + VERSION.replace(/[+-].*$/, '');
+      let reference = initial;
       try { await exec(['pull', '--platform', platform, reference]); }
-      catch {
+      catch (error) {
+        signal.throwIfAborted();
+        const reason = output().split('\n').filter(line => line.trim() && !line.startsWith('$ docker')).at(-1)?.trim();
+        const missing = /manifest unknown|manifest for .+ not found/i.test(reason ?? '') || reason?.endsWith(initial + ': not found');
+        if (pinned || !missing) {
+          throw new Error(reason || (error instanceof Error ? error.message : String(error)));
+        }
         reference = source + ':latest';
+        operation.source = reference;
         log('没有下载到这个版本的镜像，改为下载最新的。\n');
         await exec(['pull', '--platform', platform, reference]);
       }
-      await exec(['tag', reference, image]);
+      if (reference !== image) await exec(['tag', reference, image]);
       if ((config.BUILD_PLATFORM || SETTINGS.BUILD_PLATFORM) !== platform) {
         writeSettings(this.workspace, { BUILD_PLATFORM: platform });
         log('镜像平台已改为 ' + platform + '；已有的容器重启后使用新镜像。\n');
       }
-    });
+    }, initial);
+    return operation;
   }
 
   public startProject(name: string): Operation {
@@ -360,7 +458,7 @@ export class Lifecycle {
     // A directory already there is added (and started when asked) as 新建项目 always did it: a container that does not start
     // leaves the project listed, to be started again from the Projects page; nothing here is ever taken back.
     if (plan.mode === 'existing') {
-      addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+      addProject(this.workspace, { uid:plan.uid, name: plan.name, accounts: plan.accounts, path: plan.path });
       if (!plan.start) return undefined;
       // A start refused on the spot (another container operation running) leaves nothing behind: the line comes out again, so
       // the same request (or 领航's card, still open) can simply be tried again later.
@@ -369,18 +467,34 @@ export class Lifecycle {
     }
     return this.start('create', plan.name, async (log, exec, output) => {
       let added = false;
+      let made = false;
       try {
-        if (plan.makeDirectory) mkdirSync(plan.path, { recursive: true });
-        addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+        if (plan.makeDirectory) {
+          mkdirSync(dirname(plan.path), { recursive: true });
+          // Never take ownership of a directory another process created after planning.
+          mkdirSync(plan.path);
+          made = true;
+        }
+        addProject(this.workspace, { uid:plan.uid, name: plan.name, accounts: plan.accounts, path: plan.path });
         added = true;
         log('已加入项目列表：' + plan.name + ' → ' + plan.path + '\n');
         const project = this.project(plan.name);
         await this.prepare(log, this.services(project));
         await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
-        // As the backend's own user, so the files are the owner's as in any directory they add. HOME is an empty place and the
-        // system config is not read: none of the container's git settings or helpers apply, and with no prompt nothing waits for
-        // a password (only public repositories).
-        const user = process.getuid && process.getgid ? ['--user', process.getuid() + ':' + process.getgid()] : [];
+        // Linux bind mounts keep numeric owners. When the agent runs as root, give only a
+        // newly created directory to the image's runtime user and run Git as that user too.
+        let user = process.getuid && process.getgid ? ['--user', process.getuid() + ':' + process.getgid()] : [];
+        if (process.platform === 'linux' && process.getuid?.() === 0) {
+          const { stdout } = await run(this.dockerPath, ['exec', '--workdir', '/', project.container,
+            'sh', '-ec', 'echo "$(id -u):$(id -g)"'], { timeout: 10_000 });
+          const owner = stdout.trim();
+          if (!/^\d+:\d+$/.test(owner)) throw new WorkspaceError('无法确认项目容器的运行用户');
+          if (made && owner !== '0:0') {
+            await exec(['exec', '--workdir', '/', '--user', '0:0', project.container, 'chown', '-h', owner, '/workspace']);
+          }
+          user = ['--user', owner];
+        }
+        // Ignore the image's Git settings and never prompt for credentials.
         const git = (...args: string[]) => exec(['exec', ...user, '-e', 'HOME=/tmp', '-e', 'GIT_TERMINAL_PROMPT=0', '-e', 'GIT_CONFIG_NOSYSTEM=1', project.container,
           'git', '-c', 'safe.directory=*', ...args]);
         // A transfer that stalls (the relay gone, say) gives up instead of holding the project's operations for good.
@@ -402,8 +516,8 @@ export class Lifecycle {
         }
         // Made here: taken away (only the directory itself: a parent made on the way may hold another one by now). Empty before:
         // emptied again (a clone or init that stopped half way). planProject made sure it is no other project's.
-        if (plan.makeDirectory) rmSync(plan.path, { recursive: true, force: true });
-        else if (existsSync(plan.path)) for (const entry of readdirSync(plan.path)) rmSync(join(plan.path, entry), { recursive: true, force: true });
+        if (made) rmSync(plan.path, { recursive: true, force: true });
+        else if (!plan.makeDirectory && existsSync(plan.path)) for (const entry of readdirSync(plan.path)) rmSync(join(plan.path, entry), { recursive: true, force: true });
         throw new Error((plan.mode === 'clone' ? '克隆没成功' : '建仓库没成功') + (said ? '：' + said : '') + '（' + (error instanceof Error ? error.message : String(error)) + '）');
       }
     });

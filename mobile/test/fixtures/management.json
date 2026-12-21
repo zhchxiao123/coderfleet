@@ -11,5 +11,14 @@
     {"id":"lab","name":"lab","active":true,"chat":true,"runtime":"container","account":"claude-2","type":"claude","typeLabel":"Claude Code","accounts":[{"name":"claude-2","typeLabel":"Claude Code","chat":true,"type":"claude"}],"path":"/data/lab","state":"exited","mounts":[]}
   ],
   "conversations":[{"projectId":"demo","id":"c1","status":"running","turn":"ai"},{"projectId":"lab","id":"c2","turn":"you","status":"done"}],
-  "expected":{"name":"demo-project","mode":"existing","path":"/data/demo-project","accounts":["codex-2","claude-2"],"start":false}
+  "expected":{"name":"demo-project","mode":"existing","path":"/data/demo-project","accounts":["codex-2","claude-2"],"start":false},
+  "multiHost":{
+    "hosts":[
+      {"id":"local","name":"本机","availability":"online","projectCount":2,"accountCount":4},
+      {"id":"site-off","name":"linux-off","availability":"offline","reason":"机器离线"},
+      {"id":"site-b","name":"linux-b","availability":"online","projectCount":0,"accountCount":1}
+    ],
+    "account":{"hostId":"site-b","hostName":"linux-b","runtime":"container","name":"remote-account","type":"codex","typeLabel":"Codex CLI","proxy":"off","auth":"login","hasLogin":true,"envKeys":[],"projects":[]},
+    "expected":{"hostId":"site-b","name":"api","mode":"existing","path":"/srv/api","accounts":["remote-account"],"start":false}
+  }
 }

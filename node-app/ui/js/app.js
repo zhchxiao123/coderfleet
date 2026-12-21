@@ -171,7 +171,7 @@
         h('p', summary),
         details.length ? h('pre.log', { style: 'height:auto;max-height:180px;text-align:left;margin:-10px 0 20px' }, details.join('\n\n')) : null,
         h('div.welcome-actions', retry, restart,
-          h('button.btn.ghost', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '管理连接')),
+          h('button.btn.ghost', { on: { click: () => CF.app.go({ name: 'settings', tab: 'connections' }) } }, '管理连接')),
         profile?.kind === 'local' ? h('p', { style: 'margin:16px 0 0;font-size:12px;color:var(--text-3)' }, '本机后端的日志在 App 数据目录的 backend.log。') : null)));
       renderSidebar();
       return;
@@ -267,12 +267,11 @@
       title: running.map(item => CF.operationLabel(item) + ' · ' + CF.operationProgress(item)).join('\n'),
       on: { click: () => {
         if (running.length === 1) { CF.operationLog(first, CF.operationLabel(first)); return; }
-        CF.menu(row, running.map(item => ({ label: CF.operationLabel(item), hint: CF.operationProgress(item) + (item.lastLine ? ' · ' + item.lastLine : ''), icon: 'box',
-          run: () => CF.operationLog(item, CF.operationLabel(item)) })), { matchWidth: true });
+        CF.activitySheet();
       } },
     }, h('span.spinner'),
       h('span.activity-text', h('strong', running.length > 1 ? running.length + ' 个后台任务' : CF.operationLabel(first)),
-        h('small', running.length > 1 ? running.map(CF.operationLabel).join('、') : CF.operationProgress(first) + (first.lastLine ? ' · ' + first.lastLine : ''))),
+        h('small', running.length > 1 ? running.map(CF.operationLabel).join('、') : (first.hostName || '本机') + ' · ' + CF.operationProgress(first) + (first.lastLine ? ' · ' + first.lastLine : ''))),
       percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' })));
     activityHost.replaceChildren(row);
   };
@@ -365,7 +364,7 @@
    */
   const winNav = h('div.win-nav');
   const winPage = h('div.win-page');
-  // Background operations are opened from the settings page (通用 → 后台任务), not from this bar.
+  // Background operations are opened from the settings page (设置 → 后台任务), not from this bar.
   winbar.append(winNav, winPage);
   /** The open page's own row in the window bar (a conversation's title and buttons), or none. */
   const setBar = node => winPage.replaceChildren(...(node ? [node] : []));

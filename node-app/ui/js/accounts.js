@@ -200,7 +200,8 @@
       }, shown.map(([label, value]) => label + ' ' + Math.round(value.used) + '%').join(' · '));
     },
 
-    create() {
+    create(host) {
+      if (!host && CF.pickHost?.(CF.accounts.create)) return;
       const types = CF.state.overview?.accountTypes || [];
       let type = types.find(item => item.id === 'claude') || types[0];
       let auth = 'login';
@@ -256,7 +257,7 @@
         for (let index = 1; ; index += 1) { const candidate = type.id + (index === 1 ? '' : '-' + index); if (!used.has(candidate)) return candidate; }
       };
       name.value = suggest();
-      const sheet = CF.sheet({ title: '添加账号', subtitle: '每个账号的登录数据只挂载到它自己的容器里。' }, () => [
+      const sheet = CF.sheet({ title: '添加账号' + (host ? ' · ' + host.name : ''), subtitle: '每个账号的登录数据只挂载到它自己的容器里。' }, () => [
         h('div.field', h('span', '类型'), cards),
         h('label.field', h('span', '名称', h('span.hint', ' 字母、数字和连字符')), name),
         authField, envField,
@@ -266,7 +267,7 @@
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         sheet.error('');
         try {
-          await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy,
+          await CF.api('POST', 'accounts', { hostId: host?.id, name: name.value.trim(), type: type.id, auth, proxy,
             ...(custom ? { provider: custom.values() } : { env: auth === 'env' ? (keyEditor ?? env).values() : undefined }) });
           sheet.close();
           savedFilters.set(CF.state.backendId, '全部');
@@ -373,7 +374,7 @@
           h('div.row-lead',
             h('span.row-avatar.' + account.type, account.typeLabel.slice(0, 1)),
             h('div.row-main',
-              h('div.row-title', h('span.name', account.name), CF.typeBadge(account.type, account.typeLabel),
+              h('div.row-title', h('span.name', account.name), CF.hostBadge?.(account), CF.typeBadge(account.type, account.typeLabel),
                 needsSetup ? h('span.badge.amber', account.auth === 'env' ? '未配置' : '未登录') : null),
               h('div.row-sub', h('span', authText), h('span.sep'), h('span', account.proxy === 'off' ? '直连' : '经 relay'),
                 h('span.sep'), h('span', account.projects.length ? '项目：' + account.projects.join('、') : '没有项目')),

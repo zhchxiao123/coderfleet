@@ -13,7 +13,7 @@ import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
 import { masked } from './fixed-rules.js';
-import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
+import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 
 /** A tool the model may call: its name, what it is for, and the JSON Schema of its input. */
@@ -57,7 +57,7 @@ export interface RunOptions {
    * 领航's 工作间: the model also gets pi's own read, ls, grep, find and bash, carried out there, and write, into its home only
    * (`WORKSPACE_TOOLS`). `cwd`: the directory in there that relative paths and commands start from.
    */
-  readonly workspace?: { readonly box: LeadWorkspace; readonly cwd: string };
+  readonly workspace?: WorkspaceRun;
   /**
    * Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output.
    * `work`: the call is one of the 工作间's tools, and this carries it out there (it never throws: what went wrong is its output).
@@ -203,20 +203,33 @@ const written = (message: PiMessage): string => (Array.isArray(message.content) 
  * asks one thing only: whether a path of that name is here too, when it settles how a path to read or write is spelled;
  * nothing is opened.)
  */
-function workspaceTools(sdk: Pi, box: LeadWorkspace, cwd: string, signal?: AbortSignal): PiTool[] {
-  const on = workspaceBackends(box, signal);
-  const where = '路径是工作间里的路径：项目在 /projects/<项目名>（只读），你自己的目录是 ' + WORKSPACE_HOME + '；相对路径从 ' + cwd + ' 算起。';
-  const grep = sdk.createGrepToolDefinition(cwd);
-  return [
-    { ...sdk.createReadToolDefinition(cwd, { operations: on.read }), description: '读工作间里的一个文件：文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
-    { ...sdk.createLsToolDefinition(cwd, { operations: on.ls }), description: '列出工作间里一个目录的内容（目录名后带 /，含隐藏文件）。' + where },
+function workspaceTools(sdk: Pi, { box, cwd, fileBase = cwd, state }: WorkspaceRun, signal?: AbortSignal): PiTool[] {
+  const on = workspaceBackends(box, signal, state, fileBase);
+  const where = '项目在 /projects/<项目名>（只读）。相对路径从 ' + fileBase + ' 算起。';
+  const grep = sdk.createGrepToolDefinition(fileBase);
+  const tools: PiTool[] = [
+    { ...sdk.createReadToolDefinition(fileBase, { operations: on.read }), description: '读工作间里当前磁盘上的文件。文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
+    { ...sdk.createLsToolDefinition(fileBase, { operations: on.ls }), description: '列出工作间里一个目录的内容（目录名后带 /，含隐藏文件）。' + where },
     { ...grep, description: '在工作间的一个目录或文件里按内容搜索，给出匹配的行（文件:行号: 内容）。默认最多 100 处，按 .gitignore 跳过不相干的文件。' + where,
-      execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(cwd, text(input.path) || '.') } as GrepInput) }] }) },
-    { ...sdk.createFindToolDefinition(cwd, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
-    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name).join('、')
-      + ' 下整理你自己的文件。在 ' + cwd + ' 里跑。项目只读，没有网络，跑不了项目的测试和构建（那些交给项目对话）。输出太长只留最后一段。可以给 timeout（秒）。' },
+      execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(fileBase, text(input.path) || '.') } as GrepInput) }] }) },
+    { ...sdk.createFindToolDefinition(fileBase, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
+    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在 ' + fileBase + ' 里跑一条 bash 命令，可查看 git 记录和改动、做统计或对比。工作间里的项目只读，没有网络。一次查看一个项目，测试和构建交给项目对话。输出太长只留最后一段。可以给 timeout（秒）。' },
     { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ') + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
   ];
+  if (state?.inspection) return tools.filter(tool => ['ls', 'read', 'grep', 'find'].includes(tool.name));
+  return state?.localError ? tools.filter(tool => tool.name !== 'write') : tools;
+}
+
+export async function inspectWorkspace({ box, cwd, state }: WorkspaceRun, kind: 'ls' | 'read', path: string, signal?: AbortSignal): Promise<string> {
+  const sdk = await pi();
+  const on = workspaceBackends(box, signal, state);
+  const tool = kind === 'ls' ? sdk.createLsToolDefinition(cwd, { operations: on.ls })
+    : sdk.createReadToolDefinition(cwd, { operations: on.read });
+  const result = await tool.execute(kind, { path }, signal);
+  if (result.content.some(block => block.type === 'image')) throw new Error('图片请在项目的文件面板查看');
+  const output = result.content.map(block => block.text).join('\n');
+  if (result.isError) throw new Error(output);
+  return output;
 }
 
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
@@ -267,8 +280,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
         images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
     } catch (error) { return { output: masked(message(error)), failed: true }; }
   };
-  const given: readonly (ToolSpec & { native?: PiTool })[] = [...options.tools, ...(options.workspace
-    ? workspaceTools(sdk, options.workspace.box, options.workspace.cwd, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : [])];
+  const given: readonly (ToolSpec & { native?: PiTool })[] = [...(options.workspace
+    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools];
   const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
     execute: async (id: string, input: unknown) => {

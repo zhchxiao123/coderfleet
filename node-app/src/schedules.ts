@@ -63,6 +63,8 @@ export interface Schedule {
    * empty): shown then by `scheduleName`. Never part of what a run is told, nor of what the user confirms.
    */
   readonly title: string;
+  readonly projectUid?: string;
+  readonly hostId?: string;
   readonly projectId: string;
   /**
    * 接着某个对话: every run sends its prompt into this conversation instead of opening a new one ('' for a new one each run).
@@ -273,7 +275,7 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
  */
 interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string; stored: Set<string>; repair: boolean }
 
-export interface ScheduleInput { readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean }
+export interface ScheduleInput { readonly projectUid?: string; readonly hostId?: string; readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
 /**
@@ -407,6 +409,7 @@ export class Schedules {
     const check = text(item.check).trim();
     const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
+      projectUid:text(item.projectUid)||undefined, hostId:text(item.hostId)||undefined,
       id: text(item.id), title: text(item.title), conversationId: extended ? text(item.conversationId) : '', extended, projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
       job: item.job === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
       createdAt: text(item.createdAt), nextAt: text(item.nextAt),

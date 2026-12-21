@@ -184,18 +184,36 @@ test('what is not read, run or written there', () => {
 });
 
 /** One run of the model on a stand-in 工作间, as lead.ts makes it; answers with what each call returned. */
-async function runIn(box, calls, { cwd = '/lead', model = 'm', signal } = {}) {
+async function runIn(box, calls, { state, cwd = '/lead', model = 'm', signal } = {}) {
   const llm = await systemModel((_prompt, results) => results ? '看完了' : calls);
   const seen = [];
   try {
     await run({
       llm: { name: 'm', provider: 'anthropic', apiKey: 'sk-ant-test', model, baseUrl: 'http://127.0.0.1:' + llm.port, proxy: '', problem: '' },
-      directory: mkdtempSync(join(tmpdir(), 'cf-lead-workspace-engine-')), system: '你是领航。', prompt: '看看', tools: [], limitMs: 30_000, workspace: { box, cwd }, ...(signal ? { signal } : {}),
+      directory: mkdtempSync(join(tmpdir(), 'cf-lead-workspace-engine-')), system: '你是领航。', prompt: '看看', tools: [], limitMs: 30_000, workspace: { box, cwd, state }, ...(signal ? { signal } : {}),
       call: async (call, work) => { assert.ok(work, call.name + ' is the 工作间\'s'); const done = await work(); seen.push({ ...call, ...done }); return { output: done.output, ...(done.images ? { images: done.images } : {}) }; },
     });
     return { seen, requests: llm.requests, tools: llm.requests[0].body.tools };
   } finally { await llm.close(); }
 }
+
+test('a mixed workspace lists projects across hosts and keeps writes on the control plane', async () => {
+  const box = fakeWorkspace(scratch('mixed'), ['home', 'api']);
+  const state = { projects: ['home', 'api'], remote: ['api', 'other'], left: [{ id: 'other', why: '已离线' }] };
+  const { seen } = await runIn(box, [
+    ['ls', { path: '/projects/' }], ['bash', { command: 'ls /projects' }],
+    ['bash', { command: 'pwd && ls /projects/api' }],
+    ['bash', { command: 'pwd && ls /projects/home' }],
+    ['ls', { path: '/projects/other' }],
+    ['write', { path: '/lead/work/check.md', content: 'kept locally' }],
+  ], { state });
+  assert.equal(seen[0].output, 'api/\nhome/');
+  assert.equal(seen[1].output.trim(), 'api\nhome');
+  assert.equal(seen[2].output.trim(), '/projects/api');
+  assert.equal(seen[3].output.trim(), '/lead');
+  assert.match(seen[4].output, /已离线/);
+  assert.equal(readFileSync(join(box.root, 'lead/work/check.md'), 'utf8'), 'kept locally');
+});
 
 test('the model\'s tools are pi\'s own, carried out in the 工作间: read, ls, grep, find and bash at its paths', { timeout: 60_000 }, async () => {
   const box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), ['app']);

@@ -24,7 +24,7 @@ import { CHECK_HINT } from './schedule-check.js';
 import { ruleFromWords } from './schedules.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { serve } from './server.js';
-import { atomicJSON, message, readConfig } from './state.js';
+import { atomicJSON, identifier, message, readConfig } from './state.js';
 import { VERSION } from './version.js';
 
 const home = process.env.CODERFLEET_BACKEND_HOME || join(homedir(), '.coderfleet-backend');
@@ -32,7 +32,7 @@ const argv = process.argv.slice(2);
 const flag = argv.indexOf('--config');
 const flagged = flag >= 0 ? argv.splice(flag, 2)[1] : undefined;
 const [mode, rawPath] = argv;
-const configPath = resolve(flagged || (mode === 'job' || mode === 'schedule' || mode === 'helper' || mode === 'containers' || mode === 'image' ? '' : rawPath) || join(home, 'config.json'));
+const configPath = resolve(flagged || (mode === 'fleet' || mode === 'host' || mode === 'job' || mode === 'schedule' || mode === 'helper' || mode === 'containers' || mode === 'image' ? '' : rawPath) || join(home, 'config.json'));
 
 const JOB_STATES: Readonly<Record<string, string>> = { open: '开着', merged: '已合并', dropped: '已丢掉' };
 interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; mergeError?: string; mergedInto?: string; createdAt: string }
@@ -258,7 +258,64 @@ async function imageCommand(verb: string | undefined, args: string[]): Promise<v
 }
 
 try {
-  if (mode === 'supervise' && argv[2]) {
+  if(mode==='fleet'){
+    const {fleetCommand}=await import('./fleet-migration.js');
+    console.log(JSON.stringify(fleetCommand(readConfig(configPath),argv.slice(1)),null,2));
+  } else if(mode==='host'){
+    const {HostAgent,joinSite,siteConfig}=await import('./host-agent.js');
+    const root=process.env.CODERFLEET_HOST_HOME || join(homedir(),'.coderfleet-host');
+    if(argv[1]==='invite'){
+      const i=argv.indexOf('--name');
+      console.log(JSON.stringify(await call('POST','hosts/invites',{name:i>0?argv[i+1]:argv[2]})));
+    } else if(argv[1]==='check-idle'){
+      const {readFileSync,readdirSync}=await import('node:fs');
+      const dir=join(root,'operations');
+      for(const file of existsSync(dir)?readdirSync(dir):[]) {
+        if(!/^(start|request)-.*\.json$/.test(file)) continue;
+        const op=JSON.parse(readFileSync(join(dir,file),'utf8'));
+        if(file.startsWith('start-') && ['failed','finished'].includes(op.phase)) continue;
+        if(file.startsWith('request-')) {
+          if(['failed','succeeded','cancelled'].includes(op.status)) continue;
+          const result=op.operation && join(dir,'result-'+identifier(op.operation)+'.json');
+          if(result && existsSync(result) && ['failed','succeeded','cancelled'].includes(JSON.parse(readFileSync(result,'utf8')).status)) continue;
+        }
+        throw new Error('执行机有未完成操作 '+op.id);
+      }
+    } else if(argv[1]==='install'){
+      const {installHost}=await import('./remote.js');
+      const [,,target,address,directory,name]=argv;
+      if(!target||!address||!directory) throw new Error('host install USER@HOST URL BUNDLE_DIRECTORY [NAME]');
+      console.log(await installHost('ssh',{host:target},directory,address,async()=>{
+        const invite=await call<{code:string}>('POST','hosts/invites',{name:name||target});
+        return invite.code;
+      }));
+    } else if(argv[1]==='join'){
+      const {createInterface}=await import('node:readline/promises');
+      const input=createInterface({input:process.stdin,output:process.stdout});
+      try {
+        const address=argv[2]||await input.question('控制面地址 ');
+        const code=await input.question('一次性加入码 ');
+        console.log('已登记 '+await joinSite(root,address,code));
+      } finally {input.close();}
+    } else if(argv[1]==='serve'){
+      const agent=new HostAgent(root);
+      process.once('SIGTERM',()=>agent.close());
+      process.once('SIGINT',()=>agent.close());
+      try {
+        // systemd must distinguish a process that initialized its workspace
+        // from a successful exec followed by an immediate startup failure.
+        if (process.env.NOTIFY_SOCKET) {
+          const {execFileSync}=await import('node:child_process');
+          execFileSync('systemd-notify',['--ready'],{timeout:10000});
+        }
+        await agent.serve();
+      } finally {agent.close();}
+    } else if(argv[1]==='status'){
+      const {address,id}=siteConfig(root);
+      console.log(JSON.stringify({address,id}));
+    } else if(argv[1]==='list') console.log(JSON.stringify(await call('GET','hosts')));
+    else throw new Error('host invite --name NAME | join [URL] | serve | status | list');
+  } else if (mode === 'supervise' && argv[2]) {
     const { supervise } = await import('./local-keeper.js');
     await supervise(process.argv[1]!,configPath,argv[2]);
   } else if (mode === 'serve') {

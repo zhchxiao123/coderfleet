@@ -48,6 +48,7 @@ if (command === 'build') {
   process.exit(0);
 }
 if (command === 'pull') {
+  if (process.env.FAKE_PULL_ERROR) { console.error(process.env.FAKE_PULL_ERROR); process.exit(1); }
   // FAKE_PULL_MISSING: a tag the registry does not have.
   if (process.env.FAKE_PULL_MISSING && args.at(-1).endsWith(':' + process.env.FAKE_PULL_MISSING)) { console.error('manifest unknown'); process.exit(1); }
   console.log('Pulling from ' + args.at(-1));
@@ -274,7 +275,7 @@ async function testContainer(root, project) {
  * A temporary workspace, project directory, fake binaries and a running
  * service. `bins` maps executable names to script sources.
  */
-export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off', branchCheckMs = undefined } = {}) {
+export async function environment({ startBackend, token = 'synthetic-node-test-token-0000000', accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off', branchCheckMs = undefined } = {}) {
   // Node resolves the worker module through symlinks. Its argv must use the same path on macOS (/var -> /private/var).
   const root = await mkdtemp(join(await realpath(tmpdir()), 'coderfleet-node-test-'));
   const workspace = join(root, 'workspace');
@@ -302,14 +303,18 @@ export async function environment({ accounts = '', projects = (project) => '', b
   }
   // No test asks the real release list; one that tests 检查新版本 names its own (options.releases).
   Object.assign(process.env, { FAKE_STATE: root, FAKE_BIN: bin, FAKE_PROJECT: project, FAKE_NETWORK: network, CODERFLEET_RELEASES_URL: releases });
-  const token = 'synthetic-node-test-token-0000000';
   const config = join(root, 'config.json');
   const servicePort = await port();
   await writeFile(config, JSON.stringify({ token, port: servicePort, dockerPath: join(bin, 'docker'), workspace: 'workspace', stateDirectory: 'state' }));
   // (领航 puts a task's events to its session at once: the few seconds it gathers them for are lead-session.test.mjs's to test.)
   const shutdown = await testContainer(root, project);
-  let server = await serve(config, { leadGatherMs: 0, leadHoldMs: 0, branchCheckMs });
-  const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); });
+  const start = startBackend ?? (async path => {
+    const server = await serve(path, { leadGatherMs: 0, leadHoldMs: 0, branchCheckMs });
+    return () => new Promise(done => { server.close(done); server.closeAllConnections(); });
+  });
+  let stop;
+  try { stop = await start(config); }
+  catch (error) { await shutdown(); await rm(root,{recursive:true,force:true}); throw error; }
   const base = 'http://127.0.0.1:' + servicePort + '/v1/';
   // No keep-alive: a restarted service must not see requests on a socket the old one closed.
   const call = (method, path, value, bearer = token) => new Promise((resolve, reject) => {
@@ -349,7 +354,11 @@ export async function environment({ accounts = '', projects = (project) => '', b
     delete: path => call('DELETE', path),
     put: (path, value) => call('PUT', path, value),
     del: path => call('DELETE', path),
-    async restart() { await stop(); server = await serve(config, { leadGatherMs: 0, leadHoldMs: 0, branchCheckMs }); },
+    async restart(whileOffline) {
+      await stop();
+      try { if (whileOffline) await whileOffline(); }
+      finally { stop = await start(config); }
+    },
     async close() {
       await stop();
       await shutdown();

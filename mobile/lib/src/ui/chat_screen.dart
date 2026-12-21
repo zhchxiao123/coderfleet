@@ -428,23 +428,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _attach() => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource));
 
+  String? pendingSignature;
+  String? pendingId;
+
   Future<void> _send() async {
     final text = input.text.trim();
     if (sending || (text.isEmpty && attachments.isEmpty) || attachments.uploading) return;
     setState(() => sending = true);
     try {
+      final signature = [text, ...attachments.paths, model, sentEffort, auto, jobWanted, account].join('\u0000');
+      if (pendingSignature != signature) {
+        pendingSignature = signature;
+        pendingId = DateTime.now().microsecondsSinceEpoch.toString();
+      }
       var id = conversationId;
       if (id == null) {
-        final created = await widget.client.createConversation(widget.projectId, account: account);
+        final created = await widget.client.createConversation(widget.projectId, account: account, projectUid: project?.projectUid.isNotEmpty == true ? project!.projectUid : null, sendId: project?.projectUid.isNotEmpty == true ? 'new-$pendingId' : null);
         if (!mounted) return;
         id = conversationId = created.id;
         widget.onCreated?.call(id);
         _follow(id);
       }
-      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto && !manualOnly, job: jobWanted && !jobOpen);
+      final delivery = await widget.client.send(id, sendId: project?.projectUid.isNotEmpty == true ? pendingId : null, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto && !manualOnly, job: jobWanted && !jobOpen);
       if (!mounted) return;
       if (jobWanted) { jobOpen = true; unawaited(_refreshJob()); }
       jobWanted = false;
+      pendingSignature = null;
       input.clear();
       attachments.clear();
       // Only a new conversation takes its title from the first message (like the backend, 40 characters).
@@ -641,7 +650,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final uploading = attachments.uploading;
     final canSend = !sending && ready && !uploading && (input.text.trim().isNotEmpty || !attachments.isEmpty);
     return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context, chat: true), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!ready)
+      if (project?.hostName.isNotEmpty == true)
+        Text(project!.reason.isNotEmpty ? project!.reason : project!.hostName),
+      if (!ready && project?.reason.isNotEmpty != true)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
             child: widget.client.canManage ? Row(children:[

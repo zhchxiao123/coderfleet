@@ -25,9 +25,13 @@ with sync_playwright() as playwright:
       CF.timeZone.current = () => 'Asia/Shanghai';
       CF.app = {isLocal:()=>false, refreshProjects:async()=>{}, refreshConversations:async()=>{}, refreshAccounts:async()=>{},renderCurrent:()=>{}};
       CF.api = async(method, path, body) => {
-        calls.push({method, path, body});
+        // Match desktop.ts JSON transport. Playwright otherwise maps undefined fields to null.
+        calls.push(JSON.parse(JSON.stringify({method, path, body})));
         if(method === 'GET') {
           if(path==='project-directories?path=')return {path:'/data',directories:['/data/demo-project']};
+          if(path==='project-directories?path=&hostId=site-b')return {path:'/srv',directories:['/srv/api']};
+          if(path==='project-directories?path=%2Fsrv%2Fapi&hostId=site-b')return {path:'/srv/api',directories:[]};
+          if(path==='settings?hostId=site-b')return {PROJECTS_ROOT:'/srv'};
           if(path==='settings')return {PROJECTS_ROOT:'/data'};
           if(path==='projects/demo/env')return {vars:{API_TOKEN:'fixture',MODE:'test'},revision:'r1'};
           if(path.endsWith('/job'))return {job:{id:'j',branch:'feature',state:'review',updatedAt:'2026-12-12T12:00:00Z',createdAt:'2026-12-12T11:30:00Z'}};
@@ -149,6 +153,27 @@ with sync_playwright() as playwright:
     page.evaluate("view.replaceChildren(CF.mobileCard({linked:true,name:'lab'}))")
     expect(view).not_to_contain_text('邀请管理设备')
     assert len(writes())==3, writes()
+    # Creating a second project should bind both directory lookups and the account to B.
+    page.evaluate("""sample => {
+      CF.state.overview.hosts = sample.hosts;
+      CF.state.accounts.push(sample.account);
+      CF.projects.mount(view);
+    }""", fixture['multiHost'])
+    click('新建项目')
+    expect(dialog).to_contain_text('linux-b')
+    choices = dialog.get_by_role('button', name='选择', exact=True)
+    expect(choices.nth(1)).to_be_disabled()
+    choices.last.click()
+    expect(dialog.locator('.account-choice input')).to_have_count(1)
+    expect(dialog.locator('.account-choice')).to_contain_text('remote-account')
+    dialog.get_by_text('选择…', exact=True).click()
+    dialog.get_by_text('/srv/api', exact=True).click()
+    expect(dialog.locator('p.mono')).to_have_text('/srv/api')
+    dialog.get_by_role('button',name='选择',exact=True).click()
+    expect(dialog.get_by_placeholder('例如 my-app')).to_have_value('api')
+    dialog.get_by_label('创建后立即启动容器').uncheck()
+    dialog.get_by_role('button', name='创建', exact=True).click()
+    assert writes()[3:] == [{'method':'POST', 'path':'projects', 'body':fixture['multiHost']['expected']}], writes()
     assert not errors, errors
     print('Desktop renderer: project, accounts, usage, conflict, mounts, branch, file preview, dispatch, helper, devices passed')
     browser.close()

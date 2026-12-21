@@ -290,3 +290,45 @@ test('all containers start, stop and restart at once, from the App and the comma
     assert.equal((await env.post('containers/start')).status, 400);
   } finally { await env.close(); }
 });
+
+test('image operations honour pinned sources and cancellation releases the lock without fallback', async () => {
+  const env = await environment();
+  try {
+    await env.post('workspace/init');
+    const source = 'mirror.example:5000/team/worker:0.7.0';
+    await env.put('settings', { IMAGE_SOURCE: source });
+    process.env.FAKE_PULL_MISSING = '0.7.0';
+    const failed = (await operation(env, (await env.post('image/pull')).body.id)).body;
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.source, source);
+    assert.doesNotMatch(failed.output, /0\.7\.0:|:latest|docker tag/);
+    delete process.env.FAKE_PULL_MISSING;
+    await env.put('settings', { IMAGE_SOURCE: 'mirror.example:5000/team/worker' });
+    process.env.FAKE_PULL_ERROR = '429 Too Many Requests';
+    const limited = (await operation(env, (await env.post('image/pull')).body.id)).body;
+    assert.match(limited.error, /429/);
+    assert.doesNotMatch(limited.output, /:latest|docker tag/);
+    assert.match(limited.source, /^mirror\.example:5000\/team\/worker:\d/);
+    delete process.env.FAKE_PULL_ERROR;
+    process.env.FAKE_PULL_MS = '30000';
+    process.env.FAKE_BUILD_STEPS = '100';
+    for (const route of ['image/pull', 'relay/image/pull', 'image/build']) {
+      const task = (await env.post(route)).body;
+      assert.equal(task.cancellable, true);
+      await until(() => env.get('operations'), value => value.body.some(op => op.id === task.id && op.step), 'progress');
+      const path = 'operations/' + task.id + '/cancel';
+      assert.ok((await env.post(path)).body.cancelRequestedAt);
+      const result = (await operation(env, task.id)).body;
+      assert.equal(result.status, 'cancelled');
+      assert.equal(result.cancellable, false);
+      assert.doesNotMatch(result.output, /docker tag|改为下载/);
+      assert.equal((await env.post(path)).body.status, 'cancelled');
+    }
+    delete process.env.FAKE_PULL_MS;
+    assert.equal((await operation(env, (await env.post('image/pull')).body.id)).body.status, 'succeeded');
+    assert.equal((await env.post('operations/absent/cancel')).status, 404);
+  } finally {
+    for (const key of ['FAKE_PULL_MS', 'FAKE_PULL_MISSING', 'FAKE_PULL_ERROR', 'FAKE_BUILD_STEPS']) delete process.env[key];
+    await env.close();
+  }
+});

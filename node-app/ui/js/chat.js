@@ -794,12 +794,12 @@
         const stopping = Boolean(running) && !content;
         sendButton.classList.toggle('stop', stopping);
         sendButton.replaceChildren(stopping ? h('span.stop-mark') : CF.icon('send', 16));
-        sendButton.disabled = stopping ? Boolean(running.stopping) : current.sending || current.readOnly || !content || uploading || !containerReady;
+        sendButton.disabled = info?.reason ? true : stopping ? Boolean(running.stopping) : current.sending || current.readOnly || !content || uploading || !containerReady;
         sendButton.title = stopping ? (running.stopping ? '正在停止…' : '中断（Esc）') : running ? (canInject(running) ? '发送（插入当前回答）' : '发送（这轮结束后发出）') : '发送（Enter）· Shift+Enter 换行';
         sendButton.setAttribute('aria-label', sendButton.title);
-        hint.textContent = running?.stopping ? '正在停止…' : running && !content ? '正在回答 · Esc 停止，也可以继续输入'
+        hint.textContent = info?.reason || (running?.stopping ? '正在停止…' : running && !content ? '正在回答 · Esc 停止，也可以继续输入'
           : running ? (canInject(running) ? '发送会插入这一轮回答' : '发送会排在这轮回答之后')
-          : '';
+          : info?.hostId && info.hostId !== 'local' ? info.hostName : '');
         modelSelect.disabled = Boolean(running);
         effortSelect.disabled = Boolean(running);
         renderSuggestion();
@@ -835,13 +835,32 @@
         taskButton.title = task?.title || '转为任务或加入已有任务';
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)
-        current.readOnly = Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
+        current.readOnly = record?.hostId === 'history' || Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
         textarea.disabled = current.readOnly;
         renderAccountChip();
         renderEffort();
         if (current.readOnly) {
+          const carry = h('button.btn.small', { on: { click: () => {
+            const targets = CF.state.projects.filter(item => item.chat && item.active && !item.reason);
+            if (!targets.length) { CF.toast('请先准备可用的项目和账号'); return; }
+            CF.menu(carry, targets.map(item => ({
+              label: [item.name, item.hostName].filter(Boolean).join(' · '),
+              run: () => {
+                const key = 'new:' + item.id;
+                const last = current.turns.at(-1);
+                const context = [record.name, last?.prompt, last?.answer].filter(Boolean).join('\n').slice(0, 4000);
+                drafts.set(key, [drafts.get(key), '参考旧对话的最后一轮，请先核对新项目的实际情况。\n' + context].filter(Boolean).join('\n'));
+                CF.app.go({ name: 'chat', projectId: item.id });
+              },
+            })));
+          } } }, '带摘要新建对话');
           notice.replaceChildren(h('div.banner', h('span.banner-icon', CF.icon('chat', 16)),
-            h('div.text', h('strong', '这段对话只能查看'), h('span', '它用的 ' + record.type + ' 账号已经不在这个项目里。'))));
+            h('div.text', h('strong', '这段对话只能查看'), h('span', '原项目或账号绑定已失效。新对话草稿可编辑，确认后再发送。')), carry));
+          updateComposer();
+          return;
+        }
+        if (info?.reason) {
+          notice.replaceChildren(h('div.banner', h('div.text', h('strong', info.reason), h('span', '历史可以继续查看。'))));
           updateComposer();
           return;
         }
@@ -1130,11 +1149,16 @@
         const prompt = textarea.value.trim();
         if (sendButton.disabled || current.sending || (!prompt && !attach.count())) return;
         const images = attach.paths();
+        const signature = JSON.stringify([prompt, images, modelSelect.value, effort(), autoOn(), jobWanted, accountName()]);
+        if (current.signature !== signature) {
+          current.signature = signature;
+          current.sendId = crypto.randomUUID();
+        }
         current.sending = true;
         updateComposer();
         try {
           if (!current.conversationId) {
-            const created = await CF.api('POST', 'conversations', { projectId, ...(several() ? { account: accountName() } : {}) });
+            const created = await CF.api('POST', 'conversations', { projectId, projectUid: project()?.projectUid, sendId: 'new-' + current.sendId, ...(several() ? { account: accountName() } : {}) });
             current.conversationId = created.id;
             drafts.delete(key);
             CF.state.conversations.unshift({ ...created, updatedAt: created.createdAt, status: 'starting', turns: 0 });
@@ -1143,8 +1167,9 @@
             chip?.remove();
           }
           const result = await CF.api('POST', 'conversations/' + current.conversationId + '/turns',
-            { prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn(),
+            { sendId: current.sendId, prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn(),
               ...(jobWanted ? { job: true } : {}) });
+          current.signature = null;
           if (jobWanted) { jobOffered = false; setJobWanted(false); }
           try { localStorage.setItem(modelKey(), modelSelect.value); if (!effortSelect.hidden) localStorage.setItem(effortKey(), effortSelect.value); } catch { /* storage unavailable */ }
           if (result?.delivered === 'queued') CF.toast('已排队，这一轮结束后自动发出');
@@ -1229,7 +1254,7 @@
 
       const more = h('button.btn.ghost.icon', { title: '更多', on: { click: () => CF.menu(more, [
         // The third column's tabs (terminal.js): the current project's tools.
-        ...(projectId ? [
+        ...(projectId && !project()?.reason && !current.readOnly ? [
           { label: '文件', icon: 'folder', checked: CF.dock.filesShown(), run: () => CF.dock.toggleFiles() },
           CF.dock.browserItem(projectId),
           { label: '终端', icon: 'terminal', hint: 'Ctrl+`', checked: CF.dock.terminalShown(projectId), run: () => CF.dock.toggle(projectId) },

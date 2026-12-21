@@ -3,6 +3,10 @@
 # as a service. Run from the unpacked bundle; the desktop App does this over SSH.
 # The last line of output is `CODERFLEET_INSTALL_RESULT {json}`.
 set -eu
+case "${1:-}" in
+  host|host-upgrade|host-rollback) exec sh "$(dirname "$0")/install-host.sh" "$@" ;;
+  host*) echo "无效执行机安装参数" >&2; exit 1 ;;
+esac
 
 home_dir="${CODERFLEET_BACKEND_HOME:-$HOME/.coderfleet-backend}"
 source_dir="$(cd "$(dirname "$0")" && pwd)"

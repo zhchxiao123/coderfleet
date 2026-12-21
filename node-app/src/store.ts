@@ -12,6 +12,9 @@ import { messageOrigin, record, text, type Conversation, type ConversationFork, 
 import { applyEvent, releaseHeld } from './tasks.js';
 
 type Raw = RecordValue;
+function binding(raw:Raw) {
+  return { ...(text(raw.host_id) ? {hostId:text(raw.host_id)} : {}), ...(text(raw.project_uid) ? {projectUid:text(raw.project_uid)} : {}) };
+}
 
 function now(): string { return new Date().toISOString(); }
 
@@ -34,6 +37,7 @@ const TO_PYTHON: Readonly<Record<Status, string>> = {
 
 /** Node-only Task fields, kept under the Task's "node" key. */
 interface NodeFields {
+  launchPending?: boolean; logInstance?: string; syncIssue?: string;
   instruction?: Turn['instruction'];
   launchedAt?: string; controlReady?: boolean; logOffset?: number; cancelRequested?: boolean; error?: string; requestedModel?: string; requestedEffort?: string; checkRound?: number; role?: 'review' | 'review-feedback' | 'accept'; sentAt?: string;
   /** Turn.asked: when each wait began, by its request id. */
@@ -78,7 +82,7 @@ export class WorkspaceStore {
     // Turns this service launched and had not finished keep running in their containers.
     for (const { raw } of this.taskIndex.values()) {
       const node = record(raw.node) as NodeFields;
-      if (node.launchedAt && ['running', 'pending'].includes(text(raw.status))) {
+      if ((node.launchedAt || node.launchPending || node.launchPending===false && raw.sdk_version==='node') && ['running', 'pending'].includes(text(raw.status))) {
         const turn = this.build(raw);
         if (turn) this.live.set(turn.id, turn);
       }
@@ -111,7 +115,7 @@ export class WorkspaceStore {
     if ((raw.mode && raw.mode !== 'chat') || raw.ephemeral === true) return undefined;
     const projectId = text(raw.project_name) || this.projectForPath(text(raw.project)) || '';
     return {
-      id: text(raw.id), projectId, name: text(raw.name) || '对话', createdAt: text(raw.created), updatedAt: text(raw.updated) || text(raw.created),
+      id: text(raw.id), projectId, ...binding(raw), name: text(raw.name) || '对话', createdAt: text(raw.created), updatedAt: text(raw.updated) || text(raw.created),
       nativeSessionId: text(raw.native_session_id), account: text(raw.account), type: text(raw.type), project: text(raw.project),
       ...(raw.fork && typeof raw.fork === 'object' ? { fork: forkOf(record(raw.fork)) } : {}),
       ...(raw.status === 'archived' ? { archived: true } : {}),
@@ -161,7 +165,7 @@ export class WorkspaceStore {
     const renamed = text(current.name) !== value.name && Boolean(current.name) && current.name !== '新对话';
     const title = record(current.title);
     const next: Raw = {
-      ...current, id: value.id, name: value.name, account: value.account ?? current.account, type: value.type ?? current.type,
+      ...current, project_uid:value.projectUid ?? current.project_uid, host_id:value.hostId ?? current.host_id, id: value.id, name: value.name, account: value.account ?? current.account, type: value.type ?? current.type,
       project: value.project ?? current.project, project_name: value.projectId, native_session_id: value.nativeSessionId ?? current.native_session_id ?? '',
       updated: now(),
       ...(value.fork ? { fork: { ...value.fork, inherited_task_ids: [...value.fork.inherited_task_ids] } } : {}),
@@ -210,9 +214,9 @@ export class WorkspaceStore {
     const id = text(raw.id);
     if (!id) return undefined;
     const node = record(raw.node) as NodeFields;
-    const origin = node.launchedAt ? 'node' : 'python';
+    const origin = node.launchedAt || node.launchPending!==undefined && raw.sdk_version==='node' ? 'node' : 'python';
     const turn: Turn = {
-      id, origin, conversationId: text(raw.conversation_id), projectId: text(raw.project_name) || this.projectForPath(text(raw.project)) || '',
+      id, origin, ...binding(raw), launchPending:node.launchPending, logInstance:node.logInstance, syncIssue:node.syncIssue, conversationId: text(raw.conversation_id), projectId: text(raw.project_name) || this.projectForPath(text(raw.project)) || '',
       account: text(raw.account), type: text(raw.type), prompt: text(raw.prompt), requestedModel: node.requestedModel ?? text(raw.model),
       images: Array.isArray(raw.images) ? raw.images.filter((item): item is string => typeof item === 'string') : [], auto: raw.auto === true,
       createdAt: text(raw.created), resumeId: '', status: FROM_PYTHON[text(raw.status)] ?? 'failed',
@@ -225,7 +229,12 @@ export class WorkspaceStore {
       ...(node.asked && typeof node.asked === 'object' ? { asked: openWaits(node.asked) } : {}),
     };
     let content = '';
-    try { content = readFileSync(this.logPath(id), 'utf8'); } catch { /* no log yet */ }
+    try {
+      const bytes = readFileSync(this.logPath(id));
+      // Uncommitted bytes after the saved offset are processed by the next tick.
+      content = origin === 'node' && (turn.status === 'running' || turn.status === 'starting') && node.logOffset !== undefined
+        ? bytes.subarray(0,node.logOffset).toString('utf8') : bytes.toString('utf8');
+    } catch { /* no log yet */ }
     // Python CLI backends log each tool's native format; SDK/ACP workers and this service log normalized events.
     const native = origin === 'python' && raw.execution_backend !== 'sdk' && raw.execution_backend !== 'acp';
     for (const event of normalizeLog(text(raw.type), native, content)) applyEvent(turn, event);
@@ -320,6 +329,7 @@ export class WorkspaceStore {
     let logSize = 0;
     try { logSize = statSync(this.logPath(turn.id)).size; } catch { /* no log yet */ }
     const node: NodeFields = {
+      launchPending:turn.launchPending, logInstance:turn.logInstance, syncIssue:turn.syncIssue,
       launchedAt: turn.launchedAt, controlReady: turn.controlReady, logOffset: turn.logOffset, cancelRequested: turn.cancelRequested,
       error: turn.error, requestedModel: turn.requestedModel, requestedEffort: turn.requestedEffort, checkRound: turn.checkRound, role: turn.role, sentAt: turn.sentAt, instruction: turn.instruction,
       asked: turn.asked,
@@ -333,7 +343,7 @@ export class WorkspaceStore {
       ephemeral: false, execution_mode: 'persistent', output_dir: '', ephemeral_retention: 'release_on_finish', ephemeral_ttl_minutes: 120,
       ephemeral_container_name: '', task_secrets: {}, continuation_id: '', retry_of: '', retry_count: 0, retry_task_id: '', pending_intervention: null,
       ...current,
-      id: turn.id, status: TO_PYTHON[turn.status], account: turn.account ?? current.account, type: turn.type ?? current.type,
+      project_uid:turn.projectUid ?? current.project_uid, host_id:turn.hostId ?? current.host_id, id: turn.id, status: TO_PYTHON[turn.status], account: turn.account ?? current.account, type: turn.type ?? current.type,
       prompt: turn.prompt, images: [...(turn.images ?? [])], auto: turn.auto === true, project: current.project, project_name: turn.projectId, conversation_id: turn.conversationId,
       native_session_id: turn.sessionId ?? '', created: turn.createdAt, finished: finished ? (turn.finishedAt ?? now()) : null,
       model: turn.model ?? turn.requestedModel, execution_backend: 'sdk', interrupted: turn.interrupted === true,
@@ -362,7 +372,7 @@ export class WorkspaceStore {
 
   /** Appends worker output to tasks/<id>.log, as the Python service mirrors SDK logs. */
   public appendLog(id: string, bytes: Buffer): void {
-    appendFileSync(this.logPath(id), bytes);
+    appendFileSync(this.logPath(id), bytes, {flush:true});
   }
 
   /** Records the agent session on the conversation, which later turns resume. */

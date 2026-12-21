@@ -74,6 +74,8 @@ export interface ConversationFork {
 }
 
 export interface Conversation {
+  readonly projectUid?: string;
+  readonly hostId?: string;
   readonly id: string;
   readonly projectId: string;
   readonly name: string;
@@ -165,6 +167,11 @@ export function messageOrigin(value: unknown): MessageOrigin {
 }
 
 export interface Turn {
+  readonly projectUid?: string;
+  readonly hostId?: string;
+  launchPending?: boolean;
+  logInstance?: string;
+  syncIssue?: string;
   readonly instruction?: MessageOrigin;
   readonly id: string;
   /** `node`: launched by this service; `python`: a Python task, shown read-only. */

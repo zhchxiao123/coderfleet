@@ -91,3 +91,25 @@ test('a phone cannot see or download the relay image; it is managed on the compu
   assert.equal(deviceAllowed('GET', 'relay/image', 'full'), true);
   assert.equal(deviceAllowed('POST', 'relay/image/pull', 'full'), true);
 });
+
+test('cancelling a shared relay download stops the dependent start before compose up', async () => {
+  const env = await environment();
+  try {
+    await env.post('workspace/init');
+    await env.post('accounts', { name: 'claude-a', type: 'claude' });
+    process.env.FAKE_MISSING_IMAGES = 'gogost/gost:3';
+    process.env.FAKE_PULL_MS = '30000';
+    const start = (await env.post('projects', { name: 'app', account: 'claude-a', path: env.project })).body.operation;
+    const relay = (await until(() => env.get('relay/image'), value => value.body.operation?.step, 'relay download')).body.operation;
+    await env.post('operations/' + relay.id + '/cancel');
+    const result = (await operation(env, start.id)).body;
+    assert.equal(result.status, 'failed');
+    assert.match(result.error, /取消/);
+    assert.doesNotMatch(result.output, /docker compose .*up/);
+    assert.equal(pulls(env, 'gogost/gost:3'), 1);
+  } finally {
+    delete process.env.FAKE_PULL_MS;
+    delete process.env.FAKE_MISSING_IMAGES;
+    await env.close();
+  }
+});

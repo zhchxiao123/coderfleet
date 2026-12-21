@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, shell, Tray, type IpcMainInvokeEvent } from 'electron';
 import { answerOf, apiPathAllowed, readAnswer, videoPath } from './backend-call.js';
-import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
+import { findBundle, freePort, install, installHost, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { LinkedAddresses } from './linked-backend.js';
 import { linkedUrls, parseConnectLink } from './mobile.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
@@ -510,6 +510,20 @@ function register(): void {
     const raw = record(input);
     const port = text(raw.port).trim() ? Number(raw.port) : undefined;
     const target = validateTarget({ host: text(raw.host), port, identityFile: text(raw.identityFile).trim() || undefined });
+    if (raw.executionHost===true) {
+      const profile=findProfile(raw.backendId);
+      return startJob(async log=>{
+        log('正在检查 '+target.host+' 的 Docker 和安装环境…\n');
+        const output=await installHost(SSH,target,bundlesDirectory,text(raw.address).trim(),async()=>{
+          const reply=record(await api(profile,'POST','/v1/hosts/invites',{name:text(raw.name).trim()||target.host}));
+          const code=text(reply.code);
+          if(!code) throw new Error('后端没有签发加入码');
+          return code;
+        });
+        log(output);
+        return {installed:true,manual:output.includes('CODERFLEET_HOST_RESULT manual')};
+      });
+    }
     encryptToken('check');
     const existing = profiles.find(profile => profile.kind === 'ssh' && profile.ssh?.host === target.host && profile.ssh?.port === target.port);
     return startJob(log => setupSsh(text(raw.name).trim().slice(0, 100), target, existing, log));

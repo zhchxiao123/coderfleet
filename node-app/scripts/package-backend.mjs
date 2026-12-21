@@ -53,6 +53,7 @@ cpSync(join(root, 'template'), join(app, 'template'), { recursive: true });
 writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'coderfleet-backend', version, type: 'module', private: true }, null, 2) + '\n');
 writeFileSync(join(app, 'VERSION'), version + '\n');
 cpSync(join(root, 'backend', 'coderfleet-backend'), join(app, 'bin', 'coderfleet-backend'));
+cpSync(join(root, 'backend', 'install-host.sh'), join(app, 'install-host.sh'));
 cpSync(join(root, 'backend', 'install.sh'), join(app, 'install.sh'));
 chmodSync(join(app, 'bin', 'coderfleet-backend'), 0o755);
 chmodSync(join(app, 'install.sh'), 0o755);

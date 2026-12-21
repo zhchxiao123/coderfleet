@@ -50,7 +50,7 @@ export type LeadQuestion = Question & { readonly lean?: string };
 /** `run`: the run of the model that wrote it (its steps name it too, lead-steps.ts); not on lines an older version wrote, nor on what no run wrote. */
 export interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
 /** One thing 领航 looked at itself to check something: a command it ran in its 工作间 (or what it read, listed, searched there) and what that showed; `screenshot`: a picture a conversation sent, opened with read_file. */
-export interface Evidence { readonly screenshot?: string; readonly command: string; readonly output: string }
+export interface Evidence { readonly failed?: boolean; readonly screenshot?: string; readonly command: string; readonly output: string }
 export interface SendReceipt {
   turnId: string;
   toolId?: string;
@@ -298,6 +298,7 @@ export interface LeadConversation {
   readonly scheduled?: boolean;
 }
 export interface LeadProject {
+  readonly execution?: { hostId: string; hostName: string; reason: string };
   readonly id: string;
   /** Verifiable aliases for the project (configured alias, README heading, package/repo/dir name). */
   readonly aliases?: readonly string[];
@@ -367,7 +368,7 @@ export interface LeadHost {
   readonly target?: (projectId: string, requested: string) => Promise<{ target: string; from: TargetFrom; checkout: string; main: string } | undefined>;
   stop(turnId: string): Promise<void>;
   /** Where a file of the conversation's project is (`path` relative to the project); throws when it is not there or leaves the project. */
-  file(conversationId: string, path: string): string;
+  file(conversationId: string, path: string): string | Promise<string | {path:string;dispose:()=>void}>;
   projects(): LeadProject[];
   /** Branch work must start in an isolated checkout. A handoff reuses its task's checkout. */
   start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; reviewer?:string; target?: string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; delivery?: StartDelivery }>;
@@ -386,8 +387,8 @@ export interface LeadHost {
    * and changes nothing, `create` creates (what it made is taken back when a clone or init fails).
    */
   readonly projectCreation?: {
-    accounts(): { name: string; type: string; proxy: string }[];
-    plan(input: CreateProjectInput): ProjectPlan;
+    accounts(): { name: string; type: string; proxy: string; remoteHost?: string }[];
+    plan(input: CreateProjectInput): ProjectPlan|Promise<ProjectPlan>;
     /** Throws at once when it cannot start (nothing made); else the outcome: '' or a warning, or the reason it failed. */
     create(plan: ProjectPlan): Promise<string>;
   };

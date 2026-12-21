@@ -6,7 +6,7 @@
 // files belong to the same user an existing directory would, and a clone leaves the machine the way
 // that account's container does (through the relay, or directly for PROXY=off accounts).
 // Nothing here adds a remote or pushes: a repository created from scratch stays on the backend's machine.
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertConfPath, expandHome, loadConfig, NAME, parseConf, projectAccounts, projectNameTaken, SETTINGS, WorkspaceError } from './conf.js';
@@ -32,6 +32,9 @@ export interface CreateProjectInput {
 }
 
 export interface ProjectPlan {
+  readonly uid?:string;
+  readonly hostId?:string;
+  readonly hostName?:string;
   readonly name: string;
   readonly accounts: readonly string[];
   readonly mode: CreateMode;
@@ -46,7 +49,7 @@ export interface ProjectPlan {
 
 /** Directories a project must never be (or hold): its container would see the owner's keys or CoderFleet's own state. */
 const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.password-store',
-  '.local/share/keyrings', 'Library/Keychains', '.coderfleet', '.coderfleet-backend',
+  '.local/share/keyrings', 'Library/Keychains', '.coderfleet', '.coderfleet-backend', '.coderfleet-host',
   // The host's own sign-ins of the CLIs the accounts run: another account's container must never see them.
   '.claude', '.codex', '.gemini', '.config/opencode', '.local/share/opencode', '.kimi', '.grok', '.hermes', '.pi', '.kiro', '.copilot', '.factory', '.augment'];
 
@@ -102,6 +105,39 @@ export function projectsRoot(workspace: string): string {
   return expandHome((loadConfig(workspace).PROJECTS_ROOT || SETTINGS.PROJECTS_ROOT as string).trim());
 }
 
+export function checkProjectsRoot(workspace: string, value: string): string {
+  const path = expandHome(value || SETTINGS.PROJECTS_ROOT as string);
+  if (!isAbsolute(path) || path.includes(':')) throw new WorkspaceError('填写执行机上的绝对路径或 ~/ 下的目录');
+  assertConfPath(path);
+  assertProjectDirectory(workspace, path);
+  const target = real(path);
+  let parent = target;
+  while (!existsSync(parent)) parent = dirname(parent);
+  if (!statSync(parent).isDirectory()) throw new WorkspaceError('所选路径不是目录');
+  try { accessSync(parent, constants.W_OK | constants.X_OK); }
+  catch { throw new WorkspaceError('执行机用户无法写入该目录'); }
+  return target;
+}
+
+// Owner-only configuration picker. Never expand the project creation picker's scope.
+export function projectRoots(workspace: string, value: string) {
+  const home = real(homedir());
+  const root = real(projectsRoot(workspace));
+  if (value && !isAbsolute(expandHome(value))) throw new WorkspaceError('请选择绝对路径');
+  const target = value ? real(expandHome(value)) : home;
+  const base = inside(target, root) && !inside(home, root) ? root : home;
+  if (!inside(target, base) || relative(base, target).split('/').some(part => part.startsWith('.')))
+    throw new WorkspaceError('只可浏览执行机的主目录和默认项目目录，其他位置请手动填写');
+  if (target !== home) assertProjectDirectory(workspace, target);
+  let selectable = false;
+  try { checkProjectsRoot(workspace, target); selectable = true; } catch { /* navigation only */ }
+  const directories = readdirSync(target, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry => join(target, entry.name)).sort();
+  return { path: target, parent: target === base ? '' : dirname(target), selectable, directories,
+    root: existsSync(root) && statSync(root).isDirectory() ? root : '' };
+}
+
 // The mobile picker only lists ordinary directories under the configured projects root.
 // Creation still revalidates the selected path through planProject.
 export function projectDirectories(workspace: string, path: string): { path: string; directories: string[] } {
@@ -155,6 +191,7 @@ export function planProject(workspace: string, input: CreateProjectInput): Proje
 /** What a confirmation shows about a plan, in a line each. */
 export function describePlan(plan: ProjectPlan): string[] {
   return [
+    ...(plan.hostName?['执行机：'+plan.hostName]:[]),
     '项目名：' + plan.name,
     '怎么建：' + (plan.mode === 'existing' ? '添加已有目录' : plan.mode === 'clone' ? '克隆 ' + plan.url : '新建空的 Git 仓库' + (plan.commit ? '（带一个空的初始提交）' : '')),
     '目录：' + plan.path + (plan.makeDirectory ? '（新建）' : ''),

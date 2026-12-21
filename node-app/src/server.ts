@@ -1,8 +1,14 @@
+import { receive,transfer,type Download } from './host-files.js';
+import { lockService } from './fleet-migration.js';
+import { SendLedger } from './send-ledger.js';
+import { Fleet,hostOf } from './hosts.js';
+import { SiteError } from './host-protocol.js';
+import { Uncertain } from './execution.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -19,20 +25,20 @@ import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.j
 import { MessageRefused } from './tasks.js';
 import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
-import { ForkError, forkOf, transcript } from './fork.js';
+import { ForkError, forkOf, transcript, checkpoint } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { LeadNotifications, reminders } from './lead-notifications.js';
 import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
-import { Workspace, homeFile, leadHome } from './lead-workspace.js';
+import { Workspace, homeFile, leadHome, workspaceProject, workspaceMounts, checkLeadPath, REMOTE_TEXT_LIMIT, type WorkspaceState } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { spendCapOf } from './lead-spend.js';
 import { BRIEF_SAID, briefTime } from './lead-patrol.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
-import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { assertProjectDirectory, checkProjectsRoot, projectRoots, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { projectAliases } from './project-match.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
@@ -40,16 +46,16 @@ import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback,
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { retireBundledSkills } from './skills.js';
-import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type Preview } from './files.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type FileEntry, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
-import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
+import { active, atomicJSON, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
 import { answered, AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { ProjectBrowsers } from './project-browser.js';
 import { Terminals } from './terminal.js';
-import { NoContainerError, UsageTracker, usageSupported, usageWindows } from './usage.js';
+import { NoContainerError, UsageTracker, usageSupported, usageWindows, type AccountUsage } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
 import { Updates } from './updates.js';
 
@@ -76,7 +82,9 @@ function reply(request: IncomingMessage, response: ServerResponse, status: numbe
   });
 }
 
+const inputs=new WeakMap<IncomingMessage,Record<string,unknown>>();
 async function body(request: IncomingMessage, limit = 160_000): Promise<Record<string, unknown>> {
+  if(inputs.has(request)) return inputs.get(request)!;
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
@@ -169,7 +177,7 @@ function attached(value: unknown, pattern: RegExp, directory: string, where: str
   const list = Array.isArray(value) ? value : [];
   if (list.length > MAX_ATTACHMENTS) throw new HttpError(400, '一次最多 ' + MAX_ATTACHMENTS + ' 个附件');
   if (!list.every(item => typeof item === 'string' && pattern.test(item) && !item.includes('..'))) throw new HttpError(400, '附件必须是' + where + '上传的文件');
-  for (const item of list as string[]) if (!existsSync(join(directory, item.split('/').pop() as string))) throw new HttpError(400, '附件已不存在，请重新添加');
+  if(directory) for (const item of list as string[]) if (!existsSync(join(directory, item.split('/').pop() as string))) throw new HttpError(400, '附件已不存在，请重新添加');
   return list as string[];
 }
 
@@ -189,7 +197,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  * backend's main token, which stays on the computer.
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^updates$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands|job-support)$/],
+  ['GET', /^sends\/[\w-]+$/], ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^updates$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands|job-support)$/],
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
@@ -210,7 +218,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['POST', /^schedules\/[\w-]+\/run$/],
 ];
 /** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
-const OWNER_ROUTES: readonly [string, RegExp][] = [['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
+const OWNER_ROUTES: readonly [string, RegExp][] = [['GET', /^project-roots$/], ['POST',/^hosts\/invites$/],['DELETE',/^hosts\/[\w-]+$/],['PATCH',/^hosts\/[\w-]+$/],['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
 const matches = (routes: readonly [string, RegExp][], method: string, path: string): boolean => routes.some(([allowed, pattern]) => allowed === method && pattern.test(path));
 
 /** What a device token may call. Another computer's App (`full`): all but OWNER_ROUTES. A phone (`chat`): DEVICE_ROUTES. */
@@ -243,8 +251,336 @@ export interface ServeOptions {
   readonly branchCheckMs?: number;
 }
 
+/** Host-scoped handlers shared by the local site and the outbound agent. No account secrets or Docker handles leave this scope. */
+export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Terminals, browsers:ProjectBrowsers,
+  usage:UsageTracker, helper:HelperHost, liveTurns:()=>readonly Turn[], defaultAccount:(p:WorkspaceProject)=>Account|undefined,
+  removeRoom:()=>void,remote=false):[string, RegExp, Handler][] {
+  const chatAccount = (item: Account): boolean => chatSupported(item.type) && item.runtime === 'container';
+  const project = (name:string) => {
+    const found=readWorkspace(workspace).projects.find(p=>p.name===name);
+    if(!found) throw new HttpError(404,'项目不存在');
+    return found;
+  };
+  // A lead preview has stricter boundaries than the owner's file browser.
+  const leadRoot = (item: WorkspaceProject, path: string) => {
+    if (path) checkLeadPath(path);
+    const kept = [workspace, ...readWorkspace(workspace).accounts.flatMap(a => a.envFile ? [a.envFile] : [])];
+    assertProjectDirectory(workspace, item.path);
+    const { mounts } = workspaceMounts([{ id: item.name, path: item.path }], kept);
+    const root = mounts[0]?.path;
+    if (!root) throw new HttpError(403, '项目目录不可用或与受保护目录重叠');
+    if (path && resolveInside(root, path).target !== join(root, path)) throw new HttpError(403, '领航不读取链接路径');
+    return root;
+  };
+  const hasLogin = (item: Account): boolean => {
+    try { return readdirSync(join(workspace, 'accounts', item.name)).length > 0; } catch { return false; }
+  };
+  const usedMost = (item: Account): number | null => {
+    const known = usageSupported(item) ? usage.cached(item.name) : undefined;
+    const all = usageWindows(known).map(window => window.used);
+    return all.length ? Math.round(Math.max(...all)) : null;
+  };
+  const account = (name: string) => {
+    const found = readWorkspace(workspace).accounts.find(item => item.name === name);
+    if (!found) throw new HttpError(404, '账号不存在');
+    return found;
+  };
+  return [
+    ['GET', /^settings$/, async () => readSettings(workspace)],
+    ['PUT', /^settings$/, async request => {
+      const input = await body(request);
+      if ('PROJECTS_ROOT' in input && text(input.PROJECTS_ROOT).trim() !== readSettings(workspace).PROJECTS_ROOT)
+        checkProjectsRoot(workspace, text(input.PROJECTS_ROOT).trim());
+      writeSettings(workspace, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, text(value).trim()])));
+      return readSettings(workspace);
+    }],
+    ['POST', /^image\/build$/, async () => lifecycle.build()],
+    ['POST', /^image\/pull$/, async () => lifecycle.pull()],
+    // The relay's (gost's) image on this backend's Docker host: 设置 → 高级 → Relay. Not for a phone (not in DEVICE_ROUTES).
+    ['GET', /^relay\/image$/, async () => lifecycle.relayImage()],
+    ['POST', /^relay\/image\/pull$/, async () => lifecycle.pullRelay()],
+    // Background operations (image builds, container starts…) without their logs, newest first.
+    ['GET', /^operations$/, async () => lifecycle.recent()],
+    ['GET', /^operations\/([\w-]+)$/, async (_request, [id]) => {
+      const operation = lifecycle.operation(id as string);
+      if (!operation) throw new HttpError(404, '操作不存在');
+      return operation;
+    }],
+
+    ['POST', /^operations\/([\w-]+)\/cancel$/, async (_request, [id]) => {
+      if (!lifecycle.operation(id as string)) throw new HttpError(404, '操作不存在');
+      return lifecycle.cancel(id as string);
+    }],
+
+    // Accounts
+    ['GET', /^accounts$/, async () => {
+      const { accounts, projects } = readWorkspace(workspace);
+      return accounts.map(item => {
+        return {
+          name: item.name, type: item.type, typeLabel: accountType(item.type).label, auth: item.auth, proxy: item.proxy, runtime: item.runtime,
+          projects: projects.filter(entry => entry.accounts.some(held => held.name === item.name)).map(entry => entry.name),
+          ...(item.type === 'dsh' ? catalog(item) : {}),
+          apiKeyEnv: accountType(item.type).apiKeyEnv, envKeys: envKeys(item), hasLogin: hasLogin(item),
+          // null: this kind of account has no subscription windows to show.
+          usage: usageSupported(item) ? usage.cached(item.name) ?? {} : null,
+        };
+      });
+    }],
+    ['POST', /^accounts$/, async request => {
+      const input = await body(request);
+      const created = addAccount(workspace, {
+        name: text(input.name).trim(), type: text(input.type), auth: input.auth === 'env' ? 'env' : 'login', proxy: input.proxy === 'off' ? 'off' : 'relay',
+      }, Object.fromEntries(Object.entries(record(input.env)).map(([key, value]) => [key, text(value)])), input.provider === undefined ? undefined : record(input.provider));
+      return { name: created.name };
+    }],
+    ['DELETE', /^accounts\/([\w-]+)$/, async (_request, [name]) => { removeAccount(workspace, name as string); return { removed: true }; }],
+    ['PUT', /^accounts\/([\w-]+)\/env$/, async (request, [name]) => {
+      const input = await body(request);
+      updateEnv(account(name as string), Object.fromEntries(Object.entries(record(input.values)).map(([key, value]) => [key, text(value)])));
+      return { envKeys: envKeys(account(name as string)) };
+    }],
+    ['POST', /^accounts\/([\w-]+)\/providers$/, async (request, [name]) => {
+      const input = await body(request);
+      const item = account(name as string);
+      saveProvider(item, input);
+      return catalog(item);
+    }],
+    ['PUT', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (request, [name, id]) => {
+      const input = await body(request);
+      const item = account(name as string);
+      if (id === 'default') setDefaultProvider(item, text(input.id));
+      else saveProvider(item, input, id);
+      return catalog(item);
+    }],
+    ['DELETE', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (_request, [name, id]) => {
+      const item = account(name as string);
+      removeProvider(item, id as string);
+      return catalog(item);
+    }],
+    ['POST', /^accounts\/([\w-]+)\/usage$/, async (_request, [name]) => {
+      const item = account(name as string);
+      if (!usageSupported(item)) throw new HttpError(400, '只有登录的 Claude Code、Codex 和 Antigravity 账号有套餐额度');
+      try { return await usage.refresh(item, readWorkspace(workspace).projects); } catch (error) {
+        if (error instanceof NoContainerError) throw new HttpError(409, '先启动这个账号的一个项目，额度要从它的容器里查询');
+        throw error;
+      }
+    }],
+    ['POST', /^accounts\/([\w-]+)\/login$/, async (request, [name]) => {
+      const [cols, rows] = size(await body(request));
+      return { terminalId: await terminals.login(account(name as string), cols, rows) };
+    }],
+
+    // Projects and containers
+    ['GET', /^project-roots$/, async (_request, _params, url) => projectRoots(workspace, url.searchParams.get('path') ?? '')],
+    ['GET', /^project-directories$/, async (_request, _params, url) => projectDirectories(workspace, url.searchParams.get('path') ?? '')],
+    ['GET', /^projects$/, async () => {
+      const { projects } = readWorkspace(workspace);
+      let containers = new Map<string, { state: string }>();
+      try { containers = await lifecycle.containers(); } catch { /* Docker unavailable: states stay unknown */ }
+      // Only what stays the same between polls: Docker's status text ("Up 5 minutes") changes by itself
+      // and would make every client redraw its page each time it asks.
+      return projects.map(item => ({
+        id: item.name, projectUid:item.record.UID, name: item.name, account: item.account.name, type: item.account.type, typeLabel: accountType(item.account.type).label,
+        path: item.path, active: item.active, runtime: item.account.runtime, container: item.container,
+        state: containers.get(item.container)?.state ?? 'missing', mounts: projectMountSpecs(item), helper: projectHelperAccess(item), image: projectImage(item), mergeBranch: projectMergeBranch(item),
+        chat: item.accounts.some(chatAccount),
+        // Every account in the container, the first being `account`; `defaultAccount`: the one a new conversation starts with.
+        accounts: item.accounts.map(entry => ({ name: entry.name, type: entry.type, typeLabel: accountType(entry.type).label, chat: chatAccount(entry),
+          signedIn: entry.type === 'dsh' ? harnessModels(entry).length > 0 : entry.auth === 'env' ? envKeys(entry).length > 0 : hasLogin(entry), used: usedMost(entry) })),
+        defaultAccount: defaultAccount(item)?.name ?? '',
+      }));
+    }],
+    ['POST', /^projects$/, async request => {
+      const input = await body(request);
+      // `accounts`: the first names the container. `account` alone is the older form of the same request.
+      const accounts = Array.isArray(input.accounts) ? input.accounts.map(item => text(item)) : [text(input.account)];
+      // `mode`: existing (default) | clone (`url`) | init (`commit`); project-create.ts checks it all before anything changes.
+      const plan = planProject(workspace, { name: text(input.name), accounts, mode: (text(input.mode) || 'existing') as CreateMode, path: text(input.path), url: text(input.url),
+        commit: input.commit === true, start: input.start !== false });
+      const operation = lifecycle.createProject({...plan,uid:request.headers['x-site-uid'] ? identifier(request.headers['x-site-uid']):undefined});
+      return operation ? { name: plan.name, operation } : { name: plan.name };
+    }],
+    ['DELETE', /^projects\/([\w-]+)$/, async (_request, [name]) => {
+      if (liveTurns().some(turn => turn.projectId === name && active(turn))) throw new HttpError(409, '项目里还有正在运行的对话');
+      return lifecycle.removeProject(name as string);
+    }],
+    ['POST', /^projects\/([\w-]+)\/(start|stop|restart)$/, async (_request, [name, action]) => {
+      if (action === 'start') return lifecycle.startProject(name as string);
+      if (action === 'stop') return lifecycle.stopProject(name as string);
+      return lifecycle.restartProject(name as string);
+    }],
+    // Every container at once. Main token only (not in DEVICE_ROUTES).
+    ['POST', /^containers\/(start|stop|restart)$/, async (_request, [action]) => {
+      if (action === 'start') return lifecycle.startAll();
+      // 领航's 工作间 goes with them; it is made again when 领航 next needs it.
+      removeRoom();
+      if (action === 'stop') return lifecycle.stopAll();
+      return lifecycle.restartAll();
+    }],
+    ['POST', /^projects\/([\w-]+)\/(enable|disable)$/, async (_request, [name, action]) => {
+      project(name as string);
+      setProjectActive(workspace, name as string, action === 'enable');
+      return { active: action === 'enable' };
+    }],
+    // The project's accounts in selection order. Changes apply when the container is recreated.
+    // An account whose conversation is running cannot be taken out.
+    ['PUT', /^projects\/([\w-]+)\/accounts$/, async (request, [name]) => {
+      const target = project(name as string);
+      const input = (await body(request)).accounts;
+      const names = (Array.isArray(input) ? input : []).map(item => text(item));
+      const busy = liveTurns().find(turn => turn.projectId === target.name && active(turn) && turn.account && !names.includes(turn.account));
+      if (busy) throw new HttpError(409, '账号 ' + busy.account + ' 还有正在运行的对话，等它结束再去掉');
+      setProjectAccounts(workspace, target.name, names);
+      return { accounts: names };
+    }],
+    // Extra host directories in the project's container (EXTRA_MOUNTS); they apply when it is recreated.
+    ['PUT', /^projects\/([\w-]+)\/mounts$/, async (request, [name]) => {
+      const target = project(name as string);
+      const input = (await body(request)).mounts;
+      const specs = (Array.isArray(input) ? input : []).map(item => text(item).trim()).filter(Boolean);
+      const mounts=projectMounts(target.name, specs.join(','), target.accounts.map(item => accountType(item.type).authDir));
+      if(remote) for(const mount of mounts) assertProjectDirectory(workspace,mount.host);
+      setProjectMounts(workspace, target.name, specs);
+      return { mounts: specs };
+    }],
+    // The project's own image (IMAGE) and the Dockerfile it is built from; main token only. `image` is '' on the shared one.
+    ['GET', /^projects\/([\w-]+)\/image$/, async (_request, [name]) => {
+      const target = project(name as string);
+      const image = projectImage(target);
+      const shared = (await lifecycle.image()).name;
+      return { image, shared, suggested: defaultProjectImage(target.name), exists: await lifecycle.imageExists(image || shared), dockerfile: readProjectDockerfile(workspace, target.name) };
+    }],
+    // Either field alone changes just that one. A new image applies when the container is recreated.
+    ['PUT', /^projects\/([\w-]+)\/image$/, async (request, [name]) => {
+      const target = project(name as string);
+      const input = await body(request);
+      if (typeof input.image === 'string') setProjectImage(workspace, target.name, input.image.trim());
+      if (typeof input.dockerfile === 'string') writeProjectDockerfile(workspace, target.name, input.dockerfile);
+      return { image: projectImage(project(target.name)), dockerfile: readProjectDockerfile(workspace, target.name) };
+    }],
+    ['POST', /^projects\/([\w-]+)\/image\/build$/, async (_request, [name]) => lifecycle.buildProject(project(name as string).name)],
+    // What the project's tasks may do on this machine through the helper (HELPER_ACCESS); applies to tasks started afterwards.
+    ['PUT', /^projects\/([\w-]+)\/helper$/, async (request, [name]) => {
+      const target = project(name as string);
+      const access = text((await body(request)).access);
+      if (access === 'gui') throw new HttpError(400, '图形界面操作还没有做，现在只能选 off 或 command');
+      setProjectHelper(workspace, target.name, access);
+      // Turned off: running tasks lose their access now, not when they end.
+      if (access === 'off') for (const turn of liveTurns()) if (turn.projectId === target.name && active(turn)) await helper.revoke(turn.id);
+      return { helper: access };
+    }],
+    // 统一交付: the project's default integration branch (MERGE_BRANCH), where 领航's branch work goes when no target is named.
+    ['PUT', /^projects\/([\w-]+)\/merge-branch$/, async (request, [name]) => {
+      const target = project(name as string);
+      const branch = text((await body(request)).branch).trim();
+      try { setProjectMergeBranch(workspace, target.name, branch); } catch (error) { throw new HttpError(400, message(error)); }
+      return { mergeBranch: branch };
+    }],
+    // The machine helper: main token only (none of these is in DEVICE_ROUTES).
+    ['GET', /^helper$/, () => helper.status()],
+    ['POST', /^helper\/(install|start|stop|upgrade)$/, async (_request, [action]) => {
+      const label = action === 'install' ? '安装并启动' : action === 'start' ? '启动' : action === 'stop' ? '停止' : '升级';
+      return lifecycle.manageHelper(label, async () => {
+        if (action === 'install') { await helper.install(); await helper.start(); }
+        else if (action === 'start') await helper.start();
+        else if (action === 'stop') await helper.stop();
+        else await helper.upgrade();
+        return helper.status();
+      });
+    }],
+    ['POST', /^helper\/restart-relay$/, async () => lifecycle.restartRelay()],
+    ['GET', /^helper\/policy$/, () => helper.policy()],
+    ['POST', /^helper\/policy$/, async request => helper.changePolicy(await body(request))],
+    ['GET', /^helper\/audit$/, (_request, _params, url) => helper.audit(Math.min(Math.max(Number(url.searchParams.get('n')) || 50, 1), 1000))],
+    ['POST', /^projects\/([\w-]+)\/browser$/, async (_request, [name]) => browsers.open(project(name as string))],
+    ['GET', /^browsers\/([\w-]+)$/, async (_request, [id], url) => browsers.session(id as string).read(Number(url.searchParams.get('offset')))],
+    ['POST', /^browsers\/([\w-]+)$/, async (request, [id]) => {
+      await browsers.session(id as string).write(text((await body(request)).data));
+      return { sent: true };
+    }],
+    ['DELETE', /^browsers\/([\w-]+)$/, async (_request, [id]) => { browsers.close(id as string); return { closed: true }; }],
+    ['POST', /^projects\/([\w-]+)\/terminal$/, async (request, [name]) => {
+      const [cols, rows] = size(await body(request));
+      return { terminalId: await terminals.shell(project(name as string).name, cols, rows) };
+    }],
+    // Terminals
+    ['GET', /^terminals\/([\w-]+)$/, async (_request, [id], url) => {
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const wait = Math.min(Number(url.searchParams.get('wait') ?? 0) || 0, 15_000);
+      return terminals.session(id as string).read(Number.isFinite(offset) ? offset : 0, wait);
+    }],
+    ['POST', /^terminals\/([\w-]+)\/input$/, async (request, [id]) => {
+      const input = await body(request);
+      terminals.session(id as string).write(Buffer.from(text(input.data), 'base64'));
+      return { accepted: true };
+    }],
+    // The panel's size, followed while the shell runs. Like every terminal route: not for a phone (not in DEVICE_ROUTES).
+    ['POST', /^terminals\/([\w-]+)\/resize$/, async (request, [id]) => {
+      const input = await body(request);
+      const cols = Number(input.cols); const rows = Number(input.rows);
+      if (!Number.isFinite(cols) || !Number.isFinite(rows)) throw new HttpError(400, '尺寸要给列数和行数');
+      return terminals.session(id as string).resize(cols, rows);
+    }],
+    ['DELETE', /^terminals\/([\w-]+)$/, async (_request, [id]) => { terminals.close(id as string); return { closed: true }; }],
+
+    // Project environment variables (applied when the project's container is recreated).
+    // Browsing a project's files (the Python Web UI's 文件 panel); not for phones.
+    ['GET', /^projects\/([\w.-]+)\/files$/, async (_request, [name], url) =>
+      fileCall(() => {
+        const item = project(name as string), path = url.searchParams.get('path') ?? '';
+        return listFiles(url.searchParams.has('lead') ? leadRoot(item, path) : item.path, path);
+      })],
+    ['GET', /^projects\/([\w.-]+)\/files\/preview$/, async (_request, [name], url) =>
+      fileCall(() => {
+        const item = project(name as string), path = url.searchParams.get('path') ?? '';
+        if (!url.searchParams.has('lead')) return previewFile(item.path, path, previewMode(url) === 'video');
+        const root = leadRoot(item, path);
+        const stat = statSync(join(root, path));
+        if (stat.nlink !== 1) throw new HttpError(403, '领航不读取链接文件');
+        if (!stat.isFile() || stat.size > REMOTE_TEXT_LIMIT) throw new HttpError(400, '文件不适合文本预览');
+        return previewFile(root, path);
+      })],
+    ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
+      fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
+    ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
+      const vars = readProjectEnv(workspace, project(name as string).name);
+      return { vars, revision: digest(vars) };
+    }],
+    ['PUT', /^projects\/([\w.-]+)\/env$/, async (request, [name]) => {
+      const target = project(name as string);
+      const input = await body(request);
+      // Compare and replace synchronously. Older clients omit the revision.
+      if (input.revision !== undefined && input.revision !== digest(readProjectEnv(workspace, target.name))) {
+        throw new HttpError(409, '其他设备已修改项目环境变量，请重新打开后核对再保存');
+      }
+      const vars = Object.fromEntries(Object.entries(record(input.vars)).map(([key, value]) => [key.trim(), text(value)]));
+      writeProjectEnv(workspace, target.name, vars);
+      return { vars: readProjectEnv(workspace, target.name) };
+    }],
+    // Files for a message, saved in the project like the Python service (.coderfleet-uploads).
+    ['POST', /^projects\/([\w.-]+)\/uploads$/, async (request, [name], url) => {
+      const { file, ...saved } = await saveUpload(request, url, join(project(name as string).path, '.coderfleet-uploads'));
+      return { path: '/workspace/.coderfleet-uploads/' + file, ...saved };
+    }],
+    // `<16 hex>-<name>.png` (this service) or `<16 hex>.png` (the Python service).
+    ['GET', /^projects\/([\w.-]+)\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [name, encoded], url) =>
+      readUpload(join(project(name as string).path, '.coderfleet-uploads'), encoded as string, url)],
+  ];
+}
+
 export async function serve(configPath: string, options: ServeOptions = {}): Promise<Server> {
   const config = readConfig(configPath);
+  const release = lockService(config);
+  try {
+    const server = await startService(config, options);
+    server.once('close',release);
+    return server;
+  } catch(error) {
+    release();
+    throw error;
+  }
+}
+async function startService(config: ReturnType<typeof readConfig>, options: ServeOptions): Promise<Server> {
   const workspace = config.workspace;
   let projectPaths = { at: 0, map: new Map<string, string>() };
   const projectForPath = (path: string): string | undefined => {
@@ -259,18 +595,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   if (searchIndex.unavailable) console.error('Search:', searchIndex.unavailable);
   store.onTurnFinished = () => searchIndex.notify();
   let python: { checked: number; value: PythonService | undefined } = { checked: 0, value: undefined };
+  const fleet=new Fleet(workspace,config.stateDirectory,()=>store.liveTurns().filter(active),()=>{invalidate();turnFeed.change();});
   const token = Buffer.from('Bearer ' + config.token);
   const lifecycle = new Lifecycle(workspace, config.dockerPath);
   const browsers = new ProjectBrowsers(config.dockerPath);
   const terminals = new Terminals(workspace, config.dockerPath);
   const usage = new UsageTracker(workspace, config.dockerPath);
   const template = fileURLToPath(new URL('../template/', import.meta.url));
-  const hasLogin = (item: Account): boolean => {
-    try { return readdirSync(join(workspace, 'accounts', item.name)).length > 0; } catch { return false; }
-  };
   /** How full the account's fullest subscription window is, in percent; null when it has none or none was read yet. */
   const usedMost = (item: Account): number | null => {
-    const known = usageSupported(item) ? usage.cached(item.name) : undefined;
+    const known = hostOf(item)!=='local' ? fleet.usage(item.name,hostOf(item)) as AccountUsage|undefined :
+      usageSupported(item) ? usage.cached(item.name) : undefined;
     const all = usageWindows(known).map(window => window.used);
     return all.length ? Math.round(Math.max(...all)) : null;
   };
@@ -280,13 +615,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const defaultAccount = (target: WorkspaceProject): Account | undefined => {
     const usable = target.accounts.filter(chatAccount);
     if (usable.length < 2) return usable[0];
-    const last = store.conversations().filter(item => item.projectId === target.name).sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    const last = store.conversations().filter(item => item.projectId === target.name && (item.hostId??'local')===hostOf(target) && (!item.projectUid || item.projectUid===target.record.UID)).sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .flatMap(item => usable.find(entry => entry.name === item.account) ?? [])[0];
     return last ?? usable[0];
   };
   /** The project as one of its accounts runs conversations in it: the named one, or the one new conversations start with. */
   const chatProject = (id: string, accountName?: string): WorkspaceProject | undefined => {
-    const found = readWorkspace(workspace).projects.find(item => item.name === id);
+    const found = fleet.workspaceView().projects.find(item => item.name === id);
     const chosen = found && (accountName === undefined ? defaultAccount(found) : found.accounts.find(item => item.name === accountName && chatAccount(item)));
     return found && chosen ? projectAs(found, chosen.name) : undefined;
   };
@@ -302,16 +637,29 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!conversation.type && !conversation.account) own = target.accounts[0];
     return own && chatAccount(own) && (!conversation.type || own.type === conversation.type) ? own : undefined;
   };
+  const requireSite = (target:WorkspaceProject, binding?:Pick<Conversation,'projectUid'|'hostId'>) => {
+    const host=target.record.HOST??'local';
+    if (binding?.projectUid && binding.projectUid!==target.record.UID || binding?.hostId && binding.hostId!==host)
+      throw new HttpError(409,'项目已重建或执行机已变更，只能查看历史');
+    if (binding && !binding.hostId && host!=='local') throw new HttpError(409,'缺少原执行机绑定');
+    if (!host || target.accounts.some(a=>(a.record.HOST??'local')!==host)) throw new HttpError(409,'项目和账号的执行机不一致');
+    fleet.require(target);
+    return target;
+  };
   const conversationProject = (conversation: Conversation): WorkspaceProject => {
-    const found = readWorkspace(workspace).projects.find(item => item.name === conversation.projectId);
+    const found = fleet.workspaceView().projects.find(item => item.name === conversation.projectId);
     if (!found) throw new HttpError(404, 'Project not found');
+    if(!conversation.hostId && hostOf(found)!=='local') throw new HttpError(409,'原对话没有绑定到这台执行机');
+    requireSite(found,conversation);
     const own = conversationAccount(found, conversation);
     if (!own) throw new HttpError(409, '这个对话用的' + (conversation.account ? '账号 ' + conversation.account : ' ' + (conversation.type ?? '') + ' 账号') + '已经不在项目里，只能查看');
     return projectAs(found, own.name) as WorkspaceProject;
   };
   const runner = new TaskRunner(store, config.dockerPath, (id, accountName) =>
-    accountName === undefined ? readWorkspace(workspace).projects.find(item => item.name === id) : chatProject(id, accountName));
+    accountName === undefined ? fleet.workspaceView().projects.find(item => item.name === id) : chatProject(id, accountName));
   const helper = new HelperHost(workspace, config.dockerPath);
+  runner.execution=p=>hostOf(p)==='local'?runner.local:fleet.remote;
+  const checkContainer=(p:WorkspaceProject)=>hostOf(p)==='local'?assertContainer(config.dockerPath,p):fleet.call<void>(p,'check');
   runner.taskEnv = async (target, turn) => {
     const granted = await helper.grant(target, turn.id);
     if (granted.reason) console.error('Turn ' + turn.id + ' runs without the machine helper: ' + granted.reason);
@@ -319,7 +667,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /** Active turns of projects that may use the machine helper, or that still show one of its cards. */
   const machineTurns = (): Turn[] => {
-    const allowed = new Set(readWorkspace(workspace).projects.filter(item => projectHelperAccess(item) !== 'off').map(item => item.name));
+    const allowed = new Set(fleet.workspaceView().projects.filter(item => projectHelperAccess(item) !== 'off').map(item => item.name));
     return store.liveTurns().filter(turn => active(turn) && turn.origin === 'node' && (allowed.has(turn.projectId) || turn.permission?.id.startsWith(HELPER_CARD)));
   };
   const helperCard = (item: HelperPending): NonNullable<Turn['permission']> => {
@@ -340,13 +688,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     try {
       // A helper that does not answer has nothing waiting: its calls ended with it.
       const pending = await helper.pending() ?? [];
+      const remote=new Map<string,HelperPending[]>();
+      await Promise.all([...new Set(machineTurns().filter(t=>t.hostId && t.hostId!=='local').map(t=>t.projectId))].map(async name=>{
+        try {remote.set(name,await fleet.call(project(name),'helperPending',{},4000));} catch { /* leave existing card visible */ }
+      }));
       for (const turn of machineTurns()) {
-        const mine = pending.filter(item => item.task === turn.id);
+        const list=turn.hostId && turn.hostId!=='local'?remote.get(turn.projectId):pending;
+        if(!list) continue;
+        const mine = list.filter(item => item.task === turn.id);
         const shown = turn.permission?.id.startsWith(HELPER_CARD) ? turn.permission.id : '';
         if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; answered(turn, shown); store.saveTurn(turn); }
         // One card at a time: the worker's own approval, when there is one, is answered first.
         if (!turn.permission && mine[0]) {
           const card = helperCard(mine[0]);
+          if(turn.hostId && turn.hostId!=='local') Object.assign(card,{title:'在 '+fleet.info(turn.hostId).hostName+' 上运行命令'});
           // The same request shown again (after a restart) keeps the time it was first shown.
           const at = turn.asked?.[card.id] ?? new Date().toISOString();
           turn.asked = { ...turn.asked, [card.id]: at };
@@ -375,26 +730,28 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** The models the project's account lists (the composer's choice, and what 领航 checks a model against); none for an agent without a list. */
   const listModels = async (target: WorkspaceProject): Promise<readonly ModelChoice[]> => {
     const type = target.account.type;
+    if(hostOf(target)!=='local') return fleet.call(target,'models');
     if (type === 'dsh') return harnessModels(target.account);
     if (!MODEL_LISTS.has(type)) return [];
     const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : type === 'grok' ? grokModels : models;
     return cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target));
   };
   const project = (name: string): WorkspaceProject => {
-    const found = readWorkspace(workspace).projects.find(item => item.name === name);
+    const found = fleet.workspaceView().projects.find(item => item.name === name);
     if (!found) throw new HttpError(404, '项目不存在');
     return found;
   };
-  const account = (name: string) => {
-    const found = readWorkspace(workspace).accounts.find(item => item.name === name);
-    if (!found) throw new HttpError(404, '账号不存在');
-    return found;
-  };
   const turnsOf = (conversationId: string): Turn[] => store.turns(conversationId);
+  const sends = new SendLedger(config.stateDirectory);
   const followUps = new FollowUps(config.stateDirectory);
   const slashCommands = new SlashCommands(config.stateDirectory);
   runner.onCommands = (turn, commands) => { if (turn.account) slashCommands.save(turn.account, turn.projectId, commands); };
   const jobs = new Jobs(config.stateDirectory, config.dockerPath);
+  jobs.site=(p,action,data)=>{
+    const job=data.job as Job|undefined;
+    if(job) requireSite(p,job);
+    return fleet.call(p,'job',{action,data},90000);
+  };
   /** The workspace's one time zone (timezone.ts): 定时's clock, and the zone the Apps and the command line show times in. */
   const timeZone = (): string => workspaceTimeZone(loadConfig(workspace));
   /** What the Apps are told: the zone, the backend machine's own, and whether config.conf names one; `problem` when that name is unknown. */
@@ -464,13 +821,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const handedSince = own ? new Map<string, { at: string; id: string }>() : lead.handedSince();
     const waved = lead.waved();
     const origins = schedules.origins();
-    const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
+    const projects = new Map(fleet.workspaceView().projects.map(item => [item.name, item]));
     const followed = lead.follows();
     const links = own ? undefined : lead.taskLinks();
     const reminders = own ? new Map<string, string>() : lead.reminders();
     return store.conversations({ archived }).map(item => {
       const summary = summaries.get(item.id);
-      const owner = projects.get(item.projectId);
+      const current=projects.get(item.projectId);
+      const owner=current && (item.hostId??'local')===hostOf(current) && (!item.projectUid || item.projectUid===current.record.UID) ? current : undefined;
       // 轮到谁, one reading for every place that shows a conversation: `you` (the next move is the user's), `ai` (it is
       // working, or 领航 is dealing with what it stopped on), '' (at rest). `says`: what it waits for, in a few words.
       const stopped = summary?.attention ?? false;
@@ -483,7 +841,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // A turn that failed is the user's to look at, for a day: older ones are history.
         : status === 'failed' && !waved.has(item.id) && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
         : ['', ''];
-      return { id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
+      return { ...fleet.info(item.hostId??'local'),projectUid:item.projectUid,id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
         // The account its next turn runs as; '' when the project no longer holds one for it (it can only be read).
         account: (owner && conversationAccount(owner, item)?.name) ?? '',
         forkedFrom: item.fork ? { conversationId: item.fork.source_conversation_id, turnId: item.fork.source_task_id } : null,
@@ -617,13 +975,29 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   jobs.beforeRemove = async (job: Job): Promise<void> => {
     if (!job.owner) return;
     const target = project(job.projectId);
-    const worktree = join(target.path, relative(containerPath(''), job.directory + '/'));
     const sent = turnsOf(job.conversationId).filter(turn => turn.createdAt >= job.createdAt && turn.role !== 'review')
       .flatMap(turn => turnFiles(turn).sent.map(path => ({ path, turn: turn.id, conversation: job.conversationId })));
     if (!sent.length) return;
+    const remote=hostOf(target)!=='local';
+    const worktree=remote?mkdtempSync(join(config.stateDirectory,'archive-')):join(target.path,relative(containerPath(''),job.directory+'/'));
+    try {
+      if(remote){
+        const prefix='.coderfleet-work/'+identifier(job.id)+'/';
+        let remaining=200*1024*1024;
+        for(const path of new Set(sent.map(x=>x.path.replace(/^\/workspace\//,'').replace(/^\.\//,'')))) {
+          if(!path.startsWith(prefix)) continue;
+          const rel=path.slice(prefix.length);
+          if(!rel || rel.split(/[\\/]/).some(x=>x==='..'||!x)) throw new SiteError('归档文件路径无效');
+          const download=await fleet.call<Download>(target,'evidence',{job:job.id,path:rel});
+          await receive(fleet,hostOf(target),download,join(worktree,rel),Math.min(remaining,50*1024*1024));
+          remaining-=download.size;
+        }
+      }
     const result = archiveJob(archiveRoot(join(config.stateDirectory, 'lead')), { taskId: job.owner.taskId, job, worktree, sent,
       head: job.approved?.head ?? job.candidate?.head ?? '', tree: job.candidate?.tree ?? '' });
+    if(remote && result.skipped.some(x=>x.source.startsWith('.coderfleet-work/'+job.id+'/'))) throw new SiteError('交付归档未完成');
     lead.archivedFiles(job.owner.taskId, job, result);
+    } finally {if(remote) rmSync(worktree,{recursive:true,force:true});}
   };
   /**
    * A delivery job's candidate now, kept on the job when it changed (a decision made on the old one no longer holds:
@@ -712,10 +1086,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean; automaticMerge?: string; review?: string } = {}): Promise<Turn> => {
     const system = Boolean(by.role || by.review);
     const target = conversationProject(conversation);
-    try { await assertContainer(config.dockerPath, target); }
+    try { await checkContainer(target); }
     catch (error) { throw new HttpError(409, message(error)); }
-    try { retireBundledSkills(join(workspace, 'accounts', target.account.name), target.account.type); }
+    if(hostOf(target)==='local') try { retireBundledSkills(join(workspace, 'accounts', target.account.name), target.account.type); }
     catch (error) { console.error('Could not retire bundled skills:', message(error)); }
+    const remote=hostOf(target)!=='local';
+    const remoteModel=remote && target.account.type==='dsh'?await fleet.call<string>(target,'selectModel',{
+      model:input.model,previous:turnsOf(conversation.id).at(-1)?.requestedModel}):undefined;
+    const resumedFork=remote && conversation.fork && await fleet.call<boolean>(target,'transcript',{session:conversation.fork.target_session_id});
     // A look at whether its branch closed finishes first (`settleJob`).
     await settled(conversation.id);
     // Re-read after the await: the check and the save below run without yielding.
@@ -741,7 +1119,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const fork = conversation.fork;
     let forkAt: Turn['forkAt'];
     if (fork && !resume) {
-      if (transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
+      if (remote?resumedFork:transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
       else { resume = fork.source_session_id; forkAt = { sessionId: fork.target_session_id, messageId: fork.message_uuid }; }
     }
     const queueId = input.instruction?.queueId;
@@ -750,17 +1128,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const instruction = instructionFor(conversation, input, job) ?? { source: 'system' as const };
     const readOnly = instruction.readOnly || by.answer;
     if (readOnly && slash) throw new ObsoleteInstruction('只读分工不能通过斜杠命令执行');
+    requireSite(target,conversation);
     const turn: Turn = {
+      projectUid:target.record.UID, hostId:target.record.HOST??'local',
       instruction,
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: !EXPLICIT_ACCOUNTS.has(target.account.type) && (input.auto || Boolean(job)),
-      requestedModel: target.account.type === 'dsh' ? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
+      requestedModel: target.account.type === 'dsh' ? remoteModel ?? harnessSelection(target.account, input.model, turns.at(-1)?.requestedModel) :
         input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
-      status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
+      launchPending:false, status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
       ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.role ? { role: by.role } : by.review ? { role: 'review' as const } : {}),
     };
     store.createTurn(turn, target.path);
+    sends.record(turn.id,'turn');
     titles.observe(turn);
     if (turns.length === 0 && conversation.name === '新对话') {
       store.saveConversation({ ...conversation, name: fallbackTitle(input.text) });
@@ -778,18 +1159,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
 
   /** Starts the next follow-up of conversations whose turn has ended. */
-  let draining = false;
+  const draining = new Set<string>();
   const retryAt = new Map<string, number>();
   const drainFollowUps = async (): Promise<void> => {
-    if (draining) return;
-    draining = true;
-    try {
-      for (const conversationId of followUps.conversations()) {
+    await Promise.all(followUps.conversations().map(async conversationId=>{
+      if(draining.has(conversationId)) return;
+      draining.add(conversationId);
+      try {
         const conversation = store.conversation(conversationId);
-        if (!conversation) { for (const item of followUps.list(conversationId)) followUps.remove(conversationId, item.id); continue; }
-        if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued')) continue;
+        if (!conversation) { for (const item of followUps.list(conversationId)) followUps.remove(conversationId, item.id); return; }
+        if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued')) return;
         const next = followUps.list(conversationId)[0];
-        if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) continue;
+        if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) return;
         const instruction = { ...next.instruction ?? { source: 'legacy' as const }, queueId: next.id };
         try {
           if (!turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) {
@@ -798,11 +1179,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
             await startTurn(conversation, { ...next, instruction, sentAt: next.createdAt });
           }
         } catch (error) {
-          if (error instanceof HoldInstruction) continue;
+          if (error instanceof HoldInstruction) return;
           if (!(error instanceof ObsoleteInstruction)) {
             retryAt.set(next.id, Date.now());
             console.error('Follow-up not started:', conversationId, message(error));
-            continue;
+            return;
           }
           if (followUps.list(conversationId).some(entry => entry.id === next.id) && !turnsOf(conversationId).some(t => t.instruction?.queueId === next.id)) lead.relayEnded(conversationId, next.id, error.message);
         }
@@ -810,12 +1191,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         retryAt.delete(next.id);
         invalidate();
         turnFeed.change();
-      }
-    } finally { draining = false; }
+      } finally { draining.delete(conversationId); }
+    }));
   };
 
   const newConversation = (target: WorkspaceProject, name: string): Conversation => {
-    const conversation = { id: randomUUID().replaceAll('-', '').slice(0, 12), projectId: target.name, name: name.trim().slice(0, 100) || '新对话',
+    requireSite(target);
+    const conversation = { projectUid:target.record.UID, hostId:target.record.HOST??'local', id: randomUUID().replaceAll('-', '').slice(0, 12), projectId: target.name, name: name.trim().slice(0, 100) || '新对话',
       createdAt: new Date().toISOString(), account: target.account.name, type: target.account.type, project: target.path, nativeSessionId: '' };
     store.saveConversation(conversation);
     return conversation;
@@ -881,8 +1263,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
-    const sender = conversationProject(conversation).account;
-    const selected = sender.type === 'dsh' ? harnessSelection(sender, model, turnsOf(conversation.id).at(-1)?.requestedModel) : model;
+    const site = conversationProject(conversation);
+    const sender = site.account;
+    const previous = turnsOf(conversation.id).at(-1)?.requestedModel;
+    const selected = sender.type !== 'dsh' ? model : hostOf(site)==='local' ? harnessSelection(sender,model,previous)
+      : await fleet.call<string>(site,'selectModel',{model,previous});
     // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
     const effort = input.effort ?? '';
     if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
@@ -914,7 +1299,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // A slash command is never put into a running answer: it waits and runs as a turn of its own.
     if ((!instruction.readOnly || running.instruction?.readOnly) && !slash && running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
       try {
-        await runner.message(running, { text: prompt, images });
+        await runner.message(running, { text: prompt, images },sends.commandId());
+        sends.record(running.id,'message');
         titles.observeMessage(running, prompt, randomUUID());
         return { delivered: 'message', turn: publicTurn(running) };
       } catch (error) {
@@ -923,6 +1309,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     try {
       const followUp = followUps.add(conversation.id, message_);
+      sends.record(followUp.id,'queued');
       turnFeed.change();
       return { delivered: 'queued', followUp: publicFollowUp(followUp) };
     }
@@ -938,7 +1325,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!answer) throw new HttpError(400, 'Answer the question first');
       // Anything that is not one of the two ways to allow is a refusal.
       const decision = HELPER_ANSWERS.find(item => item.label === answer)?.decision ?? 'deny';
-      try { await helper.decide(key.slice(HELPER_CARD.length), decision); }
+      try {
+        const p=requireSite(project(turn.projectId),turn);
+        if(hostOf(p)==='local') await helper.decide(key.slice(HELPER_CARD.length),decision);
+        else await fleet.call(p,'helperDecide',{key:key.slice(HELPER_CARD.length),task:turn.id,decision});
+      }
       catch (error) { throw new HttpError(409, message(error)); }
       if (turn.permission?.id === key) delete turn.permission;
       answered(turn, key);
@@ -976,9 +1367,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * 领航's attachments for a message to a conversation: copied into its project as uploads (same name), so
    * the conversation gets them as files the user added there, previews and all.
    */
-  const handOver = (projectId: string, attachments: readonly string[]): string[] => {
+  const handOver = async (projectId: string, attachments: readonly string[]): Promise<string[]> => {
     const from = leadUploads(config.stateDirectory);
-    const into = join(project(projectId).path, '.coderfleet-uploads');
+    const target=requireSite(project(projectId));
+    if(hostOf(target)!=='local') {
+      const out=[];
+      for(const path of attached(attachments,LEAD_UPLOAD_PATH,from,'在领航里')){
+        const file=path.slice(LEAD_UPLOADS.length);
+        out.push(await transfer(fleet,target,randomBytes(8).toString('hex')+file.slice(16),join(from,file)));
+      }
+      return out;
+    }
+    const into = join(target.path, '.coderfleet-uploads');
     return attached(attachments, LEAD_UPLOAD_PATH, from, '在领航里').map(path => {
       const file = path.slice(LEAD_UPLOADS.length);
       mkdirSync(into, { recursive: true });
@@ -1005,7 +1405,79 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     refused: path => { try { assertProjectDirectory(workspace, path); return ''; } catch (error) { return message(error); } },
   });
   const lead: Lead = new Lead(config.stateDirectory, {
-    workspace: leadWorkspace,
+    workspace: {
+      async start() {
+        const all = fleet.workspaceView().projects;
+        const remote = all.filter(p => hostOf(p) !== 'local');
+        if (!remote.length) return leadWorkspace.start();
+        const local = await leadWorkspace.start().catch(error => {
+          const localError = message(error).slice(0, 200);
+          return { projects: [], localError, left: all.filter(p => hostOf(p) === 'local')
+            .map(p => ({ id: p.name, why: '本机工作间不可用（' + localError + '）' })) };
+        });
+        const projects = [...local.projects], left = [...local.left];
+        const bindings = new Map(all.map(p => [p.name, { hostId: hostOf(p), projectUid: p.record.UID }]));
+        const online = new Map<string, WorkspaceProject>();
+        for (const p of remote) {
+          try {
+            fleet.requireProject(p);
+            online.set(p.name, p);
+            projects.push(p.name);
+          } catch (error) {
+            left.push({ id: p.name, why: message(error) });
+          }
+        }
+        const query = async (id: string, relative: string, preview = false) => {
+          const p = online.get(id);
+          if (!p) throw new HttpError(409, '项目未绑定到在线执行机');
+          fleet.requireProject(p);
+          const route = 'projects/' + id + '/files' + (preview ? '/preview' : '');
+          const result = await fleet.site(hostOf(p), 'owner', 'GET', route + '?lead=1&path=' + encodeURIComponent(relative), { projectUid: p.record.UID });
+          fleet.requireProject(p);
+          return result;
+        };
+        const files: NonNullable<WorkspaceState['files']> = {
+          async list(id, relative) {
+            const entries = await query(id, relative);
+            if (!Array.isArray(entries)) throw new HttpError(502, '执行机未返回目录');
+            return entries as FileEntry[];
+          },
+          async read(id, relative) {
+            // Older agents also expose the canonical parent in the listing and the
+            // resolved basename in the preview. Validate both before using content.
+            const dir = posix.dirname(relative);
+            const name = posix.basename(relative);
+            const entry = (await files.list(id, dir === '.' ? '' : dir)).find(item => item.name === name);
+            if (!entry) throw new HttpError(404, '项目文件列表中没有这个文件');
+            if (entry.path !== relative) throw new HttpError(403, '领航不读取链接目录');
+            if (entry.isDir) throw new HttpError(400, '这是目录，请用 ls');
+            // Preserve the room's larger file limit and existing image handling.
+            if (entry.size === null || entry.size > REMOTE_TEXT_LIMIT || /\.(?:png|gif|jpe?g|webp|bmp)$/i.test(name)) return undefined;
+            const preview = record(await query(id, relative, true));
+            if (preview.name !== name) throw new HttpError(403, '领航不读取链接文件');
+            if (preview.kind !== 'text' || typeof preview.content !== 'string' || preview.content.includes('\0'))
+              throw new HttpError(415, '不能按文本读取此文件');
+            if (preview.truncated || preview.size !== entry.size || Buffer.byteLength(preview.content) !== entry.size)
+              throw new HttpError(409, '文件已变化或文本不完整，请重新读取');
+            return Buffer.from(preview.content);
+          },
+        };
+        return { ...local, projects, left, remote: remote.map(p => p.name), files, bindings };
+      },
+      async exec(command,options={}){
+        const source=options.sourcePath||options.cwd||'';
+        const name = workspaceProject(source);
+        if(!name) return leadWorkspace.exec(command,options);
+        const p=requireSite(project(name), options.binding);
+        if(hostOf(p)==='local') return leadWorkspace.exec(command,options);
+        if(options.signal?.aborted) return {exitCode:null,stopped:'aborted'};
+        const reply=await fleet.call<{result:import('./lead-workspace.js').WorkspaceResult;out:string;err:string}>(p,'room',
+          {command,cwd:options.cwd,timeoutMs:options.timeoutMs},(options.timeoutMs??60000)+20000);
+        if(reply.out) options.onData?.(Buffer.from(reply.out,'base64'));
+        if(reply.err) (options.onError??options.onData)?.(Buffer.from(reply.err,'base64'));
+        return reply.result;
+      },
+    },
     // The workspace's time zone: a day of 领航's spending is a day there, and 简报时间 and its alarms go by that clock.
     timeZone: zoneOr,
     // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
@@ -1013,11 +1485,33 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {
-      accounts: () => readWorkspace(workspace).accounts.filter(chatAccount).map(item => ({ name: item.name, type: item.type, proxy: item.proxy })),
-      plan: input => planProject(workspace, input),
+      accounts: () => fleet.workspaceView().accounts.filter(chatAccount).map(item => ({
+        name: item.name, type: item.type, proxy: item.proxy,
+        remoteHost: hostOf(item) === 'local' ? undefined : fleet.info(hostOf(item)).hostName,
+      })),
+      plan: input => {
+        const all=fleet.workspaceView();
+        const host=all.accounts.find(a=>a.name===input.accounts[0])?.record.HOST??'local';
+        if(all.projects.some(p=>p.name.toLowerCase()===input.name.trim().toLowerCase())) throw new WorkspaceError('项目 '+input.name+' 已存在');
+        return host==='local'?planProject(workspace,input):fleet.plan(host,input).then(plan=>({...plan,hostId:host,hostName:fleet.info(host).hostName}));
+      },
       // Starts at once (what refuses to start throws here, before anything is made); the promise is the outcome. A directory
       // already there whose container did not start is listed all the same: that is a warning, not a failure.
       create: (plan: ProjectPlan) => {
+        if(plan.hostId && plan.hostId!=='local'){
+          const id=plan.hostId;
+          return (async()=>{
+            const result=record(await fleet.site(id,'owner','POST','projects',{...plan}));
+            let op=record(result.operation);
+            while(op.status==='running'){
+              await new Promise(done=>setTimeout(done,300));
+              op=record(await fleet.site(id,'owner','GET','operations/'+identifier(op.id)));
+            }
+            if(op.status==='failed') throw new SiteError(text(op.error)||'执行机创建项目失败');
+            return '';
+          })();
+        }
+        if(fleet.enabled) fleet.reserve('projects',plan.name,'local');
         const operation: Operation | undefined = lifecycle.createProject(plan);
         return (async () => {
           while (operation?.status === 'running') await new Promise(done => setTimeout(done, 300));
@@ -1069,7 +1563,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const checkout = jobs.get(id);
       if (part?.environment && (!checkout || !jobOpen(checkout) || checkout.id !== part.environment.id))
         throw new LeadError('任务的独立工作目录已关闭，请重新安排开发');
-      const images = handOver(conversation.projectId, attachments);
+      const images = await handOver(conversation.projectId, attachments);
       const sent = await sendMessage(conversation, { prompt: words, source, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false, answer: part?.answerOnly });
       return sent.delivered === 'queued'
         ? { turnId: '', followUp: { id: sent.followUp.id, createdAt: sent.followUp.createdAt } }
@@ -1118,7 +1612,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const fresh = await candidateNow(job, target, binding);
         if (fresh.landing.files.length || fresh.pending.length) throw new StaleDelivery('它现在有要入库的改动了：这次确认作废，要重新核对');
       }
-      try { await assertContainer(config.dockerPath, target); }
+      try { await checkContainer(target); }
       catch (error) { throw new LeadError(message(error)); }
       if (!lead.deliveryCurrent(job, binding.revision, 'close')) throw new StaleDelivery('任务已停止或交付要求已变，原决定作废');
       const closed = await jobCall(() => jobs.close(target, job));
@@ -1133,16 +1627,28 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
     // Behind the gate of the App's file panel and a phone's CF_SEND download: inside the directory, symlinks included. What a
     // 做完为止 turn sent is in its worktree; uploads are the project's own (the worktree links to them).
-    file: (id, path) => {
-      const root = project(leadConversation(id).projectId).path;
+    file: async (id, path) => {
+      const p=conversationProject(leadConversation(id));
       const job = jobs.get(id);
+      if(hostOf(p)!=='local') {
+        const dir=mkdtempSync(join(config.stateDirectory,'lead-read-'));
+        const dispose=()=>rmSync(dir,{recursive:true,force:true});
+        try {
+          const download=await fleet.call<Download>(p,'namedFile',{path,job:job && jobOpen(job) && !path.startsWith('.coderfleet-uploads/')?job.id:undefined});
+          const name=join(dir,'file');
+          await receive(fleet,hostOf(p),download,name,50*1024*1024);
+          return {path:name,dispose};
+        } catch(error){dispose();throw error;}
+      }
+      const root = p.path;
       const where = job && jobOpen(job) && !path.startsWith('.coderfleet-uploads/') ? join(root, relative(containerPath(''), job.directory)) : root;
       const { target } = resolveInside(where, path);
       if (!statSync(target).isFile()) throw new LeadError('不是文件');
       return target;
     },
-    projects: () => readWorkspace(workspace).projects.map(item => ({
-      id: item.name, aliases: projectAliases(item.path, item.name, item.record), defaultAccount: defaultAccount(item)?.name ?? '',
+    projects: () => fleet.workspaceView().projects.map(item => ({
+      execution: fleet.info(hostOf(item)),
+      id: item.name, aliases: hostOf(item)==='local'?projectAliases(item.path, item.name, item.record):fleet.aliases(item), defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
     dispatchRules: () => readDispatch(workspace),
@@ -1165,7 +1671,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (mode.job && !mode.reuse && !support.supported) throw new LeadError('无法隔离开发，未改动项目目录：' + support.reason);
       if (lead.taskPaused(mode.taskId)) throw new LeadError('任务已暂停');
       const job = support.supported;
-      const images = handOver(target.name, attachments);
+      const images = await handOver(target.name, attachments);
       // Named as any new conversation is until its title is written, not with the whole work (it is the first message, whole).
       const conversation = newConversation(target, fallbackTitle(words));
       try {
@@ -1248,7 +1754,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * the first download of the relay's image (slow links take longer, and it is progressing, not stuck).
    */
   const containerFor = async (target: WorkspaceProject): Promise<void> => {
-    try { await assertContainer(config.dockerPath, target); return; } catch { /* started below */ }
+    requireSite(target);
+    if(hostOf(target)!=='local') return fleet.call(target,'ensure',{},200000);
+    try { await checkContainer(target); return; } catch { /* started below */ }
     const operation = lifecycle.startProject(target.name);
     let deadline = Date.now() + 180_000;
     while (operation.status === 'running' && Date.now() < deadline) {
@@ -1256,23 +1764,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (lifecycle.relayPulling()) deadline += 500;
     }
     if (operation.status !== 'succeeded') throw new Error('容器没有启动起来' + (operation.error ? '：' + operation.error : ''));
-    await assertContainer(config.dockerPath, target);
+    await checkContainer(target);
   };
   /**
    * The project as the schedule's account runs in it. A schedule written before it kept an account runs as the account the project
    * used last (and says so); one whose account is not in the project any more does not run on another.
    */
-  const scheduleTarget = (item: Pick<Schedule, 'projectId' | 'account' | 'conversationId'>): WorkspaceProject => {
+  const scheduleTarget = (item: Pick<Schedule, 'hostId' | 'projectUid' | 'projectId' | 'account' | 'conversationId'>): WorkspaceProject => {
     if (item.conversationId) {
       const conversation = store.conversation(item.conversationId);
       if (!conversation) throw new Error('它接着的对话已经不在了');
       return conversationProject(conversation);
     }
-    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    const found = fleet.workspaceView().projects.find(entry => entry.name === item.projectId);
     if (!found) throw new Error('项目 ' + item.projectId + ' 不存在了');
     const target = chatProject(item.projectId, item.account || undefined);
     if (!target) throw new Error(item.account ? '账号 ' + item.account + ' 已经不在项目 ' + item.projectId + ' 里（或不能对话），没换别的账号跑；去编辑这个定时选一个账号' : '项目 ' + item.projectId + ' 里没有能对话的账号');
-    return target;
+    if (!item.hostId && hostOf(target)!=='local') throw new HttpError(409,'定时没有绑定到这个项目');
+    return requireSite(target,item);
   };
   /**
    * Its 先检查, when it has one, for the run claimed as `at`: true when the run goes on (exit 0). Otherwise the run is
@@ -1282,7 +1791,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!item.check) return true;
     let outcome;
     try {
-      outcome = await checks.run(item.id, { command: item.check, container: target.container, relay: target.account.proxy !== 'off', projectPath: target.path, platform: loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64' });
+      outcome = hostOf(target)!=='local'?await fleet.call<Awaited<ReturnType<typeof checks.run>>>(target,'schedule',{id:item.id,command:item.check},200000):await checks.run(item.id, { command: item.check, container: target.container, relay: target.account.proxy !== 'off', projectPath: target.path, platform: loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64' });
     } catch (error) {
       const note = message(error).startsWith('检查出错') ? message(error) : '检查出错：' + message(error);
       schedules.finish(item.id, at, { result: 'failed', note });
@@ -1351,6 +1860,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         await startTurn(conversation, message_);
         schedules.finish(item.id, at, { result: 'started', conversationId: conversation.id });
       } catch (error) {
+        if (hostOf(target)!=='local' || error instanceof Uncertain) throw error;
         console.error('Schedule queued on its conversation:', item.id, message(error));
         followUps.add(conversation.id, message_);
         schedules.finish(item.id, at, { result: 'started', conversationId: conversation.id, queued: true });
@@ -1377,7 +1887,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /** What the user confirms for `item`: one reading for 领航's card, both Apps' sheets and the command line. */
   const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job'> & { check?: string; enabled?: boolean; nextAt?: string; conversationId?: string }): string[] => {
-    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    const found = fleet.workspaceView().projects.find(entry => entry.name === item.projectId);
     const account = item.account ? found?.accounts.find(entry => entry.name === item.account && chatAccount(entry)) : undefined;
     // A zone config.conf names that nobody knows: the list still shows (its problem is reported elsewhere), without a next time.
     let zone = '';
@@ -1403,7 +1913,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       ...(item.conversationId ? { conversationName: on?.name ?? '', ...(on ? {} : { conversationGone: true }) } : {}),
       ...(item.rule.kind === 'once' ? { atLocal: localReading(new Date(item.rule.at), zoneOr()) } : {}),
     };
-    return { ...rest, ...extra, name: scheduleName(item), label: labelOf(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
+    return { ...rest, ...extra, ...fleet.info(item.hostId??'local'), name: scheduleName(item), label: labelOf(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
       ...(all ? { runs: runs.map(run => runView(run, item.id)).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {
@@ -1415,7 +1925,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const scheduleInput = (input: Record<string, unknown>): SchedulePatch => {
     const result: { -readonly [key in keyof SchedulePatch]: SchedulePatch[key] } = {};
     if (input.projectId !== undefined) {
-      const found = readWorkspace(workspace).projects.find(entry => entry.name === text(input.projectId));
+      const found = fleet.workspaceView().projects.find(entry => entry.name === text(input.projectId));
       if (!found || !defaultAccount(found)) throw new HttpError(404, '项目不存在或不支持对话');
       result.projectId = found.name;
     }
@@ -1451,7 +1961,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /** A schedule as it would be: its account a chat account of its project (named, or the project's usual one for a new schedule). */
   const checkedScope = <T extends Pick<Schedule, 'projectId' | 'account'>>(item: T, fresh: boolean): T => {
-    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    const found = fleet.workspaceView().projects.find(entry => entry.name === item.projectId);
     if (!found) throw new HttpError(404, '项目不存在或不支持对话');
     if (!item.account) {
       // Only a new schedule picks one: an old one without an account keeps running as before until the user names one.
@@ -1502,12 +2012,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const plan = planSchedule(change);
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
+    if(change.action==='change' && next.hostId==='history' && next.enabled && next.projectId===scheduleOf(change.id).projectId)
+      throw new HttpError(409,'迁入的定时需先核对目标项目，原对话定时需重新创建');
+    const bind = () => {
+      const target=project(next.projectId);
+      return {hostId:hostOf(target),projectUid:target.record.UID};
+    };
     if (change.action === 'create') {
-      const made = schedules.create({ title: next.title, conversationId: next.conversationId, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job });
+      const made = schedules.create({ ...bind(), title: next.title, conversationId: next.conversationId, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job });
       const where = made.conversationId ? '接着对话「' + (store.conversation(made.conversationId)?.name ?? made.conversationId) + '」' : '项目 ' + made.projectId + '，账号 ' + made.account;
       return '建好了定时「' + scheduleName(made) + '」：' + labelOf(made.rule) + (made.rule.kind === 'once' ? '' : '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone())) + '，' + where;
     }
-    const changed = schedules.change(change.id, plan.patch as SchedulePatch);
+    const changed = schedules.change(change.id, {...plan.patch, ...(plan.patch?.projectId && plan.patch.projectId!==scheduleOf(change.id).projectId?bind():{})});
     if (!changed) throw new HttpError(404, '这个定时不存在');
     return '改好了定时「' + scheduleName(changed) + '」：' + labelOf(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
   };
@@ -1574,14 +2090,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return (closed.state === 'merged' ? '分支已关：改动已经在 ' + closed.mergedInto + ' 里' : '分支已丢掉') + '，工作目录 ' + job.directory + ' 和分支 ' + job.branch
       + ' 已删除。接下来这个对话回到 ' + containerPath('').replace(/\/$/, '') + ' 里做。';
   };
+  const receipts=join(config.stateDirectory,'dispatch','tools');
   runner.onToolCall = (turn, call) => {
+    if (!call.expiresAt || !/^[a-zA-Z0-9_-]{1,96}$/.test(call.id)) return;
+    const expires=call.expiresAt;
+    const receipt=join(receipts,identifier(turn.id)+'-'+call.id+'.json');
+    mkdirSync(receipts,{recursive:true,mode:0o700});
+    if (existsSync(receipt)) return;
+    atomicJSON(receipt,{state:'pending',expires},true);
     void (async () => {
+      if (!await runner.waiting(turn,call.id) || !active(turn) || Date.now()>=expires) return;
+      atomicJSON(receipt,{state:'executing',expires});
       let answer: { text: string; error: boolean };
       try { answer = { text: await agentToolCall(turn, call.name, call.input), error: false }; }
       catch (error) { answer = { text: message(error), error: true }; }
-      try { runner.answerTool(turn, call.id, answer); }
+      atomicJSON(receipt,{state:'completed',expires,answer});
+      try { await runner.answerTool(turn, call.id, answer); }
       catch (error) { console.error('Tool answer not delivered:', turn.id, message(error)); }
-    })();
+    })().catch(error=>console.error('Tool call unavailable:',message(error)));
   };
   /** A request's create or change: refused unless `confirmed` where the user's confirmation is needed (`planSchedule`). */
   const confirmedChange = (change: ScheduleChange, input: Record<string, unknown>): void => {
@@ -1591,10 +2117,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
   };
 
-  const uploads = (projectId: string, value: unknown): string[] => attached(value, UPLOAD_PATH, join(project(projectId).path, '.coderfleet-uploads'), '这个项目里');
+  const uploads = async (conversation:Conversation,value:unknown)=>{
+    const p=conversationProject(conversation);
+    const remote=hostOf(p)!=='local';
+    const paths=attached(value,UPLOAD_PATH,remote?'':join(p.path,'.coderfleet-uploads'),'这个项目里');
+    if(remote&&paths.length) await fleet.call(p,'attachments',{files:paths.map(x=>x.split('/').pop())});
+    return paths;
+  };
   const leadAttachments = (value: unknown): string[] => attached(value, LEAD_UPLOAD_PATH, leadUploads(config.stateDirectory), '在领航里');
 
+  const localRoutes=siteRoutes(workspace,lifecycle,terminals,browsers,usage,helper,()=>store.liveTurns(),defaultAccount,()=>{void leadWorkspace.remove();});
   const routes: [string, RegExp, Handler][] = [
+    ...localRoutes,
+    ['GET',/^sends\/([\w-]+)$/,async(request,[id])=>sends.get((request as AuthedRequest).device?.id??'owner',identifier(id))],
+    ['GET',/^hosts\/([\w-]+)\/requests$/,async(request,[id])=>fleet.requests(identifier(id),(request as AuthedRequest).device?.id??'owner')],
+    ['GET',/^hosts$/,async()=>Promise.all(fleet.list().map(async h=>h.id==='local'?{...h,docker:await lifecycle.dockerAvailable()}:h))],
+    ['POST',/^hosts\/invites$/,async request=>fleet.invite((await body(request)).name)],
+    ['PATCH',/^hosts\/([\w-]+)$/,async(request,[id])=>fleet.rename(identifier(id),(await body(request)).name)],
+    ['DELETE',/^hosts\/([\w-]+)$/,async(_request,[id],url)=>fleet.revoke(identifier(id),url.searchParams.get('force')==='true')],
     ['GET', /^health$/, async () => ({ service: 'coderfleet-node', version: 1, build: VERSION, buildId: BUILD_ID, pid: process.pid,
       ...(process.env.CODERFLEET_MANAGED==='1' ? {supervised:process.connected} : {}) })],
     ['POST', /^shutdown$/, async () => {
@@ -1609,11 +2149,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const docker = await lifecycle.dockerAvailable();
       if (Date.now() - python.checked > 10_000) python = { checked: Date.now(), value: await findPythonService(workspace) };
       return {
-        workspace, initialized, docker, image: docker ? await lifecycle.image() : undefined,
+        workspace, initialized, docker, hosts:fleet.list(), image: docker ? await lifecycle.image() : undefined,
         backend: { build: VERSION, buildId: BUILD_ID, pid: process.pid, host: config.host, port: config.port },
         python: python.value ?? null,
         accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper }) => ({ id, label, envAuth, apiKeyEnv, envHint, chat, machineHelper })),
-        operations: lifecycle.recent(),
+        operations: [...lifecycle.recent(),...fleet.recent()],
         timeZone: timeZoneView(), containerLocales: CONTAINER_LOCALES,
       };
     }],
@@ -1646,12 +2186,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^updates\/check$/, async () => { await updates.check(); return updates.view(); }],
     ['GET', /^lead-notifications$/, async () => notifications.view()],
     ['PUT', /^lead-notifications$/, async request => notifications.save(await body(request))],
-    ['GET', /^settings$/, async () => readSettings(workspace)],
-    ['PUT', /^settings$/, async request => {
-      const input = await body(request);
-      writeSettings(workspace, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, text(value).trim()])));
-      return readSettings(workspace);
-    }],
     // 派活选模型: the order of account types new work goes to, and each type's model per 难度 (conf.ts DispatchRules).
     ['GET', /^dispatch-rules$/, async () => readDispatch(workspace)],
     ['PUT', /^dispatch-rules$/, async request => {
@@ -1666,7 +2200,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // What 派活选模型 can be set to: each account type the workspace has, whether its agent takes a model, and the models it
     // lists (asked of the first project holding such an account that answers; none: a name is typed, `problem` says why).
     ['GET', /^dispatch-rules\/choices$/, async () => {
-      const { accounts, projects } = readWorkspace(workspace);
+      const { accounts, projects } = fleet.workspaceView();
       return Promise.all([...new Set(accounts.filter(chatAccount).map(item => item.type))].map(async type => {
         const base = { id: type, label: accountType(type).label, takes: takesModel(type) };
         if (!base.takes || !MODEL_LISTS.has(type)) return { ...base, models: null };
@@ -1690,205 +2224,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       for (const use of Object.keys(MODEL_USES) as ModelUse[]) if (use in input) setModelUse(workspace, use, text(input[use]).trim());
       return modelsView();
     }],
-    ['POST', /^image\/build$/, async () => lifecycle.build()],
-    ['POST', /^image\/pull$/, async () => lifecycle.pull()],
-    // The relay's (gost's) image on this backend's Docker host: 设置 → 高级 → Relay. Not for a phone (not in DEVICE_ROUTES).
-    ['GET', /^relay\/image$/, async () => lifecycle.relayImage()],
-    ['POST', /^relay\/image\/pull$/, async () => lifecycle.pullRelay()],
-    // Background operations (image builds, container starts…) without their logs, newest first.
-    ['GET', /^operations$/, async () => lifecycle.recent()],
-    ['GET', /^operations\/([\w-]+)$/, async (_request, [id]) => {
-      const operation = lifecycle.operation(id as string);
-      if (!operation) throw new HttpError(404, '操作不存在');
-      return operation;
-    }],
-
-    // Accounts
-    ['GET', /^accounts$/, async () => {
-      const { accounts, projects } = readWorkspace(workspace);
-      return accounts.map(item => {
-        return {
-          name: item.name, type: item.type, typeLabel: accountType(item.type).label, auth: item.auth, proxy: item.proxy, runtime: item.runtime,
-          projects: projects.filter(entry => entry.accounts.some(held => held.name === item.name)).map(entry => entry.name),
-          ...(item.type === 'dsh' ? catalog(item) : {}),
-          apiKeyEnv: accountType(item.type).apiKeyEnv, envKeys: envKeys(item), hasLogin: hasLogin(item),
-          // null: this kind of account has no subscription windows to show.
-          usage: usageSupported(item) ? usage.cached(item.name) ?? {} : null,
-        };
-      });
-    }],
-    ['POST', /^accounts$/, async request => {
-      const input = await body(request);
-      const created = addAccount(workspace, {
-        name: text(input.name).trim(), type: text(input.type), auth: input.auth === 'env' ? 'env' : 'login', proxy: input.proxy === 'off' ? 'off' : 'relay',
-      }, Object.fromEntries(Object.entries(record(input.env)).map(([key, value]) => [key, text(value)])), input.provider === undefined ? undefined : record(input.provider));
-      return { name: created.name };
-    }],
-    ['DELETE', /^accounts\/([\w-]+)$/, async (_request, [name]) => { removeAccount(workspace, name as string); return { removed: true }; }],
-    ['PUT', /^accounts\/([\w-]+)\/env$/, async (request, [name]) => {
-      const input = await body(request);
-      updateEnv(account(name as string), Object.fromEntries(Object.entries(record(input.values)).map(([key, value]) => [key, text(value)])));
-      return { envKeys: envKeys(account(name as string)) };
-    }],
-    ['POST', /^accounts\/([\w-]+)\/providers$/, async (request, [name]) => {
-      const input = await body(request);
-      const item = account(name as string);
-      saveProvider(item, input);
-      return catalog(item);
-    }],
-    ['PUT', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (request, [name, id]) => {
-      const input = await body(request);
-      const item = account(name as string);
-      if (id === 'default') setDefaultProvider(item, text(input.id));
-      else saveProvider(item, input, id);
-      return catalog(item);
-    }],
-    ['DELETE', /^accounts\/([\w-]+)\/providers\/([\w-]+)$/, async (_request, [name, id]) => {
-      const item = account(name as string);
-      removeProvider(item, id as string);
-      return catalog(item);
-    }],
-    ['POST', /^accounts\/([\w-]+)\/usage$/, async (_request, [name]) => {
-      const item = account(name as string);
-      if (!usageSupported(item)) throw new HttpError(400, '只有登录的 Claude Code、Codex 和 Antigravity 账号有套餐额度');
-      try { return await usage.refresh(item, readWorkspace(workspace).projects); } catch (error) {
-        if (error instanceof NoContainerError) throw new HttpError(409, '先启动这个账号的一个项目，额度要从它的容器里查询');
-        throw error;
-      }
-    }],
-    ['POST', /^accounts\/([\w-]+)\/login$/, async (request, [name]) => {
-      const [cols, rows] = size(await body(request));
-      return { terminalId: await terminals.login(account(name as string), cols, rows) };
-    }],
-
-    // Projects and containers
-    ['GET', /^project-directories$/, async (_request, _params, url) => projectDirectories(workspace, url.searchParams.get('path') ?? '')],
-    ['GET', /^projects$/, async () => {
-      const { projects } = readWorkspace(workspace);
-      let containers = new Map<string, { state: string }>();
-      try { containers = await lifecycle.containers(); } catch { /* Docker unavailable: states stay unknown */ }
-      // Only what stays the same between polls: Docker's status text ("Up 5 minutes") changes by itself
-      // and would make every client redraw its page each time it asks.
-      return projects.map(item => ({
-        id: item.name, name: item.name, account: item.account.name, type: item.account.type, typeLabel: accountType(item.account.type).label,
-        path: item.path, active: item.active, runtime: item.account.runtime, container: item.container,
-        state: containers.get(item.container)?.state ?? 'missing', mounts: projectMountSpecs(item), helper: projectHelperAccess(item), image: projectImage(item), mergeBranch: projectMergeBranch(item),
-        chat: item.accounts.some(chatAccount),
-        // Every account in the container, the first being `account`; `defaultAccount`: the one a new conversation starts with.
-        accounts: item.accounts.map(entry => ({ name: entry.name, type: entry.type, typeLabel: accountType(entry.type).label, chat: chatAccount(entry),
-          signedIn: entry.type === 'dsh' ? harnessModels(entry).length > 0 : entry.auth === 'env' ? envKeys(entry).length > 0 : hasLogin(entry), used: usedMost(entry) })),
-        defaultAccount: defaultAccount(item)?.name ?? '',
-      }));
-    }],
-    ['POST', /^projects$/, async request => {
-      const input = await body(request);
-      // `accounts`: the first names the container. `account` alone is the older form of the same request.
-      const accounts = Array.isArray(input.accounts) ? input.accounts.map(item => text(item)) : [text(input.account)];
-      // `mode`: existing (default) | clone (`url`) | init (`commit`); project-create.ts checks it all before anything changes.
-      const plan = planProject(workspace, { name: text(input.name), accounts, mode: (text(input.mode) || 'existing') as CreateMode, path: text(input.path), url: text(input.url),
-        commit: input.commit === true, start: input.start !== false });
-      const operation = lifecycle.createProject(plan);
-      return operation ? { name: plan.name, operation } : { name: plan.name };
-    }],
-    ['DELETE', /^projects\/([\w-]+)$/, async (_request, [name]) => {
-      if (store.liveTurns().some(turn => turn.projectId === name && active(turn))) throw new HttpError(409, '项目里还有正在运行的对话');
-      return lifecycle.removeProject(name as string);
-    }],
-    ['POST', /^projects\/([\w-]+)\/(start|stop|restart)$/, async (_request, [name, action]) => {
-      if (action === 'start') return lifecycle.startProject(name as string);
-      if (action === 'stop') return lifecycle.stopProject(name as string);
-      return lifecycle.restartProject(name as string);
-    }],
-    // Every container at once. Main token only (not in DEVICE_ROUTES).
-    ['POST', /^containers\/(start|stop|restart)$/, async (_request, [action]) => {
-      if (action === 'start') return lifecycle.startAll();
-      // 领航's 工作间 goes with them; it is made again when 领航 next needs it.
-      void leadWorkspace.remove();
-      if (action === 'stop') return lifecycle.stopAll();
-      return lifecycle.restartAll();
-    }],
-    ['POST', /^projects\/([\w-]+)\/(enable|disable)$/, async (_request, [name, action]) => {
-      project(name as string);
-      setProjectActive(workspace, name as string, action === 'enable');
-      return { active: action === 'enable' };
-    }],
-    // The project's accounts in selection order. Changes apply when the container is recreated.
-    // An account whose conversation is running cannot be taken out.
-    ['PUT', /^projects\/([\w-]+)\/accounts$/, async (request, [name]) => {
-      const target = project(name as string);
-      const input = (await body(request)).accounts;
-      const names = (Array.isArray(input) ? input : []).map(item => text(item));
-      const busy = store.liveTurns().find(turn => turn.projectId === target.name && active(turn) && turn.account && !names.includes(turn.account));
-      if (busy) throw new HttpError(409, '账号 ' + busy.account + ' 还有正在运行的对话，等它结束再去掉');
-      setProjectAccounts(workspace, target.name, names);
-      return { accounts: names };
-    }],
-    // Extra host directories in the project's container (EXTRA_MOUNTS); they apply when it is recreated.
-    ['PUT', /^projects\/([\w-]+)\/mounts$/, async (request, [name]) => {
-      const target = project(name as string);
-      const input = (await body(request)).mounts;
-      const specs = (Array.isArray(input) ? input : []).map(item => text(item).trim()).filter(Boolean);
-      projectMounts(target.name, specs.join(','), target.accounts.map(item => accountType(item.type).authDir));
-      setProjectMounts(workspace, target.name, specs);
-      return { mounts: specs };
-    }],
-    // The project's own image (IMAGE) and the Dockerfile it is built from; main token only. `image` is '' on the shared one.
-    ['GET', /^projects\/([\w-]+)\/image$/, async (_request, [name]) => {
-      const target = project(name as string);
-      const image = projectImage(target);
-      const shared = (await lifecycle.image()).name;
-      return { image, shared, suggested: defaultProjectImage(target.name), exists: await lifecycle.imageExists(image || shared), dockerfile: readProjectDockerfile(workspace, target.name) };
-    }],
-    // Either field alone changes just that one. A new image applies when the container is recreated.
-    ['PUT', /^projects\/([\w-]+)\/image$/, async (request, [name]) => {
-      const target = project(name as string);
-      const input = await body(request);
-      if (typeof input.image === 'string') setProjectImage(workspace, target.name, input.image.trim());
-      if (typeof input.dockerfile === 'string') writeProjectDockerfile(workspace, target.name, input.dockerfile);
-      return { image: projectImage(project(target.name)), dockerfile: readProjectDockerfile(workspace, target.name) };
-    }],
-    ['POST', /^projects\/([\w-]+)\/image\/build$/, async (_request, [name]) => lifecycle.buildProject(project(name as string).name)],
-    // What the project's tasks may do on this machine through the helper (HELPER_ACCESS); applies to tasks started afterwards.
-    ['PUT', /^projects\/([\w-]+)\/helper$/, async (request, [name]) => {
-      const target = project(name as string);
-      const access = text((await body(request)).access);
-      if (access === 'gui') throw new HttpError(400, '图形界面操作还没有做，现在只能选 off 或 command');
-      setProjectHelper(workspace, target.name, access);
-      // Turned off: running tasks lose their access now, not when they end.
-      if (access === 'off') for (const turn of store.liveTurns()) if (turn.projectId === target.name && active(turn)) await helper.revoke(turn.id);
-      return { helper: access };
-    }],
-    // 统一交付: the project's default integration branch (MERGE_BRANCH), where 领航's branch work goes when no target is named.
-    ['PUT', /^projects\/([\w-]+)\/merge-branch$/, async (request, [name]) => {
-      const target = project(name as string);
-      const branch = text((await body(request)).branch).trim();
-      try { setProjectMergeBranch(workspace, target.name, branch); } catch (error) { throw new HttpError(400, message(error)); }
-      return { mergeBranch: branch };
-    }],
-    // The machine helper: main token only (none of these is in DEVICE_ROUTES).
-    ['GET', /^helper$/, () => helper.status()],
-    ['POST', /^helper\/(install|start|stop|upgrade)$/, async (_request, [action]) => {
-      if (action === 'install') { await helper.install(); await helper.start(); }
-      else if (action === 'start') await helper.start();
-      else if (action === 'stop') await helper.stop();
-      else await helper.upgrade();
-      return helper.status();
-    }],
-    ['POST', /^helper\/restart-relay$/, async () => lifecycle.restartRelay()],
-    ['GET', /^helper\/policy$/, () => helper.policy()],
-    ['POST', /^helper\/policy$/, async request => helper.changePolicy(await body(request))],
-    ['GET', /^helper\/audit$/, (_request, _params, url) => helper.audit(Math.min(Math.max(Number(url.searchParams.get('n')) || 50, 1), 1000))],
-    ['POST', /^projects\/([\w-]+)\/browser$/, async (_request, [name]) => browsers.open(project(name as string))],
-    ['GET', /^browsers\/([\w-]+)$/, async (_request, [id], url) => browsers.session(id as string).read(Number(url.searchParams.get('offset')))],
-    ['POST', /^browsers\/([\w-]+)$/, async (request, [id]) => {
-      await browsers.session(id as string).write(text((await body(request)).data));
-      return { sent: true };
-    }],
-    ['DELETE', /^browsers\/([\w-]+)$/, async (_request, [id]) => { browsers.close(id as string); return { closed: true }; }],
-    ['POST', /^projects\/([\w-]+)\/terminal$/, async (request, [name]) => {
-      const [cols, rows] = size(await body(request));
-      return { terminalId: await terminals.shell(project(name as string).name, cols, rows) };
-    }],
     // ?account=: the models of that account of the project (default: the one new conversations start with).
     // The slash commands a composer offers for one of the project's accounts (`account` empty: the one
     // new conversations start with): what that account's last turn in the project reported. Empty for
@@ -1904,26 +2239,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try { return await listModels(target); }
       catch (error) { throw new HttpError(502, '无法列出模型：' + message(error)); }
     }],
-
-    // Terminals
-    ['GET', /^terminals\/([\w-]+)$/, async (_request, [id], url) => {
-      const offset = Number(url.searchParams.get('offset') ?? 0);
-      const wait = Math.min(Number(url.searchParams.get('wait') ?? 0) || 0, 15_000);
-      return terminals.session(id as string).read(Number.isFinite(offset) ? offset : 0, wait);
-    }],
-    ['POST', /^terminals\/([\w-]+)\/input$/, async (request, [id]) => {
-      const input = await body(request);
-      terminals.session(id as string).write(Buffer.from(text(input.data), 'base64'));
-      return { accepted: true };
-    }],
-    // The panel's size, followed while the shell runs. Like every terminal route: not for a phone (not in DEVICE_ROUTES).
-    ['POST', /^terminals\/([\w-]+)\/resize$/, async (request, [id]) => {
-      const input = await body(request);
-      const cols = Number(input.cols); const rows = Number(input.rows);
-      if (!Number.isFinite(cols) || !Number.isFinite(rows)) throw new HttpError(400, '尺寸要给列数和行数');
-      return terminals.session(id as string).resize(cols, rows);
-    }],
-    ['DELETE', /^terminals\/([\w-]+)$/, async (_request, [id]) => { terminals.close(id as string); return { closed: true }; }],
 
     // Phones: pairing, devices and the addresses they can use (main token only)
     ['GET', /^device$/, async (request) => (request as AuthedRequest).device ?? { id: '', name: '主令牌' }],
@@ -2005,7 +2320,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!q) throw new HttpError(400, '搜索内容不能为空');
       if (searchIndex.unavailable) throw new HttpError(503, '搜索不可用：' + searchIndex.unavailable);
       const project = url.searchParams.get('project');
-      if (project !== null && !readWorkspace(workspace).projects.some(item => item.name === project)) throw new HttpError(404, '项目不存在');
+      if (project !== null && !fleet.workspaceView().projects.some(item => item.name === project)) throw new HttpError(404, '项目不存在');
       const archived = url.searchParams.get('archived') ?? '0';
       if (!['0', '1', 'all'].includes(archived)) throw new HttpError(400, 'archived must be 0, 1 or all');
       const listed = [
@@ -2034,7 +2349,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // `account`: which of the project's accounts the conversation uses, for good.
       const target = chatProject(text(input.projectId), input.account === undefined ? undefined : text(input.account));
       if (!target) throw new HttpError(404, input.account === undefined ? '项目不存在或不支持对话' : '项目里没有这个账号，或它不支持对话');
-      return newConversation(target, text(input.name));
+      if (input.projectUid && input.projectUid !== target.record.UID) throw new HttpError(409,'项目已重建，请刷新');
+      const created=newConversation(target, text(input.name));
+      sends.record(created.id);
+      return created;
     }],
     ['PUT', /^conversations\/([\w-]+)$/, async (request, [id]) => {
       const conversation = store.conversation(identifier(id));
@@ -2116,29 +2434,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }, turnFeed);
       return result ?? { etag: since, unchanged: true };
     }],
-    // Project environment variables (applied when the project's container is recreated).
-    // Browsing a project's files (the Python Web UI's 文件 panel); not for phones.
-    ['GET', /^projects\/([\w.-]+)\/files$/, async (_request, [name], url) =>
-      fileCall(() => listFiles(project(name as string).path, url.searchParams.get('path') ?? ''))],
-    ['GET', /^projects\/([\w.-]+)\/files\/preview$/, async (_request, [name], url) =>
-      fileCall(() => previewFile(project(name as string).path, url.searchParams.get('path') ?? '', previewMode(url) === 'video'))],
-    ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
-      fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
-    ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
-      const vars = readProjectEnv(workspace, project(name as string).name);
-      return { vars, revision: digest(vars) };
-    }],
-    ['PUT', /^projects\/([\w.-]+)\/env$/, async (request, [name]) => {
-      const target = project(name as string);
-      const input = await body(request);
-      // Compare and replace synchronously. Older clients omit the revision.
-      if (input.revision !== undefined && input.revision !== digest(readProjectEnv(workspace, target.name))) {
-        throw new HttpError(409, '其他设备已修改项目环境变量，请重新打开后核对再保存');
-      }
-      const vars = Object.fromEntries(Object.entries(record(input.vars)).map(([key, value]) => [key.trim(), text(value)]));
-      writeProjectEnv(workspace, target.name, vars);
-      return { vars: readProjectEnv(workspace, target.name) };
-    }],
     // Names the conversation again with the system LLM (replaces a manual title).
     ['POST', /^conversations\/([\w-]+)\/title$/, async (_request, [id]) => {
       const conversation = store.conversation(identifier(id));
@@ -2159,7 +2454,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       let log = '';
       try { log = readFileSync(store.logPath(turn.id), 'utf8'); } catch { /* checked below */ }
       try {
-        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name));
+        const site=conversationProject(source);
+        const remote=hostOf(site)!=='local';
+        if(remote) await fleet.call(site,'checkTranscript',{session:turn.sessionId,uuid:checkpoint(turn,log)});
+        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name),remote);
         store.saveConversation(child);
         return child;
       } catch (error) {
@@ -2173,10 +2471,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
-      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), effort: text(input.effort).trim(), images: uploads(conversation.projectId, input.images), auto: input.auto === true, job: input.job === true });
+      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), effort: text(input.effort).trim(), images: await uploads(conversation,input.images), auto: input.auto === true, job: input.job === true });
     }],
     // 在独立分支上做: the job of a conversation and what it changed.
-    ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, conversation: store.conversation(job.conversationId)?.name ?? '' }))],
+    ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, ...fleet.info(job.hostId??'local'), conversation: store.conversation(job.conversationId)?.name ?? '' }))],
     ['GET', /^projects\/([\w.-]+)\/job-support$/, async (_request, [name], url) => {
       const named = url.searchParams.get('account');
       const target = named === null ? chatProject(name as string) ?? project(name as string) : chatProject(name as string, named);
@@ -2244,14 +2542,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       invalidate();
       return { removed: true };
     }],
-    // Files for a message, saved in the project like the Python service (.coderfleet-uploads).
-    ['POST', /^projects\/([\w.-]+)\/uploads$/, async (request, [name], url) => {
-      const { file, ...saved } = await saveUpload(request, url, join(project(name as string).path, '.coderfleet-uploads'));
-      return { path: '/workspace/.coderfleet-uploads/' + file, ...saved };
-    }],
-    // `<16 hex>-<name>.png` (this service) or `<16 hex>.png` (the Python service).
-    ['GET', /^projects\/([\w.-]+)\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [name, encoded], url) =>
-      readUpload(join(project(name as string).path, '.coderfleet-uploads'), encoded as string, url)],
     ['GET', /^turns\/([\w-]+)\/tools\/(.+)$/, async (_request, [id, toolId]) => {
       const turn = store.turn(identifier(id));
       const tool = turn?.tools.find(item => item.id === decodeURIComponent(toolId as string));
@@ -2263,7 +2553,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const turn = store.turn(identifier(id));
       if (!turn) throw new HttpError(404, '找不到这一轮');
       const answer = [turn.answer, ...(turn.blocks ?? []).map(block => block.kind === 'text' ? block.text : '')].join('\n');
-      return fileCall(() => sentFile(project(turn.projectId).path, answer, url.searchParams.get('path') ?? '', previewMode(url)));
+      const p=requireSite(project(turn.projectId),turn);
+      if(hostOf(p)!=='local') return fleet.call(p,'sent',{answer,path:url.searchParams.get('path'),preview:previewMode(url)});
+      return fileCall(() => sentFile(p.path, answer, url.searchParams.get('path') ?? '', previewMode(url)));
     }],
     ['POST', /^turns\/([\w-]+)\/(permission|cancel)$/, async (request, [id, action]) => {
       const turn = store.turn(identifier(id));
@@ -2455,6 +2747,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (!device) {
           const wait = failedAuth.blocked(address);
           if (wait) { response.setHeader('Retry-After', String(wait)); throw new HttpError(429, '认证失败次数过多，请 ' + wait + ' 秒后再试'); }
+          if(request.method==='POST' && request.url==='/v1/hosts/join' && header.startsWith('Bearer ')){
+            const result=fleet.redeem(header.slice(7));
+            if(result){failedAuth.clear(address);reply(request,response,201,result);return;}
+          }
           // Another computer's App turning the code of its link into its own token: the one call that carries no token yet.
           if (request.method === 'POST' && (request.url ?? '').split('?')[0] === '/v1/pair' && header.startsWith('Bearer ')) {
             const paired = devices.redeem(header.slice(7));
@@ -2475,11 +2771,61 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       for (const [method, pattern, handler] of routes) {
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
-        const result = await handler(request, match.slice(1), url);
+        const create=method==='POST'&&(path==='accounts'||path==='projects');
+        const sending=method==='POST' && /^conversations(?:\/[\w-]+\/turns)?$/.test(path);
+        const input=create||sending?await body(request):{};
+        if(create||sending) inputs.set(request,input);
+        delete request.headers['x-site-uid'];
+        const deviceId=device?.id??'owner';
+        const host=create && input.hostId!==undefined ? identifier(input.hostId)
+          :fleet.find(method,path,deviceId,url.searchParams.get('hostId')??undefined);
+        if(create && host==='local' && fleet.enabled) fleet.reserve(path as 'accounts'|'projects',text(input.name).trim(),host);
+        if(method==='DELETE' && path.startsWith('projects/') && jobs.list().some(j=>j.projectId===match[1] && jobOpen(j)))
+          throw new HttpError(409,'请先处理项目的独立分支');
+        let result:unknown;
+        if(host==='local') {
+          const run=async()=>handler(request,match.slice(1),url);
+          result=sending?await sends.send(deviceId,path,input,run,receipt=>{
+            const id=identifier(receipt.id);
+            if (path==='conversations') return store.conversation(id)??{id,deleted:true};
+            if (receipt.delivered==='queued') {
+              const queued=followUps.list(identifier(match[1])).find(item=>item.id===id);
+              return {delivered:'queued',followUp:queued?publicFollowUp(queued):{id}};
+            }
+            const turn=store.turn(id);
+            return {delivered:receipt.delivered,turn:turn?publicTurn(turn):{id}};
+          }):await run();
+          if(method==='GET' && path==='operations' && Array.isArray(result)) result=[...result,...await fleet.liveOperations()];
+          if(method==='GET' && (path==='accounts'||path==='projects') && Array.isArray(result)){
+            const remote=fleet.views(path);
+            if(path==='projects') for(const view of remote) {
+              const target=project(text(record(view).id));
+              Object.assign(view,{defaultAccount:defaultAccount(target)?.name??''});
+            }
+            result=[...result.map(item=>({...item,...fleet.info('local')})),...remote];
+          }
+        } else {
+          if(path.endsWith('/uploads') && method==='POST'){
+            const target=requireSite(project(identifier(match[1])));
+            const temp=mkdtempSync(join(config.stateDirectory,'upload-'));
+            try {
+              const {file,...saved}=await saveUpload(request,url,temp);
+              result={...saved,path:await transfer(fleet,target,file,join(temp,file))};
+            } finally {rmSync(temp,{recursive:true,force:true});}
+          } else result=await fleet.site(host,deviceId,method,path+url.search,method==='GET'?{}:await body(request));
+        }
         if (method !== 'GET' && !path.startsWith('browsers/')) {
           invalidate();
           turnFeed.change();
           if (/^lead\/(board|asks|follow|model|limits)(\/|$)/.test(path)) lead.changed();
+        }
+        if((host!=='local' || path.startsWith('turns/')) && record(result).streamKey){
+          const source=path.startsWith('turns/')?hostOf(project(store.turn(identifier(match[1]))!.projectId)):host;
+          const dir=mkdtempSync(join(config.stateDirectory,'preview-'));
+          response.once('close',()=>rmSync(dir,{recursive:true,force:true}));
+          const download=result as Download;
+          await receive(fleet,source,download,join(dir,'content'),MAX_UPLOAD);
+          result=new VideoStream(join(dir,'content'),download.size,download.mime||'application/octet-stream');
         }
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
@@ -2487,7 +2833,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
       throw new HttpError(404, 'Unknown API endpoint');
     } catch (error) {
-      if (error instanceof HttpError) reply(request, response, error.status, { error: error.message });
+      if(error instanceof SiteError) reply(request,response,error.status,{error:error.message,code:error.code});
+      else if(error instanceof Uncertain) reply(request,response,409,{error:error.message,code:'UNCERTAIN'});
+      else if (error instanceof HttpError) reply(request, response, error.status, { error: error.message });
       else if (error instanceof WorkspaceError) reply(request, response, 400, { error: error.message });
       else if (message(error) === 'Invalid identifier') reply(request, response, 400, { error: 'Invalid identifier' });
       else {
@@ -2496,6 +2844,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     }
   });
+  fleet.listen(server);
+  // Upgraded sockets are not closed by http.Server.closeAllConnections().
+  const close=server.close.bind(server);
+  server.close=(cb)=>{fleet.close();return close(cb);};
   // Follows every active turn; after a restart this resumes from the saved log offsets.
   let titlesTicked = 0;
   let branchesChecked = 0;
@@ -2559,7 +2911,7 @@ function previewLine(markdown: string): string {
 }
 
 function publicTurn(turn: Turn): Record<string, unknown> {
-  const { resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
+  const { logInstance:_instance, launchPending:_pending, resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
     heldMessages, instruction: _instruction, messageStarted: _started, ...visible } = turn;
   return {
     ...visible,

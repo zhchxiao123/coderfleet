@@ -26,18 +26,19 @@ class ProjectAccount {
 
 class Project {
   Project({required this.id, required this.name, required this.type, required this.typeLabel, required this.state, required this.chat, required this.active,
-      this.accounts = const [], this.defaultAccount = ''});
+      this.accounts = const [], this.defaultAccount = '', this.hostName = '', this.reason = '', this.projectUid = ''});
   factory Project.fromJson(Map<String, dynamic> json) => Project(
         id: _text(json['id']), name: _text(json['name']), type: _text(json['type']), typeLabel: _text(json['typeLabel']),
         state: _text(json['state']), chat: json['chat'] == true, active: json['active'] != false,
+        hostName: json['hostId'] == 'local' ? '' : _text(json['hostName']), reason: _text(json['reason']), projectUid: _text(json['projectUid']),
         accounts: _maps(json['accounts']).map(ProjectAccount.fromJson).toList(), defaultAccount: _text(json['defaultAccount']));
-  final String id, name, type, typeLabel, state;
+  final String id, name, type, typeLabel, state, hostName, reason, projectUid;
   final bool chat, active;
   /// The accounts the project holds (empty from a backend that knows one account per project) and
   /// the one a new conversation starts with unless another is picked.
   final List<ProjectAccount> accounts;
   final String defaultAccount;
-  bool get running => state == 'running';
+  bool get running => reason.isEmpty && state == 'running';
   bool get canChat => chat && active;
   /// The accounts a conversation can be started with, when there is a choice.
   List<ProjectAccount> get choices => accounts.length > 1 ? accounts.where((item) => item.chat).toList() : const [];

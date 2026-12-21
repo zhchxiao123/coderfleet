@@ -695,32 +695,112 @@
     );
   });
 
-  /** Follows a backend operation (image build, container start…) in a log sheet. */
+  const hostQuery = op => '?hostId=' + encodeURIComponent(op.hostId || 'local');
+  const hostLabel = op => op.hostName || op.hostId || '本机';
+  const pendingActions = new Set();
+  function stopHint(op) {
+    if (op.status !== 'running' || !['pull', 'relay-pull', 'build'].includes(op.kind) || op.cancelRequestedAt) return '';
+    if (op.availability === 'offline') return '重新连接后才能核对和停止';
+    if (op.cancellable === false) return '当前步骤无法取消';
+    if (op.cancellable !== true) return '执行端未提供取消功能';
+    return '';
+  }
+
+  function stopHelp(op) {
+    const trial = CF.state.backendId === 'trial' && op.hostId && op.hostId !== 'local' && op.kind === 'pull' &&
+      CF.state.overview?.hosts?.some(item => item.id === op.hostId && item.platform === 'linux');
+    const sheet = CF.sheet({ title: '如何停止', subtitle: hostLabel(op) + ' · ' + CF.operationLabel(op) }, () => [
+      h('p', '这条操作由旧版执行端启动，无法在此窗口直接取消。关闭窗口不会停止它。'),
+      trial ? h('div', h('p', '在 Mac 的分支 node-app 目录运行下方命令，将 user@host 换成接入时的 SSH 目标。先核对任务编号，再按终端提示确认停止。'),
+        h('p.mono', 'node scripts/try-fleet.mjs stop-pull user@host'),
+        h('p.hint', '旧版可能自动改拉 latest。工具会检查同一任务的重试。停止后旧版会显示下载失败。'))
+        : h('p', '请在执行机上核对并停止对应的 Docker 客户端。不要停止整个 Docker 服务。'),
+      h('p', '任务编号'), h('p.mono', op.id),
+      h('p.hint', '升级控制端和执行端后，新下载和构建可以直接在这里取消。'),
+    ]);
+    sheet.foot(h('button.btn', { on: { click: () => CF.copyText(op.id) } }, '复制任务编号'),
+      h('button.btn.primary', { on: { click: sheet.close } }, '知道了'));
+  }
+
+  function operationAction(op, done) {
+    if (stopHint(op) && op.availability !== 'offline' && op.cancellable == null) {
+      return h('button.btn.small', { on: { click: () => stopHelp(op) } }, '如何停止');
+    }
+    const cancel = op.status === 'running' && op.cancellable && !op.cancelRequestedAt;
+    const retry = ['failed', 'cancelled'].includes(op.status) &&
+      ({ pull: 'image/pull', 'relay-pull': 'relay/image/pull' })[op.kind];
+    if ((!cancel && !retry) || op.availability === 'offline') return null;
+    const backend = CF.state.backendId;
+    const label = cancel ? (op.kind === 'build' ? '取消构建' : '取消下载') : '重新下载';
+    const button = h('button.btn.small', { disabled: pendingActions.has(op.id), on: { click: () => CF.busy(button, async () => {
+      if (pendingActions.has(op.id) || backend !== CF.state.backendId) return;
+      pendingActions.add(op.id);
+      try {
+        if (cancel && op.kind === 'relay-pull' && !await CF.confirm('取消 Relay 镜像下载？',
+          '等待这次下载的项目也会停止启动。', { label: '取消下载' })) return;
+        if (backend !== CF.state.backendId) return;
+        const path = cancel ? 'operations/' + op.id + '/cancel' : retry;
+        const result = await CF.api('POST', path + hostQuery(op));
+        if (backend !== CF.state.backendId) return;
+        if (!cancel) {
+          done?.();
+          CF.operationLog({ ...result, hostId: op.hostId, hostName: op.hostName }, CF.operationLabel(op));
+        }
+      } finally {
+        pendingActions.delete(op.id);
+        CF.activity.refresh();
+      }
+    }) } }, label);
+    return button;
+  }
+
   CF.operationLog = (operation, title) => {
     const log = h('pre.log');
     const status = h('span.badge');
+    const hint = h('small.hint');
+    const backend = CF.state.backendId;
     let stopped = false;
-    const sheet = CF.sheet({ title, wide: true, onClose: () => { stopped = true; } }, () => [h('div', { style: 'margin-bottom:10px' }, status), log]);
-    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
+    const sheet = CF.sheet({ title, wide: true, subtitle: [hostLabel(operation), operation.source || operation.target].filter(Boolean).join(' · '),
+      onClose: () => { stopped = true; } }, () => [h('div', { style: 'margin-bottom:10px' }, status, ' ', hint), log]);
+    const close = h('button.btn', { on: { click: () => sheet.close() } }, '关闭');
+    sheet.foot(close);
+    let previous = '';
     const poll = async () => {
-      if (stopped) return;
+      if (stopped || backend !== CF.state.backendId) return;
       try {
-        const current = await CF.get('operations/' + operation.id);
+        const current = await CF.get('operations/' + operation.id + hostQuery(operation));
+        if (stopped || backend !== CF.state.backendId) return;
+        sheet.error('');
         const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
-        log.textContent = current.output || '…';
+        if (log.textContent !== current.output) log.textContent = current.output || '…';
         if (atBottom) log.scrollTop = log.scrollHeight;
-        status.replaceChildren(current.status === 'running' ? h('span.spinner') : h('span.dot' + (current.status === 'failed' ? '.failed' : '.running')),
-          { running: '进行中', succeeded: '已完成', failed: '失败' }[current.status]);
-        if (current.status === 'running') setTimeout(poll, 700);
-      } catch (error) { sheet.error(error); }
+        status.replaceChildren(current.status === 'running' ? h('span.spinner') : statusDot(current), CF.operationProgress(current) || '未知');
+        hint.textContent = stopHint(current);
+        const key = current.status + ':' + current.cancellable + ':' + current.cancelRequestedAt;
+        if (previous !== key) {
+          previous = key;
+          const action = operationAction({ ...operation, availability: 'online', ...current }, sheet.close);
+          sheet.foot(...[action, close].filter(Boolean));
+        }
+        if (current.status === 'running') setTimeout(poll, 900);
+      } catch (error) {
+        previous = '';
+        sheet.error(error);
+        hint.textContent = '';
+        status.textContent = '状态待核对';
+        sheet.foot(h('button.btn', { on: { click: () => void poll() } }, '重新查询'), close);
+      }
     };
     void poll();
   };
 
+  const statusDot = op => h('span.dot' + ({ failed: '.failed', succeeded: '.running' }[op.status] || ''));
+
   /** How an operation reads in lists and notifications. */
   CF.operationLabel = operation => operation.kind === 'build' ? '构建镜像' : operation.kind === 'pull' ? '下载镜像' : operation.kind === 'relay-pull' ? '下载 Goost 镜像'
-    : ({ create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' }[operation.kind] || operation.kind) + ' ' + operation.target;
-  CF.operationProgress = operation => operation.status !== 'running' ? { succeeded: '已完成', failed: '失败' }[operation.status]
+    : ({ helper: '机器助手', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' }[operation.kind] || operation.kind) + ' ' + operation.target;
+  CF.operationProgress = operation => operation.status !== 'running' ? { succeeded: '已完成', failed: '失败', cancelled: '已取消' }[operation.status]
+    : operation.availability === 'offline' ? '离线，待核对' : operation.cancelRequestedAt ? '正在取消'
     : operation.step ? operation.kind === 'pull' || operation.kind === 'relay-pull' ? operation.step.current + '/' + operation.step.total + ' 层' : '第 ' + operation.step.current + '/' + operation.step.total + ' 步' : '进行中';
 
   /**
@@ -732,19 +812,22 @@
     let operations = [];
     let backend = '';
     let timer = 0;
+    let sequence = 0;
     let unsupported = ''; // backend id whose version has no operations list
     const listeners = new Set();
-    const waiters = new Map(); // operation id → resolve(final operation)
+    const waiters = new Map(); // operation id → listeners waiting for the final result
     const notify = (title, body) => {
       if (document.hasFocus() || typeof Notification === 'undefined') return;
       try { const note = new Notification(title, { body, silent: false }); note.onclick = () => window.focus(); } catch { /* notifications unavailable */ }
     };
     const poll = async () => {
+      const request = ++sequence;
       clearTimeout(timer);
       const current = CF.state.backendId;
       if (!current || !CF.state.connected) { timer = setTimeout(poll, 5000); return; }
       let next;
       try { next = await CF.get('operations'); } catch (error) {
+        if (request !== sequence) return;
         // A backend older than this App has no list of operations: say so instead of showing an empty one.
         const missing = /Unknown API endpoint/.test(CF.errorText(error));
         if (missing && current === CF.state.backendId && unsupported !== current) {
@@ -754,20 +837,21 @@
         timer = setTimeout(poll, missing ? 60000 : 5000);
         return;
       }
-      if (current !== CF.state.backendId) return;
+      if (request !== sequence || current !== CF.state.backendId) return;
       unsupported = '';
       const before = backend === current ? new Map(operations.map(item => [item.id, item.status])) : null;
       backend = current;
       operations = next;
       for (const operation of next) {
         if (operation.status === 'running') continue;
-        waiters.get(operation.id)?.(operation);
+        for (const resolve of waiters.get(operation.id) || []) resolve(operation);
         waiters.delete(operation.id);
         // Report what finished since the last poll (not what was already done when we connected).
         if (before?.get(operation.id) !== 'running') continue;
-        const label = CF.operationLabel(operation);
-        const action = { label: '日志', run: () => CF.operationLog(operation, label) };
+        const label = hostLabel(operation) + ' · ' + CF.operationLabel(operation);
+        const action = { label: '日志', run: () => CF.operationLog(operation, CF.operationLabel(operation)) };
         if (operation.status === 'succeeded') { CF.toast(label + '：完成', { action }); notify('CoderFleet · ' + label + '完成', operation.lastLine || ''); }
+        else if (operation.status === 'cancelled') CF.toast(label + '已取消', { action });
         else { CF.toast(label + '：失败', { error: true, action, timeout: 10000 }); notify('CoderFleet · ' + label + '失败', operation.error || operation.lastLine || ''); }
       }
       for (const listener of listeners) listener(operations);
@@ -782,40 +866,65 @@
       /** Poll now (an operation just started, or the backend changed). */
       refresh: () => { void poll(); },
       /** Resolves with the operation once it has finished. */
-      wait: operation => new Promise(resolve => { waiters.set(operation.id, resolve); void poll(); }),
+      wait: operation => new Promise(resolve => { waiters.set(operation.id, [...(waiters.get(operation.id) || []), resolve]); void poll(); }),
     };
   })();
 
-  /** Every recent background operation of the connected backend, live; a row opens its log. */
-  CF.activitySheet = () => {
+  // The Settings tab and the compact sheet share the same host and status filters.
+  CF.activityPanel = (hostId = '') => {
     const list = h('div.activity-list');
+    const host = h('select', { 'aria-label': '按执行机筛选' });
+    const state = h('select', { 'aria-label': '按状态筛选' },
+      Object.entries({ all: '全部状态', running: '进行中', failed: '失败', cancelled: '已取消', succeeded: '已完成' })
+        .map(([value, label]) => h('option', { value }, label)));
+    const panel = h('div.activity-panel', h('div.set-actions', host, state), list);
+    let filter = hostId;
+    let hostKeys = '';
     const draw = operations => {
-      const sorted = [...operations].sort((left, right) => (right.status === 'running') - (left.status === 'running'));
-      list.replaceChildren(...(sorted.length ? sorted.map(operation => {
-        const running = operation.status === 'running';
-        const percent = running && operation.step ? Math.round(operation.step.current / operation.step.total * 100) : null;
-        const detail = running ? operation.lastLine : operation.status === 'failed' ? operation.error || operation.lastLine : '';
-        return h('button.activity-item', { on: { click: () => CF.operationLog(operation, CF.operationLabel(operation)) } },
-          running ? h('span.spinner') : h('span.dot' + (operation.status === 'failed' ? '.failed' : '.running')),
-          h('span.activity-text', h('strong', CF.operationLabel(operation)),
-            h('small', CF.operationProgress(operation) + (detail ? ' · ' + detail : ''))),
-          h('span.activity-when', CF.relative(operation.startedAt)),
-          percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' })));
-      }) : [h('p.activity-empty', CF.activity.unsupported()
-        ? '这台机器上的后端版本比 App 旧，看不到它的后台任务。到「通用 → 后端连接」把它升级后就能看到。'
-        : '最近没有后台任务。构建或下载镜像、启动和停止容器这类要等一会儿的操作，会出现在这里。')]));
+      const hosts = new Map([['local', '本机']]);
+      for (const item of CF.state.overview?.hosts || []) if (!item.revoked) hosts.set(item.id, item.name);
+      for (const op of operations) hosts.set(op.hostId || 'local', hostLabel(op));
+      const keys = JSON.stringify([...hosts]);
+      if (keys !== hostKeys) {
+        hostKeys = keys;
+        host.replaceChildren(h('option', { value: '' }, '全部执行机'), ...[...hosts].map(([value, name]) => h('option', { value }, name)));
+        host.value = filter = hosts.has(filter) ? filter : '';
+      }
+      const sorted = operations.filter(op => (!filter || filter === (op.hostId || 'local')) &&
+        (state.value === 'all' || state.value === op.status)).sort((left, right) =>
+          (right.status === 'running') - (left.status === 'running') || right.startedAt.localeCompare(left.startedAt));
+      list.replaceChildren(...(sorted.length ? sorted.map(op => {
+        const running = op.status === 'running';
+        const percent = running && op.step?.total ? Math.round(op.step.current / op.step.total * 100) : null;
+        const detail = running ? op.lastLine : op.status === 'failed' ? op.error || op.lastLine : '';
+        const last = op.updatedAt;
+        const stale = running && last && Date.now() - Date.parse(last) > 60000;
+        const line = [CF.operationProgress(op), stale ? '上次更新于' + CF.relative(last) : '', detail].filter(Boolean).join(' · ');
+        return h('div.activity-entry',
+          h('button.activity-item', { title: line, on: { click: () => CF.operationLog(op, CF.operationLabel(op)) } },
+            running && op.availability !== 'offline' ? h('span.spinner') : statusDot(op),
+            h('span.activity-text', h('strong', CF.operationLabel(op), h('span.badge', hostLabel(op))),
+              op.source || op.target ? h('small', op.source || op.target) : null, h('small', line),
+              stopHint(op) ? h('small.activity-hint', stopHint(op)) : null),
+            h('span.activity-when', CF.relative(op.startedAt) + (running ? '开始' : '')),
+            percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' }))),
+          operationAction(op));
+      }) : [h('p.activity-empty', CF.activity.unsupported() ? '后端版本过旧，请先升级。'
+        : operations.length ? '没有符合筛选条件的操作。' : '暂无记录。镜像下载和构建、容器操作与助手维护会显示在这里。')]));
     };
-    const unsubscribe = CF.activity.subscribe(draw);
-    const sheet = CF.sheet({ title: '后台任务', onClose: unsubscribe }, () => list);
-    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
+    host.onchange = () => { filter = host.value; draw(CF.activity.list()); };
+    state.onchange = () => draw(CF.activity.list());
+    const unsubscribe = CF.activity.subscribe(ops => panel.isConnected ? draw(ops) : unsubscribe());
     draw(CF.activity.list());
     CF.activity.refresh();
+    return panel;
   };
 
-  /**
-   * The settings page's way into the background operations (its only one): a button that opens their list and
-   * says how many run. It stops following them once the page it is on has gone.
-   */
+  CF.activitySheet = hostId => {
+    const sheet = CF.sheet({ title: '后台任务', wide: true }, () => CF.activityPanel(hostId));
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
+  };
+
   CF.activityButton = () => {
     const button = h('button.btn.small.activity-open', { on: { click: () => CF.activitySheet() } });
     let shown = false;
@@ -1164,7 +1273,9 @@
   });
 
   /** Form for adding (or reinstalling) a remote Docker host over SSH. */
-  CF.addSshBackend = () => new Promise(resolve => {
+  CF.addSshBackend = (executionHost = false) => new Promise(resolve => {
+    const backendId = CF.state.backendId;
+    const address = h('input', { placeholder: 'https://fleet.example.com', spellcheck: false });
     const name = h('input', { placeholder: '例如 构建服务器', maxLength: 100 });
     const host = h('input', { placeholder: 'user@192.168.1.20 或 ~/.ssh/config 里的别名', spellcheck: false, 'aria-label': 'SSH 主机' });
     const port = h('input', { placeholder: '22', inputMode: 'numeric', style: 'width:90px', 'aria-label': 'SSH 端口' });
@@ -1175,11 +1286,12 @@
     } } }, '选择…') : null;
     let started = false;
     const sheet = CF.sheet({
-      title: '通过 SSH 添加远程机器',
-      subtitle: 'App 会把后端装到这台 Linux 机器上并作为服务运行，再通过 SSH 隧道连接，不需要对外开放端口。',
+      title: executionHost ? '通过 SSH 加入执行机' : '通过 SSH 添加远程机器',
+      subtitle: executionHost ? '安装独立执行服务。远端必须能持续访问当前后端的 HTTPS 地址。' : 'App 会把后端装到这台 Linux 机器上并作为服务运行，再通过 SSH 隧道连接，不需要对外开放端口。',
       onClose: () => { if (!started) resolve(undefined); },
     }, () => [
       h('label.field', h('span', '名称'), name),
+      executionHost ? h('label.field', h('span', '当前后端的 HTTPS 地址'), address) : null,
       h('div.field', h('span', 'SSH 主机', h('span.hint', ' 需要已配置密钥登录')), h('div.input-row', host, port)),
       h('div.field', h('span', '密钥文件', h('span.hint', ' 可选')), h('div.input-row', identity, pick)),
       h('p', { style: 'margin:4px 0 0;color:var(--text-3);font-size:12.5px' }, '要求：Linux x86_64 或 arm64，已安装 Docker，且登录用户可以使用 Docker。'),
@@ -1187,10 +1299,10 @@
     const submit = h('button.btn.primary', { on: { click: () => CF.busy(submit, async () => {
       sheet.error('');
       try {
-        const jobId = await CF.transport.addSsh({ name: name.value, host: host.value, port: port.value, identityFile: identity.value });
+        const jobId = await CF.transport.addSsh({ ...(executionHost ? { executionHost: true, address: address.value, backendId } : {}), name: name.value, host: host.value, port: port.value, identityFile: identity.value });
         started = true;
         sheet.close();
-        resolve(await CF.followJob(jobId, '安装远程后端', host.value.trim()));
+        resolve(await CF.followJob(jobId, executionHost ? '安装执行机' : '安装远程后端', host.value.trim()));
       } catch (error) { sheet.error(error); }
     }) } }, '连接并安装');
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), submit);

@@ -36,3 +36,22 @@ test('accounts nobody can use come after the projects, most used first', () => {
   const accounts = [{ name: 'a', ok: false }, { name: 'b', ok: false }, { name: 'c', ok: false }, { name: 'd', ok: true }];
   assert.deepEqual(attention({ projects, accounts }), ['broken:p1', 'account:b:2', 'account:c:1', 'account:a:0']);
 });
+
+test('local Docker downtime does not hide remote failures or expose offline login actions', () => {
+  const projects = [
+    project('local', 'dead'),
+    project('remote', 'dead', {hostId: 'b'}),
+    project('offline', 'dead', {hostId: 'c', reason: '离线'}),
+  ];
+  assert.deepEqual(attention({projects, containers: false, accounts: [{name:'a',reason:'离线'}]}), ['broken:remote']);
+});
+
+test('a bulk operation affects browsing only on the selected machine', () => {
+  const remote = project('remote', 'running', {runtime:'container', hostId:'b'});
+  CF.state = {overview:{operations:[{kind:'stop',target:'全部容器',status:'running'}]}};
+  assert.equal(CF.projects.canBrowse(remote), true);
+  CF.state.overview.operations[0].hostId = 'b';
+  assert.equal(CF.projects.canBrowse(remote), false);
+  CF.state.overview.operations = [];
+  assert.equal(CF.projects.canBrowse({...remote,reason:'离线'}), false);
+});

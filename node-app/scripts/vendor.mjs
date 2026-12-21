@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+cpSync(join(root, "node_modules", "ws"), join(root, "dist", "vendor", "ws"), { recursive: true });
 const source = join(root, 'node_modules', '@anthropic-ai', 'claude-agent-sdk');
 const target = join(root, 'dist', 'vendor', 'claude-agent-sdk');
 rmSync(target, { recursive: true, force: true });

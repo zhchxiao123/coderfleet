@@ -1,3 +1,4 @@
+import { Uncertain } from './execution.js';
 // 在独立分支上做: a conversation that works in its own git worktree and branch. A branch only says where the work is done:
 // it is open until the facts close it (its commits are in its target, or it is gone) or its agent closes it on the user's
 // word (`close_branch`). 领航's branches (`owner`) are merged by their task's one decision (统一交付), never by the agent.
@@ -95,6 +96,7 @@ export interface TaskWork {
   reviewer?: string;
 }
 export interface Job {
+  readonly projectUid?:string; readonly hostId?:string;
   readonly owner?: TaskWork;
   /** 统一交付 (delivery jobs, 领航's own): the branch the work goes into, why that one, and the branch checked out when it started. */
   readonly target?: string;
@@ -258,6 +260,42 @@ export class TargetQuestion extends JobError {
 }
 
 export class Jobs {
+  public site?: <T>(p:WorkspaceProject,action:string,data:Record<string,unknown>)=>Promise<T>;
+  private remote(p:WorkspaceProject){
+    if ((p.record.HOST??'local')==='local') return false;
+    if (!this.site) throw new JobError('执行机不可用');
+    return true;
+  }
+
+  // No arbitrary exec operation crosses the wire. Even the shell scripts for
+  // constructing a worktree or inspecting a scratch index live on the site.
+  public async onSite(p:WorkspaceProject,action:string,data:Record<string,unknown>) {
+    const job=data.job as Job|undefined;
+    if(job && (job.projectId!==p.name || job.projectUid!==p.record.UID ||
+        !/^[\w-]+$/.test(job.id) || job.directory!==ROOT+'/'+WORK+'/'+job.id)) throw new JobError('工作目录不匹配');
+    switch(action){
+      case 'support': return this.support(p);
+      case 'prepare': return this.prepare(p,job!,text(data.requested));
+      case 'facts': return this.facts(p,job!,text(data.into));
+      case 'cleanup': return this.remove(p,job!,data.keepBranch===true);
+      case 'workspace': return this.workspaceChanges(p);
+      case 'snapshot': return this.snapshot(p,job!);
+      case 'untouched': return this.untouched(p,job!);
+      case 'changes': return this.changes(p,job!);
+      case 'candidate': return this.candidate(p,job!);
+      case 'query': {
+        const args=data.args as string[];
+        const directory=text(data.directory);
+        if(!Array.isArray(args) || !['rev-parse','reflog','symbolic-ref','for-each-ref','merge-base','status','rev-list','diff','branch','config'].includes(args[0]??'')
+          || directory!==ROOT && !(directory.startsWith(ROOT+'/'+WORK+'/') && /^[\w-]+$/.test(directory.slice((ROOT+'/'+WORK+'/').length))))
+          throw new JobError('不支持的 Git 查询');
+        if(args[0]==='branch' || args[0]==='config' && args.join(' ')!=='config user.email') throw new JobError('不支持的 Git 查询');
+        return this.git(p,directory,...args);
+      }
+      default: throw new JobError('不支持的分支操作');
+    }
+  }
+
   private readonly path: string;
 
   public constructor(stateDirectory: string, private readonly dockerPath: string) {
@@ -367,6 +405,7 @@ export class Jobs {
   // ── Git, inside the project container ────────────────
 
   private async exec(project: WorkspaceProject, argv: string[], timeout = 60_000): Promise<string> {
+    if(this.remote(project)) throw new JobError('该操作必须在执行机进行');
     try {
       const { stdout } = await run(this.dockerPath, ['exec', project.container, ...argv], { timeout, maxBuffer: 8_000_000 });
       return stdout;
@@ -377,6 +416,7 @@ export class Jobs {
   }
 
   private git(project: WorkspaceProject, directory: string, ...args: string[]): Promise<string> {
+    if(this.remote(project)) return this.site!(project,'query',{directory,args});
     return this.exec(project, ['git', '-c', 'safe.directory=*', '-c', 'core.quotepath=false', '-C', directory, ...args]);
   }
 
@@ -388,6 +428,7 @@ export class Jobs {
 
   /** Whether a job can start in this project, and why not. */
   public async support(project: WorkspaceProject): Promise<{ supported: boolean; reason: string }> {
+    if(this.remote(project)) return this.site!(project,'support',{});
     const no = (reason: string) => ({ supported: false, reason });
     if (project.account.type !== 'claude' && project.account.type !== 'codex') return no('目前只支持 Claude Code 和 Codex 账号');
     try { await assertContainer(this.dockerPath, project); } catch { return no('项目容器没有运行'); }
@@ -459,7 +500,7 @@ export class Jobs {
     const branch = 'cf/' + (slug ? slug + '-' + id.slice(0, 4) : id);
     const now = new Date().toISOString();
     const draft: Job = {
-      id, conversationId, owner, projectId: project.name, title: title.replace(/\s+/g, ' ').slice(0, 80), branch, directory: ROOT + '/' + WORK + '/' + id,
+      id, conversationId, owner, projectUid:project.record.UID, hostId:project.record.HOST??"local", projectId: project.name, title: title.replace(/\s+/g, ' ').slice(0, 80), branch, directory: ROOT + '/' + WORK + '/' + id,
       base: '', baseBranch: '', dirtyAtStart: false, state: 'open', createdAt: now, updatedAt: now,
     };
     this.update(all => {
@@ -469,6 +510,19 @@ export class Jobs {
       all[conversationId] = draft;
     });
     try {
+      const fields=await this.prepare(project,draft,requested);
+      return this.patch(conversationId,['open'],fields) as Job;
+    } catch (error) {
+      if(this.remote(project) && error instanceof Uncertain) throw error;
+      await this.remove(project, draft).catch(() => undefined);
+      this.forget(conversationId);
+      throw error;
+    }
+  }
+
+  private async prepare(project:WorkspaceProject,draft:Job,requested:string):Promise<Partial<Job>> {
+    const {owner,branch}=draft;
+    if(this.remote(project)) return this.site!(project,'prepare',{job:draft,requested});
       const delivery = owner ? await this.resolveTarget(project, requested) : undefined;
       const base = (await this.git(project, ROOT, 'rev-parse', delivery ? 'refs/heads/' + delivery.target : 'HEAD')).trim();
       const baseBranch = delivery ? delivery.target : (await this.git(project, ROOT, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
@@ -479,13 +533,8 @@ export class Jobs {
       await this.git(project, ROOT, 'worktree', 'add', '-b', branch, draft.directory, base);
       // Attachments are resolved under the turn's directory; they live in the project's.
       await this.exec(project, ['ln', '-sfn', ROOT + '/.coderfleet-uploads', draft.directory + '/.coderfleet-uploads']);
-      return this.patch(conversationId, ['open'], { base, baseBranch: baseBranch === 'HEAD' ? '' : baseBranch, dirtyAtStart: dirty,
-        ...(delivery ? { target: delivery.target, targetFrom: delivery.from, checkout: delivery.checkout } : {}) }) as Job;
-    } catch (error) {
-      await this.remove(project, draft).catch(() => undefined);
-      this.forget(conversationId);
-      throw error;
-    }
+      return { base, baseBranch: baseBranch === 'HEAD' ? '' : baseBranch, dirtyAtStart: dirty,
+        ...(delivery ? { target: delivery.target, targetFrom: delivery.from, checkout: delivery.checkout } : {}) };
   }
 
   /** Runs `commands` on a scratch index holding the worktree as it stands (`tracked`: only the files git knows, untracked ones left out). */
@@ -502,12 +551,14 @@ export class Jobs {
    * The worktree's tracked files as a tree, committed or not: what a review is bound to with the commit. Untracked files (a
    * reviewer's test output, screenshots) never land, so they do not make another version.
    */
-  public async snapshot(project: WorkspaceProject, job: Job) {
+  public async snapshot(project: WorkspaceProject, job: Job):Promise<string> {
+    if(this.remote(project)) return this.site!(project,'snapshot',{job});
     return (await this.withSnapshot(project, job, ['g write-tree'], true)).trim();
   }
 
   /** Even ignored leftovers, a detached checkout, or an empty commit rule out an unused retry. */
   public async untouched(project: WorkspaceProject, job: Job): Promise<boolean> {
+    if(this.remote(project)) return this.site!(project,'untouched',{job});
     if (!open(job) || !job.base || job.approved || job.candidate) return false;
     const read = (...args: string[]) => this.git(project, job.directory, '--no-optional-locks', ...args);
     if ((await read('symbolic-ref', 'HEAD')).trim() !== 'refs/heads/' + job.branch ||
@@ -524,6 +575,7 @@ export class Jobs {
 
   /** Everything the worktree differs from its base by, committed or not (the index is left alone). */
   public async changes(project: WorkspaceProject, job: Job): Promise<Changes> {
+    if(this.remote(project)) return this.site!(project,'changes',{job});
     if (!open(job)) return job.merged ?? { files: [], added: 0, removed: 0 };
     const lines = (await this.withSnapshot(project, job, [
       'g diff --cached --no-renames --numstat ' + quote(job.base),
@@ -537,6 +589,7 @@ export class Jobs {
    * Returns undefined when the container is not running or the project directory is not a git repository root.
    */
   public async workspaceChanges(project: WorkspaceProject): Promise<WorkspaceChanges | undefined> {
+    if(this.remote(project)) return this.site!(project,'workspace',{});
     try { await assertContainer(this.dockerPath, project); } catch { return undefined; }
     let out = '';
     try {
@@ -568,6 +621,7 @@ export class Jobs {
    * the committed diff from where the branch meets its target; untracked files are `loose`, other uncommitted ones `pending`.
    */
   public async candidate(project: WorkspaceProject, job: Job): Promise<Candidate> {
+    if(this.remote(project)) return this.site!(project,'candidate',{job});
     if (!open(job) || !job.target) throw new JobError('这份工作没有交付目标');
     const head = (await this.git(project, job.directory, 'rev-parse', 'HEAD')).trim();
     const tree = await this.snapshot(project, job);
@@ -590,6 +644,7 @@ export class Jobs {
 
   /** Removes the worktree, its registration and (unless `keepBranch`) the branch. */
   private async remove(project: WorkspaceProject, job: Job, keepBranch = false): Promise<void> {
+    if(this.remote(project)) return this.site!(project,'cleanup',{job,keepBranch});
     await this.git(project, ROOT, 'worktree', 'remove', '--force', job.directory).catch(() => undefined);
     await this.exec(project, ['rm', '-rf', job.directory]).catch(() => undefined);
     // Only this worktree's own registration: `git worktree prune` would also drop every worktree
@@ -605,6 +660,7 @@ export class Jobs {
    * Any other failure of git throws (and changes nothing).
    */
   private async facts(project: WorkspaceProject, job: Job, into: string): Promise<{ tip: string; directory: boolean; head: string; ahead: boolean; left: string[] }> {
+    if(this.remote(project)) return this.site!(project,'facts',{job,into});
     const out = await this.exec(project, ['bash', '-c', 'cd ' + quote(ROOT) + ' || exit 3; g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }; '
       // (rev-parse --verify --quiet: 1 when the ref is missing, 128 when git itself fails; symbolic-ref -q: 1 when detached.)
       + 'tip=$(g rev-parse --verify --quiet ' + quote('refs/heads/' + job.branch) + '); rc=$?; [ $rc -le 1 ] || exit $rc; echo "$tip"; '

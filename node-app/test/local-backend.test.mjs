@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createConnection } from 'node:net';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -43,7 +45,15 @@ test('the App-managed backend moves off a busy port, replaces older builds and r
 
     // Connecting again reuses the running backend; a restart replaces the process.
     assert.equal((await ensureLocal(options())).pid, health.pid);
-    const restarted = await ensureLocal(options({ restart: true }));
+    // A peer can hold server.close() open after the listening socket is gone.
+    // The old process owns service.lock until the last connection or its exit.
+    const peer = createConnection(moved, '127.0.0.1');
+    peer.on('error', () => {});
+    await once(peer, 'connect');
+    peer.write('GET /v1/health HTTP/1.1\r\nHost: localhost\r\n');
+    let restarted;
+    try { restarted = await ensureLocal(options({ restart: true })); }
+    finally { peer.destroy(); }
     assert.notEqual(restarted.pid, health.pid);
     health = restarted;
 

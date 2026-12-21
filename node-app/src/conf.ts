@@ -51,7 +51,7 @@ function parseLine(line: string): ConfRecord {
 }
 
 /** Rewrites matching lines of a conf file in one read-modify-write; `null` removes the line. */
-function rewriteConf(path: string, key: string, value: string, change: (record: ConfRecord) => ConfRecord | null): boolean {
+export function rewriteConf(path: string, key: string, value: string, change: (record: ConfRecord) => ConfRecord | null): boolean {
   if (!existsSync(path)) return false;
   let found = false;
   const lines = readFileSync(path, 'utf8').split('\n').flatMap(line => {
@@ -105,7 +105,7 @@ export interface WorkspaceProject {
 
 export const NAME = /^[A-Za-z0-9-]+$/;
 
-function toAccount(workspace: string, record: ConfRecord): Account {
+export function toAccount(workspace: string, record: ConfRecord): Account {
   const name = record.NAME ?? '';
   const auth = record.AUTH === 'env' ? 'env' : 'login';
   return {
@@ -125,16 +125,20 @@ export function projectContainer(record: ConfRecord, type: string): { container:
 }
 
 export function readWorkspace(workspace: string): { accounts: Account[]; projects: WorkspaceProject[] } {
-  const accounts = parseConf(join(workspace, 'accounts.conf')).filter(record => record.NAME).map(record => toAccount(workspace, record));
+  return workspaceFromRecords(workspace,parseConf(join(workspace,'accounts.conf')),parseConf(join(workspace,'projects.conf')));
+}
+
+export function workspaceFromRecords(workspace:string,accountRecords:ConfRecord[],projectRecords:ConfRecord[]) {
+  const accounts = accountRecords.filter(record => record.NAME).map(record=>toAccount(workspace,record));
   const byName = new Map(accounts.map(account => [account.name, account]));
-  const projects = parseConf(join(workspace, 'projects.conf')).flatMap((record): WorkspaceProject[] => {
+  const projects = projectRecords.flatMap((record): WorkspaceProject[] => {
     const name = record.NAME ?? '';
     const account = byName.get(record.ACCOUNT ?? '');
     if (!name || !account || !record.PATH) return [];
-    const path = expandHome(record.PATH);
+    const path = (record.HOST??'local')==='local'?expandHome(record.PATH):record.PATH;
     const others = secondaryNames(record).flatMap(item => byName.get(item) ?? []);
     return [{
-      name, account, accounts: [account, ...others], path: isAbsolute(path) ? path : resolve(workspace, path), active: truthy(record.ACTIVE ?? 'on'),
+      name, account, accounts: [account, ...others], path: isAbsolute(path) || (record.HOST??'local')!=='local' ? path : resolve(workspace, path), active: truthy(record.ACTIVE ?? 'on'),
       ...projectContainer(record, account.type), record,
     }];
   });
@@ -275,7 +279,7 @@ export function projectAccounts(workspace: string, names: readonly string[]): [A
 }
 
 /** `accounts`: the first one names the container; the others share it. */
-export interface NewProject { name: string; accounts: readonly string[]; path: string }
+export interface NewProject { uid?:string; name: string; accounts: readonly string[]; path: string }
 
 export function addProject(workspace: string, input: NewProject): void {
   if (!NAME.test(input.name)) throw new WorkspaceError('项目名只能包含字母、数字和连字符');
@@ -286,7 +290,7 @@ export function addProject(workspace: string, input: NewProject): void {
   assertConfPath(path);
   const conf = join(workspace, 'projects.conf');
   if (projectNameTaken(workspace, input.name)) throw new WorkspaceError('项目 ' + input.name + ' 已存在（项目名不分大小写）');
-  appendConf(conf, { NAME: input.name, ACCOUNT: account.name, PATH: path, ...(others.length ? { SECONDARY_ACCOUNTS: others.map(item => item.name).join(',') } : {}) });
+  appendConf(conf, { NAME: input.name, UID:input.uid??randomUUID(), ACCOUNT: account.name, PATH: path, ...(others.length ? { SECONDARY_ACCOUNTS: others.map(item => item.name).join(',') } : {}) });
 }
 
 /** Replaces the accounts in selection order. Compose applies the change on the next start. */

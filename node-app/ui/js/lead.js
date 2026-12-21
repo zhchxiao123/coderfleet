@@ -1966,7 +1966,7 @@
         ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
         ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
         ...(more.length ? ['-', ...more] : []),
-        '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
+        '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings', tab: 'models' }) },
       ]) },
     }, CF.icon('spark', 13), state.board ? h('span', gone ? current + '（已删除）' : (current || '模型')) : (gone ? current + '（已删除）' : current),
     state.spend?.note ? h('span.lead-spend-dot', { title: state.spend.note }) : null);
