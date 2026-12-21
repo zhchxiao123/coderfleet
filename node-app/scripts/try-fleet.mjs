@@ -138,6 +138,11 @@ async function stopPull(config) {
 
 async function link(config) {
   const { args, shell, id, path } = trialSSH();
+  const flags = process.argv.slice(4);
+  const reuse = flags[1];
+  if (flags.length && (flags.length !== 2 || flags[0] !== '--reuse-build' || !/^[0-9a-f]{12}$/.test(reuse)))
+    throw Error('复用已配对的执行端需要 --reuse-build 和原来的 12 位构建号。');
+  if (reuse && !existsSync(path)) throw Error('没有这个试用机的配对记录，无法复用。');
   const system = shell('uname -s');
   const mac = system === 'Darwin';
   if (!mac && system !== 'Linux') throw Error('执行机需要 Linux 或 macOS。');
@@ -172,7 +177,17 @@ async function link(config) {
     ? `netstat -an -p tcp | awk '$NF == "LISTEN" && $4 ~ /[.]${site.port}$/ {print $4}'`
     : `ss -H -ltn 'sport = :${site.port}' | awk '{print $4}'`;
   const check = `test "$(${listeners})" = '127.0.0.1${mac ? '.' : ':'}${site.port}' || { echo '需要仅监听回环地址的 SSH 隧道' >&2; exit 1; }; `;
-  if (remote(setup + 'test ! -f ready || cat ready') !== build) {
+  const installed = remote(setup + 'test ! -f ready || cat ready');
+  if (reuse) {
+    // A control-only update can reuse a paired agent. Never upload, re-pair or change
+    // its files here. The normal protocol/version and instance checks still apply.
+    if (installed !== reuse || remote(setup + 'test -f site/host.json && cat coderfleet-backend/dist/build-id || true') !== reuse)
+      throw Error('已配对的执行端与指定构建号不一致，未启动。');
+    console.log('使用已配对的试用执行端', reuse);
+  } else if (installed && installed !== build) {
+    if (!/^[0-9a-f]{12}$/.test(installed)) throw Error('试用机构建号异常，请检查远端目录。');
+    throw Error('试用机已使用其他构建，请另行升级。仅更新控制端时，可在原命令后加 --reuse-build ' + installed + ' 复用已配对的程序。');
+  } else if (!installed) {
     // Ship only compiled JS, vendored dependencies and templates to a Mac. Node runs natively.
     const bundle = mac
       ? execFileSync('tar', ['-czf', '-', 'package.json', 'dist', 'template'],
@@ -187,7 +202,7 @@ async function link(config) {
       test "$(cat coderfleet-backend/dist/build-id)" = '${build}'
       echo '${build}' > ready`, bundle);
   }
-  if (remote(setup + 'if test -f site/host.json; then echo joined; fi') !== 'joined') {
+  if (!reuse && remote(setup + 'if test -f site/host.json; then echo joined; fi') !== 'joined') {
     // Give even a newly cloned project a private default location on B.
     remote(setup + `mkdir -p projects
       ${node} --input-type=module -e '
@@ -231,7 +246,7 @@ try {
   } else if (mode === 'link') {
     if ((await api(config, 'health')).buildId !== BUILD_ID) throw Error('请先重启同一构建的试用桌面。');
     await link(config);
-  } else throw Error('用法：try-fleet.mjs [desktop | link user@host | stop-pull user@host [--confirm 操作编号] | stop | control]');
+  } else throw Error('用法：try-fleet.mjs [desktop | link user@host [--reuse-build 构建号] | stop-pull user@host [--confirm 操作编号] | stop | control]');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

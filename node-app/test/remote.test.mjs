@@ -118,10 +118,23 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
 ss -H -ltn | awk '{addr=$4; sub(/:[0-9]+$/, "", addr); n=split($4,a,":"); print "tcp4 0 0 " addr "." a[n] " *.* LISTEN"}'
 `, { mode: 0o755 });
           }
-          let previous;
+          let previous, previousRoot;
           for (let i=0; i<2; i++) {
             if (mac && i === 1) writeFileSync(lost, '');
-            const link = startTrial('link', mac ? '127.0.0.1' : target.host);
+            const host = mac ? '127.0.0.1' : target.host;
+            const reuse = 'a123456789ab';
+            if (!mac && i) {
+              // A control-only rebuild leaves the paired agent at its existing build.
+              const old = join(previousRoot, 'coderfleet-backend/dist/build-id');
+              writeFileSync(old, reuse);
+              writeFileSync(join(previousRoot, 'ready'), reuse);
+              const refused = startTrial('link', host);
+              assert.equal((await once(refused, 'exit'))[0], 1);
+              const mismatch = startTrial('link', host, '--reuse-build', 'a123456789ac');
+              assert.equal((await once(mismatch, 'exit'))[0], 1);
+              assert.equal(readFileSync(old, 'utf8'), reuse);
+            }
+            const link = startTrial('link', host, ...(!mac && i ? ['--reuse-build', reuse] : []));
             try {
               const online = await waitFor(link, async () => (await hosts()).find(h => h.id !== 'local' && h.availability === 'online'));
               const settings = await (await fetch('http://127.0.0.1:' + config.port + '/v1/settings?hostId=' + online.id, {
@@ -136,6 +149,7 @@ ss -H -ltn | awk '{addr=$4; sub(/:[0-9]+$/, "", addr); n=split($4,a,":"); print 
               }
               if (i) assert.equal(online.id, previous);
               previous = online.id;
+              previousRoot = join(settings.PROJECTS_ROOT, '..');
               link.stdin.write('\x03');
               await waitFor(control, () => link.exitCode !== null);
               await waitFor(control, async () => (await hosts()).some(h => h.id === previous && h.availability === 'offline'));
