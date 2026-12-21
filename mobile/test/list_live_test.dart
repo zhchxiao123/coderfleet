@@ -242,7 +242,9 @@ void main() {
     await tester.tap(find.text('核实启动机制'));
     await settle(tester);
     await tester.enterText(find.byType(TextField), '草稿还在');
-    await tester.tap(find.text('我发起的'));
+    await tester.tap(find.text('全部项目'));
+    await settle(tester, 2);
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('coderfleet')));
     await settle(tester, 2);
     // The next page, by scrolling the docked list to its end.
     await tester.dragFrom(const Offset(180, 400), const Offset(0, -3000));
@@ -255,7 +257,8 @@ void main() {
     expect(sectionOf(tester, '核实启动机制'), '在跑');
     expect(fake.queries.where((url) => url.path.endsWith('/conversations/changes')).last.queryParameters['limit'], '60');
     expect(find.text('草稿还在'), findsOneWidget);
-    expect(find.text('35 个对话'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('context-dock')), matching: find.text('coderfleet')), findsWidgets);
+    expect(find.descendant(of: find.byKey(const ValueKey('context-dock')), matching: find.text('35')), findsOneWidget);
     await teardown(tester);
   });
 

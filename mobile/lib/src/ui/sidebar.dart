@@ -153,6 +153,14 @@ class WorkspaceLayout extends StatefulWidget {
     context.findAncestorStateOfType<_WorkspaceLayoutState>()?._pageChosen();
   }
 
+  /// On a portrait tablet, tapping the already-active rail item opens or closes its context list directly.
+  static bool togglePortraitListFrom(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<_SidebarScope>();
+    if (scope == null || scope.layout != LayoutClass.medium || !scope.hasContextList) return false;
+    scope.toggle();
+    return true;
+  }
+
   static bool hasContextListOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_SidebarScope>()?.hasContextList ?? false;
 
@@ -1222,12 +1230,14 @@ class WorkspaceRail extends StatefulWidget {
     required this.select,
     this.board,
     this.active = Destination.history,
+    this.canReselectToggle = false,
   });
 
   final ConversationFeed feed;
   final ValueChanged<Destination> select;
   final LeadBoard? board;
   final Destination active;
+  final bool canReselectToggle;
 
   @override
   State<WorkspaceRail> createState() => _WorkspaceRailState();
@@ -1235,7 +1245,10 @@ class WorkspaceRail extends StatefulWidget {
 
 class _WorkspaceRailState extends State<WorkspaceRail> {
   /// The page on show lets go of its input before the choice is acted on, not with the next frame.
+  /// On portrait tablets, re-tapping the already-selected page toggles its slide-over context list.
   void _choose(Destination to) {
+    final same = widget.active == to || (to == Destination.history && widget.active == Destination.compose);
+    if (widget.canReselectToggle && same && WorkspaceLayout.togglePortraitListFrom(context)) return;
     WorkspaceLayout.pageChosenFrom(context);
     widget.select(to);
   }

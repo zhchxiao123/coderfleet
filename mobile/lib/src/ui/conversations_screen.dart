@@ -671,7 +671,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     setState(() => _section = child);
   }
 
-  String _origin = '全部';
   void _lead([String task = '', Destination page = Destination.lead, String channel = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
@@ -991,58 +990,71 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             child: ListenableBuilder(
               listenable: current,
               builder: (ctx, _) {
-                final scoped = current.conversations.where((c) {
-                  if (_projectScope.isNotEmpty && c.projectId != _projectScope) return false;
-                  if (_origin == '领航派发') return c.dispatched;
-                  if (_origin == '我发起的') return !c.dispatched;
-                  return true;
-                }).toList();
+                final scoped = _projectScope.isEmpty
+                    ? current.conversations
+                    : current.conversations.where((c) => c.projectId == _projectScope).toList();
                 final scopeName = _projectScope.isEmpty ? '全部项目' : (current.project(_projectScope)?.name ?? _projectScope);
                 final now = currentTime();
+                final sectionCounts = <String, int>{};
+                for (final item in scoped) {
+                  final sec = conversationDateSection(item, now);
+                  sectionCounts[sec] = (sectionCounts[sec] ?? 0) + 1;
+                }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Container(
-                      constraints: const BoxConstraints(minHeight: kToolbarHeight),
+                      height: kToolbarHeight,
                       padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 10), right: 4),
                       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                       child: Row(
                         children: [
                           Expanded(
-                            child: Row(
-                              children: [
-                                for (final label in ['全部', '领航派发', '我发起的'])
-                                  Flexible(
-                                    child: Semantics(
-                                      button: true,
-                                      selected: label == _origin,
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onTap: () => setState(() => _origin = label),
-                                        child: Container(
-                                          constraints: const BoxConstraints(minHeight: kToolbarHeight),
-                                          alignment: Alignment.center,
-                                          padding: const EdgeInsets.symmetric(horizontal: 5),
-                                          decoration: label == _origin
-                                              ? BoxDecoration(border: Border(bottom: BorderSide(color: p.accent, width: 2)))
-                                              : null,
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: Text(
-                                              label,
-                                              maxLines: 1,
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
-                                                color: label == _origin ? p.accent : p.text2,
-                                              ),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Material(
+                                color: _projectScope.isEmpty ? Colors.transparent : p.accent.withValues(alpha: .11),
+                                borderRadius: BorderRadius.circular(9),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(9),
+                                  onTap: () => unawaited(_pickListProject(current)),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            scopeName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: _projectScope.isEmpty ? p.text : p.accent,
                                             ),
                                           ),
                                         ),
-                                      ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '${scoped.length}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: _projectScope.isEmpty ? p.text3 : p.accent.withValues(alpha: .85),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Icon(
+                                          CupertinoIcons.chevron_down,
+                                          size: 11,
+                                          color: _projectScope.isEmpty ? p.text3 : p.accent,
+                                        ),
+                                      ],
                                     ),
                                   ),
-                              ],
+                                ),
+                              ),
                             ),
                           ),
                           IconButton(
@@ -1056,31 +1068,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             },
                           ),
                         ],
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () => unawaited(_pickListProject(current)),
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
-                        child: Row(
-                          children: [
-                            Icon(_projectScope.isEmpty ? Icons.layers_outlined : Icons.folder_outlined, size: 14, color: p.text2),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                scopeName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text),
-                              ),
-                            ),
-                            Text('${scoped.length} 个对话', style: TextStyle(fontSize: 11.5, color: p.text3)),
-                            const SizedBox(width: 2),
-                            Icon(CupertinoIcons.chevron_down, size: 11, color: p.text3),
-                          ],
-                        ),
                       ),
                     ),
                     Expanded(
@@ -1101,78 +1088,48 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                 final sec = conversationDateSection(item, now);
                                 final first = index == 0 || conversationDateSection(scoped[index - 1], now) != sec;
                                 final selected = _active != null && _activeId == item.id;
-                                final dot = item.waits ? p.amber : item.working ? p.accent : null;
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
                                     if (first)
                                       Padding(
                                         padding: EdgeInsets.fromLTRB(8, index == 0 ? 4 : 12, 8, 4),
-                                        child: Text(
-                                          sec,
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: item.waits ? p.amber : item.working ? p.accent : p.text3,
-                                          ),
+                                        child: Row(
+                                          children: [
+                                            Text(
+                                              sec,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              '${sectionCounts[sec] ?? 0}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: (item.waits ? p.amber : item.working ? p.accent : p.text3).withValues(alpha: .72),
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    Material(
-                                      color: selected ? p.surface : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(10),
-                                        onTap: () {
-                                          if (!WorkspaceLayout.chosenIn(ctx)) return;
-                                          _open(conversation: item);
-                                        },
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      item.name,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 13.5,
-                                                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                                                        color: p.text,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  if (dot != null)
-                                                    Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dot, shape: BoxShape.circle))
-                                                  else
-                                                    Text(relativeTime(item.updatedAt), style: TextStyle(fontSize: 11, color: p.text3)),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                conversationPlace(current.project(item.projectId), item),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 11.5, color: p.text3),
-                                              ),
-                                              if (item.taskTitle.isNotEmpty)
-                                                Padding(
-                                                  padding: const EdgeInsets.only(top: 1),
-                                                  child: Text(
-                                                    '${item.dispatched ? '领航派发' : '关联任务'} · ${item.taskTitle}',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(fontSize: 11, color: p.accent),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
+                                    ConversationTimelineTile(
+                                      item: item,
+                                      place: conversationPlace(current.project(item.projectId), item),
+                                      selected: selected,
+                                      surfaceSelection: true,
+                                      onTap: () {
+                                        if (!WorkspaceLayout.chosenIn(ctx)) return;
+                                        _open(conversation: item);
+                                      },
+                                      onDismiss: item.waits && item.reminder.isNotEmpty
+                                          ? () {
+                                              if (!WorkspaceLayout.actsNow(ctx)) return;
+                                              unawaited(_dismiss(item));
+                                            }
+                                          : null,
                                     ),
                                   ],
                                 );
@@ -1262,14 +1219,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         }
         _returnToChat();
         _endSearch();
-        _origin = '全部';
         searching = true;
         _showHistory();
       case Destination.history:
       case Destination.compose:
         _returnToChat();
         _endSearch();
-        _origin = '全部';
         searching = false;
         if (destination == Destination.compose) {
           widget.state.rememberChat(current.client.profile.id, null);
@@ -1310,7 +1265,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final section = _section;
     final rail = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
       valueListenable: _railState,
-      builder: (_, st, _) => WorkspaceRail(feed: current, select: _select, active: st.active, board: st.board),
+      builder: (_, st, _) => WorkspaceRail(
+        feed: current,
+        select: _select,
+        active: st.active,
+        board: st.board,
+        canReselectToggle: section != null || _active != null,
+      ),
     );
     final mainStack = Stack(fit: StackFit.expand, children: [
       Offstage(offstage: section != null, child: TickerMode(
@@ -1467,8 +1428,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           ? const SizedBox()
           : ListenableBuilder(listenable: Listenable.merge([current, search]), builder: (context, _) {
               if (current.unauthorized || !current.loaded) return _status(current);
-              final list = searching || _origin=='全部' ? current.conversations
-                  : current.conversations.where((c)=>c.dispatched==(_origin=='领航派发')).toList();
+              final list = searching || _projectScope.isEmpty
+                  ? current.conversations
+                  : current.conversations.where((c) => c.projectId == _projectScope).toList();
               final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
                 if (notice != null && !current.closedNotices.contains(notice.key))
@@ -1476,31 +1438,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-                if (!searching) Container(
-                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: palette.line, width: .5))),
-                  child: Row(children:[
-                    for(final label in ['全部','领航派发','我发起的'])
-                      Expanded(child: Semantics(
-                        button: true,
-                        selected: label == _origin,
-                        child: InkWell(
-                          onTap: () => setState(() => _origin = label),
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 42),
-                            alignment: Alignment.center,
-                            decoration: label == _origin
-                                ? BoxDecoration(border: Border(bottom: BorderSide(color: palette.accent, width: 2.5)))
-                                : null,
-                            child: Text(label, style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
-                              color: label == _origin ? palette.accent : palette.text2,
-                            )),
-                          ),
-                        ),
-                      )),
-                  ]),
-                ),
                 // Only the history itself (or its empty page) is the list on screen: search results are not.
                 Expanded(child: searching && search != null && search!.query.isNotEmpty
                     ? _searchList(current, search!)

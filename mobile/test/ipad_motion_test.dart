@@ -1476,9 +1476,6 @@ void main() {
     await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
     await settle(tester);
     final dock = find.byKey(const ValueKey('context-dock'));
-    Color? tab(String label) =>
-        tester.widget<Text>(find.descendant(of: dock, matching: find.text(label)).first).style?.color;
-    List<Color?> tabs() => [for (final label in ['全部', '领航派发', '我发起的']) tab(label)];
     final catcher = find.byKey(const ValueKey('toggle-catcher'));
 
     // From collapsed: open at P, at 60ms tap P again (the button has moved with the main pane; P is over the list now).
@@ -1493,7 +1490,6 @@ void main() {
     final opening = dockWidth(tester);
     expect(opening, inExclusiveRange(0, 264));
     expect(tester.getCenter(find.byType(SidebarToggle)).dx, greaterThan(closedAt.dx + 100));
-    final filters = tabs();
     // One keyboard entry only: whatever catches the second tap takes no focus.
     expect(find.byType(SidebarToggle), findsOneWidget);
     if (catcher.evaluate().isNotEmpty) expect(find.descendant(of: catcher, matching: find.byType(Focus)), findsNothing);
@@ -1503,14 +1499,13 @@ void main() {
     await frame(tester, 300);
     expect(dockWidth(tester), 0, reason: 'the second tap turned it back');
     expect(catcher, findsNothing);
+    expect(find.byType(Dialog), findsNothing, reason: 'no list control chosen by the second tap');
 
     // From open: fold at Q, at 60ms tap Q again.
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
     await frame(tester, 300);
     expect(dockWidth(tester), 264);
-    final before = tabs();
-    expect(before, filters, reason: 'no filter chosen by the second tap');
     final openAt = tester.getCenter(find.byTooltip('收起侧栏'));
     await tester.tapAt(openAt);
     await frame(tester, 1);
@@ -1522,16 +1517,16 @@ void main() {
     expect(dockWidth(tester), greaterThanOrEqualTo(closing - 1));
     await frame(tester, 300);
     expect(dockWidth(tester), 264, reason: 'the second tap turned it back');
-    expect(tabs(), before);
+    expect(find.byType(Dialog), findsNothing);
     expect(catcher, findsNothing);
 
     // Once still, the list's own controls take taps again, and the toolbar button is the toggle.
-    await tester.tapAt(tester.getCenter(find.descendant(of: dock, matching: find.text('我发起的'))));
-    await tester.pump();
-    expect(tab('我发起的'), isNot(before[2]));
-    await tester.tapAt(tester.getCenter(find.descendant(of: dock, matching: find.text('全部'))));
-    await tester.pump();
-    expect(tabs(), before);
+    await tester.tapAt(tester.getCenter(find.descendant(of: dock, matching: find.text('全部项目'))));
+    await settle(tester, 2);
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('全部项目')));
+    await settle(tester, 2);
+    expect(find.byType(Dialog), findsNothing);
     await tester.tapAt(openAt);
     await frame(tester, 1);
     await frame(tester, 300);

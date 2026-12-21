@@ -342,4 +342,40 @@ void main() {
     expect(find.text('排查移动端抽屉'), findsOneWidget);
     await teardown(tester);
   });
+
+  testWidgets('iPad portrait re-tapping active 对话 rail icon toggles slide-over list with single-row header', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()
+      ..conversation('coderfleet', '竖屏同步测试')
+      ..conversation('reminis-app', '另一个项目对话');
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('竖屏同步测试'));
+    await settle(tester);
+
+    final rail = find.byType(WorkspaceRail);
+    expect(find.byKey(const ValueKey('context-overlay')), findsNothing);
+
+    // Re-tapping the already-active 对话 icon on the portrait rail opens the slide-over list.
+    await tester.tap(find.descendant(of: rail, matching: find.byTooltip('对话')));
+    await settle(tester);
+    final overlay = find.byKey(const ValueKey('context-overlay'));
+    expect(overlay, findsOneWidget);
+    expect(find.descendant(of: overlay, matching: find.text('我发起的')), findsNothing);
+    expect(find.descendant(of: overlay, matching: find.text('全部项目')), findsOneWidget);
+    expect(find.descendant(of: overlay, matching: find.text('另一个项目对话')), findsOneWidget);
+
+    // Single-row header: project filter and 新对话 share the same toolbar row.
+    final filterY = tester.getCenter(find.descendant(of: overlay, matching: find.text('全部项目'))).dy;
+    final composeY = tester.getCenter(find.descendant(of: overlay, matching: find.byTooltip('新对话'))).dy;
+    expect((filterY - composeY).abs(), lessThan(4));
+
+    // Re-tapping 对话 again closes the slide-over without leaving the open thread.
+    await tester.tap(find.descendant(of: rail, matching: find.byTooltip('对话')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('context-overlay')), findsNothing);
+    expect(find.text('竖屏同步测试'), findsOneWidget);
+    await teardown(tester);
+  });
 }

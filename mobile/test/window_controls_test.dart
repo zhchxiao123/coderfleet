@@ -130,7 +130,7 @@ void main() {
       expect(hit(toggle), before);
       await resize(900);
       expect(hit(toggle).left, 54 + 264);
-      expect(hit(find.text('全部')).left, greaterThanOrEqualTo(96));
+      expect(hit(find.text('全部项目')).left, greaterThanOrEqualTo(96));
       await tester.tap(toggle);
       await settle(tester);
       expect(hit(toggle).left, 96);
