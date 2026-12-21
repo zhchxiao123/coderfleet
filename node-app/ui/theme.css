@@ -996,7 +996,7 @@ img.preview-full { display: block; max-width: 100%; max-height: calc(100vh - 220
 .menu .menu-trail { flex: none; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* ── Conversation map (left edge of the chat) ────────── */
-.chat { position: relative; }
+.chat { position: relative; container-type: inline-size; }
 .chat:has(.turn-rail:not([hidden])) .transcript-inner { padding-left: 44px; }
 .turn-rail {
   position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 4;
@@ -1015,7 +1015,7 @@ img.preview-full { display: block; max-width: 100%; max-height: calc(100vh - 220
 .rail-dash.marked span { background: var(--accent); }
 .rail-dash.live span { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .turn-peek {
-  position: absolute; left: 42px; width: min(340px, calc(100% - 56px)); padding: 12px 14px; border-radius: 14px; cursor: default;
+  position: absolute; left: 42px; width: min(340px, calc(100cqi - 64px)); padding: 12px 14px; border-radius: 14px; cursor: default;
   background: var(--surface); box-shadow: var(--shadow-lg); z-index: 4;
 }
 .turn-peek[hidden] { display: none; }
