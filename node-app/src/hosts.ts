@@ -356,12 +356,16 @@ export class Fleet {
   aliases(p: WorkspaceProject) {
     return this.host(hostOf(p)).snapshot?.aliases[p.name] ?? [p.name];
   }
-  require(p: WorkspaceProject) {
+  requireProject(p: WorkspaceProject) {
     const h = hostOf(p);
     if (h === 'local') return;
     this.channel(h);
-    if (!this.host(h).snapshot?.docker) throw new SiteError('执行机 Docker 不可用', 409, 'DOCKER_UNAVAILABLE');
     if (!p.record.UID || this.host(h).projects[p.name] !== p.record.UID) throw new SiteError('项目身份不一致');
+  }
+  require(p: WorkspaceProject) {
+    this.requireProject(p);
+    const h = hostOf(p);
+    if (h !== 'local' && !this.host(h).snapshot?.docker) throw new SiteError('执行机 Docker 不可用', 409, 'DOCKER_UNAVAILABLE');
   }
   call<T>(p: WorkspaceProject, op: string, input: RecordValue = {}, timeout?: number) {
     this.require(p);

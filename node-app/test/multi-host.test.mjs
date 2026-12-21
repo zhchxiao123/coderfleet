@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { acceptor, Channel } from '../dist/host-protocol.js';
 import { ManagementReceipts } from '../dist/host-receipts.js';
@@ -438,6 +438,112 @@ test('trial lead probe requires a live ls step even if history has the right ans
     useTools = false;
   }
   assert.equal((await env.get('lead')).body.items.filter(x => x.type === 'user').length, 3);
+});
+
+test('领航 reads current remote source without a Docker room and keeps a failed lookup separate from history', { timeout: 60000 }, async t => {
+  const flags = { FAKE_ROOM_FAIL: 'no room' };
+  const { env, project, stop, start, wait } = await fixture(t, fakeCodex, flags);
+  await env.restart(() => {
+    const path = join(env.root, 'config.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path)), dockerPath: '/usr/bin/false' }));
+  });
+  await wait('online');
+  mkdirSync(join(project, 'src'));
+  const rel = 'src/代码 #&?.py';
+  const file = join(project, rel);
+  const secret = 'never-return-key-987654321';
+  writeFileSync(file, 'line-one\nreturn "from-live-disk"\nAPI_KEY="' + secret + '"\n');
+  writeFileSync(join(project, '.env'), 'hidden-secret');
+  writeFileSync(join(project, 'binary'), Buffer.from([1, 0, 4]));
+  writeFileSync(join(project, 'huge'), 'x'.repeat(512 * 1024 + 1));
+  symlinkSync('../.env', join(project, 'src/public.py'));
+  symlinkSync('../../config.json', join(project, 'src/outside.py'));
+  const llm = await systemModel((prompt, results) => {
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    if (results) return '核对完毕';
+    return [
+      ['read', { path: '/projects/api/' + rel, offset: 2, limit: 1 }],
+      ['read', { path: '/projects/api/.env' }],
+      ['read', { path: '/projects/api/src/public.py' }],
+      ['read', { path: '/projects/api/src/outside.py' }],
+    ];
+  });
+  t.after(() => llm.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  async function ask(text, channel) {
+    const { item } = (await env.post('lead/messages', { text, channel })).body;
+    const { items } = await until(async () => (await env.get('lead')).body,
+      v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+    return { reply: items.find(x => x.type === 'lead' && x.requestId === item.id).text,
+      steps: items.find(x => x.id === item.id).progress ?? [] };
+  }
+  const natural = await ask('看看 api 项目里这个接口是怎么实现的，读源码再回答');
+  const result = llm.requests.find(r => r.results).results;
+  assert.match(result[0], /from-live-disk/);
+  assert.doesNotMatch(result[0], /line-one/);
+  assert.match(result[1], /密钥/);
+  assert.doesNotMatch(result.join(' '), /hidden-secret|never-return-key|managed-token|servicePort/);
+  assert.deepEqual(natural.steps.map(s => s.status), ['completed','failed','failed','failed']);
+  const before = llm.requests.length;
+  const direct = await ask('/read api/' + rel);
+  assert.match(direct.reply, /linux-b.*代码/);
+  assert.match(direct.reply, /line-one/);
+  assert.doesNotMatch(direct.reply, /never-return-key/);
+  assert.equal(direct.steps[0].title, '读取文件');
+  assert.equal(direct.steps[0].status, 'completed');
+  assert.match((await ask('/read ' + rel, 'project:api')).reply, /from-live-disk/);
+  assert.match((await ask('/read main.py')).reply, /请指定项目/);
+  assert.match((await ask('/read api/../home/foo')).reply, /无效/);
+  assert.match((await ask('/read api/.env')).reply, /密钥|无效/);
+  assert.match((await ask('/read api/' + rel, 'project:home')).reply, /当前范围没有/);
+  for (const name of ['src/public.py','src/outside.py','binary','huge','missing.txt','src']) {
+    const failed = await ask('/read api/' + name);
+    assert.equal(failed.steps[0]?.status, 'failed', failed.reply);
+    assert.doesNotMatch(failed.reply, /hidden-secret|from-live-disk/);
+  }
+  await stop();
+  await wait('offline');
+  const offline = await ask('/read api/' + rel);
+  assert.match(offline.reply, /离线/);
+  assert.doesNotMatch(offline.reply, /from-live-disk/);
+  writeFileSync(file, 'updated on the remote');
+  flags.FAKE_DOCKER_DOWN = '1';
+  await start();
+  assert.match((await ask('/ls api/src')).reply, /代码/);
+  assert.match((await ask('/read /projects/api/' + rel)).reply, /updated on the remote/);
+  assert.equal(llm.requests.length, before);
+  assert.equal(existsSync(join(env.root, 'lead-workspace.json')), false);
+});
+
+test('领航 resolves the same relative file against the named project or current channel and never falls back on disconnect', { timeout: 45000 }, async t => {
+  const { env, project, stop, wait } = await fixture(t);
+  writeFileSync(join(env.project, 'main.py'), 'from local home');
+  writeFileSync(join(project, 'main.py'), 'from remote api');
+  const llm = await systemModel((prompt, results) => {
+    if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+    if (results) return '已经查看';
+    return [['read', { path: prompt.endsWith('跨频道检查') ? '/projects/home/main.py' : 'main.py' }]];
+  });
+  t.after(() => llm.close());
+  writeFileSync(join(env.workspace, 'models.conf'),
+    'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  await env.put('lead/settings', { enabled: true });
+  const read = async (text, channel) => {
+    const before = llm.requests.length;
+    const { item } = (await env.post('lead/messages', { text, channel })).body;
+    await until(async () => (await env.get('lead')).body,
+      v => v.items.some(x => x.type === 'lead' && x.requestId === item.id), text);
+    return llm.requests.slice(before).find(r => r.results)?.results[0];
+  };
+  assert.match(await read('分析 api 项目的入口'), /from remote api/);
+  assert.match(await read('分析 home 项目的入口'), /from local home/);
+  assert.match(await read('看看入口文件', 'project:api'), /from remote api/);
+  assert.match(await read('跨频道检查', 'project:api'), /当前范围没有/);
+  await stop();
+  await wait('offline');
+  assert.match(await read('重新分析 api 项目的入口'), /离线/);
 });
 
 test('领航 sees the remote checkout without Docker on the control plane, including after reconnect', { timeout: 60000 }, async t => {

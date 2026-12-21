@@ -110,6 +110,24 @@ test('the App installs the backend over SSH and reaches it through a tunnel', { 
           headers: { Authorization: 'Bearer ' + config.token },
         })).json();
         assert.equal((await hosts()).length, 1);
+        const request = async (path, data, method = data ? 'POST' : 'GET') => {
+          const result = await fetch('http://127.0.0.1:' + config.port + '/v1/' + path, {
+            headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
+            method, body: data ? JSON.stringify(data) : undefined,
+          });
+          const value = await result.json();
+          assert.ok(result.ok, path + ' ' + (value.error ?? result.status));
+          return value;
+        };
+        // An explicit read must work without contacting a model or starting a room.
+        writeFileSync(join(config.workspace, 'models.conf'),
+          'NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:1\n');
+        await request('lead/settings', { enabled: true }, 'PUT');
+        const readSource = async project => {
+          const { item } = await request('lead/messages', { text: '/read ' + project + '/main.py' });
+          return waitFor(control, async () =>
+            (await request('lead')).items.find(x => x.type === 'lead' && x.requestId === item.id)?.text);
+        };
         for (const mac of [false, true]) {
           // Real SSH forwarding and host processes. Emulate the Darwin tools and netstat address format.
           if (mac) {
@@ -147,12 +165,30 @@ ss -H -ltn | awk '{addr=$4; sub(/:[0-9]+$/, "", addr); n=split($4,a,":"); print 
                 assert.equal(settings.BUILD_PLATFORM, 'linux/arm64');
                 assert.equal(existsSync(join(settings.PROJECTS_ROOT, '../coderfleet-backend/node/node')), false);
               }
+              const project = mac ? 'macexample' : 'linuxexample';
+              const path = join(settings.PROJECTS_ROOT, project);
+              if (!i) {
+                await mkdir(path);
+                const account = mac ? 'macuser' : 'linuxuser';
+                await request('accounts', { hostId: online.id, name: account, type: 'codex' });
+                await request('projects', { hostId: online.id, name: project, account, path, start: false });
+                writeFileSync(join(path, 'main.py'), 'initial-' + project);
+              }
+              const answer = await readSource(project);
+              assert.ok(answer.includes(online.name), answer);
+              assert.ok(answer.includes((i ? 'updated-' : 'initial-') + project), answer);
               if (i) assert.equal(online.id, previous);
               previous = online.id;
               previousRoot = join(settings.PROJECTS_ROOT, '..');
               link.stdin.write('\x03');
               await waitFor(control, () => link.exitCode !== null);
               await waitFor(control, async () => (await hosts()).some(h => h.id === previous && h.availability === 'offline'));
+              if (!i) {
+                writeFileSync(join(path, 'main.py'), 'updated-' + project);
+                const offline = await readSource(project);
+                assert.match(offline, /离线/);
+                assert.doesNotMatch(offline, /initial-|updated-/);
+              }
             } finally { if (link.exitCode === null) link.kill(); }
           }
           if (mac) {

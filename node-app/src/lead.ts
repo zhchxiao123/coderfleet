@@ -41,14 +41,14 @@ import { Actions, fingerprint, type Destination } from './lead-actions.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
 import { branchStand, commitPrompt, delivers, sameBinding, TARGET_FROM, type Candidate, type Changes, type Job, type WorkspaceChanges } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
-import { WORKSPACE_HOME, WORKSPACE_TOOLS, directoryRequest, projectPath, type WorkspaceRun, type WorkspaceState } from './lead-workspace.js';
-import { listWorkspaceDirectory, priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
+import { WORKSPACE_HOME, WORKSPACE_TOOLS, projectLookup, projectPath, type ProjectLookup, type WorkspaceRun, type WorkspaceState } from './lead-workspace.js';
+import { inspectWorkspace, priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage, type WorkOutput } from './lead-engine.js';
 import { LeadSteps, STEP_SUMMARY, stepTarget, stepTitle, type LeadStep, type StepNames } from './lead-steps.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { matchMentionedProjects, resolveProjectInput, type MatchableProject } from './project-match.js';
@@ -1973,7 +1973,8 @@ export class Lead {
       return item;
     }
     this.usable();
-    const inquiry = !ci && !special && (message.query || (!attachments.length && directoryRequest(words) !== undefined));
+    const lookup = !ci && !special && !attachments.length && projectLookup(words);
+    const inquiry = !ci && !special && (message.query || !!lookup);
     const going = this.going.get(this.sessionName(scope));
     const early = !task && going?.event.type === 'user' && restriction(going.event.text,words);
     const plain = Boolean(words) && !ci && !special && !inquiry && !separate(words,scope) && (early || (!message.resultOnly && !message.confirm && !message.additions.length))
@@ -1989,7 +1990,7 @@ export class Lead {
       else this.board.reply(task.id, words, 'you');
     }
     const event: Event = { key: 'u:' + item.id, type: 'user', inquiry, text: words, attachments, scope };
-    if (inquiry && !this.startable(event)) {
+    if (inquiry && !lookup && !this.startable(event)) {
       // Saturated model slots must never turn a status read into queued work.
       const selected=this.taskView().tasks.filter(t=>task ? t.id===task.id :
         t.state==='active' && (!scope.channel || t.channel===scope.channel));
@@ -5437,7 +5438,7 @@ export class Lead {
    * conversation the run is for; commands start in its project. When it cannot be used the run goes without those tools
    * (nothing with a network or a way to change a project stands in for it): the model is told, and the user once.
    */
-  private async room(about?: LeadConversation): Promise<Room | undefined> {
+  private async room(about?: LeadConversation, allowed?: readonly string[], preferred?: string): Promise<Room | undefined> {
     const box = this.host.workspace;
     if (!box) return undefined;
     let state: WorkspaceState;
@@ -5452,21 +5453,27 @@ export class Lead {
       return { note: '# 工作间\n工作间现在用不了（' + why + '）：这一轮你没有 ' + WORKSPACE_TOOLS.join('、') + ' 这几个工具。要看代码或改动，让项目对话去看，或者告诉用户。' };
     }
     if (this.read().roomDown) this.update(state => { state.roomDown = ''; });
+    if (allowed?.length) state = { ...state, allowed, projects: state.projects.filter(id => allowed.includes(id)),
+      left: state.left.filter(item => allowed.includes(item.id)) };
     const { projects, left, localError, remote } = state;
-    const own = about && projects.includes(about.projectId) ? projectPath(about.projectId) : '';
+    const selected = about?.projectId || preferred;
+    // Keep the intended base even when the host is offline. A relative read
+    // must report that failure, never silently switch to /lead on this computer.
+    const own = selected && (projects.includes(selected) || (preferred && left.some(item => item.id === selected))) ? projectPath(selected) : '';
     const job = about && own ? this.host.job(about.id)?.job : undefined;
     // (A branch's checkout is under the project, where the project's container has it at /workspace.)
     const checkout = job && own ? own + job.directory.replace(/^\/workspace(?=\/)/, '') : '';
-    return { run: { box, cwd: own || WORKSPACE_HOME, state }, note: [
+    return { run: { box, cwd: about && own ? own : WORKSPACE_HOME, fileBase: own || WORKSPACE_HOME, state }, note: [
       '# 工作间',
-      localError ? '本机工作间不可用（' + localError + '），本机文件和 /lead 暂不可用。' + (projects.length ? '仍可直接用 ls、read、grep、find、bash 查看在线远程项目。' : '当前也没有可读取的远程项目。')
+      localError ? '本机工作间不可用（' + localError + '），本机文件和 /lead 暂不可用。' + (projects.length ? '仍可直接用 ls 和 read 查看在线远程项目的目录和普通文本。' : '当前也没有可读取的远程项目。')
         : remote?.length ? '每台执行机有独立的只读项目工作间。用 read、ls、grep、find、bash 查看项目，write 只写本机 /lead 下自己的文件。'
         : '你有一个自己的工作间（一个容器）：用 read、ls、grep、find、bash 在里面看东西，用 write 写你自己的文件。',
+      ...(preferred && own ? ['- 当前问题对应项目 ' + preferred + '，相对文件路径从 ' + own + ' 开始。'] : []),
       '- 项目在 /projects/<项目名>，只读' + (projects.length ? '：' + projects.map(projectPath).join('、') : '（现在一个都没有）') + '。'
         + (left.length ? '没放进来的：' + left.map(item => item.id + '（' + item.why + '）').join('、') + '。' : ''),
-      ...(remote?.length ? ['- 工具能力以本轮为准，忽略历史里关于工具缺失的判断。用 ls 查看 /projects 汇总目录，逐个项目用 /projects/<项目名> 的绝对路径查询。远程项目在对应执行机上按需打开，bash 命令里只写一个项目路径。要核实现有目录或最新代码，直接查工作间。对话附件和历史交付不能证明磁盘现状，离线或工具报错要说明原因，不能据此说文件不存在。'] : []),
+      ...(remote?.length ? ['- 工具能力以本轮为准，忽略历史里关于工具缺失的判断。用 ls 查看 /projects 汇总目录，逐个项目用 /projects/<项目名> 的绝对路径查询。只需确定项目，后端会把请求发到该项目登记的执行机。未指明项目且无法从当前任务、频道或上下文唯一判断时先问用户，不能猜一台机器。源码用 read，read_file 只用于对话交付物。远程列目录和读取普通文本不依赖 Docker，grep、find、bash 需要工作间。bash 命令里只写一个项目路径。要核实现有目录或最新代码，直接查工作间。对话附件和历史交付不能证明磁盘现状，离线或工具报错要说明原因，不能据此说文件不存在。'] : []),
       '- 看改动和历史用 git，如 git -C /projects/<项目名> log --oneline -20、git -C /projects/<项目名> diff main...<分支>。在独立分支上做的活，文件在 /projects/<项目名>/.coderfleet-work/<活的 ID>/ 里，直接读。',
-      ...(own ? ['- 这一轮说的对话在项目 ' + own + '，命令从那里跑。' + (job && checkout ? '它在独立分支 ' + job.branch + ' 上做，检出目录是 ' + checkout + '；连同没提交的改动一起看：git --git-dir=' + own + '/.git/worktrees/' + job.id
+      ...(about && own ? ['- 这一轮说的对话在项目 ' + own + '，命令从那里跑。' + (job && checkout ? '它在独立分支 ' + job.branch + ' 上做，检出目录是 ' + checkout + '；连同没提交的改动一起看：git --git-dir=' + own + '/.git/worktrees/' + job.id
         + ' --work-tree=' + checkout + ' diff ' + (job.base || 'HEAD') + '。' : '')] : []),
       ...(localError ? [] : ['- ' + WORKSPACE_HOME + ' 是你自己的目录。能写的只有两处：' + WORKSPACE_HOME + '/deliverables/（交给用户的总结、对比、报告，一件任务的放 ' + WORKSPACE_HOME + '/deliverables/<任务 ID>/）和 ' + WORKSPACE_HOME + '/work/（你自己的笔记和草稿）；写完告诉用户文件在哪。',
       '- ' + WORKSPACE_HOME + ' 里的 rules.md（规矩）、memory.md（记忆）、playbooks/（打法）是用户定的，在这里只能看，改不了。']),
@@ -5627,9 +5634,11 @@ export class Lead {
         // An outside tool is named by its server and its own name; of any other call, what its input names (never the input itself).
         const external = call.name.startsWith(MCP_PREFIX) ? this.externalTool(call.name) : undefined;
         const title = call.name.startsWith(MCP_PREFIX) ? (external && this.toolApproval(external.item, call.input) ? '请求外部工具授权' : '调用外部工具') : stepTitle(call.name);
+        const path = work && room?.run && (call.name === 'read' || call.name === 'ls')
+          ? posix.resolve(room.run.fileBase ?? room.run.cwd, text(call.input.path) || '.') : '';
         const target = external ? clip(external.server.name + ' · ' + external.item.name, 60)
           : call.name === 'present_ui' ? (typeof call.input.title === 'string' && call.input.title.trim() ? '「' + clip(call.input.title.trim(), 30) + '」' : '')
-          : call.name.startsWith(MCP_PREFIX) ? '' : stepTarget(call.input, this.stepNames());
+          : call.name.startsWith(MCP_PREFIX) ? '' : stepTarget(path ? { ...call.input, path } : call.input, this.stepNames());
         const progress = this.beginStep(title, publicText, target);
         publicText = '';
         let failed = true;
@@ -6073,18 +6082,18 @@ export class Lead {
   }
 
   /** Use the same read-only workspace as the model. A past answer about missing tools is not a capability check. */
-  private async listDirectory(request: string, projects: readonly LeadProject[]): Promise<void> {
+  private async lookupProject({ tool, relative: request }: ProjectLookup, projects: readonly LeadProject[]): Promise<void> {
     const parts = request.split('/');
     const project = projects.find(p => p.id === parts[0]);
     const say = (text: string) => this.append({ ...this.stamp(), type: 'lead', text });
     if (!request || parts.some(p => !p || p === '.' || p === '..' || /[\x00-\x1f`\\]/.test(p)) || secretPath(request)) {
-      say('无效的项目目录。用 /ls 项目名 或 /ls 项目名/子目录。');
+      say(tool === 'read' ? '无效或受保护的文件路径。用 /read 项目名/文件路径。' : '无效的项目目录。用 /ls 项目名 或 /ls 项目名/子目录。');
       return;
     }
     if (!project) { say('当前范围没有这个项目。'); return; }
     const path = projectPath(request);
     const name = project.execution?.hostName ?? '本机';
-    const progress = this.beginStep(stepTitle('ls'), '', stepTarget({ path }, this.stepNames()));
+    const progress = this.beginStep(stepTitle(tool), '', stepTarget({ path }, this.stepNames()));
     const signal = this.halt?.signal;
     let failed = true;
     try {
@@ -6092,7 +6101,7 @@ export class Lead {
       if (!box) throw new LeadError('工作间不可用');
       const state = await box.start();
       if (!state.projects.includes(project.id)) throw new LeadError(state.left.find(item => item.id === project.id)?.why || '项目未挂载');
-      const output = await listWorkspaceDirectory({ box, cwd: WORKSPACE_HOME, state }, path, signal);
+      const output = await inspectWorkspace({ box, cwd: WORKSPACE_HOME, state }, tool, path, signal);
       if (signal?.aborted) return;
       failed = false;
       say(masked(name + ' · `' + path + '`\n\n```text\n' + output.replaceAll('```', 'ˋˋˋ') + '\n```'));
@@ -6162,9 +6171,22 @@ export class Lead {
     const task = this.board.task(scope.taskId || from);
     const allowed = channel?.projects ?? [];
     const projects = this.host.projects().filter(p => !allowed.length || allowed.includes(p.id));
-    const directory = !material && !attachments.length && !scope.targetProject && !scope.verify && !scope.transfer
-      ? directoryRequest(words) : undefined;
-    if (directory !== undefined) return this.listDirectory(directory, projects);
+    const lookup = !material && !attachments.length && !scope.targetProject && !scope.verify && !scope.transfer
+      ? projectLookup(words) : undefined;
+    if (lookup) {
+      // A project-specific channel (or an explicitly bound task) supplies the
+      // missing project. Never reinterpret another registered project's name.
+      const base = task?.project || (projects.length === 1 ? projects[0]?.id : undefined);
+      const first = lookup.relative.split('/')[0];
+      if (lookup.tool === 'read' && lookup.relative && !lookup.absolute && !this.host.projects().some(p => p.id === first)) {
+        if (!base) {
+          this.append({ ...this.stamp(), type: 'lead', text: '请指定项目，用 /read 项目名/文件路径 查看。' });
+          return;
+        }
+        return this.lookupProject({ ...lookup, relative: base + '/' + lookup.relative }, projects);
+      }
+      return this.lookupProject(lookup, projects);
+    }
     const page = this.taskPage(scope);
     const source = this.items.find(item => item.id === from);
     const statusOnly = !material && (source?.type === 'user' && source.inquiry !== undefined
@@ -6264,6 +6286,10 @@ export class Lead {
     const { session, since } = statusOnly || mine?.lane.startsWith('isolated:') ? {session:'',since:''} : this.keptFor(this.sessionName(scope), source?.at);
     const promptProjects = this.matchableProjects(projects);
     const promptRecent = this.recentProject(scope, projects.map(p => p.id));
+    const mentioned = matchMentionedProjects(words, promptProjects);
+    const bound = task?.project && projects.some(p => p.id === task.project) ? task.project
+      : allowed.length === 1 ? allowed[0] : undefined;
+    const preferred = mentioned.length ? (mentioned.length === 1 ? mentioned[0]?.id : undefined) : bound;
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material(undefined, since)
       + '\n\n## 项目\n' + (projects.map((item, i) => {
         const aliases = promptProjects[i]?.aliases;
@@ -6519,7 +6545,7 @@ export class Lead {
       }
       outcome = await this.loop(prompt, tools, evidence, execute, false, true, seen?.images, true, { session, now, open: !statusOnly && !task?.paused && !material },
         // (Only looking at how things stand, or in a paused task: without it, as without everything else that is not a plain look.)
-        statusOnly || task?.paused || !this.host.workspace ? undefined : () => this.room());
+        statusOnly || task?.paused || !this.host.workspace ? undefined : () => this.room(undefined, allowed, preferred));
     } catch (error) {
       if (recovery && this.actions.outstanding(recovery.key)) this.append({...this.stamp(),type:'failed',key:recovery.key,error:clip(message(error),300)});
       const note = recovery ? (error instanceof UnsettledError ? UNSETTLED_SAID : '重启后未能继续，原操作已取消。'+clip(message(error),150))

@@ -8,7 +8,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, mkdtempSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,7 @@ import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
-import { Workspace, homeFile, leadHome, workspaceProject } from './lead-workspace.js';
+import { Workspace, homeFile, leadHome, workspaceProject, workspaceMounts, checkLeadPath, REMOTE_TEXT_LIMIT, type WorkspaceState } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { spendCapOf } from './lead-spend.js';
 import { BRIEF_SAID, briefTime } from './lead-patrol.js';
@@ -260,6 +260,17 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     const found=readWorkspace(workspace).projects.find(p=>p.name===name);
     if(!found) throw new HttpError(404,'项目不存在');
     return found;
+  };
+  // A lead preview has stricter boundaries than the owner's file browser.
+  const leadRoot = (item: WorkspaceProject, path: string) => {
+    if (path) checkLeadPath(path);
+    const kept = [workspace, ...readWorkspace(workspace).accounts.flatMap(a => a.envFile ? [a.envFile] : [])];
+    assertProjectDirectory(workspace, item.path);
+    const { mounts } = workspaceMounts([{ id: item.name, path: item.path }], kept);
+    const root = mounts[0]?.path;
+    if (!root) throw new HttpError(403, '项目目录不可用或与受保护目录重叠');
+    if (path && resolveInside(root, path).target !== join(root, path)) throw new HttpError(403, '领航不读取链接路径');
+    return root;
   };
   const hasLogin = (item: Account): boolean => {
     try { return readdirSync(join(workspace, 'accounts', item.name)).length > 0; } catch { return false; }
@@ -515,9 +526,20 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
     // Project environment variables (applied when the project's container is recreated).
     // Browsing a project's files (the Python Web UI's 文件 panel); not for phones.
     ['GET', /^projects\/([\w.-]+)\/files$/, async (_request, [name], url) =>
-      fileCall(() => listFiles(project(name as string).path, url.searchParams.get('path') ?? ''))],
+      fileCall(() => {
+        const item = project(name as string), path = url.searchParams.get('path') ?? '';
+        return listFiles(url.searchParams.has('lead') ? leadRoot(item, path) : item.path, path);
+      })],
     ['GET', /^projects\/([\w.-]+)\/files\/preview$/, async (_request, [name], url) =>
-      fileCall(() => previewFile(project(name as string).path, url.searchParams.get('path') ?? '', previewMode(url) === 'video'))],
+      fileCall(() => {
+        const item = project(name as string), path = url.searchParams.get('path') ?? '';
+        if (!url.searchParams.has('lead')) return previewFile(item.path, path, previewMode(url) === 'video');
+        const root = leadRoot(item, path);
+        const stat = statSync(join(root, path));
+        if (stat.nlink !== 1) throw new HttpError(403, '领航不读取链接文件');
+        if (!stat.isFile() || stat.size > REMOTE_TEXT_LIMIT) throw new HttpError(400, '文件不适合文本预览');
+        return previewFile(root, path);
+      })],
     ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
       fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
     ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
@@ -1394,30 +1416,59 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
             .map(p => ({ id: p.name, why: '本机工作间不可用（' + localError + '）' })) };
         });
         const projects = [...local.projects], left = [...local.left];
+        const bindings = new Map(all.map(p => [p.name, { hostId: hostOf(p), projectUid: p.record.UID }]));
+        const online = new Map<string, WorkspaceProject>();
         for (const p of remote) {
           try {
-            requireSite(p);
+            fleet.requireProject(p);
+            online.set(p.name, p);
             projects.push(p.name);
           } catch (error) {
             left.push({ id: p.name, why: message(error) });
           }
         }
-        return { ...local, projects, left, remote: remote.map(p => p.name) };
-      },
-      async listRemote(id, relative) {
-        const target = requireSite(project(id));
-        const host = hostOf(target);
-        if (host === 'local') throw new HttpError(409, '项目已变更，请刷新后重试');
-        const path = 'projects/' + id + '/files?path=' + encodeURIComponent(relative);
-        const entries = await fleet.site(host, 'owner', 'GET', path, { projectUid: target.record.UID });
-        if (!Array.isArray(entries)) throw new HttpError(502, '执行机未返回目录');
-        return entries as FileEntry[];
+        const query = async (id: string, relative: string, preview = false) => {
+          const p = online.get(id);
+          if (!p) throw new HttpError(409, '项目未绑定到在线执行机');
+          fleet.requireProject(p);
+          const route = 'projects/' + id + '/files' + (preview ? '/preview' : '');
+          const result = await fleet.site(hostOf(p), 'owner', 'GET', route + '?lead=1&path=' + encodeURIComponent(relative), { projectUid: p.record.UID });
+          fleet.requireProject(p);
+          return result;
+        };
+        const files: NonNullable<WorkspaceState['files']> = {
+          async list(id, relative) {
+            const entries = await query(id, relative);
+            if (!Array.isArray(entries)) throw new HttpError(502, '执行机未返回目录');
+            return entries as FileEntry[];
+          },
+          async read(id, relative) {
+            // Older agents also expose the canonical parent in the listing and the
+            // resolved basename in the preview. Validate both before using content.
+            const dir = posix.dirname(relative);
+            const name = posix.basename(relative);
+            const entry = (await files.list(id, dir === '.' ? '' : dir)).find(item => item.name === name);
+            if (!entry) throw new HttpError(404, '项目文件列表中没有这个文件');
+            if (entry.path !== relative) throw new HttpError(403, '领航不读取链接目录');
+            if (entry.isDir) throw new HttpError(400, '这是目录，请用 ls');
+            // Preserve the room's larger file limit and existing image handling.
+            if (entry.size === null || entry.size > REMOTE_TEXT_LIMIT || /\.(?:png|gif|jpe?g|webp|bmp)$/i.test(name)) return undefined;
+            const preview = record(await query(id, relative, true));
+            if (preview.name !== name) throw new HttpError(403, '领航不读取链接文件');
+            if (preview.kind !== 'text' || typeof preview.content !== 'string' || preview.content.includes('\0'))
+              throw new HttpError(415, '不能按文本读取此文件');
+            if (preview.truncated || preview.size !== entry.size || Buffer.byteLength(preview.content) !== entry.size)
+              throw new HttpError(409, '文件已变化或文本不完整，请重新读取');
+            return Buffer.from(preview.content);
+          },
+        };
+        return { ...local, projects, left, remote: remote.map(p => p.name), files, bindings };
       },
       async exec(command,options={}){
         const source=options.sourcePath||options.cwd||'';
         const name = workspaceProject(source);
         if(!name) return leadWorkspace.exec(command,options);
-        const p=requireSite(project(name));
+        const p=requireSite(project(name), options.binding);
         if(hostOf(p)==='local') return leadWorkspace.exec(command,options);
         if(options.signal?.aborted) return {exitCode:null,stopped:'aborted'};
         const reply=await fleet.call<{result:import('./lead-workspace.js').WorkspaceResult;out:string;err:string}>(p,'room',
