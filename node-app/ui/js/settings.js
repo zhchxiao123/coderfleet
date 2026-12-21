@@ -357,7 +357,8 @@
         : h('input', { value: model?.[key] ?? '', spellcheck: false, type: key === 'apiKey' ? 'password' : 'text', autocomplete: 'off' })]));
       const close = () => { editing = false; add.disabled = false; draw(view); };
       const save = h('button.btn.primary.small', { on: { click: () => CF.busy(save, async () => {
-        const values = changes(inputs, values);
+        // Model edits replace the full record, including the masked key and any cleared optional fields.
+        const values = Object.fromEntries(MODEL_FIELDS.map(([key]) => [key, inputs[key].value.trim()]));
         const next = model ? await CF.api('PUT', 'models/' + encodeURIComponent(model.name), values) : await CF.api('POST', 'models', values);
         CF.chat.translationChanged();
         view = next;

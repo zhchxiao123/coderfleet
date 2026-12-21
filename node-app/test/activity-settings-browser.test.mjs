@@ -4,6 +4,8 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { environment } from './helpers.mjs';
+import { systemLLM } from '../dist/translate.js';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 // Where the background operations (后台任务) are opened, in the App's real renderer (ui/index.html, every script,
@@ -78,6 +80,9 @@ function bridge() {
     list: async () => [{ id: 'trial', kind: 'local', name: '多机试用' }],
     connect: async () => undefined,
     request: async (_id, method, path, data) => {
+      if (method !== 'GET' && /^\/v1\/(models|model-uses)\b/.test(path)) {
+        return new Promise(resolve => { window.modelWrite = { method, path, data, resolve }; });
+      }
       if (method === 'PUT' && path === '/v1/settings') {
         window.savedSettings = data;
         Object.assign(answers.settings, data);
@@ -123,7 +128,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** What on the page opens the background operations: the settings entry, or any button that says 后台任务. */
 const ENTRIES = `[...document.querySelectorAll('.activity-open, .win-activity, .win-tools, button[title^="后台任务"], button[aria-label^="后台任务"]')]`;
 
-test('后台任务 opens only from the settings page: no clock in the window bar or on any other page', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+const options = { skip: !binary && 'no Chromium found', timeout: 60000 };
+
+async function withApp(run) {
   const profile = mkdtempSync(join(tmpdir(), 'cf-activity-'));
   const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   try {
@@ -144,6 +151,63 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       // The build is known to be running (the sidebar's progress row shows it), so a button for it would be drawn by now.
       await until(`!!document.querySelector('.activity-row')`, 'the running build never reached the App');
 
+      await run({ page, evaluate, until });
+    } finally { close(); }
+  } finally {
+    // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
+    const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : new Promise(resolve => browser.once('exit', resolve));
+    try { process.kill(-browser.pid, 'SIGKILL'); } catch { browser.kill('SIGKILL'); }
+    await exited;
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
+
+test('模型与派活 saves a new model, selects it for 领航 and edits it without replacing its key', options, async t => {
+  const env = await environment();
+  t.after(() => env.close());
+  await withApp(async ({ evaluate, until }) => {
+    // Forward the renderer's actual write payloads to an isolated backend and render its responses.
+    const submit = async (method, path) => {
+      await until("!!window.modelWrite || !!document.querySelector('.toast.error')", 'no model request');
+      const request = await evaluate('window.modelWrite');
+      assert.ok(request, await evaluate("document.querySelector('.toast.error')?.textContent"));
+      assert.deepEqual([request.method, request.path], [method, '/v1/' + path]);
+      const result = await env[method.toLowerCase()](path, request.data);
+      assert.equal(result.status, 200, result.body.error);
+      await evaluate(`window.modelWrite.resolve(${JSON.stringify(result.body)}); delete window.modelWrite`);
+    };
+    await evaluate("CF.app.go({ name: 'settings', tab: 'models' })");
+    await until("!!document.querySelector('#settings-models .set-empty')", 'model list not loaded');
+    const section = "document.querySelector('#settings-models .set-section')";
+    await evaluate(`${section}.querySelector('.set-head button').click()`);
+    await evaluate(`{
+      const fields = ${section}.querySelectorAll('.set-fields input, .set-fields select');
+      const input = [' deepseek-harness ', 'openai', 'deepseek-harness', 'synthetic-key', 'https://gateway.example/v1', ''];
+      fields.forEach((field, i) => { field.value = input[i]; });
+      ${section}.querySelector('.set-form .primary').click();
+    }`);
+    await submit('POST', 'models');
+    const lead = `${section}.querySelector('.set-row select')`;
+    await until(`!!${lead}`, 'missing lead model selector');
+    await evaluate(`${lead}.value = 'deepseek-harness'; ${lead}.dispatchEvent(new Event('change'))`);
+    await submit('PUT', 'model-uses');
+    await evaluate(`${section}.querySelector('.row-actions button').click()`);
+    assert.equal(await evaluate(`${section}.querySelector('input[type=password]').value`), '••••••••');
+    await evaluate(`${section}.querySelectorAll('.set-fields input')[1].value = 'updated-model';
+      ${section}.querySelector('.set-form .primary').click()`);
+    await submit('PUT', 'models/deepseek-harness');
+    assert.equal(await evaluate(`${lead}.value`), 'deepseek-harness');
+    await env.restart();
+    const leadView = (await env.get('lead')).body;
+    assert.deepEqual([leadView.chosen, leadView.model, leadView.configured], ['deepseek-harness', 'updated-model', true]);
+    const saved = systemLLM(env.workspace, 'lead');
+    assert.deepEqual([saved.provider, saved.model, saved.baseUrl, saved.apiKey],
+      ['openai', 'updated-model', 'https://gateway.example/v1', 'synthetic-key']);
+  });
+});
+
+test('后台任务 opens only from the settings page: no clock in the window bar or on any other page', options,
+  () => withApp(async ({ page, evaluate, until }) => {
       for (const view of [{ name: 'projects' }, { name: 'schedules' }, { name: 'accounts' }, { name: 'lead' }, { name: 'chat', conversationId: 'c1', projectId: 'p' }]) {
         await evaluate(`CF.app.go(${JSON.stringify(view)})`);
         await until(`CF.state.view.name === ${JSON.stringify(view.name)}`, 'did not open ' + view.name);
@@ -247,12 +311,4 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       await until('!!window.bulk', 'stop command not sent');
       assert.deepEqual(await evaluate('window.bulk'), ['POST', 'containers/stop?hostId=remote']);
       assert.match(await evaluate('window.confirmTitle'), /编译机/);
-    } finally { close(); }
-  } finally {
-    // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
-    const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : new Promise(resolve => browser.once('exit', resolve));
-    try { process.kill(-browser.pid, 'SIGKILL'); } catch { browser.kill('SIGKILL'); }
-    await exited;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  }
-});
+  }));
