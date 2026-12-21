@@ -22,6 +22,7 @@ const VIDEOS: Readonly<Record<string, string>> = {
   '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.3gp': 'video/3gpp',
 };
 const TEXT_LIMIT = 512 * 1024;
+const HTML_LIMIT = 10 * 1024 * 1024;
 const RAW_LIMIT = 50 * 1024 * 1024;
 
 /** The real path of `rel` under `root`; rejects anything that leaves it. */
@@ -95,7 +96,7 @@ export class VideoStream {
   }
 }
 
-/** Video metadata (or its stream), text (first 512 KB), an image, or an unrecognized binary. */
+/** Video metadata (or its stream), text (first 512 KB, or complete HTML up to 10 MB), an image, or an unrecognized binary. */
 export function previewFile(root: string, rel: string, stream = false): Preview | VideoStream {
   const { target } = resolveInside(root, rel);
   const stat = statSync(target);
@@ -107,11 +108,13 @@ export function previewFile(root: string, rel: string, stream = false): Preview 
   if (stream) throw new FileAccessError(415, '不支持这种视频格式');
   const mime = IMAGES[extension];
   if (mime && stat.size <= 20 * 1024 * 1024) return { kind: 'image', name, size: stat.size, mime, data: readFileSync(target).toString('base64') };
-  const head = Buffer.alloc(Math.min(stat.size, TEXT_LIMIT));
+  // A partial HTML document is source only. Keep that fallback small, even for a huge file.
+  const limit = /\.html?$/i.test(name) && stat.size <= HTML_LIMIT ? HTML_LIMIT : TEXT_LIMIT;
+  const head = Buffer.alloc(Math.min(stat.size, limit));
   const fd = openSync(target, 'r');
   try { readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
   if (head.subarray(0, 1024).includes(0)) return { kind: 'binary', name, size: stat.size };
-  return { kind: 'text', name, size: stat.size, content: head.toString('utf8'), truncated: stat.size > TEXT_LIMIT };
+  return { kind: 'text', name, size: stat.size, content: head.toString('utf8'), truncated: stat.size > limit };
 }
 
 /** The whole file (up to 50 MB), for saving a copy on this computer. */

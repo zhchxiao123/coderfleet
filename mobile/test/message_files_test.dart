@@ -95,11 +95,11 @@ void main() {
     await tester.pageBack();
     await settle(tester, 2);
 
-    // An HTML file the AI sent defaults to sandboxed 预览 (no scripts, no network) with a switch to 源码.
+    // An HTML file the AI sent defaults to sandboxed 预览 (inline scripts, no network) with a switch to 源码.
     await tester.tap(find.text('page.html'));
     await settle(tester, 3);
     expect(find.byType(HtmlPreview), findsOneWidget);
-    expect(find.textContaining('预览不运行脚本、不加载网络资源', findRichText: true), findsOneWidget);
+    expect(find.textContaining('支持页面内交互，不加载外部资源', findRichText: true), findsOneWidget);
     await tester.tap(find.text('源码'));
     await settle(tester, 2);
     expect(find.text(page), findsOneWidget);

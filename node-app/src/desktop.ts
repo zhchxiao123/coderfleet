@@ -36,6 +36,7 @@ interface Profile {
 interface Job { status: 'running' | 'succeeded' | 'failed'; log: string; result?: unknown; error?: string }
 
 const uiPath = fileURLToPath(new URL('../ui/index.html', import.meta.url));
+const previewUrl = new URL('../ui/html-preview.html', import.meta.url).href;
 const appIcon = fileURLToPath(new URL('../ui/brand/app-icon.png', import.meta.url));
 const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 let mainWindow: BrowserWindow | undefined;
@@ -70,7 +71,7 @@ function persist(): void {
 }
 
 function guard(event: IpcMainInvokeEvent): void {
-  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame?.url !== pathToFileURL(uiPath).href) {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== pathToFileURL(uiPath).href) {
     throw new Error('Untrusted request');
   }
 }
@@ -588,9 +589,12 @@ async function createWindow(): Promise<void> {
   };
   mainWindow.webContents.setWindowOpenHandler(({ url }) => { openInBrowser(url); return { action: 'deny' }; });
   mainWindow.webContents.on('will-navigate', (event, url) => { event.preventDefault(); openInBrowser(url); });
-  // A frame inside the page (an HTML file's preview) shows only what it was given: it never goes to another address.
-  mainWindow.webContents.on('will-frame-navigate', event => {
-    if (!event.isMainFrame && !/^about:(srcdoc|blank)$/.test(event.url)) event.preventDefault();
+  // Only the App can load the packaged preview host. Its sandboxed document stays in memory.
+  const contents = mainWindow.webContents;
+  contents.on('will-frame-navigate', event => {
+    if (event.isMainFrame || /^about:(srcdoc|blank)(#.*)?$/.test(event.url)) return;
+    if (event.url === previewUrl && event.frame?.parent === contents.mainFrame) return;
+    event.preventDefault();
   });
   // Right-click: a conversation's messages have the App's own menu (core.js CF.contextMenu); a text box gets cut, copy and paste,
   // and selected text elsewhere gets copy.

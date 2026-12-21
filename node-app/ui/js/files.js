@@ -25,18 +25,17 @@
   async function save(projectId, path) { saveFile(await CF.get(query(projectId, '/raw', path))); }
 
   const HTML = /\.html?$/i;
-  /**
-   * What an HTML file draws, in a frame that runs nothing: `sandbox` with no allowances (no scripts, forms, popups or leaving the
-   * frame, and an origin of its own), and a policy at its top that loads nothing from anywhere (images and fonts only from data:).
-   * The App's own policy keeps the frame from going to any address, and the desktop shell stops a frame that tries.
-   */
-  const FRAME_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
-  const htmlFrame = content => h('iframe.html-frame', { sandbox: '', referrerpolicy: 'no-referrer', title: 'HTML 预览（不运行脚本）',
-    srcdoc: '<meta http-equiv="Content-Security-Policy" content="' + FRAME_POLICY + '">' + content });
+  // The fixed, sandboxed host has its own policy. Its opaque origin requires '*'. The
+  // file goes only to this frame, never into the App's DOM, URL or a shared message handler.
+  function htmlFrame(content) {
+    const frame = h('iframe.html-frame', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer',
+      title: 'HTML 预览', src: 'html-preview.html' });
+    frame.addEventListener('load', () => frame.contentWindow?.postMessage(content, '*'));
+    return frame;
+  }
 
   /**
-   * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML as its
-   * source with a switch to see it drawn safely (htmlFrame); a player for videos, or just the name of another binary file.
+   * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML in a sandbox with a source switch; a player for videos, or just the name of another binary file.
    */
   function fill(body, name, preview) {
     const id = CF.state.backendId;
@@ -56,19 +55,20 @@
         body.replaceChildren(h('button.tool-image.file-image', { title: '查看大图', on: { click: () => CF.viewImage(url, { title: name, name }) } }, h('img.preview-full', { src: url, alt: '' })));
       } else if (result.kind === 'binary') body.replaceChildren(h('div.empty-note', '这个文件不能在这里预览，可以下载到本机后打开。'));
       else if (HTML.test(name)) {
-        const source = h('pre.file-text', result.content);
-        const pane = h('div.html-pane', source);
+        const pane = h('div.html-pane');
         const tabs = h('div.segmented.html-tabs');
         const pick = drawn => {
           for (const button of tabs.children) button.classList.toggle('on', button.dataset.drawn === String(drawn));
-          pane.replaceChildren(drawn ? htmlFrame(result.content) : source);
+          if (pane.dataset.drawn === String(drawn)) return;
+          pane.dataset.drawn = String(drawn);
+          pane.replaceChildren(drawn ? htmlFrame(result.content) : h('pre.file-text', result.content));
         };
         tabs.append(
-          h('button', { type: 'button', dataset: { drawn: 'false' }, on: { click: () => pick(false) } }, '源码'),
-          result.truncated ? null : h('button', { type: 'button', dataset: { drawn: 'true' }, title: '在隔离的框里显示，不运行脚本，不加载网络资源', on: { click: () => pick(true) } }, '预览'));
+          result.truncated ? null : h('button', { type: 'button', dataset: { drawn: 'true' }, on: { click: () => pick(true) } }, '预览'),
+          h('button', { type: 'button', dataset: { drawn: 'false' }, on: { click: () => pick(false) } }, '源码'));
         body.replaceChildren(tabs, pane,
-          h('div.empty-note', result.truncated ? '只显示了前 512 KB 的源码；文件太大，不预览，可以下载后用浏览器打开。' : '预览不运行脚本、不加载网络资源，看起来可能和浏览器里不一样；要看完整效果，下载后用浏览器打开。'));
-        pick(false);
+          h('div.empty-note', result.truncated ? '文件较大，只显示前 512 KB 的源码。可下载查看完整文件。' : '支持页面内交互，不加载外部资源。'));
+        pick(!result.truncated);
       } else {
         const markdown = /\.(md|markdown)$/i.test(name);
         body.replaceChildren(

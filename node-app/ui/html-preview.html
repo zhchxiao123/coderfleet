@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>html,body,iframe { display:block; width:100%; height:100%; margin:0; border:0; }</style>
+<iframe title="HTML 内容" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<script>
+  // The document inherits this policy, not the App's. Never interpret file text in the host
+  // or forward messages from the document to the App.
+  window.addEventListener('message', function receive(event) {
+    if (event.source !== parent || typeof event.data !== 'string') return;
+    window.removeEventListener('message', receive);
+    document.querySelector('iframe').srcdoc = event.data;
+  });
+</script>
