@@ -1,6 +1,5 @@
-// Sandboxed HTML preview for mobile FileView: mirrors the desktop's htmlFrame
-// (node-app/ui/js/files.js) — JavaScript disabled, CSP blocks all network/external
-// loads (only inline styles and data: images/fonts), and navigation is blocked.
+// Interactive HTML stays in an opaque sandbox. The WebView itself loads only our wrapper.
+import 'dart:convert';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -8,25 +7,27 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'theme.dart';
 
-/// Same Content-Security-Policy as the desktop's `FRAME_POLICY` (files.js):
-/// blocks scripts, network fetches, frames, and external resources; permits inline styles and `data:` images/fonts.
-const htmlFramePolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+/// Keep in sync with node-app/ui/html-preview.html. A srcdoc frame inherits this
+/// policy. No external scripts, connections, form submissions or frame URLs.
+const htmlFramePolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'";
 
-/// Wraps raw HTML with strict CSP and `no-referrer` meta tags while keeping any leading `<!doctype ...>`
-/// first so browsers stay in standards mode and cannot be tricked by comments before `<head>`.
+/// Escape the entire attribute before parsing the trusted outer document. The
+/// browser decodes it once, preserving the original doctype and script text.
 String sandboxHtml(String content) {
-  const headMeta = '<meta http-equiv="Content-Security-Policy" content="$htmlFramePolicy">'
-      '<meta name="referrer" content="no-referrer">';
-  final doctype = RegExp(r'^\s*<!doctype\b[^>]*>', caseSensitive: false).firstMatch(content);
-  if (doctype != null) {
-    return '${content.substring(0, doctype.end)}$headMeta${content.substring(doctype.end)}';
-  }
-  return '$headMeta$content';
+  final escaped = const HtmlEscape(HtmlEscapeMode.attribute).convert(content);
+  return '''<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="$htmlFramePolicy">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>html,body,iframe { display:block; width:100%; height:100%; margin:0; border:0; }</style>
+<iframe title="HTML 内容" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="$escaped"></iframe>''';
 }
 
-/// Only the initial in-memory document (`about:blank`) and same-document anchor jumps (`about:blank#...`)
-/// are allowed; every external URL, file URL, or custom scheme is blocked.
-bool allowHtmlNavigation(String url) => url == 'about:blank' || url.startsWith('about:blank#');
+bool allowHtmlNavigation(String url) =>
+    url == 'about:blank' || url.startsWith('about:blank#') || url == 'about:srcdoc' || url.startsWith('about:srcdoc#');
 
 /// Builds the sandboxed HTML preview widget for [html] (already wrapped by [sandboxHtml]).
 /// Uses [WebViewWidget] when a platform WebView is registered; tests can replace it.
@@ -45,10 +46,10 @@ Widget _defaultHtmlPreview(BuildContext context, String html) {
       ),
     );
   }
-  return _SandboxedWebView(html: html);
+  return _SandboxedWebView(key: ValueKey(html), html: html);
 }
 
-/// Draws raw HTML [content] inside a sandboxed WebView (no scripts, no network, no external navigation).
+/// Draws raw HTML [content] inside a sandboxed WebView (inline scripts only).
 class HtmlPreview extends StatelessWidget {
   const HtmlPreview({super.key, required this.content});
   final String content;
@@ -69,7 +70,7 @@ class HtmlPreview extends StatelessWidget {
 }
 
 class _SandboxedWebView extends StatefulWidget {
-  const _SandboxedWebView({required this.html});
+  const _SandboxedWebView({super.key, required this.html});
   final String html;
 
   @override
@@ -77,39 +78,40 @@ class _SandboxedWebView extends StatefulWidget {
 }
 
 class _SandboxedWebViewState extends State<_SandboxedWebView> {
-  late final WebViewController _controller;
+  final _controller = WebViewController();
   bool _loading = true;
+  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.disabled)
-      ..setBackgroundColor(Colors.white)
-      ..setNavigationDelegate(NavigationDelegate(
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      await _controller.setBackgroundColor(Colors.white);
+      await _controller.setNavigationDelegate(NavigationDelegate(
         onNavigationRequest: (request) =>
             allowHtmlNavigation(request.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
         onPageFinished: (_) {
           if (mounted && _loading) setState(() => _loading = false);
         },
-        onWebResourceError: (_) {
-          if (mounted && _loading) setState(() => _loading = false);
+        onWebResourceError: (error) {
+          if (mounted && error.isForMainFrame == true) setState(() => _failed = true);
         },
-      ))
-      ..loadHtmlString(widget.html);
-  }
-
-  @override
-  void didUpdateWidget(covariant _SandboxedWebView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.html != widget.html) {
-      setState(() => _loading = true);
-      _controller.loadHtmlString(widget.html);
+      ));
+      await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      if (mounted) await _controller.loadHtmlString(widget.html);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
+  Widget build(BuildContext context) => _failed
+      ? const Center(child: Text('网页预览失败，可切换到「源码」查看。', style: TextStyle(color: Colors.black87)))
+      : Stack(
         children: [
           WebViewWidget(controller: _controller),
           if (_loading) const Center(child: CircularProgressIndicator.adaptive()),

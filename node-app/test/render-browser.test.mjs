@@ -354,24 +354,34 @@ test('diagnostic: which step a CSP violation comes in on (inert parse, or the Ap
 
 /**
  * Runs in the page: an HTML file's preview (files.js htmlFrame) and the image viewer (core.js CF.viewImage), under the App's policy.
- * The HTML tries everything it may not do, each aimed at the test's own server (`window.CASES.PORT`): run a script, load an image,
+ * The HTML tries everything it may not do, each aimed at the test's own server (`window.CASES.PORT`): load an external script, image,
  * a style sheet and a font, and send its frame to another address. Findings go to <pre id="result">.
  */
 function previewProbe() {
   const violations = [];
   document.addEventListener('securitypolicyviolation', event => violations.push(event.violatedDirective + ' | ' + event.blockedURI));
-  window.addEventListener('message', event => { window.pwned = String(event.data); });
+  const reports = [];
+  window.addEventListener('message', event => reports.push({ origin: event.origin, data: event.data }));
   const port = window.CASES.PORT;
   const at = path => 'http://127.0.0.1:' + port + '/' + path;
   const html = '<!doctype html><html><head><link rel="stylesheet" href="' + at('style.css') + '">'
     + '<style>@font-face { font-family: x; src: url(' + at('font.woff') + '); } body { font-family: x; background: url(' + at('bg.png') + '); }</style></head><body><h1>报告</h1>'
-    + '<script>parent.postMessage("script ran", "*"); fetch("' + at('fetch') + '");</script>'
-    + '<img src="' + at('img.png') + '" onerror="parent.postMessage(\'handler ran\', \'*\')">'
-    + '<iframe srcdoc="<p>inner</p>"></iframe><form action="' + at('form') + '"><button>go</button></form></body></html>';
-  const frame = CF.files.htmlFrame(html);
-  // A page that only sends its frame elsewhere (apart: once it has gone, nothing else of it could be seen trying).
+    + '<script src="' + at('external.js') + '"></script><img src="' + at('img.png') + '">'
+    + '<form action="' + at('form') + '"></form><button onclick="this.textContent=42">go</button>'
+    + `<script>
+      const button = document.querySelector('button');
+      button.click();
+      const blocked = fn => { try { fn(); return false; } catch { return true; } };
+      document.querySelector('form').submit();
+      fetch("${at('fetch')}").catch(() => {});
+      top.postMessage({ click: button.textContent, app: blocked(() => top.document), host: blocked(() => parent.document),
+        storage: blocked(() => localStorage.length), bridge: typeof window.coderFleet, node: typeof require }, "*");
+    </script></body></html>`;
+  CF.get = async path => ({ kind: 'text', content: html, truncated: path.includes('huge') });
+  const tab = CF.files.tab('web', 'report.HTML').node;
+  const huge = CF.files.tab('web', 'huge.htm').node;
   const leaving = CF.files.htmlFrame('<meta http-equiv="refresh" content="0;url=' + at('refresh') + '"><p>bye</p>');
-  document.getElementById('out').append(frame, leaving);
+  document.getElementById('out').append(tab, huge, leaving);
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   setTimeout(() => { try {
     // Right-click: on a message with part of it selected, on it with nothing selected, in a text box (the system's menu), on an image.
@@ -423,15 +433,19 @@ function previewProbe() {
     layers.toast = onTop(viewer.dialog.querySelector('.toast'));
     const window_ = { covers: Math.round(frameBox.width) === innerWidth && Math.round(frameBox.height) === innerHeight, wheel, layers };
     viewer.close();
+    const frame = tab.querySelector('iframe');
+    const sandbox = frame.getAttribute('sandbox');
+    const initial = tab.querySelector('.html-tabs .on').textContent;
+    tab.querySelector('[data-drawn="false"]').click();
+    const source = tab.querySelector('pre').textContent === html && !tab.querySelector('iframe');
+    const truncated = huge.querySelector('pre').textContent === html && !huge.querySelector('iframe, [data-drawn="true"]');
     document.getElementById('result').textContent = JSON.stringify({
-      sandbox: frame.getAttribute('sandbox'), policy: /^<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(frame.srcdoc)?.[1] ?? null,
-      // A frame that drew its document holds the inner frame it has (window.length is readable across origins); one sent away would not.
-      drawn: frame.contentWindow?.length ?? -1, pwned: window.pwned ?? null, violations, viewer: { shown, foot, ...window_ }, menus,
+      sandbox, initial, source, truncated, reports, violations, viewer: { shown, foot, ...window_ }, menus,
     });
   } catch (error) { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); } }, 3000);
 }
 
-test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing and stays put; the image viewer zooms and 还原s; the right-click menu copies', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, async () => {
+test('in a real Chromium: an HTML file\'s preview runs inline scripts in isolation, loads no external resources and stays put; the image viewer zooms and 还原s; the right-click menu copies', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, async () => {
   const hits = [];
   const server = createServer((request, response) => { hits.push(request.url); response.end('x'); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -445,15 +459,14 @@ test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing an
     assert.ok(json, 'the page left no result');
     const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
     assert.equal(result.crash, undefined, result.crash);
-    // Isolated: no allowance at all, and a policy of its own that loads nothing.
-    assert.equal(result.sandbox, '');
-    assert.equal(result.policy, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
-    // Drawn, and nothing of it ran, loaded or went anywhere: the server heard nothing.
-    assert.equal(result.pwned, null);
+    assert.equal(result.sandbox, 'allow-scripts');
+    assert.equal(result.initial, '预览');
+    assert.ok(result.source && result.truncated);
+    assert.deepEqual(result.reports, [{ origin: 'null', data: {
+      click: '42', app: true, host: true, storage: true, bridge: 'undefined', node: 'undefined',
+    } }]);
     assert.deepEqual(hits, []);
-    assert.equal(result.drawn, 1, JSON.stringify(result));
-    // At most the App's own policy refusing the frame's way out (the refresh, also stopped by the sandbox itself); nothing else of it was refused.
-    assert.ok(result.violations.every(item => /^frame-src \| http:\/\/127\.0\.0\.1:\d+\/refresh$/.test(item)), JSON.stringify(result.violations));
+    assert.deepEqual(result.violations, []);
     // The viewer: 100% → zoomed → 还原 back to 100% and in place; copy and save offered.
     assert.deepEqual(result.viewer.shown, ['100%', '156%', 'translate(0px, 0px) scale(1.5625)', '100%', 'translate(0px, 0px) scale(1)']);
     assert.deepEqual(result.viewer.foot, ['复制图片', '保存']);

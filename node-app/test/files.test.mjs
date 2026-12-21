@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeF
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { environment } from './helpers.mjs';
+import { previewFile } from '../dist/files.js';
 import { attachments } from '../dist/worker-kit.js';
 
 test('the App browses and previews a project\'s files, never outside it', async () => {
@@ -38,6 +39,19 @@ test('the App browses and previews a project\'s files, never outside it', async 
   } finally {
     await env.close();
   }
+});
+
+test('complete HTML up to 10 MiB, source only above it, other text still capped at 512 KiB', async () => {
+  const env = await environment();
+  try {
+    const limit = 10 * 1024 * 1024;
+    for (const [name, size, truncated] of [['page.HTM', limit, false], ['report.html', limit + 1, true], ['note.txt', 524289, true]]) {
+      writeFileSync(join(env.project, name), Buffer.alloc(size, 65));
+      const preview = previewFile(env.project, name);
+      assert.equal(preview.truncated, truncated);
+      assert.equal(preview.content.length, truncated ? 524288 : size);
+    }
+  } finally { await env.close(); }
 });
 
 test('an attachment is the request body, written to disk as it arrives, up to 500 MB', async () => {

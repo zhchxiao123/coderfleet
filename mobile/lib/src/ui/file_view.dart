@@ -312,7 +312,7 @@ class _FileViewState extends State<FileView> {
         child: ListView(padding: const EdgeInsets.all(16), children: [
           _sourceBox(file.content, palette),
           Padding(padding: const EdgeInsets.only(top: 10),
-              child: Text('只显示了前 512 KB 的源码；文件太大，不预览，可以下载后用浏览器打开。', style: note)),
+              child: Text('文件较大，只显示前 512 KB 的源码。可下载查看完整文件。', style: note)),
         ]),
       ));
     }
@@ -349,7 +349,7 @@ class _FileViewState extends State<FileView> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            child: Text('预览不运行脚本、不加载网络资源，看起来可能和浏览器里不一样；要看完整效果，下载后用浏览器打开。', style: note),
+            child: Text('支持页面内交互，不加载外部资源。', style: note),
           ),
         ]),
       )),

@@ -1,6 +1,6 @@
 // Mobile HTML file preview (both regular conversations and task deliverables):
-// .html / .htm files default to sandboxed 预览 (CSP blocks scripts & network loads,
-// navigation blocked outside about:blank) with a 预览/源码 switch; truncated files (>512 KB)
+// .html / .htm files default to sandboxed 预览 (CSP allows inline scripts only,
+// navigation blocked outside the in-memory documents) with a 预览/源码 switch; truncated files (>10 MB)
 // show 源码 only; 复制 and 下载 keep the original unmodified HTML.
 import 'dart:convert';
 import 'dart:io';
@@ -31,7 +31,7 @@ const sampleHtml = '''<!DOCTYPE html>
   <script>window.__ran = true;</script>
   <h1>Benchmark Report</h1>
   <div class="card">
-    <p>Inline styles and static layout render cleanly; scripts and network fetches stay blocked.</p>
+    <p>Inline styles and static layout render cleanly; inline scripts can run offline.</p>
   </div>
 </body>
 </html>
@@ -80,7 +80,7 @@ List<String> _watchHtmlPreview() {
                 border: Border.all(color: const Color(0xFFD7DCE5)),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Text('内联样式与静态排版正常展示，脚本与外网请求均被禁止。', style: TextStyle(fontSize: 14, color: Color(0xFF141820), height: 1.5)),
+              child: const Text('报告已加载，点击图表查看详情。', style: TextStyle(fontSize: 14, color: Color(0xFF141820), height: 1.5)),
             ),
           ],
         ),
@@ -93,23 +93,25 @@ List<String> _watchHtmlPreview() {
 
 void main() {
   group('HTML sandbox policy', () {
-    test('sandboxHtml keeps leading <!DOCTYPE> first and injects strict CSP + no-referrer', () {
-      final wrapped = sandboxHtml(sampleHtml);
-      expect(wrapped.startsWith('<!DOCTYPE html>'), isTrue);
+    test('only the sandboxed srcdoc receives the original file, including quotes and markup', () {
+      const payload = '" ></iframe><script>foo("a&b")</script>&quot;';
+      final wrapped = sandboxHtml(payload);
       expect(wrapped, contains('http-equiv="Content-Security-Policy" content="$htmlFramePolicy"'));
       expect(wrapped, contains('name="referrer" content="no-referrer"'));
-      expect(wrapped.indexOf(htmlFramePolicy), lessThan(wrapped.indexOf('<script>')));
-      expect(wrapped, endsWith('</html>\n'));
-
-      const fragment = '<script>alert(1)</script><h1>报告</h1>';
-      final wrappedFragment = sandboxHtml(fragment);
-      expect(wrappedFragment.startsWith('<meta http-equiv="Content-Security-Policy"'), isTrue);
-      expect(wrappedFragment, endsWith(fragment));
+      expect(wrapped, contains('sandbox="allow-scripts"'));
+      expect(wrapped, isNot(contains('<script>')));
+      expect(wrapped, contains('srcdoc="&quot; &gt;&lt;/iframe&gt;&lt;script&gt;foo(&quot;a&amp;b&quot;)&lt;/script&gt;&amp;quot;"'));
+      expect(htmlFramePolicy, contains("default-src 'none'"));
+      expect(htmlFramePolicy, contains("script-src 'unsafe-inline'"));
+      expect(htmlFramePolicy, contains("frame-src 'none'"));
+      expect(htmlFramePolicy, contains("form-action 'none'"));
     });
 
-    test('allowHtmlNavigation permits only about:blank and same-page anchors', () {
+    test('allowHtmlNavigation permits only the in-memory documents and their anchors', () {
       expect(allowHtmlNavigation('about:blank'), isTrue);
       expect(allowHtmlNavigation('about:blank#section-2'), isTrue);
+      expect(allowHtmlNavigation('about:srcdoc'), isTrue);
+      expect(allowHtmlNavigation('about:srcdoc#section-2'), isTrue);
       for (final blocked in [
         'https://example.com',
         'http://127.0.0.1:8877/v1/health',
@@ -156,9 +158,9 @@ void main() {
     expect(find.byType(HtmlPreview), findsOneWidget);
     expect(find.text('预览'), findsOneWidget);
     expect(find.text('源码'), findsOneWidget);
-    expect(find.textContaining('预览不运行脚本、不加载网络资源', findRichText: true), findsOneWidget);
+    expect(find.textContaining('支持页面内交互，不加载外部资源', findRichText: true), findsOneWidget);
     expect(rendered.last, contains(htmlFramePolicy));
-    expect(rendered.last, contains('<h1>Benchmark Report</h1>'));
+    expect(rendered.last, contains('&lt;h1&gt;Benchmark Report&lt;/h1&gt;'));
     expect(tester.takeException(), isNull);
     if (shots != null && shots.isNotEmpty) {
       await screenshot(tester, '$shots/mobile-html-preview-light.png');
@@ -241,7 +243,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('truncated HTML (>512 KB) shows source only without 预览 switch', (tester) async {
+  testWidgets('truncated HTML (>10 MB) shows source only without 预览 switch', (tester) async {
     await loadFonts();
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.light, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK']),
@@ -255,7 +257,7 @@ void main() {
     expect(find.byType(HtmlPreview), findsNothing);
     expect(find.text('预览'), findsNothing);
     expect(find.text(sampleHtml), findsOneWidget);
-    expect(find.textContaining('只显示了前 512 KB 的源码；文件太大，不预览', findRichText: true), findsOneWidget);
+    expect(find.textContaining('文件较大，只显示前 512 KB 的源码', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
