@@ -1330,8 +1330,9 @@
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     const panel = richUiOf(item, uiOpts);
-    if (item.previous) return h('section.lead-update',
-      taskTicket(item.taskId) ?? head, earlierUpdates(item), decidedUnder(item),
+    const taskReport = !item.requestId && !item.proactive && !!item.taskId;
+    if (item.previous || taskReport) return h('section.lead-update',
+      (showTask && item.taskId ? taskTicket(item.taskId) : null) ?? head, earlierUpdates(item), decidedUnder(item),
       said, panel, ...attachedNodes, leadFoot(item.at, copy, process(item)));
     return leadMsg(
       head,

@@ -153,6 +153,8 @@ void main() {
     expect(asked, findsOneWidget);
     final retry = find.byKey(const ValueKey('answer:f1:让它重试'));
     expect(tester.getRect(retry).top, greaterThan(tester.getRect(asked).bottom), reason: 'the buttons never sit beside the words');
+    await tester.ensureVisible(retry);
+    await settle(tester);
     await tester.tap(retry);
     await settle(tester);
     expect(_posts(b, 'lead/asks/f1').single['body'], {'answer': '让它重试'});
@@ -162,7 +164,10 @@ void main() {
       await tester.scrollUntilVisible(find.byKey(ValueKey(id)), -300, scrollable: _thread);
       expect(find.byWidgetPredicate((widget) => widget.key is ValueKey<String> && (widget.key! as ValueKey<String>).value.startsWith('answer:$id:')), findsNothing, reason: id);
     }
-    await tester.tap(find.byKey(const ValueKey('open:a1')));
+    final openA1 = find.byKey(const ValueKey('open:a1'));
+    await tester.ensureVisible(openA1);
+    await settle(tester);
+    await tester.tap(openA1);
     await settle(tester, 4);
     expect(find.byKey(const ValueKey('card:a1')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -814,6 +819,32 @@ void main() {
     await settle(tester, 2);
     expect(whole, findsNothing);
     expect(find.byKey(const ValueKey('more:l2')), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('task report card places its task chip on top, consecutive plain replies get a hairline divider, and standalone start block gets a tinted container', (tester) async {
+    await _open(tester, background: false, edit: (b) {
+      b.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 'plain1', 'type': 'lead', 'requestId': 'u0', 'text': '第一条直接回复，保持文档流。', 'at': '2026-12-19T10:00:00Z'},
+          {'id': 'plain2', 'type': 'lead', 'requestId': 'u0', 'text': '第二条连续直接回复，与上一条之间应有细分隔线。', 'at': '2026-12-19T10:01:00Z'},
+          {'id': 'rep', 'type': 'lead', 'taskId': 'tBuild', 'text': '异步任务进展汇报，正文在任务胶囊下方。', 'at': '2026-12-19T10:02:00Z'},
+          {'id': 's1', 'type': 'did', 'action': 'start', 'conversationId': 'cNew', 'conversation': '独立开启的对话', 'projectId': 'app', 'said': '按要求检查', 'at': '2026-12-19T10:03:00Z'},
+        ]);
+    });
+    // Task chip sits above the report body inside the task report card.
+    final chipRect = tester.getRect(_in('rep', find.byKey(const ValueKey('ticket:tBuild'))));
+    final bodyRect = tester.getRect(_in('rep', find.textContaining('异步任务进展汇报', findRichText: true)));
+    expect(chipRect.bottom, lessThanOrEqualTo(bodyRect.top));
+    // Hairline divider between two consecutive plain lead replies.
+    final p1Rect = tester.getRect(find.byKey(const ValueKey('plain1')));
+    final p2Rect = tester.getRect(find.byKey(const ValueKey('plain2')));
+    final dividers = find.byType(Divider).evaluate().map((e) => (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy).toList();
+    expect(dividers.any((dy) => dy >= p1Rect.bottom - 1 && dy <= p2Rect.top + 1), isTrue);
+    // Standalone start block sits inside a decorated container.
+    final startContainer = find.descendant(of: find.byKey(const ValueKey('s1')), matching: find.byType(Container));
+    expect(startContainer, findsWidgets);
     await teardown(tester);
   });
 }

@@ -341,7 +341,7 @@ class FileChip extends StatelessWidget {
 String humanSize(int size) => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(size < 10240 ? 1 : 0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
 
 class UserMessage extends StatelessWidget {
-  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.time, this.footer});
+  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.time, this.footer, this.bubbleBorder});
   final String text;
   final List<String> images;
   final UploadCache cache;
@@ -351,6 +351,8 @@ class UserMessage extends StatelessWidget {
   final DateTime? time;
   /// A line of this message's own right under its bubble, outside it (which card an answer answers); none on an ordinary message.
   final Widget? footer;
+  /// Optional hairline outline on the bubble (e.g. soft-card dark mode where surface and canvas are close).
+  final BoxBorder? bubbleBorder;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -374,7 +376,7 @@ class UserMessage extends StatelessWidget {
               constraints: BoxConstraints(maxWidth: box.maxWidth * .8),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18)),
+                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18), border: bubbleBorder),
                 child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text),
                     contextMenuBuilder: (context, state) => copyMenu(context, state, text)),
               ),

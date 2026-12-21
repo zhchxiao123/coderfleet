@@ -2572,7 +2572,22 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .lead-ticket-row { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; }
 .lead-ticket-row .lb-ticket { flex:0 1 auto; }
 .lead-ticket-row .stop { flex:none; }
-.lead-update { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-left:16px; border-left:2px solid var(--line-strong); }
+.lead-update {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
+  padding:13px 16px 10px; border-radius:var(--soft-r-card);
+  background:var(--surface-2); box-shadow:var(--shadow-card);
+}
+.lead-update > .lb-ticket, .lead-update > .lead-ticket-row .lb-ticket {
+  width:fit-content; padding:4px 10px 4px 9px; border-radius:999px;
+  background:var(--soft-raised); box-shadow:inset 0 0 0 1px var(--line);
+}
+.lead-update .assistant pre, .lead-update .code-block { background:var(--surface); }
+@media (prefers-color-scheme: dark) {
+  .lead-update { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+  .lead-update > .lb-ticket, .lead-update > .lead-ticket-row .lb-ticket { background:var(--soft-block); }
+  .lead-update .assistant pre, .lead-update .code-block { background:var(--canvas); }
+  .lead-chat .user-msg .bubble { box-shadow:inset 0 0 0 1px var(--line); }
+}
 .lead-update summary { cursor:pointer; color:var(--text-3); font-size:13px; }
 .lead-update details[open] { padding-bottom:12px; border-bottom:1px solid var(--line); }
 .lead-update details .lead-msg { margin-top:14px; }

@@ -1711,12 +1711,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// the task. Nothing the reply already says is repeated here: the summary, steps and results are on the task's page.
   /// A run of 领航's on the task (it checks what came back) is this chip's state, not a second line in the 后台 strip: its 停止 sits
   /// beside the chip.
-  Widget _ticket(String id) {
+  Widget _ticket(String id, {bool top = false}) {
     final task=lead.view?.board?.tasks.where((t)=>t.id==id).firstOrNull;
     if(task==null) return const SizedBox.shrink();
     final runs = [...?lead.view?.going.where((e) => e.taskId == id)];
     final stopping = runs.isNotEmpty && runs.every((e) => _stoppingGoing.contains(e.run));
-    return Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+    return Padding(padding: top ? const EdgeInsets.only(bottom: 6) : const EdgeInsets.only(top: 6), child: Row(children: [
       Flexible(child: TaskChip(key: ValueKey('ticket:$id'), task: task, onTap: () => _showTask(id))),
       if (runs.isNotEmpty) Tooltip(message: '停下领航在这件事上的处理', child: TextButton(key: ValueKey('ticketStop:$id'),
           onPressed: stopping ? null : () { for (final e in runs) { stopGoing(e.run); } },
@@ -1857,11 +1857,13 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     // as it was, so nothing stays open with no way back). Not by how many characters or lines it has: four short paragraphs on a
     // narrow phone with large text are as tall as many words.
     final foldable = item.requestId.isEmpty && item.taskId.isNotEmpty;
+    final taskCard = foldable && item.proactive.isEmpty;
     final folded = foldable && _tall.contains(item.id);
     Widget words = WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation));
     if (foldable) {
       final room = MediaQuery.sizeOf(context).height;
-      words = _HeightFold(limit: min(112 * MediaQuery.textScalerOf(context).scale(1), max(112.0, room * .25)), open: false,
+      final cap = max(108.0, room * .25 - (taskCard ? 20.0 : 0.0));
+      words = _HeightFold(limit: min(112 * MediaQuery.textScalerOf(context).scale(1), cap), open: false,
           onTall: (tall) { if (mounted && tall != _tall.contains(item.id)) setState(() => tall ? _tall.add(item.id) : _tall.remove(item.id)); },
           child: folded ? IgnorePointer(child: words) : words);
       if (folded) {
@@ -1871,16 +1873,17 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       }
     }
     final whole = !folded;
-    Widget foot(String label, VoidCallback onTap, {Key? key, bool? open}) => Semantics(button: true, expanded: open, child: InkWell(key: key, borderRadius: BorderRadius.circular(6), onTap: onTap,
-        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+    Widget foot(String label, VoidCallback onTap, {Key? key, bool? open, bool flushLeft = false}) => Semantics(button: true, expanded: open, child: InkWell(key: key, borderRadius: BorderRadius.circular(6), onTap: onTap,
+        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 32), child: Padding(padding: flushLeft ? const EdgeInsets.only(right: 6) : const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text(label, style: TextStyle(color: palette.text3, fontSize: 12)),
           if (open != null) Icon(open ? Icons.expand_more : Icons.chevron_right, size: 14, color: palette.text3),
         ])))));
-    return _LeadMark(key: ValueKey(item.id), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return _LeadMark(key: ValueKey(item.id), card: taskCard, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (tag.isNotEmpty) Align(alignment: Alignment.centerLeft, child: Container(
         key: const ValueKey('leadOwn'), margin: const EdgeInsets.only(bottom: 4), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(color: context.soft.accentSoft, borderRadius: BorderRadius.circular(999)),
         child: Text(tag, style: TextStyle(color: palette.accent, fontSize: 11.5, fontWeight: FontWeight.w600)))),
+      if (taskCard && showTask) _ticket(item.taskId, top: true),
       if (earlierOpen) ...[
         // Each whole, as a reply of its own (its links, its time and its 执行过程), set off by a faint rule as the task's history.
         for (final old in earlier) Container(key: ValueKey('earlier:${old.id}'), margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.only(left: 10),
@@ -1889,7 +1892,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // What the user decided on this task's cards before these words: faint lines, each opening its card.
       for (final card in decided) _DecidedLine(key: ValueKey('decided:${card.id}'), item: card, onOpen: () => _openCard(card.id)),
       words,
-      if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _showWhole(item), key: ValueKey('more:${item.id}'))),
+      if (!whole) Align(alignment: Alignment.centerLeft, child: foot('展开全文', () => _showWhole(item), key: ValueKey('more:${item.id}'), flushLeft: true)),
       if (item.ui != null)
         RichUiPanel(
           spec: item.ui!,
@@ -1904,9 +1907,9 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           collapsedByDefault: item.ui!['blocks'] is List && (item.ui!['blocks'] as List).length >= 3 && !_recentUiIds.contains(item.id),
         ),
       for (final card in cards) _item(card, brief: true),
-      if (showTask) _ticket(item.taskId),
+      if (!taskCard && showTask) _ticket(item.taskId),
       // The footer: its time, then copy, then what its run did and the task's earlier updates (each opens in place).
-      Padding(padding: const EdgeInsets.only(top: 2), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Padding(padding: EdgeInsets.only(top: taskCard ? 0 : 2), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (item.at case final at?) MessageTime(at),
         CopyButton(text: item.text, tooltip: '复制', inLine: true),
         if (item.steps.isNotEmpty) foot('执行过程 · ${leadStepsCount(item.steps)}', () => _toggle(stepsKey), key: ValueKey(stepsKey), open: stepsOpen),
@@ -1962,8 +1965,18 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       // The user's time is a line under the bubble, on their side (as in a conversation).
       'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // (柔卡: the user's bubble is a white card on the grey canvas.)
-          Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '插话' : null)),
+          // (柔卡: the user's bubble is a white card on the grey canvas; a hairline border keeps it crisp in dark mode.)
+          Theme(data: _bubbleTheme(context), child: UserMessage(
+            text: item.text,
+            images: item.attachments,
+            cache: images,
+            time: item.at,
+            label: item.queued ? '已排队' : item.into.isNotEmpty ? '插话' : null,
+            bubbleBorder: Border.all(
+              color: Theme.of(context).brightness == Brightness.dark ? context.palette.line : context.palette.line.withValues(alpha: 0.55),
+              width: Theme.of(context).brightness == Brightness.dark ? 0.75 : 0.5,
+            ),
+          )),
           if (item.ciStatus.isNotEmpty)
             Text(item.ciStatus, style: TextStyle(color: context.palette.text2, fontSize: 13)),
           for (final row in item.relays)
@@ -2217,7 +2230,41 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
             onPressed:stopping?null:()=>stopGoing(t.run),child:const Text('停止这条请求'))));
       }
     }
-    return rows;
+    return _spaceRows(rows);
+  }
+
+  /// Inserts calm static rhythm between adjacent thread rows:
+  /// - consecutive plain 领航 replies get a hairline rule with breathing room (matching desktop `.lead-msg + .lead-msg`);
+  /// - compact secondary rows (decisions / quiet lines) stay tight;
+  /// - distinct blocks (replies, task report cards, user turns, standalone action blocks) get an even gap without doubling
+  ///   internal bottom padding (e.g. [UserMessage] already carries 10pt bottom padding).
+  List<Widget> _spaceRows(List<Widget> rows) {
+    if (rows.length <= 1) return rows;
+    bool plainLead(Widget w) => w is _LeadMark && !w.card;
+    bool tightRow(Widget w) => w is _DecidedLine || w is _QuietLine || w is _Working || w is Align;
+    bool isUser(Widget w) => w is Padding && w.child is Column;
+    final palette = context.palette;
+    final out = <Widget>[rows.first];
+    for (var i = 1; i < rows.length; i++) {
+      final prev = rows[i - 1], next = rows[i];
+      if (plainLead(prev) && plainLead(next)) {
+        out.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Divider(height: 0.5, thickness: 0.5, color: palette.line),
+        ));
+      } else if (next is _Working || next is Align) {
+        out.add(const SizedBox(height: 4));
+      } else if (tightRow(prev) && tightRow(next)) {
+        out.add(const SizedBox(height: 4));
+      } else if (isUser(prev)) {
+        // UserMessage already includes 10pt bottom padding.
+        out.add(const SizedBox(height: 4));
+      } else {
+        out.add(const SizedBox(height: 10));
+      }
+      out.add(next);
+    }
+    return out;
   }
 
   /// Answers a card from a sheet. The sheet closes when nothing else waits (or the user goes to look: 「我去看」 opens the conversation);
@@ -3196,9 +3243,9 @@ class _StartBlockState extends State<_StartBlock> {
       await widget.onUndo();
       if (mounted) setState(() => busy = false);
     }, colour: palette.red);
-    // (Flat, as a line of the conversation: what it is, then the conversation's name, which opens it. Under a reply that already says
-    // what was handed over, the words it went with are under 查了什么, not repeated here.)
-    return Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // (Under a reply that already says what was handed over, keep it flat and one line; standing alone in the thread,
+    // give it a soft tinted container matching desktop `.lead-attach.start` so it separates cleanly from adjacent replies.)
+    final content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // One line where it fits (the name gives way, cut short); only when its label, its links and some of the name cannot share
       // a line (a narrow screen, large text) do 查了什么 and 撤回 go to the next one, never over the edge.
       LayoutBuilder(builder: (context, box) {
@@ -3232,7 +3279,7 @@ class _StartBlockState extends State<_StartBlock> {
           ...links,
         ]);
       }),
-      if (!widget.brief && (item.said.isNotEmpty || item.attachments.isNotEmpty)) Padding(padding: const EdgeInsets.only(left: 19), child: Text(
+      if (!widget.brief && (item.said.isNotEmpty || item.attachments.isNotEmpty)) Padding(padding: const EdgeInsets.only(left: 19, top: 2, bottom: 2), child: Text(
           '${_clip(item.said, 140)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}', maxLines: 2, overflow: TextOverflow.ellipsis,
           style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
       if (!widget.brief) Row(children: [
@@ -3242,7 +3289,18 @@ class _StartBlockState extends State<_StartBlock> {
         if (item.canUndo) undo,
       ]),
       if (open) _under(context, [_Grounds(item: item, images: widget.images)]),
-    ]));
+    ]);
+    if (widget.brief) return Padding(padding: const EdgeInsets.only(top: 4), child: content);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 10, 4),
+      decoration: BoxDecoration(
+        color: context.soft.accentSoft,
+        borderRadius: BorderRadius.circular(SoftLook.rowRadius),
+        border: Border.all(color: palette.accent.withValues(alpha: dark ? 0.22 : 0.14), width: 0.5),
+      ),
+      child: content,
+    );
   }
 }
 
@@ -3999,11 +4057,28 @@ class _Relayed extends StatelessWidget {
 
 /// A message on 领航's side of the thread: no avatar and no slot for one, so 领航's replies, what it passed on and what came from a conversation
 /// all start at the same edge as the lines that never had one (its flow says whose words they are).
+/// When [card] is true (unasked task progress/review reports), it sits in a soft-card container with a subtle hairline border
+/// (and a faint lift in light mode) so asynchronous task reports separate cleanly from direct conversational replies.
 class _LeadMark extends StatelessWidget {
-  const _LeadMark({super.key, required this.child});
+  const _LeadMark({super.key, required this.child, this.card = false});
   final Widget child;
+  final bool card;
   @override
-  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: child);
+  Widget build(BuildContext context) {
+    if (!card) return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: child);
+    final palette = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 6),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(SoftLook.blockRadius),
+        border: Border.all(color: palette.line, width: dark ? 0.75 : 0.5),
+        boxShadow: dark ? null : [BoxShadow(color: context.soft.shadow, blurRadius: 12, offset: const Offset(0, 2))],
+      ),
+      child: child,
+    );
+  }
 }
 
 /// Something that waits for the user, where it came up: one card, said once. Its head says what is wanted and from which conversation
