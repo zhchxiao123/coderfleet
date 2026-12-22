@@ -324,7 +324,10 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources: () => {}, reload: async () => {},
     },
     sessionManager: history ?? sdk.SessionManager.inMemory(options.directory),
-    settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true,
+    // Chat already projects a bounded window and indexes the original entries.
+    // pi's automatic summary reads the entire branch BEFORE the context hook,
+    // including on resume with stale usage. Keep it for unwindowed runs only.
+    settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: !options.pages?.chat,
       // Bound replay even on very large models without misreporting their actual context window.
       reserveTokens: Math.max(model.contextWindow - 64_000, Math.min(16_384, Math.floor(model.contextWindow / 2))),
       keepRecentTokens: Math.min(10_000, Math.floor(model.contextWindow / 4)),

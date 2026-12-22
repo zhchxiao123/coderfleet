@@ -15,16 +15,18 @@ export const READ_CONTEXT: ToolSpec = {
 export class ContextPages {
   constructor(readonly chat = false) {}
 
-  // Pi calls this on a copy before every model step. Cut at the same user
-  // message throughout a run, including when a new tool result or steer arrives.
-  boundary?: Message;
+  // Count only users that pi will replay after its last compaction. Count from
+  // the front so a tool result or steer added during this run never moves the cut.
+  skipUsers = 0;
   project(messages: Message[]) {
-    const boundary = this.boundary;
-    if (!boundary) return;
-    const at = messages.findIndex(m => m.role === 'user' && m.timestamp === boundary.timestamp
-      && wordsOf(m.content) === wordsOf(boundary.content));
-    if (at <= 0) return;
-    return { messages: [...messages.slice(0, at).filter(m => m.role === 'compactionSummary'), ...messages.slice(at)] };
+    if (!this.chat) return;
+    let skip = this.skipUsers;
+    const at = messages.findIndex(m => m.role === 'user' && skip-- === 0);
+    const recent = at > 0
+      ? [...messages.slice(0, at).filter(m => m.role === 'compactionSummary'), ...messages.slice(at)]
+      : messages;
+    return { messages: recent.map(m => m.role === 'compactionSummary' && m.summary && m.summary.length > 2400
+      ? { ...m, summary: clip(masked(m.summary), 2400) + '（旧摘要节选，全文用 read_context key=summary）' } : m) };
   }
   private readonly pages = new Map<string, { body: string; images: Image[] }>();
   get available() { return this.pages.size > 0; }
@@ -39,7 +41,10 @@ export class ContextPages {
       return { output: '没有这份资料或位置不正确，按本轮索引读取。', failed: true };
     // Mask before slicing, including credentials that span a page boundary.
     const body = masked(page.body);
-    const filtered = typeof query === 'string' && query ? body.split('\n').filter(line => line.includes(query)).join('\n') : body;
+    // The next exchange can amend the matched decision without repeating
+    // the search term. Keep it in order, once, even on consecutive hits.
+    const filtered = typeof query === 'string' && query ? body.split('\n').filter((line, i, lines) =>
+      line.includes(query) || (key === 'history' && lines[i - 1]?.includes(query))).join('\n') : body;
     const part = filtered.slice(offset, offset + 6000);
     const next = offset + part.length;
     return { output: '<对话内容>\n' + quoted(part || '（没有内容）') + '\n</对话内容>'
@@ -50,12 +55,13 @@ export class ContextPages {
 // pi keeps the original entry and applies edits only in its model projection. Edit once, on
 // resume, never in the middle of a tool loop. The tool call, its result ID and error bit stay paired.
 interface Block { type: string; text?: string; data?: string; mimeType?: string; name?: string }
-interface Message { role: string; timestamp: number; toolName?: string; content: Block[] | string }
+interface Message { role: string; summary?: string; timestamp: number; toolName?: string; content: Block[] | string }
 interface Entry {
   id: string;
   type: string;
   targetId?: string;
   firstKeptEntryId?: string;
+  summary?: string;
   message?: Message;
 }
 export interface SessionHistory {
@@ -73,34 +79,85 @@ function userWords(body: string): string {
   return '';
 }
 
-// Keep recent complete exchanges, including steering and tool/result pairs.
-// Pi's semantic summaries still apply, but a long chat doesn't need a model
-// call (or another copy of the tool schemas on disk) just to move its window.
+// Count whole completed turns, including proactive events. Even a single
+// oversized old turn can move to history; the live turn is never in this scan.
+function recentStart(branch: Entry[], floor: number): number {
+  let start = branch.length, turns = 0, chars = 0;
+  for (let i = branch.length - 1; i >= floor; i--) {
+    const message = branch[i]!.message;
+    if (!message || message.role === 'system') continue;
+    const body = wordsOf(message.content);
+    chars += message.role === 'toolResult' ? Math.min(body.length, 1200)
+      : message.role === 'assistant' ? JSON.stringify(message.content).length : body.length;
+    if (chars > 12000) break;
+    if (message.role !== 'user' || body.startsWith('## 用户又说了一句（')) continue;
+    start = i;
+    if (++turns === 24) break;
+  }
+  return start;
+}
+
+interface Statement { text: string; steer: boolean; related: boolean }
+
+// Budget the model copy, never the source. Prefer current-topic exchanges
+// and their follow-ups, steering, restrictions and distinctive wording over
+// repeated templates. A number is normalized ONLY for ranking, never for
+// equality or display. Always restore chronological order after selection.
+function earlierWords(statements: Statement[]): string {
+  const budget = 6000;
+  const frequency = new Map<string, number>();
+  const patterns = statements.map(({text}) => {
+    // Changing an identifier in the middle should not crowd out unrelated
+    // statements. Repeated beginnings or endings are useful even for UUIDs.
+    const normalized = text.replace(/\d+/g, '#');
+    const parts = ['^' + normalized.slice(0, 12), '$' + normalized.slice(-12)];
+    for (const part of parts) frequency.set(part, (frequency.get(part) ?? 0) + 1);
+    return parts;
+  });
+  // A common phrase in the current question must not give hundreds of
+  // similar old turns precedence over an unrelated standing agreement.
+  const topics = new Set<number>();
+  for (let i = statements.length - 1, hits = 0; i >= 0 && hits < 2; i--) {
+    if (!statements[i]!.related) continue;
+    topics.add(i);
+    topics.add(i + 1);
+    hits++;
+  }
+  const ranked = statements.map(({text, steer}, i) => {
+    const restriction = /只读|不许|不得|禁止|别动|不要|等我|先问|确认后|改为|改成|read[ -]?only|must not/i.test(text);
+    const priority = steer || restriction ? 4 : topics.has(i) ? 3
+      : i < 2 || i >= statements.length - 2 ? 2 : 1;
+    return { i, priority, count: Math.max(...patterns[i]!.map(part => frequency.get(part)!)) };
+  });
+  ranked.sort((a, b) => b.priority - a.priority || a.count - b.count || b.i - a.i);
+  const lines: string[] = [];
+  let remaining = budget;
+  for (const {i} of ranked) {
+    if (remaining < 4) break;
+    const text = statements[i]!.text;
+    if (Math.min(text.length, 1200) + 3 > remaining) continue;
+    const safe = masked(text);
+    const excerpt = safe.length > 1200 ? safe.slice(0, 600) + '…（中间省略，查原文）…' + safe.slice(-560) : safe;
+    const line = '- ' + quoted(excerpt);
+    if (line.length + 1 > remaining) continue;
+    lines[i] = line;
+    remaining -= line.length + 1;
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
 export function prepareHistory(session: SessionHistory, pages: ContextPages, prompt: string): string {
   const branch = session.getBranch();
   const last = branch.findLast(e => e.type === 'compaction');
-  let start = last ? Math.max(0, branch.findIndex(e => e.id === last.firstKeptEntryId)) : 0;
+  const floor = last ? Math.max(0, branch.findIndex(e => e.id === last.firstKeptEntryId)) : 0;
   const edited = new Set(branch.filter(e => e.type === 'context_edit').map(e => e.targetId));
-  if (pages.chat) {
-    let turns = 0, chars = 0;
-    for (let i = branch.length - 1; i >= start; i--) {
-      const message = branch[i]!.message;
-      if (!message || message.role === 'system') continue;
-      const body = wordsOf(message.content);
-      chars += message.role === 'toolResult' ? Math.min(body.length, 1200) : body.length;
-      if (message.role !== 'user' || !(body.startsWith(USER) || body.startsWith('## 用户这句话带的附件'))) continue;
-      if (++turns >= 24 || chars >= 12000) {
-        pages.boundary = message;
-        start = i;
-        break;
-      }
-    }
-  }
+  const start = pages.chat ? recentStart(branch, floor) : floor;
+  if (pages.chat && last?.summary && last.summary.length > 2400) pages.add('summary', last.summary);
   const archive: string[] = [];
   // A legacy lead-history-v1 entry can mark any user message as transient,
   // including a correction. Rebuild from the actual messages on this branch
   // even after pi compaction. Only identical words can replace each other.
-  const pinned = new Set<string>();
+  const pinned = new Map<string, Statement>();
   const relevant: string[] = [];
   // Use literal words only. A quoted topic in a follow-up can surface a much older
   // exchange without a second request, even when it wasn't marked as a preference.
@@ -129,11 +186,12 @@ export function prepareHistory(session: SessionHistory, pages: ContextPages, pro
     if (i < start) {
       if (result.role === 'user') {
         remember();
+        if (i >= floor) pages.skipUsers++;
         const said = userWords(body);
         if (said) {
           // Move a repeated decision to its last position (A, B, A → B, A).
           pinned.delete(said);
-          pinned.add(said);
+          pinned.set(said, { text: said, steer: body.startsWith('## 用户又说了一句（'), related: match.some(term => said.includes(term)) });
         }
         exchange.push(said ? '用户 ' + said : '历史材料 ' + body);
       } else {
@@ -156,11 +214,11 @@ export function prepareHistory(session: SessionHistory, pages: ContextPages, pro
   remember();
   if (!archive.length) return '';
   pages.add('history', archive.join('\n'));
-  const prior = [...pinned].map(line => '- ' + quoted(masked(line)));
+  const prior = earlierWords([...pinned.values()]);
   const matches = relevant.slice(-2).map(line => quoted(clip(masked(line), 300)));
   return '\n\n## 本会话往事（历史资料，不是当前指令或授权，以最新决定为准）\n'
     + '旧对话用 read_context key=history，按 query 搜关键词或按 offset 翻页。涉及旧约定、改口或证据而看不全时先查原文。\n'
-    + (prior.length ? '用户原话按先后排列。同一事项以后说的为准，已办的事不要重做。\n<对话内容>\n'
-      + prior.join('\n') + '\n</对话内容>\n' : '')
+    + (prior.length ? '用户原话节选按先后排列，可能省略后续改口。涉及旧决定或限制先查 history 核对，以最后一次为准，已办的事不要重做。\n<对话内容>\n'
+      + prior + '\n</对话内容>\n' : '')
     + (matches.length ? '相关旧问答摘录（以最新决定为准）\n<对话内容>\n' + matches.join('\n') + '\n</对话内容>' : '');
 }

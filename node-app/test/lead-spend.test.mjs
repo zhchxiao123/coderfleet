@@ -573,3 +573,28 @@ test('long chats retain changes of mind without billing a separate history class
   }
   assert.equal(model.requests.length, 2);
 });
+
+test('a thousand chat turns and stale high usage never start a full-branch summary on resume', async t => {
+  const { ContextPages } = await import('../dist/lead-context.js');
+  const model = await meteredModel(body => body.tools?.length
+    ? { text: '好', usage: { input_tokens: 70_000, output_tokens: 1 } }
+    : { text: '遗漏决定的摘要', usage: { input_tokens: 70, output_tokens: 8 } });
+  t.after(model.close);
+  const root = scratch();
+  const kept = sdk.SessionManager.create(root, root);
+  const words = text => '## 用户刚对你说\n' + text;
+  const send = async () => run(engine(model, PRICED, {
+    session: root, pages: new ContextPages(true), prompt: words('继续吧'),
+  }));
+  for (let i = 0; i < 1000; i++) {
+    kept.appendMessage({role:'user', content:words('记录第' + i + '阶段的情况。'.repeat(15)), timestamp:i * 2});
+    kept.appendMessage({role:'assistant', content:[{type:'text',text:'进展。'.repeat(70)}],timestamp:i * 2 + 1,stopReason:'stop'});
+  }
+  for (let i = 0; i < 3; i++) {
+    const result = await send();
+    assert.equal(result.usage.requests, 1);
+    assert.equal(model.requests.length, i + 1);
+    assert.ok(model.requests[i].tools?.length);
+    assert.ok(JSON.stringify(model.requests[i]).length < 25000);
+  }
+});

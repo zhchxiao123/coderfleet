@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -238,4 +239,80 @@ test('a saved transient classification cannot hide an agreement or its correctio
   await check();
   open().appendCompaction('讨论了时间安排', null, 65000);
   await check();
+});
+
+test('a bounded archive recalls non-keyword decisions in the middle, corrections and old evidence after 1000 turns', async t => {
+  const { SessionManager } = await import('../dist/vendor/pi/index.js');
+  const r = await rig(); t.after(r.close);
+  r.w.script = () => '收到';
+  await send(r.lead(), '开始');
+  const dir = join(r.directory, 'lead/sessions/main');
+  const open = () => SessionManager.open(sessionFile(dir), dir);
+  const earlier = '每周五骑车去西门，碰上节日往后顺延一个工作日。';
+  const later = '嗯，还是北门最方便，碰上节日就提前一个工作日出发。';
+  const seed = (from, to) => {
+    const s = open();
+    const say = content => s.appendMessage({role:'user', content:'## 用户刚对你说\n' + content, timestamp:42});
+    for (let i = from; i < to; i++) {
+      if (i === 127) {
+        const ids = [say(earlier), say(later)];
+        s.appendCustomEntry('lead-history-v1', {checked:ids, transient:ids});
+      }
+      const ref = createHash('sha256').update('variant' + i).digest('hex').slice(0, 16);
+      say('请看看这份设计说明 ' + ref + ' ，评估一下模块拆分、结构和长对话中的性能。');
+    }
+  };
+  const check = async (prompt = '下一步呢？') => {
+    const n = r.llm.requests.length;
+    await send(r.lead(), prompt);
+    assert.equal(r.llm.requests.length, n + 1);
+    const request = r.llm.requests[n];
+    const archive = request.prompt.split('## 本会话往事')[1];
+    assert.ok(archive.length < 7500);
+    assert.ok(archive.includes(earlier) && archive.indexOf(later) > archive.indexOf(earlier));
+    assert.ok(request.body.messages.length <= 49);
+  };
+  seed(0, 200);
+  await check();
+  seed(200, 800);
+  await check('继续评估一下模块拆分。');
+  open().appendCompaction('讨论了很多内容', null, 70000);
+  seed(800, 1000);
+  await check();
+  const ref = createHash('sha256').update('variant417').digest('hex').slice(0, 16);
+  r.w.script = ({results}) => results ? '已核对' : [
+    ['read_context',{key:'history',query:ref}], ['read_context',{key:'history',query:'每周五骑车'}],
+  ];
+  await send(r.lead(), '核对中间记录');
+  const [evidence, decision] = r.llm.requests.at(-1).results;
+  assert.ok(evidence.includes(ref));
+  assert.ok(decision.includes(earlier) && decision.indexOf(later) > decision.indexOf(earlier));
+});
+
+test('oversized old turns, proactive messages and legacy summaries stay bounded and searchable across tool steps', async t => {
+  const { SessionManager } = await import('../dist/vendor/pi/index.js');
+  const r = await rig(); t.after(r.close);
+  r.w.script = () => '好';
+  await send(r.lead(), '旧资料');
+  const dir = join(r.directory, 'lead/sessions/main');
+  const kept = SessionManager.open(sessionFile(dir), dir);
+  kept.appendCompaction('旧摘要开头' + '甲'.repeat(4000) + '摘要尾部', null, 65000);
+  for (let i = 0; i < 50; i++) {
+    kept.appendMessage({role:'user', content:'旧简报 ' + i + '乙'.repeat(500), timestamp:1});
+  }
+  kept.appendMessage({role:'user', content:'## 用户刚对你说\n' + '丙'.repeat(3200) + '中间约定' + '丁'.repeat(12000) + '结尾限制', timestamp:1});
+  r.w.script = ({results}) => results ? '好了' : [
+    ['read_context',{key:'history',query:'中间约定'}], ['read_context',{key:'summary',query:'摘要尾部'}],
+  ];
+  const before = r.llm.requests.length;
+  await send(r.lead(), '检查旧简报');
+  const [first, second] = r.llm.requests.slice(before);
+  assert.match(first.prompt, /结尾限制/);
+  assert.match(messages(first), /旧摘要开头/);
+  assert.doesNotMatch(messages(first), /旧简报 0|中间约定|摘要尾部/);
+  assert.match(second.results[0], /中间约定/);
+  assert.match(second.results[1], /摘要尾部/);
+  assert.match(messages(second), /检查旧简报/);
+  assert.doesNotMatch(messages(second), /旧简报 0/);
+  assert.match(disk(r), /中间约定/);
 });
