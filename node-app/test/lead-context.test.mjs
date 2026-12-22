@@ -357,3 +357,46 @@ for (const [place, scope, gap, revision] of [
     assert.ok(system.split('## 本会话往事')[1].length < 7500);
   });
 }
+
+for (const [place, scope, mixed] of [
+  ['main', undefined, false],
+  ['channel', {channel:'project:app'}, false],
+  ['main with mixed lengths', undefined, true],
+]) {
+  test(place + ': a longer revision survives a full budget of unique short messages in the first request', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    r.w.script = () => '好';
+    const lead = r.lead();
+    await send(lead, '有个安排。', scope);
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    const say = text => kept.appendMessage({role:'user', content:'## 用户刚对你说\n' + text, timestamp:Date.now()});
+    const old = '周报按柏林时间，每逢周一早上发到小组。';
+    // Neither adjacency, an identical opening/ending nor a correction keyword
+    // connects these. The channel example shares no two-character phrase.
+    const latest = scope
+      ? '想了一圈，往后都在东京当地周二的午后给大家寄那份简讯吧，赶上节假日则顺延至复工第一天。'
+      : '想了一下，东京时间周二午后才合适。那样同事们都到齐了，碰上节日就顺延到复工第一天，同一份周报放在共享目录里，附件另外放。';
+    say(old);
+    for (let i = 0; i < 800; i++) {
+      if (i === 60) say(latest);
+      const id = createHash('sha256').update('walk-' + i).digest('hex');
+      // Match both length and punctuation in some turns. The shared subject
+      // must still connect the two statements across the intervening chat.
+      const length = 22 + i % 7;
+      say(mixed && i % 2
+        ? latest.replace(/[^\p{P}]/gu, (_, j) => id[j])
+        : id.slice(0, 9) + '路上的风景' + id.slice(14 - length));
+    }
+    const before = r.llm.requests.length;
+    await send(r.lead(), '接着往下办吧', scope);
+    assert.equal(r.llm.requests.length, before + 1);
+    const request = r.llm.requests[before];
+    const system = request.body.system.map(b => b.text).join('\n');
+    assert.ok(!messages(request).includes(old) && !messages(request).includes(latest));
+    assert.ok(system.includes(old));
+    assert.ok(system.indexOf(latest) > system.indexOf(old), 'must include the longer revision after the original');
+    assert.ok(system.split('## 本会话往事')[1].length < 7500);
+  });
+}

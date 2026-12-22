@@ -99,12 +99,34 @@ function recentStart(branch: Entry[], floor: number): number {
 
 interface Statement { text: string; steer: boolean; related: boolean }
 
+// A later decision can mention the same subject in the middle, without
+// repeating the opening, ending or a correction keyword. Prefer the most
+// recent of equally strong matches. Only probe the opening and the two
+// current-topic hits, so this never becomes a pairwise history scan.
+function laterReference(statements: Statement[], i: number): number {
+  const words = new Set<string>();
+  for (const match of statements[i]!.text.slice(0, 120).matchAll(/[a-zA-Z0-9_-]{4,}|(?=(\p{Script=Han}{2}))/gu))
+    words.add(match[1] ?? match[0]);
+  let best = 0, index = i;
+  for (let j = statements.length - 1; j > i && best < words.size; j--) {
+    let hits = 0;
+    for (const word of words) if (statements[j]!.text.includes(word)) hits++;
+    if (hits > best) { index = j; best = hits; }
+  }
+  return index;
+}
+
 // Budget the model copy, never the source. Prefer current-topic exchanges
 // and their follow-ups, steering, restrictions and distinctive wording over
 // repeated templates. Numbers are normalized for selection, never for
 // equality or display. Always restore chronological order after selection.
 function earlierWords(statements: Statement[]): string {
   const budget = 6000;
+  // Rank by how common a message shape is, not by the length of a
+  // statement. Short and long chatter can both swamp a one-off revision.
+  const shapes = statements.map(({text}) => text.length + '/' + (text.match(/\p{P}/gu)?.length ?? 0));
+  const frequency = new Map<string, number>();
+  for (const shape of shapes) frequency.set(shape, (frequency.get(shape) ?? 0) + 1);
   const patterns = new Map<string, {count: number; latest: number}>();
   const edges = statements.map(({text}, i) => {
     // Changing an identifier in the middle should not crowd out unrelated
@@ -132,10 +154,8 @@ function earlierWords(statements: Statement[]): string {
     const priority = steer || restriction ? 4 : topics.has(i) ? 3
       : i < 2 || i >= statements.length - 2 ? 2 : 1;
     const count = Math.max(...edges[i]!.map(pattern => pattern.count));
-    return { i, priority, weight: priority === 1 ? count * text.length : count };
+    return { i, priority, weight: priority === 1 ? count * frequency.get(shapes[i]!)! : count };
   });
-  // A concise correction may share no wording with the original. Weigh
-  // ordinary remarks by how much space similar messages would consume.
   ranked.sort((a, b) => b.priority - a.priority || a.weight - b.weight || b.i - a.i);
 
   const lines: string[] = [];
@@ -151,6 +171,7 @@ function earlierWords(statements: Statement[]): string {
     // phrasing together. A repeated prefix can introduce a new decision
     // much later. Overlapping groups cost space only once.
     const group = new Set([i, i + 1, ...edges[i]!.map(pattern => pattern.latest)]);
+    if (i < 2 || topics.has(i)) group.add(laterReference(statements, i));
     const missing = [...group].filter(j => j < statements.length && !lines[j]);
     if (!missing.length) continue;
     const estimate = missing.reduce((n, j) => n + Math.min(statements[j]!.text.length, 1200) + 3, 0);
