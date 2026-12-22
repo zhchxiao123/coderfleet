@@ -163,3 +163,42 @@ test('read-only questions get current evidence without replaying another writer,
   assert.doesNotMatch(JSON.stringify(after.criteria), /J836/);
   assert.equal(after.assessment, undefined);
 });
+
+test('an unrelated follow-up still sees earlier agreements in the first request, without trigger words', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  r.w.script = () => '收到';
+  await send(lead, '先讨论报表。');
+  const decisions = ['周报一律按柏林时间算，周一上午发给小组。', '仓库保持原样，动笔前等我点头。'];
+  for (const decision of decisions) await send(lead, decision);
+  for (let i = 0; i < 36; i++) await send(lead, '讨论图表配色 ' + i);
+  const before = r.llm.requests.length;
+  await send(r.lead(), '接着往下办吧');
+  assert.equal(r.llm.requests.length, before + 1);
+  const request = r.llm.requests[before];
+  for (const decision of decisions) {
+    assert.ok(!messages(request).includes(decision), 'the old turn has moved out of the recent window');
+    assert.ok(request.prompt.includes(decision), 'the first request includes the original decision');
+  }
+});
+
+test('main chat carries read-only project memory even without a project name, and respects scope changes', async t => {
+  const r = await rig(); t.after(r.close);
+  const [app] = r.host.projects();
+  r.host.projects = () => [app, {...app, id:'reports'}];
+  const lead = r.lead();
+  r.w.script = () => '收到';
+  const save = text => lead.saveKnowledge('memory', {base:lead.knowledge().memory.version, text});
+  const rule = '生产数据只读，修改须由我确认。';
+  save('## 项目 app\n- ' + rule + '\n## 项目 reports\n- 默认周报用表格。');
+  await send(lead, '接着处理');
+  const request = r.llm.requests[0];
+  assert.ok(request.prompt.includes('## 项目 app\n- ' + rule));
+  assert.ok(request.prompt.includes('默认周报用表格'));
+  await send(lead, '接着处理', {channel:'project:reports'});
+  assert.ok(!r.llm.requests.at(-1).prompt.includes(rule));
+  save('## 项目 app\n- 新的范围等确认。');
+  await send(lead, '接着处理');
+  assert.ok(!r.llm.requests.at(-1).prompt.includes(rule));
+  assert.ok(r.llm.requests.at(-1).prompt.includes('新的范围等确认'));
+});

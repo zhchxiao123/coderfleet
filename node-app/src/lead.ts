@@ -2758,7 +2758,10 @@ export class Lead {
     if (!body) return [];
     const here = this.sectionOf(scope);
     const applicable = new Set([here, SECTION.all, this.sectionOf({ channel: scope.channel })]);
-    const projects = project ? [project] : scope.channel ? this.board.channel(scope.channel)?.projects ?? [] : [];
+    // In 全部 the next action can concern any available project, even when the
+    // user only says to continue. Keep each constraint under its own heading.
+    const projects = !scope.channel && !scope.taskId ? this.host.projects().map(p => p.id)
+      : project ? [project] : scope.channel ? this.board.channel(scope.channel)?.projects ?? [] : [];
     for (const id of projects) applicable.add(SECTION.project(id));
     const other: string[] = [];
     const scoped = body.split(/(?=^## )/mu).filter(section => {

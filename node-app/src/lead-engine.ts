@@ -12,7 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
-import { prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
+import { HISTORY_REVIEW, prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
 import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -339,12 +339,30 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     used.cost += usage.cost?.total ?? 0;
   };
   const usage = (): Usage => ({ ...used, cost: price ? used.cost : null });
+  // Start occasional maintenance only after the first visible text. It uses the
+  // same provider and proxy, no tools or extra reasoning, and shares the stop
+  // signal and usage accounting. Never write to pi while its turn is in flight.
+  const review = options.pages?.review;
+  const cancelReview = new AbortController();
+  let reviewing: Promise<string> | undefined;
+  const classify = async (prompt: string): Promise<string> => {
+    const signal = AbortSignal.any([cancelReview.signal, AbortSignal.timeout(5000), ...(options.signal ? [options.signal] : [])]);
+    const result = await runtime.completeSimple(model, {
+      systemPrompt: HISTORY_REVIEW, messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
+    }, { signal, maxTokens: Math.min(512, model.maxTokens), maxRetries: 0 }) as PiMessage;
+    count(result.usage);
+    return result.stopReason === 'stop' ? written(result) : '';
+  };
   session.subscribe(event => {
     // Every request ends in an assistant's message (one that failed or was cut off too), but a compaction's: that says its own.
     if (event.type === 'message_end' && event.message?.role === 'assistant') count(event.message.usage);
     else if (event.type === 'compaction_end') count(event.result?.usage);
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
-    else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
+    else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
+      draft += event.assistantMessageEvent.delta ?? '';
+      options.onText?.(draft);
+      if (draft && review && !reviewing && !options.signal?.aborted) reviewing = classify(review.prompt).catch(() => '');
+    }
     else if (event.type === 'message_end' && event.message?.role === 'assistant') {
       if (event.message.stopReason !== 'aborted' && event.message.stopReason !== 'error') for (const words of shown.splice(0)) options.onTaken?.(words);
       const said = written(event.message);
@@ -363,7 +381,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     const at = flying.findIndex(words => words.trim() === said);
     if (at >= 0) shown.push(...flying.splice(at, 1));
   };
-  const timer = setTimeout(() => { late = true; void session?.abort(); }, options.limitMs);
+  const timer = setTimeout(() => { late = true; cancelReview.abort(); void session?.abort(); }, options.limitMs);
   const stop = (): void => { void session?.abort(); };
   options.signal?.addEventListener('abort', stop, { once: true });
   try {
@@ -399,6 +417,16 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       shown.push(...flying.splice(0));
     }
     open = false;
+    if (review && reviewing && !ended && !late && !options.signal?.aborted) {
+      // A short answer may finish before maintenance. Bound the extra wait
+      // in the user's lane and retain the whole batch on timeout.
+      const grace = setTimeout(() => cancelReview.abort(), 350);
+      const reply = await reviewing;
+      clearTimeout(grace);
+      if (!late && !options.signal?.aborted) {
+        try { review.save(reply); } catch { /* retain original words if the index could not be saved */ }
+      }
+    }
     if (ended) return { text: '', ended: true, usage: usage() };
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
@@ -415,6 +443,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   } finally {
     open = false;
     clearTimeout(timer);
+    cancelReview.abort();
+    await reviewing;
     options.signal?.removeEventListener('abort', stop);
     session.dispose();
     options.onUsage?.(usage());
