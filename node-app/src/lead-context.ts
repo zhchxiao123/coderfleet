@@ -101,18 +101,23 @@ interface Statement { text: string; steer: boolean; related: boolean }
 
 // Budget the model copy, never the source. Prefer current-topic exchanges
 // and their follow-ups, steering, restrictions and distinctive wording over
-// repeated templates. A number is normalized ONLY for ranking, never for
+// repeated templates. Numbers are normalized for selection, never for
 // equality or display. Always restore chronological order after selection.
 function earlierWords(statements: Statement[]): string {
   const budget = 6000;
-  const frequency = new Map<string, number>();
-  const patterns = statements.map(({text}) => {
+  const patterns = new Map<string, {count: number; latest: number}>();
+  const edges = statements.map(({text}, i) => {
     // Changing an identifier in the middle should not crowd out unrelated
     // statements. Repeated beginnings or endings are useful even for UUIDs.
     const normalized = text.replace(/\d+/g, '#');
     const parts = ['^' + normalized.slice(0, 12), '$' + normalized.slice(-12)];
-    for (const part of parts) frequency.set(part, (frequency.get(part) ?? 0) + 1);
-    return parts;
+    return parts.map(part => {
+      const pattern = patterns.get(part) ?? {count: 0, latest: i};
+      pattern.count++;
+      pattern.latest = i;
+      patterns.set(part, pattern);
+      return pattern;
+    });
   });
   // A common phrase in the current question must not give hundreds of
   // similar old turns precedence over an unrelated standing agreement.
@@ -120,28 +125,41 @@ function earlierWords(statements: Statement[]): string {
   for (let i = statements.length - 1, hits = 0; i >= 0 && hits < 2; i--) {
     if (!statements[i]!.related) continue;
     topics.add(i);
-    topics.add(i + 1);
     hits++;
   }
   const ranked = statements.map(({text, steer}, i) => {
     const restriction = /只读|不许|不得|禁止|别动|不要|等我|先问|确认后|改为|改成|read[ -]?only|must not/i.test(text);
     const priority = steer || restriction ? 4 : topics.has(i) ? 3
       : i < 2 || i >= statements.length - 2 ? 2 : 1;
-    return { i, priority, count: Math.max(...patterns[i]!.map(part => frequency.get(part)!)) };
+    const count = Math.max(...edges[i]!.map(pattern => pattern.count));
+    return { i, priority, weight: priority === 1 ? count * text.length : count };
   });
-  ranked.sort((a, b) => b.priority - a.priority || a.count - b.count || b.i - a.i);
+  // A concise correction may share no wording with the original. Weigh
+  // ordinary remarks by how much space similar messages would consume.
+  ranked.sort((a, b) => b.priority - a.priority || a.weight - b.weight || b.i - a.i);
+
   const lines: string[] = [];
+  const render = (i: number) => {
+    const safe = masked(statements[i]!.text);
+    const excerpt = safe.length > 1200 ? safe.slice(0, 600) + '…（中间省略，查原文）…' + safe.slice(-560) : safe;
+    return '- ' + quoted(excerpt);
+  };
   let remaining = budget;
   for (const {i} of ranked) {
     if (remaining < 4) break;
-    const text = statements[i]!.text;
-    if (Math.min(text.length, 1200) + 3 > remaining) continue;
-    const safe = masked(text);
-    const excerpt = safe.length > 1200 ? safe.slice(0, 600) + '…（中间省略，查原文）…' + safe.slice(-560) : safe;
-    const line = '- ' + quoted(excerpt);
-    if (line.length + 1 > remaining) continue;
-    lines[i] = line;
-    remaining -= line.length + 1;
+    // Reserve the next statement and the latest occurrences of this
+    // phrasing together. A repeated prefix can introduce a new decision
+    // much later. Overlapping groups cost space only once.
+    const group = new Set([i, i + 1, ...edges[i]!.map(pattern => pattern.latest)]);
+    const missing = [...group].filter(j => j < statements.length && !lines[j]);
+    if (!missing.length) continue;
+    const estimate = missing.reduce((n, j) => n + Math.min(statements[j]!.text.length, 1200) + 3, 0);
+    if (estimate > remaining) continue;
+    const excerpts = missing.map(render);
+    const cost = excerpts.reduce((n, line) => n + line.length + 1, 0);
+    if (cost > remaining) continue;
+    missing.forEach((j, k) => { lines[j] = excerpts[k]!; });
+    remaining -= cost;
   }
   return lines.filter(Boolean).join('\n');
 }

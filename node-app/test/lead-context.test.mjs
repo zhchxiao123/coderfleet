@@ -316,3 +316,44 @@ test('oversized old turns, proactive messages and legacy summaries stay bounded 
   assert.doesNotMatch(messages(second), /旧简报 0/);
   assert.match(disk(r), /中间约定/);
 });
+
+for (const [place, scope, gap, revision] of [
+  ['main', undefined, 0],
+  ['channel', {channel:'project:app'}, 0],
+  ['main with intervening turns', undefined, 3],
+  ['channel with a later revision', {channel:'project:app'}, 60, true],
+]) {
+  test(place + ': the first request after unique long chatter retains the correction alongside the earlier agreement', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    r.w.script = () => '收到';
+    const lead = r.lead();
+    await send(lead, '想说两件事。', scope);
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    const say = text => kept.appendMessage({role:'user', content:'## 用户刚对你说\n' + text, timestamp:Date.now()});
+    const old = revision ? '我们每个星期五的例会都定在早上十点。' : '周报按柏林时间，每逢周一早上发到小组。';
+    // In the channel the follow-up is longer than any filler. It must
+    // travel with the original even when concise messages rank first.
+    const latest = revision ? '我们每个星期五的例会都定在下午两点。' : '嗯，东京时间周二午后才合适，遇到节日就顺延一天。' + (scope
+      ? '这样能赶上日本那边的工作时间，负责校对的同事有空再过一遍，遇到月底结算则提前准备，封面沿用上次的蓝色，正文按小组分栏，附件单独列在后面。'
+      : '');
+    say(old);
+    // No shared prefix or suffix for the template ranking. Fill the budget
+    // with distinct messages and leave too little slack for the correction.
+    for (let i = 0; i < 220; i++) {
+      if (i === gap) say(latest);
+      const key = createHash('sha256').update('id' + i).digest('hex');
+      say(key.slice(0,16) + '路上观察沿途的天气和景色。'.repeat(5).slice(0,58) + key.slice(-16));
+    }
+    const before = r.llm.requests.length;
+    await send(r.lead(), '接着往下办吧', scope);
+    assert.equal(r.llm.requests.length, before + 1);
+    const request = r.llm.requests[before];
+    const system = request.body.system.map(b => b.text).join('\n');
+    assert.ok(!messages(request).includes(old) && !messages(request).includes(latest));
+    assert.ok(system.includes(old), 'the agreement is present');
+    assert.ok(system.indexOf(latest) > system.indexOf(old), 'the later decision must follow it in the first request');
+    assert.ok(system.split('## 本会话往事')[1].length < 7500);
+  });
+}
