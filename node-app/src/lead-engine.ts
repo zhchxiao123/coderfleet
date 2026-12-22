@@ -12,7 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
-import { prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
+import { DECISION_REPLY, prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
 import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -104,7 +104,7 @@ interface PiRuntime {
   streamSimple: PiStream;
   completeSimple: PiStream;
 }
-interface PiMessage { readonly role: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string; readonly usage?: PiUsage }
+interface PiMessage { readonly role: string; readonly toolName?: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string; readonly usage?: PiUsage }
 interface PiEvent {
   readonly type: string; readonly message?: PiMessage; readonly toolName?: string; readonly args?: unknown;
   /** (`compaction_end`.) */
@@ -300,12 +300,19 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     tools: new Map(), commands: new Map(), flags: new Map(), shortcuts: new Map(), messageRenderers: new Map(),
   };
   const given: readonly (ToolSpec & { native?: PiTool })[] = [...(options.workspace
-    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools, ...(options.pages?.available ? [READ_CONTEXT] : [])];
+    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools,
+    ...(history && options.pages?.chat && options.prompt.startsWith('## 用户刚对你说\n') ? [DECISION_REPLY] : []),
+    ...(options.pages?.available ? [READ_CONTEXT] : [])];
   const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
     execute: async (id: string, input: unknown) => {
       // A call after the one that ended the run is not carried out.
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
+      if (tool === DECISION_REPLY) {
+        const {reply, replaces} = record(input);
+        finishing = true;
+        return { content: [{ type: 'text', text: masked(text(reply)) }], details: { replaces: text(replaces) }, terminate: true };
+      }
       const result = await options.call({ name: tool.name, input: record(input) }, tool.native && work(tool.native, id, record(input)));
       finishing = result.finish === true;
       if (result.end) { ended = true; void session?.abort(); }
@@ -406,7 +413,10 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
-    if (finishing && last?.role === 'toolResult') return { text: '', ended: true, usage: usage() };
+    if (finishing && last?.role === 'toolResult') {
+      if (last.toolName === DECISION_REPLY.name) return { text: written(last), ended: false, usage: usage() };
+      return { text: '', ended: true, usage: usage() };
+    }
     if (!last || last.role !== 'assistant') throw new EngineError('模型没有回答');
     if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason)
       // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)

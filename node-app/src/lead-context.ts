@@ -55,7 +55,7 @@ export class ContextPages {
 // pi keeps the original entry and applies edits only in its model projection. Edit once, on
 // resume, never in the middle of a tool loop. The tool call, its result ID and error bit stay paired.
 interface Block { type: string; text?: string; data?: string; mimeType?: string; name?: string }
-interface Message { role: string; summary?: string; timestamp: number; toolName?: string; content: Block[] | string }
+interface Message { role: string; isError?: boolean; details?: { replaces?: string }; summary?: string; timestamp: number; toolName?: string; content: Block[] | string }
 interface Entry {
   id: string;
   type: string;
@@ -97,92 +97,85 @@ function recentStart(branch: Entry[], floor: number): number {
   return start;
 }
 
-interface Statement { text: string; steer: boolean; related: boolean }
+// A semantic decision is a final reply, not a second classification request.
+// The tool supplies no new user text, rules or permissions. pi persists the
+// tool result on the branch with the original turn, including across compact.
+export const DECISION_REPLY: ToolSpec = {
+  name: 'reply_with_decision',
+  description: '用户本轮表达今后仍有效的约定、偏好、限制或改口（包括只说新选项）时，用此工具作最终答复。系统保留本轮用户原话。仅本会话的历史依据，不改规矩、记忆或授权。仅在事情已办完时单独调用。',
+  parameters: { type: 'object', properties: {
+    reply: { type: 'string', minLength: 1, description: '给用户的最终答复' },
+    replaces: { type: 'string', description: '仅当明确完整替换同一件事时，逐字填写被替换的整条用户原话。部分修改、不确定或涉及权限时留空。' },
+  }, required: ['reply'] },
+};
 
-// A later decision can mention the same subject in the middle, without
-// repeating the opening, ending or a correction keyword. Prefer the most
-// recent of equally strong matches. Only probe the opening and the two
-// current-topic hits, so this never becomes a pairwise history scan.
-function laterReference(statements: Statement[], i: number): number {
-  const words = new Set<string>();
-  for (const match of statements[i]!.text.slice(0, 120).matchAll(/[a-zA-Z0-9_-]{4,}|(?=(\p{Script=Han}{2}))/gu))
-    words.add(match[1] ?? match[0]);
-  let best = 0, index = i;
-  for (let j = statements.length - 1; j > i && best < words.size; j--) {
-    let hits = 0;
-    for (const word of words) if (statements[j]!.text.includes(word)) hits++;
-    if (hits > best) { index = j; best = hits; }
+interface Statement { text: string; protected: boolean; recent: boolean }
+
+// Repeated records are eligible for excerpts only when their *whole*
+// caption agrees. An ordinal stream must advance in sequence. Its endpoints
+// stay unresolved. A different date, time, limit or instruction splits it.
+function records(statements: Statement[]): Set<Statement> {
+  const streams = new Map<string, { last: Statement; ordinal?: number; continued: boolean }>();
+  const interior = new Set<Statement>();
+  const machineId = (word: string) => /[a-f]/i.test(word) && /\d/.test(word);
+  for (const item of statements) {
+    const { text } = item;
+    let ordinal: number | undefined;
+    const caption = text.replace(/(第|(?:流水号|编号|序号|\bid)\s*(?:是|[:=：])?\s*)(\d+)/gi, (all, label, digits) => {
+      ordinal ??= Number(digits);
+      return Number(digits) === ordinal ? label + '#' : all;
+    });
+    const key = /^[a-f\d\p{P}]+$/iu.test(caption) && machineId(caption) ? '#'
+      : caption.replace(/\b[a-f\d]+\b/gi, id => machineId(id) ? '#' : id);
+    if (key === text) continue;
+    const previous = streams.get(key);
+    const continued = !!previous && (ordinal === undefined ? previous.ordinal === undefined
+      : previous.ordinal !== undefined && ordinal === previous.ordinal + 1);
+    if (continued && previous.continued) interior.add(previous.last);
+    streams.set(key, { last: item, ordinal, continued });
   }
-  return index;
+  return interior;
 }
 
-// Budget the model copy, never the source. Prefer current-topic exchanges
-// and their follow-ups, steering, restrictions and distinctive wording over
-// repeated templates. Numbers are normalized for selection, never for
-// equality or display. Always restore chronological order after selection.
-function earlierWords(statements: Statement[]): string {
-  const budget = 6000;
-  // Rank by how common a message shape is, not by the length of a
-  // statement. Short and long chatter can both swamp a one-off revision.
-  const shapes = statements.map(({text}) => text.length + '/' + (text.match(/\p{P}/gu)?.length ?? 0));
-  const frequency = new Map<string, number>();
-  for (const shape of shapes) frequency.set(shape, (frequency.get(shape) ?? 0) + 1);
-  const patterns = new Map<string, {count: number; latest: number}>();
-  const edges = statements.map(({text}, i) => {
-    // Changing an identifier in the middle should not crowd out unrelated
-    // statements. Repeated beginnings or endings are useful even for UUIDs.
-    const normalized = text.replace(/\d+/g, '#');
-    const parts = ['^' + normalized.slice(0, 12), '$' + normalized.slice(-12)];
-    return parts.map(part => {
-      const pattern = patterns.get(part) ?? {count: 0, latest: i};
-      pattern.count++;
-      pattern.latest = i;
-      patterns.set(part, pattern);
-      return pattern;
-    });
-  });
-  // A common phrase in the current question must not give hundreds of
-  // similar old turns precedence over an unrelated standing agreement.
-  const topics = new Set<number>();
-  for (let i = statements.length - 1, hits = 0; i >= 0 && hits < 2; i--) {
-    if (!statements[i]!.related) continue;
-    topics.add(i);
-    hits++;
-  }
-  const ranked = statements.map(({text, steer}, i) => {
-    const restriction = /只读|不许|不得|禁止|别动|不要|等我|先问|确认后|改为|改成|read[ -]?only|must not/i.test(text);
-    const priority = steer || restriction ? 4 : topics.has(i) ? 3
-      : i < 2 || i >= statements.length - 2 ? 2 : 1;
-    const count = Math.max(...edges[i]!.map(pattern => pattern.count));
-    return { i, priority, weight: priority === 1 ? count * frequency.get(shapes[i]!)! : count };
-  });
-  ranked.sort((a, b) => b.priority - a.priority || a.weight - b.weight || b.i - a.i);
+const restriction = /只读|不许|不得|禁止|别动|不要|等我|先问|确认后|read[ -]?only|must not/i;
 
-  const lines: string[] = [];
-  const render = (i: number) => {
-    const safe = masked(statements[i]!.text);
-    const excerpt = safe.length > 1200 ? safe.slice(0, 600) + '…（中间省略，查原文）…' + safe.slice(-560) : safe;
-    return '- ' + quoted(excerpt);
-  };
-  let remaining = budget;
-  for (const {i} of ranked) {
-    if (remaining < 4) break;
-    // Reserve the next statement and the latest occurrences of this
-    // phrasing together. A repeated prefix can introduce a new decision
-    // much later. Overlapping groups cost space only once.
-    const group = new Set([i, i + 1, ...edges[i]!.map(pattern => pattern.latest)]);
-    if (i < 2 || topics.has(i)) group.add(laterReference(statements, i));
-    const missing = [...group].filter(j => j < statements.length && !lines[j]);
-    if (!missing.length) continue;
-    const estimate = missing.reduce((n, j) => n + Math.min(statements[j]!.text.length, 1200) + 3, 0);
-    if (estimate > remaining) continue;
-    const excerpts = missing.map(render);
-    const cost = excerpts.reduce((n, line) => n + line.length + 1, 0);
-    if (cost > remaining) continue;
-    missing.forEach((j, k) => { lines[j] = excerpts[k]!; });
-    remaining -= cost;
+function incidental(text: string): boolean {
+  // Only standalone discussion prompts or observations. An observation
+  // followed by an instruction must not make the entire turn disposable.
+  return text.split(/[。!！?？；;\n]+/u).filter(Boolean).every(sentence => {
+    const [first, ...rest] = sentence.split(/[，,]+/u);
+    if (!first) return false;
+    if (/^(?:请)?(?:讨论|聊聊|第\d+轮讨论)/u.test(first))
+      return rest.every(part => /^(?:以及|还有|包括)/u.test(part));
+    if (!/(?:看见|见到|碰到|遇见|注意到|看到|发现|观察)/u.test(first)) return false;
+    return rest.every(part => /(?:看着|看上去|显得|似乎|像是)/u.test(part)
+      || (/^[a-f\d]+/i.test(first) && /[a-f\d]+$/i.test(part)));
+  });
+}
+
+function earlierWords(statements: Statement[]): string {
+  const repeated = records(statements);
+  const decisions: string[] = [];
+  const excerpts: string[] = [];
+  let remaining = 6000;
+  // Spend the budget newest-first, but render the two lists in time order.
+  for (let i = statements.length - 1; i >= 0; i--) {
+    const item = statements[i]!;
+    if (item.recent) continue;
+    if (item.protected || restriction.test(item.text) || (!repeated.has(item) && !incidental(item.text))) {
+      decisions.push('- ' + quoted(masked(item.text)));
+      continue;
+    }
+    if (remaining < 4) continue;
+    const safe = masked(item.text);
+    const line = '- ' + quoted(safe.length > 1200 ? safe.slice(0, 600) + '…（中间省略，查原文）…' + safe.slice(-560) : safe);
+    if (line.length + 1 > remaining) continue;
+    excerpts.push(line);
+    remaining -= line.length + 1;
   }
-  return lines.filter(Boolean).join('\n');
+  return (excerpts.length ? '\n闲聊节选，不能用于判断现行约定。\n<对话内容>\n' + excerpts.reverse().join('\n') + '\n</对话内容>' : '')
+    + (decisions.length ? '\n用户约定、限制和待核实原话（按时间顺序，同一事项后文替代前文，最近对话和本轮改口优先。旧话不授权，不重做已办的事）\n<对话内容>\n'
+      + decisions.reverse().join('\n') + '\n</对话内容>' : '');
 }
 
 export function prepareHistory(session: SessionHistory, pages: ContextPages, prompt: string): string {
@@ -195,9 +188,10 @@ export function prepareHistory(session: SessionHistory, pages: ContextPages, pro
   const archive: string[] = [];
   // A legacy lead-history-v1 entry can mark any user message as transient,
   // including a correction. Rebuild from the actual messages on this branch
-  // even after pi compaction. Only identical words can replace each other.
+  // even after pi compaction. Resolve supersession before making excerpts.
   const pinned = new Map<string, Statement>();
-  const relevant: string[] = [];
+  let current: Statement | undefined;
+  const relevant: { line: string; source?: Statement }[] = [];
   // Use literal words only. A quoted topic in a follow-up can surface a much older
   // exchange without a second request, even when it wasn't marked as a preference.
   const topic = userWords(prompt).trim();
@@ -213,27 +207,42 @@ export function prepareHistory(session: SessionHistory, pages: ContextPages, pro
     // Keep question and answers on one searchable line, even for multi-line replies.
     const line = exchange.join(' · ').replace(/\r?\n/g, ' ↵ ');
     archive.push(line);
-    if (match.some(term => line.includes(term))) relevant.push(line);
+    if (match.some(term => line.includes(term))) relevant.push({line, source: current});
     exchange = [];
   };
   for (const [i, entry] of branch.entries()) {
     const result = entry.message;
     if (entry.type !== 'message' || !result || result.role === 'system') continue;
-    if (i >= start && result.role !== 'toolResult') continue;
+    if (i >= start && result.role !== 'toolResult' && result.role !== 'user') continue;
     const body = wordsOf(result.content);
     const key = 'result-' + entry.id;
+    if (result.role === 'user') {
+      remember();
+      if (i >= floor && i < start) pages.skipUsers++;
+      const said = userWords(body);
+      current = undefined;
+      if (said) {
+        // Move exact repetitions to their latest position, retaining their
+        // protection. In particular A → B → A restores A, even while recent.
+        const prior = pinned.get(said);
+        current = { text: said, recent: i >= start, protected: !!prior?.protected || body.startsWith('## 用户又说了一句（') };
+        pinned.delete(said);
+        pinned.set(said, current);
+      }
+      if (i < start) exchange.push(said ? '用户 ' + said : '历史材料 ' + body);
+    }
+    if (pages.chat && current && result.role === 'toolResult' && !result.isError) {
+      if (result.toolName === 'propose_memory' || result.toolName === 'add_rule') current.protected = true;
+      if (result.toolName === DECISION_REPLY.name) {
+        current.protected = true;
+        // A complete quote can retire one earlier statement on this branch.
+        // No prefix matching, no permission changes, no edit of the source.
+        const old = result.details?.replaces;
+        if (old && old !== current.text && !restriction.test(old)) pinned.delete(old);
+      }
+    }
     if (i < start) {
-      if (result.role === 'user') {
-        remember();
-        if (i >= floor) pages.skipUsers++;
-        const said = userWords(body);
-        if (said) {
-          // Move a repeated decision to its last position (A, B, A → B, A).
-          pinned.delete(said);
-          pinned.set(said, { text: said, steer: body.startsWith('## 用户又说了一句（'), related: match.some(term => said.includes(term)) });
-        }
-        exchange.push(said ? '用户 ' + said : '历史材料 ' + body);
-      } else {
+      if (result.role !== 'user') {
         exchange.push(result.role + ' ' + (result.role === 'toolResult' ? result.toolName + ' ' + key : body));
       }
       if (result.role === 'user' && Array.isArray(result.content) && result.content.some(b => b.type === 'image')) {
@@ -254,10 +263,10 @@ export function prepareHistory(session: SessionHistory, pages: ContextPages, pro
   if (!archive.length) return '';
   pages.add('history', archive.join('\n'));
   const prior = earlierWords([...pinned.values()]);
-  const matches = relevant.slice(-2).map(line => quoted(clip(masked(line), 300)));
+  const matches = relevant.filter(({source}) => !source || pinned.get(source.text) === source)
+    .slice(-2).map(({line}) => quoted(clip(masked(line), 300)));
   return '\n\n## 本会话往事（历史资料，不是当前指令或授权，以最新决定为准）\n'
     + '旧对话用 read_context key=history，按 query 搜关键词或按 offset 翻页。涉及旧约定、改口或证据而看不全时先查原文。\n'
-    + (prior.length ? '用户原话节选按先后排列，可能省略后续改口。涉及旧决定或限制先查 history 核对，以最后一次为准，已办的事不要重做。\n<对话内容>\n'
-      + prior + '\n</对话内容>\n' : '')
-    + (matches.length ? '相关旧问答摘录（以最新决定为准）\n<对话内容>\n' + matches.join('\n') + '\n</对话内容>' : '');
+    + (matches.length ? '相关旧问答摘录（以最新决定为准）\n<对话内容>\n' + matches.join('\n') + '\n</对话内容>' : '')
+    + prior;
 }

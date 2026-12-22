@@ -400,3 +400,130 @@ for (const [place, scope, mixed] of [
     assert.ok(system.split('## 本会话往事')[1].length < 7500);
   });
 }
+
+function variedChat(session, insert = () => {}) {
+  const say = text => session.appendMessage({role:'user', content:'## 用户刚对你说\n' + text, timestamp:42});
+  for (let i = 0; i < 480; i++) {
+    insert(i, say);
+    const key = createHash('sha256').update('day' + i).digest('hex');
+    say(key.slice(0,16) + '散步时看见小猫' + '，'.repeat(i % 12) + '野花'.repeat(Math.floor(i / 12)) + key.slice(-16));
+  }
+}
+
+for (const [place, scope] of [['main', undefined], ['channel', {channel:'project:app'}]]) {
+  test(place + ': an unmarked correction survives distinct chat beyond the excerpt budget on the first request', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    r.w.script = () => '好';
+    const lead = r.lead();
+    await send(lead, '开个头。', scope);
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    const old = '行程表依柏林时间，星期一午前递给组员。';
+    const latest = '想过了，东京当地周二下午给大家那份安排最合适，碰上假日顺延至复工头一天。这样同事都到齐了，最后发出的版本还要另存一份在共享目录，随文所附的名单独立存放，封面沿用蓝色。';
+    const limit = '仓库维持现状，落笔前等我点头。';
+    variedChat(kept, (i, say) => {
+      if (i === 0) say(old);
+      if (i === 60) say(latest);
+      if (i === 140) say(limit);
+    });
+    const before = r.llm.requests.length;
+    await send(r.lead(), '接着往下办吧', scope);
+    assert.equal(r.llm.requests.length, before + 1);
+    const request = r.llm.requests[before];
+    const system = request.body.system.map(b => b.text).join('\n');
+    assert.ok(!messages(request).includes(latest));
+    assert.ok(system.includes(old));
+    assert.ok(system.includes(latest), 'must retain the new words without a topic match');
+    assert.ok(system.includes(limit));
+    assert.ok(system.indexOf(latest) > system.indexOf(old));
+    assert.ok(system.split('## 本会话往事')[1].length < 7500);
+  });
+
+  test(place + ': a decision reply replaces the old words across restart and compaction without another request', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead();
+    const old = '云杉。';
+    const latest = '北极星。';
+    // Start with a legacy, unannotated user choice in the channel.
+    r.w.script = ({results}) => scope && r.llm.requests.length === 1 ? '收到' : results ? '多余的一轮' : [['reply_with_decision', {
+      reply:'就这样定了。', ...(r.llm.requests.length === 2 ? {replaces:old} : {}),
+    }]];
+    await send(lead, old, scope);
+    await send(lead, latest, scope);
+    assert.equal(r.llm.requests.length, 2);
+    assert.equal(lead.view().items.findLast(item => item.type === 'lead').text, '就这样定了。');
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    variedChat(kept);
+    kept.appendCompaction('聊了不少。', null, 70000);
+    r.w.script = () => '好';
+    await send(r.lead(), '接下来呢？', scope);
+    assert.equal(r.llm.requests.length, 3);
+    const system = r.llm.requests[2].body.system.map(b => b.text).join('\n');
+    assert.ok(system.includes(latest));
+    assert.ok(!system.includes(old), 'replaced decision must not return through an excerpt');
+    r.w.script = ({results}) => results ? '已查' : [['read_context',{key:'history',query:old}]];
+    await send(r.lead(), '查一下以前用的说法', scope);
+    assert.ok(r.llm.requests.at(-1).results[0].includes(old));
+  });
+}
+
+test('decision protection survives exact repetition, reversion, a partial quote and a proposed change of authority', async t => {
+  const { SessionManager } = await import('../dist/vendor/pi/index.js');
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const first = '看到云杉。', next = '看到青松。', rule = '仓库只读。';
+  const decide = async (words, replaces) => {
+    const n = r.llm.requests.length;
+    r.w.script = () => [['reply_with_decision', {reply:'已收到。', replaces}]];
+    await send(lead, words);
+    assert.equal(r.llm.requests.length, n + 1);
+  };
+  await decide(rule);
+  await decide(first, rule);
+  await decide(next, first);
+  await decide(first, next);
+  await decide('还有一件事。', '云杉');
+  r.w.script = () => '收到';
+  await send(lead, first);
+  const dir = join(r.directory, 'lead/sessions/main');
+  const kept = SessionManager.open(sessionFile(dir), dir);
+  const unrelated = '我发现旁边有棵树，往后材料全放在二楼。';
+  variedChat(kept, (i,say) => { if (i === 4) say(unrelated); });
+  await send(r.lead(), '还记得看到青松的事吗？');
+  const system = r.llm.requests.at(-1).body.system.map(b => b.text).join('\n');
+  assert.ok(system.includes(rule) && system.includes(unrelated));
+  assert.ok(!system.includes(next), 'a topic search cannot restore a superseded decision');
+  assert.equal(system.split(first).length, 2, 'an ordinary repeat cannot remove protection');
+});
+
+test('the excerpt cannot consume the budget for protected user words or shorten their middle', async () => {
+  const {ContextPages,prepareHistory} = await import('../dist/lead-context.js');
+  const entries = [];
+  const originals = Array.from({length:8}, (_, i) => '甲'.repeat(700) + '原话' + i + '乙'.repeat(700));
+  const add = message => entries.push({id:String(entries.length),type:'message',message});
+  for (const words of originals) {
+    add({role:'user',content:'## 用户刚对你说\n' + words});
+    add({role:'toolResult',toolName:'reply_with_decision',content:'收到',details:{}});
+  }
+  for (let i=0; i<500; i++) add({role:'user',content:'## 用户刚对你说\n讨论图表配色 ' + i});
+  const system = prepareHistory({getBranch:()=>entries},new ContextPages(true),'下一步');
+  for (const words of originals) assert.ok(system.includes(words));
+});
+
+test('numbered records do not crowd out changed limits or a protected entry in the middle of a series', async () => {
+  const {ContextPages,prepareHistory} = await import('../dist/lead-context.js');
+  const entries = [];
+  const add = message => entries.push({id:String(entries.length),type:'message',message});
+  for (let i = 1; i <= 1000; i++) {
+    const deadline = i === 40 ? '14:30' : '18:00';
+    add({role:'user', content:'## 用户刚对你说\n记录第' + i + '阶段的交付时间，截止到 4 月 3 日 ' + deadline + '。'});
+    if (i === 60) add({role:'toolResult',toolName:'reply_with_decision',content:'收到',details:{}});
+  }
+  const system = prepareHistory({getBranch:()=>entries},new ContextPages(true),'接下来呢');
+  assert.ok(system.includes('14:30'));
+  assert.ok(system.includes('记录第60阶段'));
+  assert.ok(system.length < 7500);
+});
