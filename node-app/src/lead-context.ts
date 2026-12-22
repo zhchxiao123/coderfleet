@@ -111,13 +111,14 @@ export const DECISION_REPLY: ToolSpec = {
 
 interface Statement { text: string; protected: boolean; recent: boolean }
 
+const machineId = (word: string) => /[a-f]/i.test(word) && /\d/.test(word);
+
 // Repeated records are eligible for excerpts only when their *whole*
 // caption agrees. An ordinal stream must advance in sequence. Its endpoints
 // stay unresolved. A different date, time, limit or instruction splits it.
 function records(statements: Statement[]): Set<Statement> {
   const streams = new Map<string, { last: Statement; ordinal?: number; continued: boolean }>();
   const interior = new Set<Statement>();
-  const machineId = (word: string) => /[a-f]/i.test(word) && /\d/.test(word);
   for (const item of statements) {
     const { text } = item;
     let ordinal: number | undefined;
@@ -148,8 +149,12 @@ function incidental(text: string): boolean {
     if (/^(?:请)?(?:讨论|聊聊|第\d+轮讨论)/u.test(first))
       return rest.every(part => /^(?:以及|还有|包括)/u.test(part));
     if (!/(?:看见|见到|碰到|遇见|注意到|看到|发现|观察)/u.test(first)) return false;
-    return rest.every(part => /(?:看着|看上去|显得|似乎|像是)/u.test(part)
-      || (/^[a-f\d]+/i.test(first) && /[a-f\d]+$/i.test(part)));
+    // A bare observation can be the user's choice. Require independent
+    // evidence (a description or surrounding record IDs), not every([]).
+    const labelled = (part: string) => machineId(first.match(/^[a-f\d]+/i)?.[0] ?? '')
+      && machineId(part.match(/[a-f\d]+$/i)?.[0] ?? '');
+    if (!rest.length) return labelled(first);
+    return rest.every(part => /(?:看着|看上去|显得|似乎|像是)/u.test(part) || labelled(part));
   });
 }
 

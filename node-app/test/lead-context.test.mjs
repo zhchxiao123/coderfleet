@@ -411,6 +411,36 @@ function variedChat(session, insert = () => {}) {
 }
 
 for (const [place, scope] of [['main', undefined], ['channel', {channel:'project:app'}]]) {
+  test(place + ': an unmarked observation used as a choice survives chatter in the first request', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead();
+    // No decision tool or explicit correction marker, even in the original replies.
+    r.w.script = () => '收到。';
+    await send(lead, '树种按我最后说的选。', scope);
+    await send(lead, '看到云杉。', scope);
+    await send(lead, '看到青松。', scope);
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    variedChat(kept);
+
+    // The stand-in can only use the chronological decision block. It must
+    // not answer from ordinary excerpts, a topic match or a second request.
+    const choices = prompt => {
+      const block = prompt.split('用户约定、限制和待核实原话')[1]?.split('</对话内容>')[0] ?? '';
+      return [...block.matchAll(/^- 看到(.+?)。$/gm)].map(match => match[1]);
+    };
+    r.w.script = ({prompt}) => choices(prompt).at(-1) ?? '不确定';
+    const before = r.llm.requests.length;
+    const resumed = r.lead();
+    await send(resumed, '最后选的是哪种树？', scope);
+    assert.equal(r.llm.requests.length, before + 1);
+    const first = r.llm.requests[before];
+    assert.doesNotMatch(messages(first), /云杉|青松/);
+    assert.deepEqual(choices(first.prompt), ['云杉', '青松']);
+    assert.equal(resumed.view().items.findLast(item => item.type === 'lead').text, '青松');
+  });
+
   test(place + ': an unmarked correction survives distinct chat beyond the excerpt budget on the first request', async t => {
     const { SessionManager } = await import('../dist/vendor/pi/index.js');
     const r = await rig(); t.after(r.close);
