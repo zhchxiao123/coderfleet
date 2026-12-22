@@ -256,7 +256,7 @@ test('记住？: 领航 offers a line for 记忆 or 规矩 and writes it only wh
   } finally { await r.close(); }
 });
 
-test('记忆 is whole in every run, a task\'s session too, and authorizes nothing: what a fixed rule names goes to the user without the model, whatever it says', { timeout: 60_000 }, async () => {
+test('global 记忆 is whole in every run, a task\'s session too, and authorizes nothing: what a fixed rule names goes to the user without the model, whatever it says', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     r.seed(null, { ...on, rules: [] });
@@ -278,7 +278,7 @@ test('记忆 is whole in every run, a task\'s session too, and authorizes nothin
     const [card] = asks(lead);
     assert.deepEqual([card.kind, card.conversationId, card.permissionId], ['approval', c.id, 'p1']);
     assert.notEqual(card.why, '');
-    // A finished turn is the task's session's: it reads 记忆 whole.
+    // A finished turn is the task's session's: it reads global 记忆 whole.
     r.w.turns[c.id].at(-1).status = 'done';
     delete r.w.turns[c.id].at(-1).permission;
     r.w.turn(c, { status: 'done', answer: '要我接着查吗？' });

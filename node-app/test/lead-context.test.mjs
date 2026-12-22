@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { rig, sleep } from './lead-world.mjs';
+import { sessionFile } from '../dist/lead-engine.js';
+
+const send = async (lead, text, scope) => {
+  lead.say(text, [], scope);
+  for (let i = 0; i < 3000 && lead.view().working; i++) await sleep(3);
+  assert.equal(lead.view().working, null);
+};
+const disk = r => readFileSync(sessionFile(join(r.directory, 'lead/sessions/main')), 'utf8');
+const messages = request => JSON.stringify(request.body.messages);
+
+test('long chat keeps recent exchanges, recalls decisions and can search an older exchange after restart', async t => {
+  const r = await rig(); t.after(r.close);
+  let lead = r.lead();
+  r.w.script = () => '明白。';
+  await send(lead, '约定只读，先别合并');
+  await send(lead, '长安南路的收件编号是 J742');
+  await send(lead, '鸢尾方案的负责人是阿黎');
+  for (let i = 0; i < 54; i++) await send(lead, '讨论模块 ' + i);
+  lead = r.lead();
+  await send(lead, '谁负责鸢尾方案？');
+  const request = r.llm.requests.at(-1);
+  assert.match(request.prompt, /约定只读，先别合并/);
+  assert.match(request.prompt, /阿黎/);
+  assert.doesNotMatch(messages(request), /J742|讨论模块 10/);
+  assert.match(messages(request), /讨论模块 53/);
+  assert.ok(request.body.messages.length <= 49);
+  r.w.script = ({ results }) => results ? '查到了' : [['read_context', {key:'history', query:'收件编号'}]];
+  await send(lead, '帮我翻一下旧记录');
+  assert.match(r.llm.requests.at(-1).results[0], /J742/);
+  assert.match(disk(r), /J742/);
+  assert.doesNotMatch(disk(r), /# 现在的情况/);
+  const channel = lead.boardAction({action:'channel', name:'设计', projects:['app']});
+  r.w.script = () => '好';
+  await send(lead, '谁负责鸢尾方案？', {channel});
+  assert.doesNotMatch(JSON.stringify(r.llm.requests.at(-1).body), /阿黎|J742/);
+});
+
+test('old tool results stay paired, masked and retrievable in their session. A long answer is still pageable', async t => {
+  const r = await rig(); t.after(r.close);
+  const c = r.w.conv('旧执行记录');
+  r.w.turn(c, {answer:'第一页证据' + '甲'.repeat(4000) + '中部佐证 API_KEY=extremelysecret\n' + '乙'.repeat(1000)});
+  r.w.script = ({results}) => results ? '好' : [['read_conversation',{conversation:c.id}]];
+  const lead = r.lead();
+  await send(lead, '查看最后一轮');
+  const initial = r.llm.requests.at(-1).results[0];
+  assert.match(initial, /中部佐证[\s\S]*turn: 1 从 offset: 0/);
+  assert.doesNotMatch(initial, /第一页证据|extremelysecret/);
+  r.w.script = () => '收到';
+  await send(lead, '接着说');
+  const projected = messages(r.llm.requests.at(-1));
+  assert.doesNotMatch(projected, /中部佐证/);
+  const key = /key=(result-\w+)/.exec(projected)[1];
+  const calls = r.llm.requests.at(-1).body.messages.flatMap(m=>m.content).filter(b=>b.type==='tool_use');
+  const results = r.llm.requests.at(-1).body.messages.flatMap(m=>m.content).filter(b=>b.type==='tool_result');
+  assert.deepEqual(calls.map(b=>b.id),results.map(b=>b.tool_use_id));
+  r.w.script = ({results}) => results ? '好' : [['read_context',{key}], ['read_conversation',{conversation:c.id,turn:1}]];
+  await send(r.lead(), '核实旧证据');
+  const [old, full] = r.llm.requests.at(-1).results;
+  assert.match(old, /中部佐证/);
+  assert.match(full, /第一页证据/);
+  assert.doesNotMatch(disk(r), /extremelysecret/);
+  assert.equal(disk(r).match(/"type":"context_edit"/g).length, 1);
+});
+
+test('the short index keeps named and active conversations, shared rules and applicable memory. Paging stays scoped', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  const channel = lead.boardAction({action:'channel',name:'甲',projects:['app']});
+  for(let i=0;i<70;i++) r.w.conv('分工第'+i+'件');
+  r.w.conv('紧急确认',{attention:true});
+  r.w.conv('其他项目',{projectId:'other'});
+  lead.saveKnowledge('memory',{base:lead.knowledge().memory.version,
+    text:'## 所有项目\n- 通用习惯\n## 频道「甲」\n- 甲的约定\n## 项目 app\n- 涉及代码只读\n## 项目 other\n- 其他约定'});
+  r.w.script=({results})=>results?'完成':[['read_context',{key:'conversations',query:'分工第60件'}],['read_context',{key:'conversations',query:'其他项目'}],['read_context',{key:'memory'}]];
+  await send(lead,'比较分工第69件和紧急确认',{channel});
+  const first=r.llm.requests[0];
+  assert.match(first.prompt,/通用习惯[\s\S]*甲的约定[\s\S]*涉及代码只读/);
+  assert.doesNotMatch(first.prompt,/其他约定|分工第60件/);
+  assert.match(first.prompt,/紧急确认/);
+  assert.match(first.prompt,/分工第69件/);
+  assert.match(r.llm.requests[1].results[0],/分工第60件/);
+  assert.doesNotMatch(r.llm.requests[1].results[1],/其他项目/);
+  assert.doesNotMatch(r.llm.requests[1].results[2],/其他约定/);
+});
+
+test('a finished card batch needs one request. Its ids survive noise and restart; mixed calls continue', async t => {
+  const r=await rig(); t.after(r.close);
+  r.seed([],{enabled:true,since:'2025-01-01T00:00:00Z',patrol:false});
+  const lead=r.lead(), a=r.w.conv('界面'), b=r.w.conv('交互'), c=r.w.conv('测试');
+  lead.setFollow(a.id,true);
+  const id=lead.taskLinks().get(a.id).taskId;
+  for(const worker of [b,c])lead.boardAction({action:'link',id,conversation:worker.id,delegate:true});
+  r.w.turn(c,{status:'running'});
+  for(const worker of [a,b])r.w.turn(worker,{answer:'请选版本？'});
+  r.w.script=()=>[a,b].map(worker=>['ask_user',{conversation:worker.id,question:'选哪个版本？',finish:true}]);
+  await r.settle(lead);
+  assert.equal(r.llm.requests.length,1);
+  assert.match(r.llm.requests[0].prompt,/有 2 件新情况/);
+  const cards=r.lines().filter(line=>line.type==='ask');
+  assert.equal(cards.length,2);
+  r.seed([...r.lines(),...Array.from({length:36},(_,i)=>({id:'n'+i,type:'note',taskId:id,channel:cards[0].channel,text:'较晚的记录',at:new Date().toISOString()}))]);
+  const again=r.lead();
+  r.w.script=()=> '好';
+  await send(again,'复述一下选项');
+  for(const card of cards)assert.ok(r.llm.requests.at(-1).prompt.includes(card.id));
+  const before=r.llm.requests.length;
+  r.w.turn(c,{answer:'还要改吗？'});
+  r.w.script=({results})=>results?'结束':[['ask_user',{conversation:c.id,question:'换方案吗？',finish:true}],['read_conversation',{conversation:c.id}]];
+  await r.settle(again);
+  assert.equal(r.llm.requests[before+1].results.length,2);
+  assert.match(r.llm.requests[before+1].results[1],/还要改吗/);
+});
+
+test('a pi summary and later corrections survive together. Missing details can be looked up by question', async t => {
+  const { SessionManager } = await import('../dist/vendor/pi/index.js');
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  r.w.script = () => '候选编号是 D714。';
+  await send(lead, '约定保留南门，查一下入口编号');
+  const dir = join(r.directory, 'lead/sessions/main');
+  SessionManager.open(sessionFile(dir), dir).appendCompaction('已讨论门禁', null, 65000);
+  r.w.script = () => '好';
+  const again = r.lead();
+  await send(again, '改成北门，先别执行');
+  const next = r.llm.requests.at(-1);
+  assert.match(next.prompt, /约定保留南门/);
+  assert.match(messages(next), /已讨论门禁[\s\S]*改成北门，先别执行/);
+  assert.doesNotMatch(messages(next), /D714/);
+  r.w.script = ({ results }) => results ? '找到了' : [['read_context', { key:'history', query:'入口编号' }]];
+  await send(again, '原来查到了什么？');
+  const request = r.llm.requests.at(-1);
+  assert.match(request.results[0], /D714/);
+  assert.match(messages(request), /改成北门，先别执行/);
+});
+
+test('read-only questions get current evidence without replaying another writer, and an outdated check expires', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  r.w.script = ({ results }) => results ? '收到' : [
+    ['open_task', {goal:'核对目录', outcome:'交两份清单', criteria:['入口', '出口']}],
+    ['deliver_task', {summary:'完成一项', evidence:'已核对', checks:[{id:'A1', status:'passed', evidence:'入口验证号 J836'}]}],
+  ];
+  await send(lead, '核对目录');
+  const task = lead.view().board.tasks[0];
+  assert.equal(task.criteria[0].status, 'passed');
+  r.w.script = () => '好';
+  const progress = async () => {
+    await send(lead, '目前进展如何？', {taskId:task.id});
+    const {body, prompt} = r.llm.requests.at(-1);
+    assert.ok(!body.tools.some(tool => ['send','deliver_task','update_task'].includes(tool.name)));
+    assert.equal(body.messages.length, 1);
+    return JSON.parse(prompt.split('## 当前频道和任务（仅作背景，不授予权限）\n')[1].split('\n')[0]).task;
+  };
+  assert.equal((await progress()).criteria[0].evidence, '入口验证号 J836');
+  lead.boardAction({action:'criterion',id:task.id,item:'A2',defer:true});
+  const after = await progress();
+  assert.equal(after.criteria[0].status, 'pending');
+  assert.doesNotMatch(JSON.stringify(after.criteria), /J836/);
+  assert.equal(after.assessment, undefined);
+});

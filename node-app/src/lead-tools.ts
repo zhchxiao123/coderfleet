@@ -17,7 +17,7 @@ export const str = { type: 'string' };
 export const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = Object.keys(properties)): ToolSpec =>
   ({ name, description, parameters: { type: 'object', properties, required } });
 export const LOOK: readonly ToolSpec[] = [
-  tool('read_conversation', '读一个对话：用户说了什么、AI 回答了什么、用了哪些工具。不写别的就是最近几轮；整个对话都读得到：first、count 读任意一段，turn、offset 读某一轮很长的回答。', {
+  tool('read_conversation', '读一个对话：用户说了什么、AI 回答了什么、用了哪些工具。默认是最近几轮的概览；first、count 读指定轮次详情，turn、offset 读某一轮很长的回答。', {
     conversation: { ...str, description: '对话 ID' },
     first: { type: 'integer', description: '从第几轮读起（1 是最早的一轮）；不写就是最近几轮' },
     count: { type: 'integer', description: '读几轮，最多 ' + TURNS_MOST + '；不写是 ' + TURNS_SHOWN },
@@ -127,6 +127,7 @@ const ASK_QUESTIONS = { type: 'array', description: '要用户定的不止一件
 }, required: ['question', 'options'] } };
 /** ask_user in a task's session: a card. The run goes on; the user's answer comes back to the session as an event. */
 export const TASK_ASK = tool('ask_user', '要用户定的事，出一张卡片问他：合并进主分支、改变他交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停下：不依赖这个决定的事接着办；用户回了会作为新情况告诉你。同一件事不要问两遍。', {
+  finish: { type: 'boolean', description: '本轮剩下的只有出卡等用户时填 true，省去总结。还有独立工作要做时不填' },
   question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的建议和理由；没有就留空' },
   title: { ...str, description: '这件事本身是什么：一句人话，不带命令、路径和代码，没看过这个对话的人也能懂。如「登录页的密码规则要在两种里选」' },
   conversation: { ...str, description: '这件事是哪个对话的就写它的 ID；它正等着批准一个操作或回答一道选择题时，卡片就是那个操作或那道题，用户在卡片上直接批或答' },

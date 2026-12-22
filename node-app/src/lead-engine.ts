@@ -12,6 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
+import { prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
 import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -62,7 +63,7 @@ export interface RunOptions {
    * Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output.
    * `work`: the call is one of the 工作间's tools, and this carries it out there (it never throws: what went wrong is its output).
    */
-  call(call: ToolCall, work?: () => Promise<WorkOutput>): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
+  call(call: ToolCall, work?: () => Promise<WorkOutput>): Promise<{ output: string; end?: boolean; finish?: boolean; images?: readonly Image[] }>;
   readonly limitMs: number;
   /** Stops the run the way its time limit does. */
   readonly signal?: AbortSignal;
@@ -70,6 +71,7 @@ export interface RunOptions {
   readonly thinking?: Thinking;
   /** A directory: the conversation kept there is gone on with (made on the first run). */
   readonly session?: string;
+  readonly pages?: ContextPages;
   /** What the model has written so far in the message it is on. */
   onText?(text: string): void;
   /** What the model wrote in a message it finished (between tool calls, or its last words); messages with no text are left out. */
@@ -130,7 +132,7 @@ interface Pi {
   createFindToolDefinition: PiToolMaker; createBashToolDefinition: PiToolMaker; createWriteToolDefinition: PiToolMaker;
   createAgentSession(options: Record<string, unknown>): Promise<{ session: PiSession }>;
   ModelRuntime: { create(options: Record<string, unknown>): Promise<PiRuntime> };
-  SessionManager: { inMemory(cwd: string): unknown; create(cwd: string, directory: string): unknown; open(file: string, directory: string): unknown };
+  SessionManager: { inMemory(cwd: string): unknown; create(cwd: string, directory: string): SessionHistory; open(file: string, directory: string): SessionHistory };
   SettingsManager: { inMemory(settings: Record<string, unknown>): unknown };
   createExtensionRuntime(): unknown;
 }
@@ -272,6 +274,9 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
 
   let session: PiSession | undefined;
   let ended = false;
+  // pi only terminates a tool batch if *every* call returned terminate. Unlike end,
+  // finish never aborts a sibling call or hides the result of a failed tool.
+  let finishing = false;
   // A 工作间 tool is carried out by pi's own definition of it; what it throws (no such file, a path refused) is its output.
   const work = (tool: PiTool, id: string, input: Record<string, unknown>) => async (): Promise<WorkOutput> => {
     try {
@@ -280,31 +285,50 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
         images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
     } catch (error) { return { output: masked(message(error)), failed: true }; }
   };
+  const file = kept && sessionFile(kept);
+  const history = kept ? (file ? sdk.SessionManager.open(file, kept) : sdk.SessionManager.create(options.directory, kept)) : undefined;
+  const recall = history && options.pages ? prepareHistory(history, options.pages, options.prompt) : '';
+  const system = options.system + recall;
+  // pi 1.6.1 persists changes to the loader's system sections. Its before_agent_start
+  // override is request-only. Keep changing snapshots out of both JSONL and summaries.
+  const promptExtension = {
+    path: 'lead', resolvedPath: 'lead', sourceInfo: { source: 'lead', scope: 'temporary', origin: 'direct' },
+    handlers: new Map<string, unknown[]>([
+      ['before_agent_start', [() => ({ systemPrompt: system })]],
+      ['context', [({ messages }: { messages: Parameters<ContextPages['project']>[0] }) => options.pages?.project(messages)]],
+    ]),
+    tools: new Map(), commands: new Map(), flags: new Map(), shortcuts: new Map(), messageRenderers: new Map(),
+  };
   const given: readonly (ToolSpec & { native?: PiTool })[] = [...(options.workspace
-    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools];
+    ? workspaceTools(sdk, options.workspace, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : []), ...options.tools, ...(options.pages?.available ? [READ_CONTEXT] : [])];
   const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
     execute: async (id: string, input: unknown) => {
       // A call after the one that ended the run is not carried out.
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
       const result = await options.call({ name: tool.name, input: record(input) }, tool.native && work(tool.native, id, record(input)));
+      finishing = result.finish === true;
       if (result.end) { ended = true; void session?.abort(); }
       const images = (result.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
       // What looks like a secret never reaches the model or the kept session, whatever tool brought it (`masked`).
-      return { content: [{ type: 'text', text: masked(result.output) }, ...images], details: undefined, terminate: result.end === true };
+      return { content: [{ type: 'text', text: masked(result.output) }, ...images], details: undefined, terminate: result.end === true || finishing };
     },
   }));
   const nothing = { diagnostics: [] };
   ({ session } = await sdk.createAgentSession({
     cwd: options.directory, agentDir: options.directory, modelRuntime: runtime, model, thinkingLevel: reasons ? thinking : 'off', noTools: 'builtin', customTools: tools,
     resourceLoader: {
-      getExtensions: () => ({ extensions: [], errors: [], runtime: sdk.createExtensionRuntime() }),
+      getExtensions: () => ({ extensions: [promptExtension], errors: [], runtime: sdk.createExtensionRuntime() }),
       getSkills: () => ({ skills: [], ...nothing }), getPrompts: () => ({ prompts: [], ...nothing }), getThemes: () => ({ themes: [], ...nothing }),
-      getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => options.system, getSystemPromptSource: () => undefined,
+      getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => 'CoderFleet 领航。以本轮系统提示为准。', getSystemPromptSource: () => undefined,
       getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources: () => {}, reload: async () => {},
     },
-    sessionManager: kept ? (file => file ? sdk.SessionManager.open(file, kept) : sdk.SessionManager.create(options.directory, kept))(sessionFile(kept)) : sdk.SessionManager.inMemory(options.directory),
-    settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
+    sessionManager: history ?? sdk.SessionManager.inMemory(options.directory),
+    settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true,
+      // Bound replay even on very large models without misreporting their actual context window.
+      reserveTokens: Math.max(model.contextWindow - 64_000, Math.min(16_384, Math.floor(model.contextWindow / 2))),
+      keepRecentTokens: Math.min(10_000, Math.floor(model.contextWindow / 4)),
+    }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
   }));
   let draft = '';
   const used = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -379,6 +403,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
+    if (finishing && last?.role === 'toolResult') return { text: '', ended: true, usage: usage() };
     if (!last || last.role !== 'assistant') throw new EngineError('模型没有回答');
     if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason)
       // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)
