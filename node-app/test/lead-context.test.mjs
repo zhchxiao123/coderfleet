@@ -202,3 +202,40 @@ test('main chat carries read-only project memory even without a project name, an
   assert.ok(!r.llm.requests.at(-1).prompt.includes(rule));
   assert.ok(r.llm.requests.at(-1).prompt.includes('新的范围等确认'));
 });
+
+test('a saved transient classification cannot hide an agreement or its correction after restart and compaction', async t => {
+  const { SessionManager } = await import('../dist/vendor/pi/index.js');
+  const r = await rig(); t.after(r.close);
+  r.w.script = () => '收到';
+  await send(r.lead(), '准备一下');
+  const dir = join(r.directory, 'lead/sessions/main');
+  const open = () => SessionManager.open(sessionFile(dir), dir);
+  const session = open();
+  const agreement = '周报用柏林时间，周一开会。';
+  const correction = '等等，统一按东京时间，周二开会才合适。';
+  const say = content => session.appendMessage({role:'user', content, timestamp:Date.now()});
+  const ids = [
+    say('## 用户刚对你说\n' + agreement),
+    say('## 用户又说了一句（后说的为准）\n' + correction),
+  ];
+  for (let i = 0; i < 102; i++) ids.push(say('## 用户刚对你说\n讨论图表 ' + i));
+  // This is the actual pi entry written by the old classifier for a valid but
+  // mistaken reply. Both target ids are on the active branch, outside the window.
+  session.appendCustomEntry('lead-history-v1', { checked:ids.slice(0, 80), transient:ids.slice(0, 2) });
+  const check = async () => {
+    const index = open().getBranch().find(e => e.customType === 'lead-history-v1');
+    assert.deepEqual(index.data.transient, ids.slice(0, 2));
+    const before = r.llm.requests.length;
+    await send(r.lead(), '接下来呢？');
+    const request = r.llm.requests[before];
+    const system = request.body.system.map(block => block.text).join('\n');
+    for (const original of [agreement, correction]) {
+      assert.ok(!messages(request).includes(original), 'not replayed from the recent window');
+      assert.ok(system.includes(original), 'post-classification request must retain the original words');
+    }
+    assert.ok(system.indexOf(agreement) < system.indexOf(correction), 'the correction must follow the earlier decision');
+  };
+  await check();
+  open().appendCompaction('讨论了时间安排', null, 65000);
+  await check();
+});

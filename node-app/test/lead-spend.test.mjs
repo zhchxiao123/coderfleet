@@ -546,40 +546,30 @@ test('budget offers a version-bound evidence check with no further execution, ev
   assert.ok(!r.checks.at(-1).body.tools.some(tool=>['update_task','reply','start_work','bash','approve'].includes(tool.name)));
 });
 
-test('history classification follows the first text, charges once, and preserves decisions across restart', async t => {
+test('long chats retain changes of mind without billing a separate history classifier', async t => {
   const { ContextPages } = await import('../dist/lead-context.js');
-  for (const invalid of [false, true]) {
-    let visible = false, reviewedAfterText = false;
-    const model = await meteredModel(body => {
-      if (body.tools?.length) return { text: '收到', usage: { input_tokens: 30, output_tokens: 2 } };
-      reviewedAfterText = visible;
-      return { text: JSON.stringify({ transient: invalid ? [1, 2, 999] : [2] }), usage: { input_tokens: 70, output_tokens: 8 } };
-    });
-    t.after(model.close);
-    const root = scratch();
-    const kept = sdk.SessionManager.create(root, root);
-    const decision = '排班采用伦敦时间，开门前等我点头。';
-    const oneOff = '临时问题Z391';
-    const words = text => '## 用户刚对你说\n' + text;
-    const say = text => kept.appendMessage({role:'user', content:words(text), timestamp:Date.now()});
-    say(decision);
-    say(oneOff);
-    for (let i = 0; i < 102; i++) say('随便聊聊' + i);
-    // Flush the seeded user messages to disk without an extra live request.
-    kept.appendMessage({role:'assistant', content:[{type:'text',text:'好'}],timestamp:Date.now(),stopReason:'stop'});
-    const ask = () => run(engine(model, PRICED, {
-      session:root, pages:new ContextPages(true), prompt:words('接着来吧'), onText:text => { if (text) visible = true; },
-    }));
-    const first = await ask();
-    assert.equal(first.usage.requests, 2);
-    assert.equal(first.usage.input, 100);
-    assert.equal(first.usage.output, 10);
-    assert.equal(reviewedAfterText, true);
-    assert.ok(JSON.stringify(model.requests[0].system).includes(oneOff));
-    const next = await ask();
-    assert.equal(next.usage.requests, 1);
+  const model = await meteredModel(body => body.tools?.length
+    ? { text: '收到', usage: { input_tokens: 30, output_tokens: 2 } }
+    : { text: '{"transient":[1,2,3]}', usage: { input_tokens: 70, output_tokens: 8 } });
+  t.after(model.close);
+  const root = scratch();
+  const kept = sdk.SessionManager.create(root, root);
+  const words = text => '## 用户刚对你说\n' + text;
+  const say = text => kept.appendMessage({role:'user', content:words(text), timestamp:Date.now()});
+  const first = '排班采用伦敦时间，开门前等我点头。';
+  const second = '还是用巴黎时间吧。';
+  say(first);
+  say(second);
+  say(first);
+  // Cross the old classification threshold and reopen the session twice.
+  for (let i = 0; i < 102; i++) say('随便聊聊' + i);
+  kept.appendMessage({role:'assistant', content:[{type:'text',text:'好'}],timestamp:Date.now(),stopReason:'stop'});
+  for (const prompt of ['接着来吧', '然后呢？']) {
+    const { usage } = await run(engine(model, PRICED, {session:root, pages:new ContextPages(true), prompt:words(prompt)}));
+    assert.deepEqual([usage.requests, usage.input, usage.output], [1, 30, 2]);
     const snapshot = JSON.stringify(model.requests.at(-1).system);
-    assert.ok(snapshot.includes(decision));
-    assert.equal(snapshot.includes(oneOff), invalid);
+    assert.ok(snapshot.includes(second) && snapshot.indexOf(first) > snapshot.indexOf(second));
+    assert.equal(snapshot.indexOf(first), snapshot.lastIndexOf(first));
   }
+  assert.equal(model.requests.length, 2);
 });
