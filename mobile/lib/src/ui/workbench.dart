@@ -428,22 +428,13 @@ class _WorkbenchState extends State<Workbench> {
           ? const Center(child: CircularProgressIndicator.adaptive())
           : Column(
               children: [
-                if (busy)
-                  Padding(
-                    padding: EdgeInsets.only(top: ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
-                    child: const LinearProgressIndicator(),
-                  ),
+                // WorkspaceScaffold already starts the body below the fixed app bar.
+                if (busy) const LinearProgressIndicator(),
                 Expanded(
                   child: RefreshIndicator.adaptive(
-                    edgeOffset: ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
                     onRefresh: load,
                     child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        15,
-                        10 + (ios && !rail && !busy ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
-                        15,
-                        24 + MediaQuery.paddingOf(context).bottom,
-                      ),
+                      padding: EdgeInsets.fromLTRB(15, 10, 15, 24 + MediaQuery.paddingOf(context).bottom),
                       physics: const AlwaysScrollableScrollPhysics(),
                       children: [
                         if (error != null) ...[
