@@ -43,6 +43,12 @@ mkdirSync(join(ui, 'mermaid'), { recursive: true });
 cpSync(join(root, 'node_modules', 'mermaid', 'dist', 'mermaid.min.js'), join(ui, 'mermaid', 'mermaid.min.js'));
 cpSync(join(root, 'node_modules', 'mermaid', 'LICENSE'), join(ui, 'mermaid', 'LICENSE'));
 
+// PDFium is loaded only by the backend's PDF worker. Ship the Node entry point, WASM and notices.
+const pdfium = join(root, 'node_modules', '@hyzyla', 'pdfium');
+for (const file of ['dist/index.esm.js', 'dist/pdfium.wasm', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md']) {
+  cpSync(join(pdfium, file), join(root, 'dist', 'vendor', 'pdfium', file.replace(/^dist\//, '')));
+}
+
 // A hash of the compiled backend: the App replaces a local backend of another build.
 {
   const { createHash } = await import('node:crypto');
@@ -51,6 +57,7 @@ cpSync(join(root, 'node_modules', 'mermaid', 'LICENSE'), join(ui, 'mermaid', 'LI
   const hash = createHash('sha256');
   for (const name of readdirSync(dist).filter(name => name.endsWith('.js')).sort()) hash.update(name).update(readFileSync(join(dist, name)));
   hash.update(readFileSync(join(root, 'template', 'scripts', 'project_browser.py')));
+  hash.update(readFileSync(join(pdfium, 'package.json')));
   writeFileSync(join(dist, 'build-id'), hash.digest('hex').slice(0, 12) + '\n');
 }
 

@@ -34,13 +34,76 @@
     return frame;
   }
 
+  // Ask for each page through the original preview route. A PDF never enters
+  // the renderer as an active document or gets a URL containing credentials.
+  function pdfView(body, first, preview, id) {
+    if (first.error) {
+      body.replaceChildren(h('div.empty-note', first.error));
+      return;
+    }
+    const stage = h('div.pdf-page');
+    const counter = h('span', { 'aria-live': 'polite' });
+    const level = h('span');
+    const control = (title, label, click) => h('button.icon-btn', { type: 'button', title, 'aria-label': title, on: { click } }, label);
+    let page = first.page, pages = first.pages, scale = 100;
+    const previous = control('上一页', CF.icon('chevron', 15), () => load(page - 1));
+    const next = control('下一页', CF.icon('chevron', 15), () => load(page + 1));
+    const smaller = control('缩小', '−', () => zoom(scale - 25));
+    const larger = control('放大', '+', () => zoom(scale + 25));
+    const reset = control('还原', level, () => zoom(100));
+    const bar = h('div.pdf-controls', previous, counter, next, h('i'), smaller, reset, larger);
+    function zoom(value) {
+      scale = value;
+      level.textContent = scale + '%';
+      stage.style.setProperty('--pdf-scale', scale / 100);
+      smaller.disabled = scale <= 75;
+      larger.disabled = scale >= 400;
+      if (scale === 100) stage.scrollTo(0, 0);
+    }
+    function showPage(result) {
+      page = result.page;
+      pages = result.pages || pages;
+      counter.textContent = page + ' / ' + (pages || '–');
+      previous.disabled = page <= 1;
+      next.disabled = !pages || page >= pages;
+      if (!result.data || result.kind !== 'pdf') {
+        stage.replaceChildren(h('div.empty-note', result.error || 'PDF 无法预览，请重新打开文件。'));
+        return;
+      }
+      const image = h('img', { alt: 'PDF 第 ' + page + ' 页', src: 'data:image/png;base64,' + result.data });
+      image.onerror = () => image.replaceWith(h('div.empty-note', 'PDF 页面无法显示，请下载后查看。'));
+      stage.replaceChildren(image);
+      stage.scrollTo(0, 0);
+    }
+    async function load(target) {
+      previous.disabled = next.disabled = true;
+      stage.replaceChildren(h('div.empty-note', '正在读取…'));
+      try {
+        if (CF.state.backendId !== id) throw new Error('后端已切换，请重新打开文件');
+        const result = await CF.get(preview + '&page=' + target);
+        if (result.kind !== 'pdf' || result.page !== target) throw new Error('文件已变化，请重新打开');
+        showPage(result);
+      } catch (error) {
+        showPage({ page: target, error: '读取失败：' + CF.errorText(error) });
+      }
+    }
+    body.replaceChildren(h('div.pdf-view', bar, stage));
+    zoom(100);
+    showPage(first);
+  }
+
   /**
-   * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML in a sandbox with a source switch; a player for videos, or just the name of another binary file.
+   * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML in a sandbox with a source switch; PDF pages, a player for videos, or just the name of another binary file.
    */
   function fill(body, name, preview) {
     const id = CF.state.backendId;
     body.replaceChildren(h('div.empty-note', '正在读取…'));
     CF.get(preview).then(result => {
+      if (result.kind === 'pdf') return pdfView(body, result, preview, id);
+      if (/\.pdf$/i.test(name) && ['text', 'binary'].includes(result.kind)) {
+        body.replaceChildren(h('div.empty-note', '当前后端不支持 PDF 预览，请更新后端或下载后查看。'));
+        return;
+      }
       if (result.kind === 'video') {
         const src = 'cf-video://preview/?' + new URLSearchParams({ id, preview });
         const player = h('video.file-video', { controls: true, playsInline: true, preload: 'metadata', 'aria-label': name,
@@ -75,7 +138,10 @@
           markdown ? h('div.markdown.file-markdown', CF.markdown(result.content)) : h('pre.file-text', result.content),
           result.truncated ? h('div.empty-note', '只显示了前 512 KB。') : null);
       }
-    }).catch(error => body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error) + '。可以试试下载。')));
+    }).catch(error => {
+      const hint = /\.pdf$/i.test(name) ? '' : '。可以试试下载。';
+      body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error) + hint));
+    });
   }
 
   const copyPath = async path => {
