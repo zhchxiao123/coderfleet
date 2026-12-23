@@ -2924,3 +2924,10 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
   .lead-memory .lm-grid { display: block; }
   .lead-memory .lm-list { max-height: 180px; }
 }
+.lead-memory .lm-status { font-size: 12px; color: var(--text-2); margin: 8px 0 12px; }
+.lead-memory .lm-kinds { border-top: 1px solid var(--line-strong); padding-top: 8px; }
+.lead-memory .lm-kinds button { font-size: 12px; }
+.lead-memory .lm-proposal:not(:empty) { padding: 12px; border-radius: 10px; background: var(--soft-raised); margin: 10px 0; overflow-wrap: anywhere; }
+.lead-memory .lm-proposal select { width: 100%; }
+.lead-memory .lm-proposal textarea { width: 100%; margin: 8px 0; }
+.lead-memory .lm-list:only-child, .lead-memory .lm-list:has(+ .lm-detail[hidden]) { flex: 1 1 100%; }

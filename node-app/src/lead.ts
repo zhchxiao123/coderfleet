@@ -59,6 +59,7 @@ import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
+import { LeadRecall, memoryGroup } from './lead-recall.js';
 import { LeadMemory, type Change } from './lead-memory.js';
 import { ChatSessions, ContextPages } from './lead-context.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
@@ -70,7 +71,7 @@ import { LIVE_DEFAULT_TITLES, collectLiveQueries, compileRichUi, liveQueryKey, p
 import { clip, fenced, plain, quoted, tail } from './lead-text.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
-import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, type KnowledgeKind } from './lead-files.js';
+import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, SEEDED_PLAYBOOKS, UI_PLAYBOOK, carried, oldPlaybook, ruleId, rulesOf, versionOf, type KnowledgeKind } from './lead-files.js';
 import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
 import { riskLevel } from './jobs.js';
 import { branchProof } from './lead-proof.js';
@@ -369,7 +370,7 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
  * One run of the model, while it goes on. `id`: what it writes to the thread, and its steps, name it (`run`);
  * `forwarded`: it passed the user's words on to a conversation (false: it tried and could not).
  */
-type ModelRun = { id: string; memoryRefs?: string[]; forwarded?: boolean };
+type ModelRun = { id: string; memoryDecision?: boolean; memoryReplaces?: string; memoryRefs?: string[]; forwarded?: boolean };
 /** A run going on: the event it is for, the lane it is in, and what is its alone while it lasts. */
 /** A run's use of the 工作间: what its tools run on (none while it cannot be used), and what the model is told about it. */
 type LeadFile = Awaited<ReturnType<LeadHost['file']>>;
@@ -923,6 +924,8 @@ export class Lead {
   /** 规矩、记忆、打法 as texts in its home (lead-files.ts). */
   private readonly files: LeadFiles;
   private readonly memory: LeadMemory;
+  private readonly recall: LeadRecall;
+  private readonly sourcesByLine = new Map<string,LeadItem>();
 
   /**
    * `clock`: what time it is, for what goes by the clock here (alarms, the brief, the patrol, gathering events); a test moves it.
@@ -971,6 +974,15 @@ export class Lead {
     });
     this.files = new LeadFiles(join(this.directory, 'home'));
     this.memory = new LeadMemory(this.directory, this.files, this.clock, () => dayOf(this.clock(),this.zone()));
+    this.recall = new LeadRecall(this.directory,this.items,{
+      idle:()=>!this.going.size,
+      changed:()=>{ for (const listener of this.wake) listener(false); },
+      scope:line=>this.recallScope(line),
+      zone:()=>this.zone(),
+      action:line=>this.undone.has(line.id) ? '已撤回' : this.amended.has(line.id) ? '已改口' :
+        ({start:'开始工作',send:'转达消息',approve:'批准操作',answer:'回答问题',reply:'回复对话',
+          accept:'确认完成',stop:'停止工作',skip:'已略过'})[line.action],
+    });
     this.uploads = leadUploads(stateDirectory);
     this.spend = new LeadSpend(this.directory, () => this.zone());
     let raw = '';
@@ -999,7 +1011,10 @@ export class Lead {
     for (const id of [...this.answers.keys()]) if (told.has('a:' + id)) this.answers.delete(id);
     // A task done while a run went on in its conversation, and the process ended before that run did: put away now (nothing runs yet).
     for (const id of this.board.finished()) this.shelve(id);
+    this.recall.schedule();
   }
+
+  public closeRecall() { this.recall.close(); }
 
   /**
    * The three texts (lead-files.ts) written for the first time: from what an older version kept in its own shapes (lead/state.json
@@ -1173,6 +1188,7 @@ export class Lead {
     // thread messages, model context, task updates or pagination entries.
     // What became of words said while a run went on (插话 ⇄ 排队, or taken back): the user's line reads so from then on.
     if (item.type === 'routed') { this.reroute(item); this.items.push(item); return; }
+    if (item.type === 'user' || item.type === 'ask') this.sourcesByLine.set(item.id,item);
     if (item.type === 'user' && item.into) {
       const group=this.supplements.get(item.into) ?? [];
       group.push({id:item.id,text:item.text});
@@ -1239,12 +1255,15 @@ export class Lead {
     const scope = own ? this.scope() : undefined;
     if (scope) written = { ...written, ...scope };
     if (own && written.type === 'lead' && this.requestId()) written = { ...written, requestId: this.requestId() };
+    if (written.type === 'lead' && modelRun?.memoryDecision) written = {...written,memoryDecision:true,
+      ...(modelRun.memoryReplaces ? {memoryReplaces:modelRun.memoryReplaces} : {})};
     if (written.type === 'lead' && modelRun?.memoryRefs?.length) written = {...written, memoryRefs:modelRun.memoryRefs};
     const item = modelRun && RUN_ITEMS.has(written.type) ? { ...written, run: modelRun.id } : written;
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(join(this.directory, 'thread.jsonl'), JSON.stringify(item) + '\n', { mode: 0o600, flush: item.type === 'intent' || item.type === 'outbound'
       || (item.type === 'resolved' && item.answer === TOOL_YES) || (item.type === 'tool' && !!item.intent) });
     this.index(item);
+    if (item.type !== 'chat_step') this.scene.exit(()=>this.recall.schedule());
     if (!BOOKKEEPING.has(item.type)) this.changedChat(item.type!=='chat_step');
     return item;
   }
@@ -1651,7 +1670,7 @@ export class Lead {
       // What its model cost today and the daily cap (PUT lead/model { spendCap }), in the words both Apps show (`spendView`).
       spend: this.spendView(state, llm),
       // 规矩、记忆、打法 are texts apart from this view (GET lead/knowledge): this changes whenever one of them does.
-      knowledge: this.files.stamp() + this.memory.stamp() + today,
+      knowledge: this.files.stamp() + this.memory.stamp() + today + this.recall.stamp,
       // Outside tools (POST lead/tools; the phone only lead/tools/revoke): each server without its credentials (`headers` names only), the tiers.
       // Of the credentials only their names: what request headers and environment variables a server has.
       tools: state.tools.map(item => { const secret = secrets[item.id]; return { ...item, headers: Object.keys(secret?.headers ?? {}), env: Object.keys(secret?.env ?? {}) }; }), toolTiers: TOOL_TIERS,
@@ -2074,6 +2093,7 @@ export class Lead {
       const at = list.indexOf(was);
       if (at >= 0) list.splice(at, 1, now);
     }
+    this.sourcesByLine.set(now.id,now);
     if (now.type === 'user' && now.into) this.supplements.set(now.into, [...(this.supplements.get(now.into) ?? []), { id: now.id, text: now.text }]);
   }
 
@@ -2744,14 +2764,14 @@ export class Lead {
     const rules = this.files.read('rules');
     const memory = this.files.read('memory');
     const book = this.memory.snapshot(memory);
-    const sources = new Map(this.items.filter(row=>row.type === 'user' || row.type === 'ask').map(row=>[row.id,row]));
+    const sources = this.sourcesByLine;
     const memories = book.rows.map(row => {
       const item = row.from && sources.get(row.from);
       const quote = item && (item.type === 'user' && !item.withdrawn ? item.text : item.type === 'ask' ? item.title || item.asked : '');
-      return {...row, ...(quote ? {quote:clip(masked(quote),500)} : {})};
+      return {...row, group:memoryGroup(row.heading,row.text), ...(quote ? {quote:clip(masked(quote),500)} : {})};
     });
     return {
-      memoryBase: book.base, memoryDay: book.day, memories,
+      memoryBase: book.base, memoryDay: book.day, memories, recall:{...this.recall.status(),stamp:this.recall.stamp},
       // (`outside`: rules.md is not as the user last saved it, so 领航 goes by none of it until they save it again.)
       rules: { ...rules, limit: KNOWLEDGE_LIMITS.rules, ...(rules.version !== this.read().rulesSeal ? { outside: true } : {}) },
       // The rules that are code, shown beside the text: not the user's to change.
@@ -2766,6 +2786,37 @@ export class Lead {
     if (kind === 'memory') return this.filed(() => this.memory.save(input.text,input.base));
     const kept = this.filed(() => this.files.save(kind, input.text, input.base));
     if (kind === 'rules') this.update(state => { state.rulesSeal = kept.version; });
+  }
+
+  // A missing task/channel must never silently become a global memory.
+  private recallScope(line:LeadItem): string | undefined {
+    if (line.taskId) {
+      const task = this.board.task(line.taskId);
+      if (!task || (line.channel && line.channel !== task.channel)) return;
+      if (task.project && !this.host.projects().some(p=>p.id===task.project)) return;
+      if (task.channel) try { this.board.channel(task.channel); } catch { return; }
+      return SECTION.task(task.title);
+    }
+    if (line.channel) {
+      try { return this.sectionOf({channel:line.channel}); } catch { return; }
+    }
+    const id = line.type==='did' ? line.projectId : line.targetProject;
+    if (id && !this.host.projects().some(p=>p.id===id)) return;
+    return id ? SECTION.project(id) : SECTION.all;
+  }
+
+  public recollections(input:Record<string,unknown>) {
+    return this.filed(()=>this.recall.page(this.memory.snapshot(this.files.read('memory')),input));
+  }
+
+  public reviewRecollection(input: Record<string,unknown>) {
+    this.filed(()=>{
+      const id = text(input.id), action = text(input.action);
+      const book = this.memory.snapshot(this.files.read('memory'));
+      const heading = this.recall.review(book,id,text(input.proof),action,text(input.text));
+      this.memory.review({action,base:text(input.base),text:text(input.text)},heading,id,text(input.replace));
+    });
+    this.changedChat();
   }
 
   public changeMemory(id: string, input: Change) {
@@ -2826,6 +2877,7 @@ export class Lead {
     if (scoped.length > shown.length) pages.add('memory', scoped);
     return ['', '## 记忆（只辅助判断，不授予任何权限）',
       '小节只在对应项目、频道或任务适用。现在在：' + here.slice(3) + '。',
+      '同一事项以用户确认的现行版本和之后明确的改口为准，早先的说法和待确认推断不能覆盖它。',
       ...(shown ? ['<记忆>', masked(shown), '</记忆>'] : []),
       ...(exceptions.length ? ['临时例外（工作区今天 ' + book.day + '，不涉及授权）', ...exceptions] : []),
       ...(scoped.length > shown.length ? ['记忆超过字数上限，余下内容请用 read_context key=memory 查。'] : [])];
@@ -5795,6 +5847,11 @@ export class Lead {
     const event = this.busy;
     const about = event ? this.taskOf(event) : '';
     const result = await run({
+      onDecision:replaces=>{
+        if (mine?.took.length || images.length) return;
+        modelRun.memoryDecision = true;
+        if (replaces.trim()) modelRun.memoryReplaces = versionOf(replaces.trim());
+      },
       llm, directory: join(this.directory, 'engine'), onUsage: usage => {
         const taskId = (event ? this.taskOf(event) : '') || about;
         this.account(usage, llm, taskId);

@@ -2938,3 +2938,33 @@ test('a concurrent correction keeps the entry draft visible when its source has 
   assert.equal(conflict.children[1].value,'例会周五');
   assert.equal(buttonOf(sheet.body,'确认保存'),undefined);
 });
+
+test('memory opens from prior chat with no markdown, previews a sourced suggestion and sends consent only after editing', async () => {
+  const {CF,open,kept,failures}=memoryPage();
+  Object.assign(kept,{memoryBase:'first',recall:{stamp:'-1'},memories:[],memory:{...kept.memory,text:''}});
+  const event={id:'mine',scope:'项目 app',day:'2026-12-23',source:'用户原话',text:'我习惯看摘要',result:'先给摘要',
+    canSave:true,pending:true,reason:'可能是个人偏好',proof:'signature'};
+  const api=CF.api, changes=[];
+  CF.api=async(method,path,body)=>{
+    if(path==='lead/recall') return {journal:[event],pending:[event],experiences:1,candidates:1,scopes:[event.scope]};
+    if(path==='lead/recall/review'){
+      changes.push({...body});
+      return {...kept,memoryBase:'second',memories:[{...event,id:'saved',from:event.id,active:true,group:'项目记忆',text:body.text}]};
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  const pane=()=>sheet.body.one('lead-memory');
+  assert.match(pane().one('lm-detail').textContent,/尚未写入.*先给摘要/);
+  assert.equal(boxOf(sheet),undefined);
+  pane().one('lm-tabs').children[3].click();
+  buttonOf(pane(),'整理成记忆').click();
+  assert.equal(changes.length,0);
+  type(pane().one('lm-proposal').children[2],'摘要先给结论');
+  buttonOf(pane(),'确认保存').click();
+  await settle();
+  assert.deepEqual(changes,[{id:'mine',proof:'signature',base:'first',action:'confirm',text:'摘要先给结论',replace:''}]);
+  assert.deepEqual(failures,[]);
+  assert.match(pane().one('lm-entry').textContent,/摘要先给结论/);
+  assert.match(pane().one('lm-kinds').textContent,/项目记忆 1/);
+});

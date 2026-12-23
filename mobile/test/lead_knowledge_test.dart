@@ -1,5 +1,7 @@
 // 规矩、记忆、打法 on the phone: three texts in ⋯'s sheet, read whole and saved against the version that was read; an edit in progress
 // survives every refresh and the sheet closing; 记住？ rows (what they offer, where it goes) in the thread, in 等你 and on their tab.
+import 'dart:io';
+
 import 'package:coderfleet_mobile/src/clock.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 // ignore: deprecated_member_use
@@ -35,6 +37,33 @@ bool canSave(WidgetTester tester, String id) => tester.widget<FilledButton>(find
 String count(WidgetTester tester, String id) => tester.widget<Text>(find.byKey(ValueKey('knowCount:$id'))).data!;
 
 void main() {
+  testWidgets('empty original on a phone opens the sourced suggestion and can decline it without editing memory', (tester) async {
+    const row = {'id':'later','proof':'proof','text':'看到青松，像是更好。','earlier':'看到云杉，像是不错。','day':'2026-12-23',
+      'source':'用户原话','scope':'项目 app','pending':true,'canSave':true,'reason':'前后提到不同倾向，还未定案'};
+    final (backend, _) = await openLead(tester, width:390, prepare:(backend, _) {
+      backend.leadRecall = {'scopes':['项目 app'],'candidates':1,'experiences':2,'journal':[row, {...row,'id':'old','text':row['earlier']}],'pending':[row]};
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    await settle(tester);
+    await openSheet(tester, 'memory');
+    await tester.tap(find.text('看到青松，像是更好。'));
+    await settle(tester);
+    expect(find.textContaining('较早的原话'), findsOneWidget);
+    await tester.ensureVisible(find.text('不采用'));
+    await settle(tester);
+    final out = Platform.environment['LEAD_LOOK_SHOTS'] ?? '';
+    if (out.isNotEmpty) await screenshot(tester, '$out/phone-memory.png');
+    await tester.tap(find.text('不采用'));
+    await settle(tester);
+    await tester.tap(find.text('确认不采用'));
+    await settle(tester);
+    expect(posts(backend, 'lead/recall/review').single['body'], {'id':'later','proof':'proof','base':'base0','action':'decline'});
+    expect(find.text('待确认 0'), findsOneWidget);
+    expect(backend.leadMemory, isEmpty);
+    await teardown(tester);
+  });
+
+
   test('the texts and a 记住？ row are read as the backend gives them; a row an older version wrote is a line of 记忆', () {
     final got = LeadKnowledge.fromJson({
       'rules': {'text': '- 跑测试可以直接批\n', 'version': 'r1', 'limit': 8000, 'outside': true}, 'builtIn': ['删库一定问我'],

@@ -251,6 +251,16 @@ test('规矩、记忆、打法 over HTTP: read whole, saved against the version 
     assert.equal(revised.status,200);
     assert.ok(revised.body.memories.some(row=>row.active && row.previous===report.id && row.text===correction.text));
     assert.equal((await env.post(path, correction)).status,409);
+    await say('我习惯先看结论再看依据');
+    const recalled = await until(async ()=>(await env.post('lead/recall',{query:'先看结论'})).body,
+      page=>!page.working && page.candidates===1,'background recall');
+    const [event] = recalled.pending;
+    const consent = {id:event.id,proof:event.proof,base:revised.body.memoryBase,action:'confirm',text:event.text};
+    assert.equal((await env.post('lead/recall/review',{...consent,proof:'wrong'})).status,409);
+    const confirmed = await env.post('lead/recall/review',consent);
+    assert.equal(confirmed.status,200);
+    assert.ok(confirmed.body.memories.some(r=>r.from===event.id && r.group==='关于我' && r.quote===event.text));
+    assert.equal((await env.post('lead/recall/review',consent)).status,409);
     // On disk: in 领航's home, the user's alone to read.
     const home = join(env.root, 'state', 'lead', 'home');
     assert.equal(statSync(home).mode & 0o777, 0o700);

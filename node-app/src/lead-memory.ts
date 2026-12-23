@@ -22,7 +22,7 @@ interface Revision {
   reason?: string;
   locked?: boolean;
 }
-interface Ledger { version: string; base: string; rows: Revision[] }
+interface Ledger { version: string; base: string; rows: Revision[]; declined?: string[] }
 interface Pending { current: Ledger; next?: Ledger }
 export interface Change { base: string; action: string; text?: string; until?: string }
 interface Paragraph { heading: string; raw: string; text: string; offset: number }
@@ -77,7 +77,7 @@ export class LeadMemory {
     if (current && current.version === kept.version) return current;
     const before = current ?? {version:'',base:'',rows:[]};
     const next = this.reconcile(before, kept, current ? '外部编辑' : '原文导入');
-    if (kept.text || current) this.store({current:next});
+    this.store({current:next});
     return next;
   }
 
@@ -110,7 +110,7 @@ export class LeadMemory {
         extra.reason = '常规记忆已变更';
       }
     }
-    return {version:kept.version,base:randomUUID(),rows:[...rows,...added]};
+    return {version:kept.version,base:randomUUID(),rows:[...rows,...added],declined:before.declined};
   }
 
   private write(before: Ledger, body: string, source: string, from?: string, change?: Revision) {
@@ -147,7 +147,7 @@ export class LeadMemory {
     const day = this.today();
     const rows = data.rows.map(row=>({...row,scope:scopeName(row.heading),active:this.visible(row,day),
       reason:row.reason || (row.until && row.until < day ? '已过期' : '')}));
-    return {base:data.base, day, rows};
+    return {base:data.base, day, rows, declined:data.declined ?? []};
   }
 
   // The chat path only needs active rows. Do not reparse all revisions
@@ -159,6 +159,37 @@ export class LeadMemory {
     book.rows = book.rows.filter(row=>row.active);
     this.cache = {key,book};
     return book;
+  }
+
+  // Review a specific, server-selected piece of evidence. Neither the client
+  // nor a model supplies its scope or can replace a row in a different scope.
+  review(input: Change, heading: string, from: string, replace?: string) {
+    const kept = this.files.read('memory');
+    const before = this.read(kept);
+    if (before.base !== input.base || before.rows.some(row=>row.from === from)) throw conflict();
+    if (input.action === 'decline') {
+      if (before.declined?.includes(from)) throw conflict();
+      this.store({current:{...before,base:randomUUID(),declined:[...before.declined ?? [],from]}});
+      return;
+    }
+    const value = input.text?.trim();
+    if (input.action !== 'confirm' || !value || value.length > 300 || /[\r\n]/.test(value) || locked(value))
+      throw new FilesError('请写一条不涉及权限或限制的记忆，最多 300 字。');
+    const today = this.today();
+    const visible = before.rows.filter(r=>this.visible(r,today));
+    if (visible.some(r=>(r.heading || SECTION.all) === heading && r.text === value)) throw conflict();
+    if (!replace) {
+      this.write(before,addUnder(kept.text,heading,'- '+value),'从经历确认',from);
+      return;
+    }
+    const old = visible.find(r=>r.id === replace);
+    if (!old || (old.heading || SECTION.all) !== heading || old.locked || locked(old.text) ||
+        visible.some(r=>r.topic===old.topic && r.until)) throw conflict();
+    const parts = paragraphs(kept.text).filter(p=>same(p,old));
+    if (parts.length!==1) throw conflict();
+    const part = parts[0]!;
+    const body = kept.text.slice(0,part.offset) + '- '+value+'\n' + kept.text.slice(part.offset+part.raw.length+1);
+    this.write(before,body,'确认改口',from,old);
   }
 
   change(id: string, input: Change) {

@@ -212,7 +212,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // Words said while 领航 answers and not read yet: 插话 or 排队, or taken back to edit.
   ['POST', /^lead\/messages\/[\w-]+\/route$/], ['DELETE', /^lead\/messages\/[\w-]+$/],
   // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
-  ['GET', /^lead\/knowledge$/], ['POST', /^lead\/memories\/[a-f0-9-]+\/changes$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
+  ['GET', /^lead\/knowledge$/], ['POST', /^lead\/recall(\/review)?$/], ['POST', /^lead\/memories\/[a-f0-9-]+\/changes$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
   ['POST', /^schedules\/[\w-]+\/run$/],
@@ -2676,6 +2676,11 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     })],
     // 规矩、记忆、打法: the three texts 领航 goes by (lead-files.ts), whole, each with the `version` a save is checked against.
     ['GET', /^lead\/knowledge$/, async () => lead.knowledge()],
+    ['POST', /^lead\/recall$/, async request => leadCall(async () => lead.recollections(await body(request)))],
+    ['POST', /^lead\/recall\/review$/, async request => leadCall(async () => {
+      lead.reviewRecollection(await body(request));
+      return lead.knowledge();
+    })],
     ['POST', /^lead\/memories\/([a-f0-9-]+)\/changes$/, async (request,[id]) => leadCall(async () => {
       const input = await body(request);
       if (!id || typeof input.base !== 'string' || typeof input.action !== 'string') throw new HttpError(400,'无效的记忆变更');
@@ -2892,7 +2897,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { notifications.close(); inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); browsers.shutdown(); });
+  server.once('close', () => { lead.closeRecall(); notifications.close(); inboxFeed.close(); leadFeed.close(); turnFeed.close(); clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); browsers.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {

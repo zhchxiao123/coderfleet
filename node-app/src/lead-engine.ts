@@ -88,6 +88,8 @@ export interface RunOptions {
   onTaken?(text: string): void;
   /** What the run used, once, when it is over, however it ended (answered, failed, stopped, out of time). */
   onUsage?(usage: Usage): void;
+  /** A hint for local review. The only evidence is the original user line. */
+  onDecision?(replaces:string): void;
 }
 
 // The part of pi's SDK used here.
@@ -312,6 +314,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
       if (tool === DECISION_REPLY) {
         const {reply, replaces} = record(input);
+        options.onDecision?.(text(replaces));
         finishing = true;
         return { content: [{ type: 'text', text: masked(text(reply)) }], details: { replaces: text(replaces) }, terminate: true };
       }

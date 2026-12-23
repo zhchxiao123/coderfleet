@@ -57,4 +57,73 @@ void main() {
     await tap('历史 1');
     expect(find.text('周一'), findsOneWidget);
   });
+  testWidgets(
+    'existing chat appears with an empty original, consent is explicit and scope and source survive edits',
+    (tester) async {
+      final known = LeadKnowledge.fromJson({
+        'memoryBase': 'old',
+        'recall': {'stamp': '-1'},
+      });
+      final changes = <List<String?>>[];
+      final calls = <String>[];
+      const event = {
+        'id': 'a',
+        'text': '我习惯先看结论',
+        'scope': '项目 app',
+        'source': '用户原话',
+        'day': '2026-12-23',
+        'proof': 'hash',
+        'canSave': true,
+        'pending': true,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: LeadMemoryPanel(
+                known: known,
+                refs: null,
+                pending: const [],
+                load: (query, scope, offset) async {
+                  calls.add(query);
+                  return LeadRecallPage.fromJson({
+                    'scopes': ['项目 app'],
+                    'experiences': 1,
+                    'candidates': 1,
+                    'pending': [event],
+                    'journal': [event],
+                  });
+                },
+                review: (row, base, action, text, replace) async => changes.add(
+                  [row.id, row.proof, base, action, text, replace],
+                ),
+                change: (_, _, _, _, _) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label).first);
+        await tester.tap(find.text(label).first);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('我习惯先看结论'), findsOneWidget);
+      await tap('近期经历 1');
+      await tester.enterText(find.byType(TextFormField).first, '原话');
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+      expect(calls.last, '原话');
+      await tap('我习惯先看结论');
+      await tap('整理成记忆');
+      expect(changes, isEmpty);
+      expect(find.text('记到「项目 app」'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).last, '摘要先给结论');
+      await tap('确认保存');
+      expect(changes.single, ['a', 'hash', 'old', 'confirm', '摘要先给结论', null]);
+      expect(find.text('关于我 0'), findsOneWidget);
+    },
+  );
 }
