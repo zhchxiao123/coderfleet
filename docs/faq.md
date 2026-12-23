@@ -58,9 +58,9 @@ App 只用密钥登录，不保存密码。先执行 `ssh-copy-id user@host`，�
 
 ## 对话
 
-**「做完为止用不了」**
+**「在独立分支上做用不了」**
 
-项目目录必须是 git 仓库的根目录、至少有一次提交，容器在运行，账号是 Claude Code 或 Codex。
+支持 Claude Code、Codex、Grok 和 Antigravity 账号。项目容器要在运行，项目目录必须是 Git 仓库的根目录，且至少有一次提交。
 
 **「最多排队 5 条消息」**
 

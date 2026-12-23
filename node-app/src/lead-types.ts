@@ -367,7 +367,7 @@ export interface LeadHost {
    * the target the user named. Throws `LeadError` with what to ask when the target is not clear (never guessed from the checkout);
    * undefined when the project cannot have a branch (starting says why).
    */
-  readonly target?: (projectId: string, requested: string) => Promise<{ target: string; from: TargetFrom; checkout: string; main: string } | undefined>;
+  readonly target?: (projectId: string, requested: string, account: string) => Promise<{ target: string; from: TargetFrom; checkout: string; main: string } | undefined>;
   stop(turnId: string): Promise<void>;
   /** Where a file of the conversation's project is (`path` relative to the project); throws when it is not there or leaves the project. */
   file(conversationId: string, path: string): string | Promise<string | {path:string;dispose:()=>void}>;
