@@ -66,7 +66,7 @@ export function threadRole(item: Record<string,unknown>) {
   if (end?.by === 'elsewhere') return item.alert ? 'main' : 'activity';
   // Words 领航 wrote for the task's record only (`quiet`: nothing to decide, no result to use, not stuck).
   if (item.type==='lead' && item.quiet) return 'activity';
-  if (item.waitId || item.requestId || item.error || item.ok===false || item.undo || item.undone || item.ui ||
+  if (item.waitId || item.requestId || item.error || item.failed || item.ok===false || item.undo || item.undone || item.ui ||
       [item.files,item.attachments].some(a=>Array.isArray(a) && a.length) ||
       (Array.isArray(item.steps) && item.steps.some(step=>['failed','denied','interrupted'].includes(step.status)))) return 'main';
   if (item.type==='lead' && item.taskId && (!item.proactive || item.proactive==='patrol')) return 'update';

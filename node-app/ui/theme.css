@@ -1591,6 +1591,8 @@ input[type=time], input[type=number] {
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 /* An operation that did not run (nobody answered its card in time, or it was refused elsewhere): the one closed card the main thread keeps. */
 .lead-alert { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--soft-r-row); background: var(--red-soft); color: var(--text); font-size: 13px; }
+.lead-alert.lead-fail { align-items: flex-start; }
+.lead-alert.lead-fail > svg { margin-top: 2px; }
 .lead-alert > svg { flex: none; color: var(--red); }
 .lead-alert .a-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .lead-alert .lead-link { flex: none; }
@@ -2900,3 +2902,170 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .rui-diagram-stage { margin: 0 auto; transition: width 0.16s ease; }
 
 @media (prefers-reduced-motion: reduce) { .rui-bar-fill, .rui-metric-fill, .rui-check-fill, .rui-stack-seg, .rui-diagram-stage { transition: none; } }
+
+/* ── macOS Tahoe / 26 native vibrancy & restrained Liquid Glass polish ──
+   Glass lives only on chrome (winbar, rail, sidebar, popovers, dialogs, composer);
+   reading surfaces (main chat canvas, diffs, code, terminal) stay crisp and opaque. */
+html:has(body.platform-darwin),
+body.platform-darwin {
+  background: transparent;
+}
+body.platform-darwin {
+  --glass-chrome: rgba(255, 255, 255, 0.28);
+  --glass-rail: rgba(255, 255, 255, 0.34);
+  --glass-sidebar: rgba(248, 249, 252, 0.56);
+  --glass-float: rgba(255, 255, 255, 0.80);
+  --glass-composer: rgba(255, 255, 255, 0.88);
+  --glass-rim: rgba(255, 255, 255, 0.78);
+  --glass-pill-on: rgba(255, 255, 255, 0.76);
+  --glass-shadow: 0 0 0 0.5px rgba(20, 28, 45, 0.08), inset 0 1px 0 var(--glass-rim), 0 12px 36px rgba(20, 28, 45, 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  body.platform-darwin {
+    --glass-chrome: rgba(18, 20, 26, 0.34);
+    --glass-rail: rgba(16, 18, 24, 0.44);
+    --glass-sidebar: rgba(22, 24, 30, 0.56);
+    --glass-float: rgba(28, 31, 39, 0.80);
+    --glass-composer: rgba(28, 31, 38, 0.88);
+    --glass-rim: rgba(255, 255, 255, 0.13);
+    --glass-pill-on: rgba(141, 160, 255, 0.18);
+    --glass-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.10), inset 0 1px 0 var(--glass-rim), 0 16px 44px rgba(0, 0, 0, 0.52);
+  }
+}
+
+body.platform-darwin .app:not(.no-sidebar) {
+  --chrome: transparent;
+  background: transparent;
+}
+body.platform-darwin .winbar {
+  background: var(--glass-chrome);
+}
+body.platform-darwin .rail {
+  background: var(--glass-rail);
+  border-block-start-color: var(--line);
+  border-right-color: var(--line);
+}
+body.platform-darwin .sidebar {
+  background: var(--glass-sidebar);
+  box-shadow: none;
+}
+body.platform-darwin .main-col {
+  background: var(--canvas);
+  border-top-left-radius: 14px;
+  overflow: hidden;
+  box-shadow: -0.5px 0 0 var(--line), 0 -0.5px 0 var(--line);
+}
+body.platform-darwin .app.no-sidebar .main-col {
+  border-radius: 0;
+  box-shadow: none;
+}
+body.platform-darwin .app > .term-dock {
+  background: var(--surface);
+}
+body.platform-darwin .app > .term-dock .term-head {
+  background: var(--glass-chrome);
+}
+
+/* Soft edge feathering for scrolling sidebar navigation & conversation lists. */
+body.platform-darwin .sidebar-scroll,
+body.platform-darwin .workspace-nav {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 14px), transparent);
+}
+
+/* Restrained tactile controls matching the iOS/iPadOS 26 design language. */
+body.platform-darwin .winbar .icon-btn {
+  border-radius: 8px;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.platform-darwin .winbar .icon-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+body.platform-darwin .rail .rail-btn {
+  border-radius: 11px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.platform-darwin .rail .rail-btn:active {
+  transform: scale(0.97);
+}
+body.platform-darwin .rail .rail-btn.on {
+  background: var(--glass-pill-on);
+  box-shadow: 0 1px 3px rgba(20, 28, 45, 0.06), inset 0 0.5px 0 var(--glass-rim);
+}
+body.platform-darwin .conv-row.selected,
+body.platform-darwin .nav-item.selected {
+  background: var(--glass-pill-on);
+  box-shadow: 0 1px 3px rgba(20, 28, 45, 0.06), inset 0 0.5px 0 var(--glass-rim);
+}
+
+/* Frosted glass floating surfaces: menus, sheets, search modal, turn peek & toasts. */
+body.platform-darwin .menu,
+body.platform-darwin dialog.sheet,
+body.platform-darwin .turn-peek,
+body.platform-darwin .lead-background-list {
+  background: var(--glass-float);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: var(--glass-shadow);
+}
+body.platform-darwin .menu {
+  border-radius: 14px;
+  padding: 5px;
+}
+body.platform-darwin .menu button {
+  border-radius: 9px;
+}
+body.platform-darwin dialog.sheet {
+  border-radius: 18px;
+}
+body.platform-darwin dialog.sheet::backdrop {
+  background: rgba(15, 18, 26, 0.26);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* Elevated frosted composer keeping all desktop model / branch / auto shortcuts. */
+body.platform-darwin .composer {
+  border-radius: 20px;
+  background: var(--glass-composer);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: 0 0 0 0.5px var(--line-strong), inset 0 1px 0 var(--glass-rim), 0 8px 26px rgba(20, 28, 45, 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  body.platform-darwin .composer {
+    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), inset 0 1px 0 var(--glass-rim), 0 10px 30px rgba(0, 0, 0, 0.36);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html:has(body.platform-darwin),
+  body.platform-darwin {
+    background: var(--canvas);
+  }
+  body.platform-darwin .app:not(.no-sidebar),
+  body.platform-darwin .winbar,
+  body.platform-darwin .rail,
+  body.platform-darwin .sidebar {
+    background: var(--sidebar);
+  }
+  body.platform-darwin .menu,
+  body.platform-darwin dialog.sheet,
+  body.platform-darwin .turn-peek,
+  body.platform-darwin .lead-background-list,
+  body.platform-darwin .composer {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.platform-darwin .winbar .icon-btn,
+  body.platform-darwin .rail .rail-btn {
+    transition: none;
+  }
+  body.platform-darwin .winbar .icon-btn:active,
+  body.platform-darwin .rail .rail-btn:active {
+    transform: none;
+  }
+}

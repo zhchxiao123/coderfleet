@@ -150,7 +150,7 @@ void main() {
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     await capture('phone-drawer');
-    await tester.tap(find.byTooltip('收起侧栏'));
+    await tester.binding.handlePopRoute();
     await settle(tester);
     await tester.tap(find.byTooltip('待办 1'));
     await settle(tester);
@@ -397,7 +397,7 @@ void main() {
     ]);
     await pumpApp(tester,b);
     await workspacePage(tester,'任务');
-    expect(find.text('我的任务'),findsOneWidget);
+    expect(find.byKey(const ValueKey('taskListTitle')),findsOneWidget);
     expect(find.text('进行中 4'),findsOneWidget);
     await tester.tap(find.text('等你  2'));
     await settle(tester);

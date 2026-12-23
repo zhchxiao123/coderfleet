@@ -356,7 +356,12 @@ void main() {
     });
 
     test('the iOS category has the three buttons, each needing the phone unlocked; 回复 takes text', () {
-      final category = approvalCategories.single;
+      final remote = approvalCategories.singleWhere((c) => c.identifier == 'cf-review');
+      for (final action in remote.actions) {
+        expect(action.options, contains(DarwinNotificationActionOption.authenticationRequired));
+        expect(action.options, contains(DarwinNotificationActionOption.foreground));
+      }
+      final category = approvalCategories.singleWhere((c) => c.identifier == approvalCategory);
       expect(category.identifier, approvalCategory);
       expect(category.actions.map((action) => (action.identifier, action.title)), [(approveAction, '批准'), (denyAction, '拒绝'), (replyAction, '回复')]);
       for (final action in category.actions) {

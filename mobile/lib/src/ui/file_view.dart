@@ -4,21 +4,28 @@
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
+import 'glass.dart';
 import 'html_view.dart';
 import 'theme.dart';
+import 'sidebar.dart' show hasRail, iosSubpageAppBar, phoneCanvas;
 import 'window_controls.dart';
 import 'video_view.dart';
 
 export 'html_view.dart' show HtmlPreview, allowHtmlNavigation, htmlFramePolicy, htmlPreviewBuilder, sandboxHtml;
+
+part 'phone_code.dart';
 
 /// Saves a file where the user chooses; false when they cancelled. Tests replace it.
 Future<bool> Function(String name, Uint8List bytes) saveSentFile =
@@ -178,7 +185,8 @@ class Answer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text);
+    final phone = !hasRail(context);
+    final base = TextStyle(fontSize: phone ? 16 : 15.5, height: 1.65, color: palette.text);
     // The menu is built in the overlay, outside this message: what it copies whole is read here.
     final whole = WholeMessage.of(context);
     return Padding(
@@ -195,7 +203,7 @@ class Answer extends StatelessWidget {
           h3: base.copyWith(fontSize: 16.5, fontWeight: FontWeight.w600), h4: base.copyWith(fontSize: 15.5, fontWeight: FontWeight.w600),
           h5: base.copyWith(fontSize: 14.5, fontWeight: FontWeight.w600), h6: base.copyWith(fontSize: 14, fontWeight: FontWeight.w600, color: palette.text2),
           code: mono.copyWith(color: palette.text, backgroundColor: palette.fill),
-          codeblockDecoration: BoxDecoration(color: palette.code, borderRadius: BorderRadius.circular(12)),
+          codeblockDecoration: BoxDecoration(color: phone ? Colors.transparent : palette.code, borderRadius: BorderRadius.circular(12)),
           codeblockPadding: const EdgeInsets.all(12),
           blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 3))),
           blockquotePadding: const EdgeInsets.only(left: 12),
@@ -211,7 +219,7 @@ class Answer extends StatelessWidget {
           final uri = Uri.tryParse(href ?? '');
           if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) launchUrl(uri, mode: LaunchMode.externalApplication).ignore();
         },
-        builders: {'pre': _CodeBlock(palette)},
+        builders: {'pre': _CodeBlock(palette, phone)},
       ),
     );
   }
@@ -236,15 +244,25 @@ class _ImageLink extends StatelessWidget {
   }
 }
 
-/// Code blocks scroll sideways inside their own box, in light text on a dark background.
+/// A fenced block carries its language on the nested code element.
 class _CodeBlock extends MarkdownElementBuilder {
-  _CodeBlock(this.palette);
+  _CodeBlock(this.palette, this.phone);
+  final bool phone;
+  String language = '';
+
+  @override
+  void visitElementBefore(md.Element element) {
+    final code = element.children?.firstOrNull;
+    language = code is md.Element ? (code.attributes['class'] ?? '').replaceFirst('language-', '') : '';
+  }
   final Palette palette;
   @override
   bool isBlockElement() => true;
 
   @override
-  Widget? visitText(text, preferredStyle) => Container(
+  Widget? visitText(md.Text text, TextStyle? preferredStyle) => phone
+      ? _PhoneCode(language: language, source: text.text.replaceFirst(RegExp(r'\n$'), ''))
+      : Container(
         width: double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(12),
@@ -405,13 +423,32 @@ class _FileViewState extends State<FileView> {
       builder: (context, snapshot) {
         final file = snapshot.data;
         final textFile = file != null && file.kind == 'text';
+        final ios = iosGlass(context);
         return Scaffold(
-          appBar: WindowAppBar(context, AppBar(title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis), actions: [
-            if (textFile)
-              IconButton(tooltip: '复制', onPressed: () => _copy(file.content), icon: const Icon(Icons.copy_rounded)),
-            IconButton(tooltip: '下载', onPressed: saving ? null : _save,
-                icon: saving ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3)) : const Icon(Icons.download_rounded)),
-          ])),
+          backgroundColor: ios && !hasRail(context) ? phoneCanvas(context) : null,
+          appBar: WindowAppBar(
+            context,
+            iosSubpageAppBar(
+              context,
+              rail: hasRail(context),
+              title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [
+                if (textFile)
+                  IconButton(
+                    tooltip: '复制',
+                    onPressed: () => _copy(file.content),
+                    icon: Icon(ios ? CupertinoIcons.doc_on_doc : Icons.copy_rounded),
+                  ),
+                IconButton(
+                  tooltip: '下载',
+                  onPressed: saving ? null : _save,
+                  icon: saving
+                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3))
+                      : Icon(ios ? CupertinoIcons.arrow_down_to_line : Icons.download_rounded),
+                ),
+              ],
+            ),
+          ),
           body: _body(context, snapshot, palette, note),
         );
       },

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl, CupertinoIcons;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../apns.dart';
 import '../backend.dart';
 import '../models.dart';
 import '../management.dart';
@@ -154,7 +155,12 @@ class _WorkbenchState extends State<Workbench> {
   @override
   void initState() {
     super.initState();
-    load();
+    // The phone directory can deep-link to these existing settings sheets.
+    load().then((_) {
+      if (!mounted || error != null || ModalRoute.of(context)?.isCurrent != true || !api.canManage) return;
+      if (widget.sidebar.active == Destination.operations) history();
+      if (widget.sidebar.active == Destination.devices && api.owner) devices();
+    });
   }
 
   Future<void> load() async {
@@ -361,22 +367,18 @@ class _WorkbenchState extends State<Workbench> {
     final rail = hasRail(context);
     return WorkspaceScaffold(
       drawer: null,
-      extendBodyBehindAppBar: ios && !rail,
-      appBar: (hasWorkspaceRail) => AppBar(
-        automaticallyImplyLeading: !hasWorkspaceRail,
-        leading: hasWorkspaceRail ? SidebarToggle.maybe(context) : null,
-        titleSpacing: hasWorkspaceRail ? 16 : 0,
-        backgroundColor: !hasWorkspaceRail && ios ? Colors.transparent : null,
-        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
-        scrolledUnderElevation: 0,
-        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: context.palette.line, width: .5)) : null,
+      hideTabs: !rail,
+      backgroundColor: ios && !rail ? phoneCanvas(context) : null,
+      appBar: (hasWorkspaceRail) => iosSubpageAppBar(
+        context,
+        rail: hasWorkspaceRail,
         title: Text(
           projectsTab
               ? '项目'
               : accountsTab
               ? '账号'
               : '设置',
-          style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
+          style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 17 : 22, fontWeight: FontWeight.w600),
         ),
         actions: [
           if (projectsTab)
@@ -400,16 +402,26 @@ class _WorkbenchState extends State<Workbench> {
             onPressed: busy ? null : load,
           ),
           if (projectsTab || accountsTab)
-            IconButton.filled(
-              tooltip: projectsTab ? '创建项目' : '添加账号',
-              onPressed: busy || loading || error != null
-                  ? null
-                  : projectsTab
-                  ? newProject
-                  : addAccount,
-              icon: Icon(Icons.add, color: context.palette.inkText),
-            ),
-          const SizedBox(width: 10),
+            if (ios && !hasWorkspaceRail)
+              IconButton(
+                tooltip: projectsTab ? '创建项目' : '添加账号',
+                onPressed: busy || loading || error != null
+                    ? null
+                    : projectsTab
+                    ? newProject
+                    : addAccount,
+                icon: const Icon(CupertinoIcons.add),
+              )
+            else
+              IconButton.filled(
+                tooltip: projectsTab ? '创建项目' : '添加账号',
+                onPressed: busy || loading || error != null
+                    ? null
+                    : projectsTab
+                    ? newProject
+                    : addAccount,
+                icon: Icon(Icons.add, color: context.palette.inkText),
+              ),
         ],
       ),
       body: loading

@@ -8,6 +8,7 @@ import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/state.dart';
 import 'package:coderfleet_mobile/src/ui/attachments.dart';
 import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
+import 'package:coderfleet_mobile/src/ui/sidebar.dart' show PhoneTabs;
 import 'package:coderfleet_mobile/src/ui/streaming_answer.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
@@ -1801,7 +1802,7 @@ void main() {
     await settle(tester, 3);
   }
 
-  testWidgets('the box is one line on a narrow phone: nothing over it, the box right on the safe area and close over the keyboard', (tester) async {
+  testWidgets('the box is one line on a narrow phone: nothing over it, the box right above the tabs and close over the keyboard', (tester) async {
     phone(tester, 320, 568, top: 20, bottom: 34);
     final backend = FakeBackend();
     backend.seedLead();
@@ -1813,12 +1814,15 @@ void main() {
     expect(find.text('你现在能自己定什么'), findsNothing);
     expect(tester.getRect(box).height, lessThan(48));
     expect((tester.getRect(find.byTooltip('添加附件')).center.dy - tester.getRect(find.byTooltip('发送')).center.dy).abs(), lessThan(4));
-    // Nothing between the box and the safe area: the box's foot (its 6 of padding under the button) is 34 from the screen's.
-    expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(568 - 34 - 6 - 1.5, epsilon: 1));
+    // The tabs own the home indicator inset. No second safe area below the composer.
+    final tabs = tester.getRect(find.byType(PhoneTabs));
+    expect(tester.getBottomLeft(find.text('工作台')).dy, lessThanOrEqualTo(568 - 34));
+    expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(tabs.top - 10 - 7.5, epsilon: 1));
 
     // Over the keyboard the box is 4 from its top edge.
     await tester.enterText(box, '帮我看看');
     await keyboard(tester, 260, top: 20, bottom: 34);
+    expect(find.byType(PhoneTabs), findsNothing);
     expect(tester.takeException(), isNull);
     expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(568 - 260 - 4 - 6 - 1.5, epsilon: 1));
     await teardown(tester);
@@ -1985,6 +1989,23 @@ void main() {
       expect(inRow(key, find.byKey(const ValueKey('messageTime'))), findsNothing, reason: key);
       expect(inRow(key, find.textContaining(RegExp(r'\d\d:\d\d|\d+月\d+日'))), findsNothing, reason: key);
     }
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('a failed note is an alert with the reason, not a faint line', (tester) async {
+    await openLead(tester, prepare: (backend, _) {
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 'u1', 'type': 'user', 'text': '现在怎么样', 'at': '2026-11-28T10:01:00.000Z'},
+          {'id': 'n1', 'type': 'note', 'failed': true, 'text': '我没处理成：连不上系统模型（连接超时）', 'at': '2026-11-28T10:02:00.000Z', 'requestId': 'u1'},
+          {'id': 'n2', 'type': 'note', 'text': '这一轮结束了', 'at': '2026-11-28T10:03:00.000Z'},
+        ]);
+    });
+    expect(find.text('我没处理成：连不上系统模型（连接超时）'), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    expect(find.text('这一轮结束了'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });

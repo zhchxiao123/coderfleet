@@ -39,7 +39,7 @@ void main() {
     // Everything is here: nothing more is asked for.
     expect(_asked(backend, 'conversations/changes').where((query) => query.contains('limit=120')), isEmpty);
 
-    await tester.tap(find.byIcon(Icons.search));
+    await tester.tap(find.byTooltip('搜索对话'));
     await settle(tester, 2);
     await tester.enterText(find.byType(TextField), 'Reminis');
     await settle(tester);

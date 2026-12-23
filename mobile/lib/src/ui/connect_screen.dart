@@ -11,6 +11,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../backend.dart';
 import '../state.dart';
 import 'deploy_screen.dart';
+import 'glass.dart';
+import 'sidebar.dart' show hasRail, iosSubpageAppBar, phoneCanvas;
 import 'theme.dart';
 import 'window_controls.dart';
 
@@ -126,7 +128,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Scaffold(
-      appBar: widget.canClose ? WindowAppBar(context, AppBar(title: const Text('添加后端'))) : null,
+      backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: widget.canClose
+          ? WindowAppBar(context, iosSubpageAppBar(context, rail: hasRail(context), title: const Text('添加后端')))
+          : null,
       body: SafeArea(child: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(28), child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -56,7 +56,10 @@ Future<void> _choose(WidgetTester tester, String name) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 80));
   expect(find.byType(TextField), findsOneWidget);
-  expect(tester.getTopLeft(find.byType(TextField)).dx, 22);
+  // An empty editor leaves room for the attachment button. A draft uses the full row.
+  final field = find.byType(TextField);
+  final empty = tester.widget<TextField>(field).controller!.text.isEmpty;
+  expect(tester.getTopLeft(field).dx, empty ? 60 : 28);
   await settle(tester);
 }
 
@@ -184,9 +187,15 @@ void main() {
       expect(tester.widget<AppBar>(find.byType(AppBar)).bottom, isNull);
       expect(tester.getBottomLeft(find.byTooltip('发送')).dy, lessThanOrEqualTo(852 - 34));
       final field = tester.element(find.byType(ChatScreen));
-      expect(composerPadding(field, chat: true).bottom, 24);
+      expect(composerPadding(field, chat: true).bottom, 4);
+      expect(tester.getBottomLeft(find.text('工作台')).dy, lessThanOrEqualTo(852 - 14));
       expect(find.textContaining('已用'), used == 4 ? findsNothing : findsOneWidget);
       await tester.tap(find.text('确认标题'));
+      await settle(tester, 2);
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tap(find.byTooltip('对话选项'));
+      await settle(tester, 3);
+      await tester.tap(find.text('对话详情'));
       await settle(tester);
       expect(find.text('5 小时 已用 $used%'), findsOneWidget);
       await teardown(tester);

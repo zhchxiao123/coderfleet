@@ -4,7 +4,34 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../clock.dart';
+
+/// User-selected app theme mode, persisted across restarts (defaults to follow system).
+final appThemeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
+const _themeModeKey = 'app_theme_mode';
+
+Future<void> loadAppThemeMode() async {
+  final prefs = await SharedPreferences.getInstance();
+  final raw = prefs.getString(_themeModeKey);
+  appThemeMode.value = switch (raw) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
+}
+
+Future<void> setAppThemeMode(ThemeMode mode) async {
+  appThemeMode.value = mode;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(_themeModeKey, mode.name);
+}
+
+void toggleAppTheme(BuildContext context) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  HapticFeedback.selectionClick();
+  setAppThemeMode(dark ? ThemeMode.light : ThemeMode.dark);
+}
 
 class Palette extends ThemeExtension<Palette> {
   const Palette({
@@ -267,4 +294,33 @@ class DismissButton extends StatelessWidget {
           child: const Text('我知道了'),
         ),
       );
+}
+
+/// Surfaces shared by phone navigation, messages and the primary pages.
+/// Keep the platform tint separate from semantic warning and error colours.
+class PhoneTones {
+  const PhoneTones(this.ios, this.dark);
+
+  factory PhoneTones.of(BuildContext context) {
+    final theme = Theme.of(context);
+    return PhoneTones(theme.platform == TargetPlatform.iOS, theme.brightness == Brightness.dark);
+  }
+
+  final bool ios, dark;
+  Color get canvas => ios
+      ? Color(dark ? 0xff111318 : 0xfffcfcfd)
+      : Color(dark ? 0xff101614 : 0xfff9f9ff);
+  Color get surface => ios
+      ? Color(dark ? 0xff202126 : 0xffffffff)
+      : Color(dark ? 0xff1e2b27 : 0xffeff1fb);
+  Color get bar => ios
+      ? Color(dark ? 0xff26272c : 0xfff1f1f4)
+      : Color(dark ? 0xff24342f : 0xffebeef8);
+  Color get selection => ios
+      ? Color(dark ? 0xff34353b : 0xffededee)
+      : Color(dark ? 0xff185044 : 0xffdae4ff);
+  Color get active => Color(dark ? 0xff82dac1 : 0xff2456af);
+  Color get onSelection => Color(dark ? 0xffbff5e9 : 0xff18376d);
+  Color get nav => ios ? canvas : Color(dark ? 0xff15221e : 0xffeef1fb);
+  Color get edge => Color(dark ? 0x27ffffff : 0x1a161821);
 }

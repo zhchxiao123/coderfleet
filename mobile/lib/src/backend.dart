@@ -154,6 +154,8 @@ class BackendClient {
   final SshTunnel? _tunnel;
   bool get owner => profile.ssh != null;
   String get _expired => owner ? '后端令牌已失效，请通过 SSH 重新连接服务器' : '这台手机的令牌已失效，请重新配对';
+  bool applePushActive = false;
+  int applePushVersion = 0;
   bool _full = false;
   bool get canManage => owner || _full;
   Future<bool> checkAccess() async {

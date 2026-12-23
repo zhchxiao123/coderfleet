@@ -12,6 +12,7 @@ import '../backend.dart';
 import '../models.dart';
 import 'file_view.dart';
 import 'streaming_answer.dart';
+import 'sidebar.dart' show hasRail;
 import 'theme.dart';
 import '../clock.dart';
 
@@ -356,8 +357,10 @@ class UserMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final phone = !hasRail(context);
+    final tones = PhoneTones.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: phone ? 16 : 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         if (label != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(label!, style: TextStyle(color: palette.text3, fontSize: 11.5))),
         if (images.isNotEmpty)
@@ -376,7 +379,11 @@ class UserMessage extends StatelessWidget {
               constraints: BoxConstraints(maxWidth: box.maxWidth * .8),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18), border: bubbleBorder),
+                decoration: BoxDecoration(
+                  color: !phone ? palette.fill : tones.ios ? tones.bar : tones.selection,
+                  borderRadius: !phone ? BorderRadius.circular(18) : BorderRadius.only(topLeft: const Radius.circular(22), topRight: const Radius.circular(22),
+                    bottomLeft: const Radius.circular(22), bottomRight: Radius.circular(phone && !tones.ios ? 6 : 20)),
+                  border: bubbleBorder),
                 child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text),
                     contextMenuBuilder: (context, state) => copyMenu(context, state, text)),
               ),

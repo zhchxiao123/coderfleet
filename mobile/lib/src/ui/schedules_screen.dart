@@ -9,6 +9,8 @@ import 'dart:async';
 
 // One Material keeps one theme (see conversations_screen.dart).
 // ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../backend.dart';
@@ -149,16 +151,28 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
     final palette = context.palette;
     final list = items;
     final zone = workspaceZone.isEmpty ? '手机的时区' : ' $workspaceZone ';
+    final ios = iosGlass(context);
     return WorkspaceScaffold(
       drawer: widget.drawer,
-      appBar: (rail) => AppBar(
-        automaticallyImplyLeading: !rail,
-        leading: rail ? SidebarToggle.maybe(context) : widget.drawer != null ? const SidebarButton() : null,
-        titleSpacing: rail ? 16 : null,
-        shape: rail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
+      hideTabs: !hasRail(context),
+      backgroundColor: ios && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: (rail) => iosSubpageAppBar(
+        context,
+        rail: rail,
+        leading: rail
+            ? SidebarToggle.maybe(context)
+            : widget.drawer != null
+            ? phoneBarGroup(context, const SidebarButton())
+            : null,
         title: const Text('定时'),
         actions: [
-          if (list != null && list.isNotEmpty) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
+          if (list != null && list.isNotEmpty)
+            IconButton(
+              key: const ValueKey('newSchedule'),
+              icon: Icon(ios ? CupertinoIcons.add : Icons.add),
+              tooltip: '新建定时',
+              onPressed: () => edit(),
+            ),
         ],
       ),
       body: RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
@@ -392,7 +406,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
     final palette = context.palette;
     final item = this.item;
     return WorkspaceScaffold(
-      appBar: (_) => AppBar(title: const Text('定时')),
+      hideTabs: true,
+      backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: (rail) => iosSubpageAppBar(context, rail: rail, title: const Text('定时')),
       body: item == null
           ? Center(child: error != null
               ? Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -708,7 +724,9 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
         .where((entry) => words.isEmpty || '${entry.name} ${_projectName(entry.projectId)}'.toLowerCase().contains(words)).take(30).toList();
     Widget field(String title, Widget child) => Padding(padding: const EdgeInsets.only(top: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: label), const SizedBox(height: 6), child]));
     return WorkspaceScaffold(
-      appBar: (_) => AppBar(title: Text(was == null ? '新建定时' : '编辑定时')),
+      hideTabs: true,
+      backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: (rail) => iosSubpageAppBar(context, rail: rail, title: Text(was == null ? '新建定时' : '编辑定时')),
       // Built whole (not lazily): what the user confirms is always there to scroll to.
       body: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('到点开一个新对话去做，或接着某个对话发一条；可以只一次，也可以反复。', style: TextStyle(color: palette.text3, fontSize: 13)),

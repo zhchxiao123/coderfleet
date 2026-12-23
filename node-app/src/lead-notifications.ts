@@ -8,10 +8,13 @@ import { taskNotices } from './notifications.js';
 import type { Ask } from './lead-types.js';
 
 interface Destination { enabled: boolean; url: string; token: string }
-interface Notice { key: string; label: string; name: string; id: string }
+export interface Notice {
+  route?: 'lead' | 'task' | 'schedule';
+  review?: { turn: string; request: string };
+  key: string; label: string; name: string; id: string }
 interface Conversation {
   id: string; name: string; turn: string; status: string; turnId: string;
-  attention: boolean; waitingId: string; lead: boolean;
+  approvable?: boolean; attention: boolean; waitingId: string; lead: boolean;
 }
 
 export function reminders(conversations: Conversation[], tasks: unknown,
@@ -20,7 +23,7 @@ export function reminders(conversations: Conversation[], tasks: unknown,
   const out: Notice[] = [];
   const labels: Record<string, string> = { ready: '等你验收', blocked: '任务卡住了', gap: '任务待补充' };
   for (const t of taskNotices(tasks)) {
-    out.push({ key: 'task:' + t.id + ':' + t.version + ':' + t.verdict, id: t.id, name: t.title, label: labels[t.verdict] ?? '任务待确认' });
+    out.push({ route: 'task', key: 'task:' + t.id + ':' + t.version + ':' + t.verdict, id: t.id, name: t.title, label: labels[t.verdict] ?? '任务待确认' });
   }
   for (const card of cards) {
     const label = card.kind === 'failed' ? '对话失败' : card.kind === 'budget' ? '任务预算用完了'
@@ -28,18 +31,22 @@ export function reminders(conversations: Conversation[], tasks: unknown,
       : card.kind === 'question' ? '等你回答' : '等你确认';
     const key = card.kind === 'failed' ? 'failed:' + card.turnId
       : card.permissionId ? 'wait:' + card.conversationId + ':' + card.turnId + ':' + card.permissionId : 'card:' + card.id;
-    out.push({ key, label, id: card.conversationId || card.id, name: card.conversation || card.title || '' });
+    out.push({ key, label, route: card.conversationId ? undefined : 'lead',
+      review: label === '等你批准' && card.turnId && card.permissionId && card.conversationId ? { turn: card.turnId, request: card.id } : undefined,
+      id: card.conversationId || card.id, name: card.conversation || card.title || '' });
   }
   for (const c of conversations) {
     if (c.turn !== 'you') continue;
     if (c.attention) {
       // A followed conversation's wait is already represented by its card.
-      if (!c.lead && c.waitingId) out.push({ key: 'wait:' + c.id + ':' + c.turnId + ':' + c.waitingId, label: '等你批准或回答', name: c.name, id: c.id });
+      if (!c.lead && c.waitingId) out.push({
+        review: c.approvable ? { turn: c.turnId, request: c.waitingId } : undefined,
+        key: 'wait:' + c.id + ':' + c.turnId + ':' + c.waitingId, label: '等你批准或回答', name: c.name, id: c.id });
     } else if (c.status === 'failed' && c.turnId) {
       out.push({ key: 'failed:' + c.turnId, label: '对话失败', name: c.name, id: c.id });
     }
   }
-  for (const f of failures) out.push({ key: 'schedule:' + f.id + ':' + f.at, label: '定时没开始', name: f.name, id: f.id });
+  for (const f of failures) out.push({ route: 'schedule', key: 'schedule:' + f.id + ':' + f.at, label: '定时没开始', name: f.name, id: f.id });
   return out;
 }
 
@@ -82,7 +89,7 @@ export class LeadNotifications {
   private last = '';
   private next = 0;
 
-  constructor(directory: string, private readonly snapshot: () => Notice[]) {
+  constructor(directory: string, private readonly snapshot: () => Notice[], private readonly apple?: { readonly active: boolean; scan(items: Notice[]): void }) {
     this.path = join(directory, 'lead-notifications.json');
     if (!existsSync(this.path)) return;
     try {
@@ -106,6 +113,7 @@ export class LeadNotifications {
     atomicJSON(this.path, target);
     this.reset();
     this.target = target;
+    if (this.apple?.active) this.changed();
     this.last = '';
     this.seen = new Set(baseline.map(item => item.key));
     return this.view();
@@ -114,11 +122,13 @@ export class LeadNotifications {
   // Coalesce a burst of writes. A queued wait that disappeared before its
   // slot (answered on another device) no longer deserves a notification.
   changed() {
-    if (!this.target.enabled || this.scanTimer) return;
+    if ((!this.target.enabled && !this.apple?.active) || this.scanTimer) return;
     this.scanTimer = setTimeout(() => {
       this.scanTimer = undefined;
       try {
         const current = this.snapshot();
+        this.apple?.scan(current);
+        if (!this.target.enabled) return;
         const live = new Set(current.map(item => item.key));
         for (const key of this.pending.keys()) if (!live.has(key)) this.pending.delete(key);
         for (const item of current) if (!this.seen.has(item.key)) this.pending.set(item.key, item);

@@ -433,7 +433,7 @@ void main() {
       await tester.tap(find.byTooltip('返回列表'));
       await settle(tester, 4);
       final row = find.ancestor(of: find.text('部署文档补全'), matching: find.byType(InkWell)).first;
-      final icons = tester.widgetList<Icon>(find.descendant(of: row, matching: find.byType(Icon))).where((icon) => icon.color != null && icon.size != null && icon.size! <= 14);
+      final icons = tester.widgetList<Icon>(find.descendant(of: row, matching: find.byType(Icon)));
       expect(icons.first.color, expected, reason: '$name list');
       expect(b.requests.where((r) => r['method'] == 'POST'), isEmpty);
       await teardown(tester);

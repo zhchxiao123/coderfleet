@@ -521,7 +521,15 @@ class _BrowserState extends State<_Browser> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: WindowAppBar(context, AppBar(title: Text(picker ? '选择服务器目录' : '项目文件'))),
+    backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+    appBar: WindowAppBar(
+      context,
+      iosSubpageAppBar(
+        context,
+        rail: hasRail(context),
+        title: Text(picker ? '选择服务器目录' : '项目文件'),
+      ),
+    ),
     body: SafeArea(
       child: FutureBuilder(
         future: data,

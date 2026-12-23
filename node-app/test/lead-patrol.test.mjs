@@ -249,7 +249,7 @@ test('a task whose conversations all stopped with nothing pending is found; when
     time.forward(PATROL_EVERY_MS);
     await look(lead);
     const [line] = unasked(lead, 'patrol');
-    assert.match(line.text, /^巡查「整理文档」发现下面的情况，我没能处理（我的模型没答上来），你看一眼：\n- 这件任务的 1 个对话都停下了（最后一个停在 16 分钟前），没有卡片在等用户，也还没有核对结论：现在没有人在推进$/);
+    assert.match(line.text, /^巡查「整理文档」发现下面的情况，我没能处理（系统模型服务出错），你看一眼：\n- 这件任务的 1 个对话都停下了（最后一个停在 16 分钟前），没有卡片在等用户，也还没有核对结论：现在没有人在推进$/);
     const asked = r.llm.requests.length;
     time.forward(PATROL_EVERY_MS);
     await look(lead);

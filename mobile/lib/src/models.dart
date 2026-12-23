@@ -494,7 +494,7 @@ class LeadItem {
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.permissionId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
-    this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '', this.alert = '',
+    this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '', this.threadRole = '', this.alert = '', this.failed = false,
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery, this.ui,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
@@ -505,7 +505,7 @@ class LeadItem {
           label: _text(row['label']), turnId: _text(row['turnId']),
         )).toList(),
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
-        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']), alert: _text(json['alert']),
+        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']), threadRole: _text(json['threadRole']), alert: _text(json['alert']), failed: json['failed'] == true,
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, steering: json['steering'] == true, withdrawn: json['withdrawn'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
@@ -554,6 +554,8 @@ class LeadItem {
   /// (A closed card.) It stood for an operation that then did not run (nobody answered in time, or it was refused away from the
   /// card): the backend's words for it. The one kind of closed card the main thread keeps.
   final String alert;
+  /// (`note`.) This line is a failure: shown as an alert, with the reason in [text].
+  final bool failed;
   /// `did`, on lines an older version wrote: what the user said instead of 领航's words there (改口; '' when not taken back), shown as history.
   final String amended;
   /// `ask`: 按建议办 means an answer this card takes, so it may be answered with the others at once ([BackendClient.leadFollow]).

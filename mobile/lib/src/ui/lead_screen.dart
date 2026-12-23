@@ -166,7 +166,7 @@ class LeadScreen extends StatelessWidget {
   final ValueChanged<Destination>? select;
   /// What the workspace shows beside 领航: the rail page, the board and the context list. `settled` is false
   /// until the first request for the board has an answer (a board, a failure, or no 领航 on this backend).
-  final void Function(Destination active, LeadBoard? board, Widget? contextList, bool settled)? onWorkspace;
+  final void Function(Destination active, LeadBoard? board, Widget? contextList, bool settled, ValueChanged<Destination> navigate)? onWorkspace;
   final Widget Function(Destination active, LeadBoard? board, String channel, ValueChanged<Destination> select, ValueChanged<String> openChannel)? drawerBuilder;
   final Duration wait;
   final AttachmentSource attachmentSource;
@@ -283,16 +283,57 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                 ),
               ),
             );
+        final glassOverlay = !dockSidebar(ctx) && iosGlass(ctx);
+        final listView = ListView(
+          primary: false,
+          padding: EdgeInsets.symmetric(vertical: glassOverlay ? 10 : 8),
+          children: [
+            row(CupertinoIcons.sparkles, '全部频道', selected: _channel.isEmpty, count: board.tasks.length, onTap: () => _navigate('对话', channel: '')),
+            for (final c in channels)
+              row(c.automatic ? CupertinoIcons.folder : CupertinoIcons.number, c.name, selected: _channel == c.id,
+                count: board.tasks.where((t) => t.channel == c.id).length,
+                onTap: () => _navigate('对话', channel: c.id)),
+            if (pendingTasks.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 14, 6),
+                child: Text('待你拍板 · ${pendingTasks.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: p.amber)),
+              ),
+              for (final t in pendingTasks)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      if (!WorkspaceLayout.chosenIn(ctx)) return;
+                      _showTask(t.id);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: p.amber, shape: BoxShape.circle)),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.text))),
+                        ]),
+                        Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
+                          child: Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
+                      ]),
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        );
         return Material(
-          color: listPaneColor(ctx),
-          shape: Border(right: BorderSide(color: p.line, width: .5)),
+          color: glassOverlay ? Colors.transparent : listPaneColor(ctx),
+          shape: glassOverlay ? const RoundedRectangleBorder() : Border(right: BorderSide(color: p.line, width: .5)),
           child: SafeArea(
             right: false,
             child: Column(children: [
               Container(
                 height: kToolbarHeight,
                 padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 14), right: 6),
-                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                decoration: glassOverlay ? null : BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                 child: Row(children: [
                   Expanded(child: Text('领航频道', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '管理频道', icon: Icon(CupertinoIcons.slider_horizontal_3, size: 18, color: p.text2), onPressed: () {
@@ -301,46 +342,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                   }),
                 ]),
               ),
-              Expanded(child: ListView(
-                primary: false,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                children: [
-                  row(CupertinoIcons.sparkles, '全部频道', selected: _channel.isEmpty, count: board.tasks.length, onTap: () => _navigate('对话', channel: '')),
-                  for (final c in channels)
-                    row(c.automatic ? CupertinoIcons.folder : CupertinoIcons.number, c.name, selected: _channel == c.id,
-                      count: board.tasks.where((t) => t.channel == c.id).length,
-                      onTap: () => _navigate('对话', channel: c.id)),
-                  if (pendingTasks.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 14, 6),
-                      child: Text('待你拍板 · ${pendingTasks.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: p.amber)),
-                    ),
-                    for (final t in pendingTasks)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            if (!WorkspaceLayout.chosenIn(ctx)) return;
-                            _showTask(t.id);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Row(children: [
-                                Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: p.amber, shape: BoxShape.circle)),
-                                const SizedBox(width: 6),
-                                Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.text))),
-                              ]),
-                              Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
-                                child: Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
-                            ]),
-                          ),
-                        ),
-                      ),
-                  ],
-                ],
-              )),
+              Expanded(child: glassOverlay ? _glassSidebarFeather(listView) : listView),
             ]),
           ),
         );
@@ -362,16 +364,65 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           'done' => p.green,
           _ => p.text3,
         };
+        final glassOverlay = !dockSidebar(ctx) && iosGlass(ctx);
+        final listView = ListView(
+          primary: false,
+          padding: EdgeInsets.symmetric(vertical: glassOverlay ? 10 : 6),
+          children: [
+            for (final (status, label) in order) ...[
+              if (tasks.where((t) => (t.needsDecision ? 'wait' : t.status) == status).toList() case final group when group.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 14, 4),
+                  child: Text('$label · ${group.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700,
+                    color: status == 'wait' ? p.amber : status == 'run' ? p.accent : p.text3)),
+                ),
+                for (final t in group)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                    child: Material(
+                      color: t.id == activeId ? p.surface : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          if (!WorkspaceLayout.chosenIn(ctx)) return;
+                          setState(() => _selectedTask = t.id);
+                          _panel.currentState?.selectTask(t.id);
+                          _updateSidebar();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dotColor(t.needsDecision ? 'wait' : t.status), shape: BoxShape.circle)),
+                              const SizedBox(width: 6),
+                              Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 13.5, fontWeight: t.id == activeId ? FontWeight.w600 : FontWeight.w500, color: p.text))),
+                            ]),
+                            Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
+                              child: Text([
+                                if (board.channel(t.channel) case final ch?) '# ${ch.name}',
+                                if (t.updated != null) relativeTime(t.updated!),
+                              ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        );
         return Material(
-          color: listPaneColor(ctx),
-          shape: Border(right: BorderSide(color: p.line, width: .5)),
+          color: glassOverlay ? Colors.transparent : listPaneColor(ctx),
+          shape: glassOverlay ? const RoundedRectangleBorder() : Border(right: BorderSide(color: p.line, width: .5)),
           child: SafeArea(
             right: false,
             child: Column(children: [
               Container(
                 height: kToolbarHeight,
                 padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 14), right: 6),
-                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                decoration: glassOverlay ? null : BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                 child: Row(children: [
                   Expanded(child: Text('任务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: p.text))),
                   IconButton(tooltip: '定时任务', icon: Icon(CupertinoIcons.clock, size: 19, color: p.text2), onPressed: () {
@@ -382,54 +433,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
               ),
               Expanded(child: tasks.isEmpty
                   ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('暂无任务', style: TextStyle(color: p.text3, fontSize: 13))))
-                  : ListView(
-                      primary: false,
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      children: [
-                        for (final (status, label) in order) ...[
-                          if (tasks.where((t) => (t.needsDecision ? 'wait' : t.status) == status).toList() case final group when group.isNotEmpty) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 10, 14, 4),
-                              child: Text('$label · ${group.length}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700,
-                                color: status == 'wait' ? p.amber : status == 'run' ? p.accent : p.text3)),
-                            ),
-                            for (final t in group)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                                child: Material(
-                                  color: t.id == activeId ? p.surface : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: () {
-                                      if (!WorkspaceLayout.chosenIn(ctx)) return;
-                                      setState(() => _selectedTask = t.id);
-                                      _panel.currentState?.selectTask(t.id);
-                                      _updateSidebar();
-                                    },
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                        Row(children: [
-                                          Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dotColor(t.needsDecision ? 'wait' : t.status), shape: BoxShape.circle)),
-                                          const SizedBox(width: 6),
-                                          Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 13.5, fontWeight: t.id == activeId ? FontWeight.w600 : FontWeight.w500, color: p.text))),
-                                        ]),
-                                        Padding(padding: const EdgeInsets.only(left: 12.5, top: 2),
-                                          child: Text([
-                                            if (board.channel(t.channel) case final ch?) '# ${ch.name}',
-                                            if (t.updated != null) relativeTime(t.updated!),
-                                          ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.text3))),
-                                      ]),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ],
-                      ],
-                    )),
+                  : (glassOverlay ? _glassSidebarFeather(listView) : listView)),
             ]),
           ),
         );
@@ -437,8 +441,24 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _glassSidebarFeather(Widget child) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (rect) {
+      final h = rect.height > 0 ? rect.height : 1.0;
+      final topStop = (16 / h).clamp(0.0, 0.12);
+      final bottomStop = (1 - 22 / h).clamp(0.85, 1.0);
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: const [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
+        stops: [0.0, topStop, bottomStop, 1.0],
+      ).createShader(rect);
+    },
+    child: child,
+  );
+
   void _updateSidebar() => widget.screen.onWorkspace
-      ?.call(_activeDestination, lead.view?.board, _contextList(), lead.loaded || lead.error != null);
+      ?.call(_activeDestination, lead.view?.board, _contextList(), lead.loaded || lead.error != null, _select);
 
   void _select(Destination page) {
     switch (page) {
@@ -679,9 +699,24 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     }
   }
 
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = PhoneNavigation.of(context)?.leadVisible ?? true;
+    if (visible == _visible) return;
+    _visible = visible;
+    if (!visible) {
+      lead.stop();
+    } else if (!_chatOpen && WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
+      lead.start();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_chatOpen) {
+    if (state == AppLifecycleState.resumed && !_chatOpen && _visible) {
       lead.start();
     } else if (state == AppLifecycleState.paused) {
       lead.stop();
@@ -763,7 +798,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
               if (mounted) showMessage(context, error.message);
             }
           }
-          if (mounted) lead.start();
+          if (mounted && _visible) lead.start();
         });
   }
 
@@ -1347,16 +1382,87 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     return ListenableBuilder(listenable: lead, builder: (context, _) {
       final view = lead.view;
       final board=view?.board;
+      final selectedTask = board != null && _tab == '任务'
+          ? board.tasks.where((t) => t.id == _selectedTask).firstOrNull
+          : null;
+      final phoneTasks = !hasRail(context) && board != null && _tab == '任务' && selectedTask == null;
+      final phoneTaskDetail = !hasRail(context) && selectedTask != null;
+      final phoneChannelDetail = !hasRail(context) && board != null && _tab == '频道' && _channel.isNotEmpty;
+      final ios = iosGlass(context);
+      final phoneGlass = !hasRail(context) && ios;
       return WorkspaceScaffold(
+        extendBodyBehindAppBar: phoneTasks && ios,
+        scrollUnderTabs: phoneTasks,
+        hideTabs: phoneTaskDetail || phoneChannelDetail,
+        backgroundColor: (phoneTasks || phoneGlass) ? phoneCanvas(context) : null,
         drawer: board == null ? null : Theme(data: widget.app, child: _sidebar),
-        appBar: (rail) => AppBar(
+        appBar: (rail) {
+          if (phoneTaskDetail && ios) {
+            return AppBar(
+              automaticallyImplyLeading: false,
+              leadingWidth: 62,
+              leading: iosBackButton(
+                context,
+                tooltip: '返回列表',
+                onPressed: () => _panel.currentState?.closeDetail(),
+              ),
+              centerTitle: true,
+              titleSpacing: 4,
+              backgroundColor: phoneCanvas(context),
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              title: Text(
+                board?.channel(selectedTask.channel)?.name ?? '任务详情',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: palette.text),
+              ),
+              actions: [
+                phoneBarGroup(
+                  context,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: selectedTask.pinned ? '取消置顶' : '置顶',
+                        onPressed: () => _panel.currentState?.togglePin(selectedTask),
+                        icon: Icon(selectedTask.pinned ? CupertinoIcons.pin_fill : CupertinoIcons.pin, size: 19),
+                      ),
+                      Builder(
+                        builder: (btnCtx) => IconButton(
+                          tooltip: '手工操作',
+                          onPressed: () => _panel.currentState?.openOptions(selectedTask, btnCtx),
+                          icon: const Icon(CupertinoIcons.ellipsis),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ],
+            );
+          }
+          return AppBar(
           automaticallyImplyLeading: !rail,
-          leading: rail ? const RailLeading() : board == null ? null : const SidebarButton(),
-          titleSpacing: 0,
-          flexibleSpace: !rail && iosGlass(context) ? glassBar : null,
-          backgroundColor: !rail && iosGlass(context) ? Colors.transparent : null,
+          leadingWidth: phoneGlass ? 62 : null,
+          leading: rail ? const RailLeading() : board == null ? null
+              : phoneChannelDetail && ios
+              ? iosBackButton(context, tooltip: '返回频道', onPressed: () => _navigate('频道', channel: ''))
+              : phoneGlass ? phoneBarGroup(context, const SidebarButton()) : const SidebarButton(),
+          titleSpacing: phoneGlass ? 4 : 0,
+          centerTitle: phoneGlass && !phoneTasks && _tab == '频道',
+          flexibleSpace: phoneTasks && ios ? const PhoneTopVeil() : null,
+          backgroundColor: phoneTasks
+              ? (ios ? Colors.transparent : phoneCanvas(context))
+              : phoneGlass ? phoneCanvas(context) : null,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
           shape: rail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
-          title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          title: phoneTasks ? (view!.enabled ? null : const Text('已停')) :
+            phoneChannelDetail && ios
+            ? Text(board.channel(_channel)?.name ?? '频道', maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: palette.text))
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children:[
               // Where the bar is tight (a narrow phone with large text) the channel it shows has the room, not the page's name
               // (both do not fit beside its buttons; the page is named in the sidebar and the tab bar).
@@ -1378,7 +1484,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           ]),
           actions: [
             if (view != null) ...[
-              if (board != null)
+              if (board != null && !phoneTasks && !phoneChannelDetail)
                 // What waits for the user: a quiet icon when nothing does; plain ● 等你 N (ember dot + ink words + ember count, no fill) when something does.
                 view.countIn(_channel) > 0
                     ? () {
@@ -1398,23 +1504,100 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
                                 ]), key: const ValueKey('leadInboxCount'), style: TextStyle(color: palette.text, fontSize: 13.5, fontWeight: FontWeight.w600)),
                               ]))))))));
                       }()
-                    : IconButton(key: const ValueKey('leadInbox'), tooltip: '待办 0', onPressed: () => _openPanel(), icon: const Icon(Icons.inbox_outlined)),
+                    : IconButton(key: const ValueKey('leadInbox'), tooltip: '待办 0', onPressed: () => _openPanel(), icon: Icon(ios ? CupertinoIcons.tray : Icons.inbox_outlined)),
               if (board == null) ...[
                 _waitButton(palette, view.waitingConversations.length),
                 _runButton(palette, view.watching.where((item) => item.status == 'running').length),
-              ] else if (_tab=='对话')
+              ] else if (_tab=='对话' && !phoneGlass)
                 IconButton(tooltip:'处理记录',icon:const Icon(Icons.history_rounded),onPressed:_openLedger)
-              else if (_tab=='任务' && !dockSidebar(context))
+              else if (_tab=='任务' && !dockSidebar(context) && !phoneTasks)
                 IconButton(tooltip:'定时任务',icon:const Icon(Icons.alarm),onPressed:()=>_select(Destination.schedules)),
-              IconButton(key: const ValueKey('leadMore'), tooltip: '模型和规矩', onPressed: () => _rules(view), icon: Icon(Icons.more_horiz, color: palette.text2)),
-              const SizedBox(width: 4),
+              if (phoneTasks) ...[
+                phoneBarGroup(context, Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(tooltip: '搜索任务', icon: Icon(ios ? CupertinoIcons.search : Icons.search_rounded),
+                    onPressed: () => _panel.currentState?.toggleSearch()),
+                  if (ios)
+                    Builder(
+                      builder: (btnCtx) => IconButton(
+                        tooltip: '任务选项',
+                        onPressed: () async {
+                          final value = await showGlassMenu<String>(
+                            context: btnCtx,
+                            items: [
+                              GlassMenuItem(
+                                value: 'inbox',
+                                label: '待办 ${view.countIn(_channel)}',
+                                icon: CupertinoIcons.tray,
+                                accent: view.countIn(_channel) > 0,
+                              ),
+                              const GlassMenuItem(value: 'schedule', label: '定时任务', icon: CupertinoIcons.alarm),
+                              const GlassMenuItem(value: 'rules', label: '模型和规矩', icon: CupertinoIcons.slider_horizontal_3),
+                            ],
+                          );
+                          if (!mounted || value == null) return;
+                          switch (value) {
+                            case 'inbox': _openPanel();
+                            case 'schedule': _select(Destination.schedules);
+                            case 'rules': _rules(view);
+                          }
+                        },
+                        icon: Badge(
+                          isLabelVisible: view.countIn(_channel) > 0,
+                          backgroundColor: context.soft.ember,
+                          child: const Icon(CupertinoIcons.ellipsis),
+                        ),
+                      ),
+                    )
+                  else
+                    PopupMenuButton<String>(
+                      tooltip: '任务选项',
+                      icon: Badge(isLabelVisible: view.countIn(_channel) > 0,
+                        backgroundColor: context.soft.ember, child: const Icon(Icons.more_vert)),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'inbox': _openPanel();
+                          case 'schedule': _select(Destination.schedules);
+                          case 'rules': _rules(view);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'inbox', child: Text('待办 ${view.countIn(_channel)}')),
+                        const PopupMenuItem(value: 'schedule', child: Text('定时任务')),
+                        const PopupMenuItem(value: 'rules', child: Text('模型和规矩')),
+                      ],
+                    ),
+                ])),
+                const SizedBox(width: 12),
+              ] else if (phoneGlass) ...[
+                phoneBarGroup(
+                  context,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_tab == '对话')
+                        IconButton(tooltip: '处理记录', icon: const Icon(CupertinoIcons.clock), onPressed: _openLedger),
+                      IconButton(
+                        key: const ValueKey('leadMore'),
+                        tooltip: '模型和规矩',
+                        onPressed: () => _rules(view),
+                        icon: const Icon(CupertinoIcons.ellipsis),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ] else ...[
+                IconButton(key: const ValueKey('leadMore'), tooltip: '模型和规矩', onPressed: () => _rules(view), icon: Icon(Icons.more_horiz, color: palette.text2)),
+                const SizedBox(width: 4),
+              ],
             ],
           ],
-        ),
+        );
+        },
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
           key: _panel, feed: lead, channel: _channel, tab: _tab, initialTask: _selectedTask, open: openConversation, decide: _openPanel,
           onSelectTask: (id) {
-            _selectedTask = id;
+            setState(() => _selectedTask = id);
             _updateSidebar();
           },
           onChannel:(id)=>_navigate(_tab,channel:id),
@@ -1986,11 +2169,17 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _reply(item, cards: cards, showTask: showTask),
+      'note' when item.failed && item.partial.isNotEmpty => _LeadMark(key: key, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Answer(text: item.partial, onConversation: openConversation),
+          _FailNote(item: item),
+        ])),
       'note' when item.partial.isNotEmpty => _LeadMark(key: key, child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Answer(text: item.partial, onConversation: openConversation),
           Text(item.text, style: TextStyle(color: context.palette.text2, fontSize: 13)),
         ])),
+      'note' when item.failed => _FailNote(key: key, item: item),
       'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
           Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
           if (_stamp(item.at) case final time?) _Time(time),
@@ -3110,6 +3299,25 @@ class _QuietLine extends StatelessWidget {
         _link(context, '打开对话', onOpen),
       ]),
     ]);
+  }
+}
+
+/// A run that failed (`note` with `failed`): the backend's reason, as an alert that is never folded.
+class _FailNote extends StatelessWidget {
+  const _FailNote({super.key, required this.item});
+  final LeadItem item;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Semantics(container: true, child: Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      decoration: BoxDecoration(color: palette.red.withValues(alpha: .1), borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(top: 2, right: 8), child: Icon(Icons.warning_amber_rounded, size: 16, color: palette.red)),
+        Expanded(child: Text(item.text, style: TextStyle(color: palette.text, fontSize: 13.5, height: 1.4))),
+        if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(left: 2, top: 1), child: _Time(time)),
+      ]),
+    )));
   }
 }
 

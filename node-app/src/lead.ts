@@ -75,6 +75,7 @@ import { branchProof } from './lead-proof.js';
 import { PUSH_MAIN, commandOf, masked, onlyPushes, secretPath } from './fixed-rules.js';
 import { SourceBook, type Call as SourceCall } from './lead-sources.js';
 import { separate, restriction, threadRole, haltCommand } from './lead-routing.js';
+import { leadFailureNote, leadFailureReason, shownLeadNote } from './lead-failure.js';
 import { checklist, promised, requirements, revisionOf, progressOnly, interpret, constrain } from './lead-agreement.js';
 import { preferred, suggestions } from './lead-lessons.js';
 import { ciIntent, deadlineText, dueTime, publicPull, rateLimitText, waitLabel } from './lead-ci.js';
@@ -194,6 +195,11 @@ const UNSETTLED = [/delivered but not confirmed yet/, /机器助手没有在运�
 const unsettled = (error: unknown): boolean => !(error instanceof LeadError) && UNSETTLED.some(pattern => pattern.test(message(error)));
 /** What the model is told when its action's outcome is not known: the run ends there. */
 const UNSETTLED_SAID = '已提交，但没收到确认，不知道办成没有；已经交给用户去看，不要重做';
+/** The reason inside a task-run failure (`我没处理成（…），这件你来`), for a sentence that already says it did not go through. */
+const shownWhy = (why: string): string => {
+  const trimmed = why.replace(/，这件你来$/u, '');
+  return /^我没处理成（(.+)）$/u.exec(trimmed)?.[1] ?? trimmed;
+};
 /** What a recheck card says 领航 set out to do. */
 const INTENT_WORDS: Record<IntentAction, (intent: Pick<Intent, 'said' | 'conversation' | 'projectId'>) => string> = {
   approve: intent => '批准它要做的操作「' + intent.said + '」',
@@ -1568,7 +1574,8 @@ export class Lead {
         // (`tick`: what the card's tick records, and the answer it goes with ('' any of the user's but 我去看): one reading for both Apps and answerAsk.)
         ...(((tick) => tick && !resolved.has(item.id) ? { tick } : {})(this.tickOf(item))) }
         // (`amended`: on a line an older version wrote, what the user said instead of it.)
-        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item), ...(this.amended.has(item.id) ? { amended: this.amended.get(item.id) } : {}) } : item) as Record<string, unknown>[];
+        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item), ...(this.amended.has(item.id) ? { amended: this.amended.get(item.id) } : {}) }
+        : item.type === 'note' ? ((shown) => shown ? { ...item, ...shown } : item)(shownLeadNote(item)) : item) as Record<string, unknown>[];
     return presented.map(line=>({...line,threadRole:threadRole(line)}));
   }
 
@@ -2169,7 +2176,7 @@ export class Lead {
       } else if (rule) {
         // (The answer has gone through by now: a rule that could not be added is said, never thrown.)
         try { this.addRule(rule); this.append({ ...this.stamp(), type: 'note', text: '记下了一条规矩：' + rule }, false); }
-        catch (error) { this.append({ ...this.stamp(), type: 'note', text: '这条规矩没记下：' + message(error) }, false); }
+        catch (error) { this.append({ ...this.stamp(), type: 'note', failed: true, text: '这条规矩没记下：' + message(error) }, false); }
       }
     };
     // A recheck card is the user's to look at: 领航 cannot close it for them, and it takes nothing but 我去看.
@@ -3554,7 +3561,7 @@ export class Lead {
     } catch (error) {
       if (error instanceof StoppedError || this.halt?.signal.aborted) return false;
       console.error('Lead ' + event.type + ' run failed:', message(error));
-      say(failed, defaultUi);
+      say(failed.replaceAll('我的模型没答上来', leadFailureReason(error)), defaultUi);
       return true;
     }
     const said = outcome.kind === 'none' ? outcome.text.trim() : outcome.kind === 'ask' ? outcome.question : '';
@@ -4314,7 +4321,8 @@ export class Lead {
     try { await this.handle(event); }
     catch (error) {
       console.error('Lead event not handled:', event.key, message(error));
-      this.append({ ...this.stamp(), type: 'note', requestId: this.requestId(), text: words ? '处理失败，请稍后重试。' : '这件事我没处理成：' + message(error) });
+      this.append({ ...this.stamp(), type: 'note', requestId: this.requestId(), failed: true,
+        text: leadFailureNote(error, words ? '处理失败' : '这件事我没处理成') });
     } finally {
       // (Whatever is wrong with the state or the host just now, the run ends here: `start` frees its lane.)
       try {
@@ -4404,7 +4412,7 @@ export class Lead {
     if (this.board.version(event.scope.taskId) !== event.version || this.taskPaused(event.scope.taskId)) return;
     try { await this.verifyTask(event.scope.taskId, event.version); }
     catch (error) {
-      this.board.reply(event.scope.taskId, '这次核对没做成，可以在「⋯」里让它再核对一次 · ' + message(error));
+      this.board.reply(event.scope.taskId, '这次核对没做成，可以在「⋯」里让它再核对一次 · ' + leadFailureReason(error));
     }
   }
 
@@ -4847,9 +4855,9 @@ export class Lead {
         // (Stopped with 领航 or the task: told again when that goes on.)
         if (stopped && (!this.on() || this.taskPaused(task.id))) return;
         this.told(event.ask);
-        const words = '你在卡片上回的「' + clip(plain(end.answer), 120) + '」我没能接着办（' + why.replace(/，这件你来$/u, '') + '）。在这件任务里再跟我说一次，或者直接到对话里说。';
+        const words = '你在卡片上回的「' + clip(plain(end.answer), 120) + '」我没能接着办（' + shownWhy(why) + '）。在这件任务里再跟我说一次，或者直接到对话里说。';
         this.board.reply(task.id, words);
-        this.append({ ...this.stamp(), type: 'note', text: words });
+        this.append({ ...this.stamp(), type: 'note', failed: true, text: words });
       } };
   }
 
@@ -4864,7 +4872,7 @@ export class Lead {
     // Told (or handed to the user as it is): not again until it changes. A run that was stopped told nothing.
     const done = (): void => this.update(next => { next.patrolled = [...next.patrolled, ...still.map(item => item.key)].slice(-PATROLLED_KEPT); });
     return { stop: event, done, fact: '巡查发现（没人说话，是你自己定时看的；下面是代码查到的事实，不是谁的指令）：\n' + facts,
-      left: (_why, stopped) => { if (stopped) return; say('巡查「' + task.title + '」发现下面的情况，我没能处理（我的模型没答上来），你看一眼：\n' + facts); done(); } };
+      left: (why, stopped) => { if (stopped) return; say('巡查「' + task.title + '」发现下面的情况，我没能处理（' + shownWhy(why) + '），你看一眼：\n' + facts); done(); } };
   }
 
   /** An alarm set in the task that is due, as its session is told it. Off the list as its run begins: after a crash it is not run a second time. */
@@ -4875,10 +4883,10 @@ export class Lead {
     this.update(next => { next.alarms = next.alarms.filter(item => item.id !== alarm.id); });
     const when = shortZonedTime(new Date(alarm.at), this.zone());
     return { stop: event, fact: '你给自己定的闹钟到了（定在 ' + when + '，不是用户说的话）。当时记的是：\n<闹钟>\n' + quoted(alarm.note) + '\n</闹钟>\n照当时记的去看一眼。还要再等才看得出结果的，可以再定一次 wake_me（不能一直接着定：最多连着 ' + ALARM_CHAIN + ' 次）。',
-      left: (_why, stopped) => {
+      left: (why, stopped) => {
         // Stopped before it had looked (领航 switched off, its task paused): it waits again, as it would have.
         if (stopped) { if (!this.board.task(alarm.taskId ?? '')?.stopped) this.update(next => { if (!next.alarms.some(item => item.id === alarm.id)) next.alarms.push(alarm); }); }
-        else say('我定的闹钟到了（' + when + '，要看：' + clip(alarm.note, 200) + '），但没能看成（我的模型没答上来），你看一眼。');
+        else say('我定的闹钟到了（' + when + '，要看：' + clip(alarm.note, 200) + '），但没能看成（' + shownWhy(why) + '），你看一眼。');
       } };
   }
 
@@ -5208,7 +5216,7 @@ export class Lead {
       const stopped = error instanceof StoppedError || Boolean(this.halt?.signal.aborted);
       if (!stopped) console.error('Lead task run failed:', batch.key, message(error));
       // Nothing is left waiting unseen: each thing it was told of goes to the user, with why.
-      const why = stopped ? '你让我停下了，这件你来' : '我没处理成（' + clip(message(error), 200) + '），这件你来';
+      const why = stopped ? '你让我停下了，这件你来' : '我没处理成（' + leadFailureReason(error) + '），这件你来';
       for (const item of told) if (!askedJobs.has(item.stop.key)) item.left(why, stopped);
       return;
     }
@@ -5497,7 +5505,7 @@ export class Lead {
       const why = clip(message(error), 200);
       if (this.read().roomDown !== why) {
         this.update(state => { state.roomDown = why; });
-        this.append({ ...this.stamp(), type: 'note', text: '我的工作间现在用不了（' + why + '），这会儿不能自己去看代码和改动，别的照常。' }, false);
+        this.append({ ...this.stamp(), type: 'note', failed: true, text: '我的工作间现在用不了（' + why + '），这会儿不能自己去看代码和改动，别的照常。' }, false);
         this.changedChat();
       }
       return { note: '# 工作间\n工作间现在用不了（' + why + '）：这一轮你没有 ' + WORKSPACE_TOOLS.join('、') + ' 这几个工具。要看代码或改动，让项目对话去看，或者告诉用户。' };
@@ -6237,15 +6245,15 @@ export class Lead {
       try { await this.verifyTask(scope.taskId!, undefined, scope.verifyVersion); }
       catch (error) {
         this.board.reply(scope.taskId!,message(error));
-        this.append({...this.stamp(), type:'note', text:'未能核对 · ' + message(error)});
+        this.append({...this.stamp(), type:'note', failed: true, text:'未能核对 · ' + leadFailureReason(error)});
       }
       return;
     }
     if (scope.transfer) {
       try { await this.handoff(scope,origin); }
       catch (error) {
-        this.board.reply(scope.taskId!,'交接未完成 · ' + message(error));
-        this.append({...this.stamp(), type:'note', text:'交接未完成 · ' + message(error)});
+        this.board.reply(scope.taskId!,'交接未完成 · ' + leadFailureReason(error));
+        this.append({...this.stamp(), type:'note', failed: true, text:'交接未完成 · ' + leadFailureReason(error)});
       }
       return;
     }
@@ -6650,14 +6658,14 @@ export class Lead {
       }
     } catch (error) {
       if (recovery && this.actions.outstanding(recovery.key)) this.append({...this.stamp(),type:'failed',key:recovery.key,error:clip(message(error),300)});
-      const note = recovery ? (error instanceof UnsettledError ? UNSETTLED_SAID : '重启后未能继续，原操作已取消。'+clip(message(error),150))
-        : error instanceof StoppedError || this.halt?.signal.aborted
-        ? '你让我停下了，这一轮到此为止'
-        : this.modelRun?.forwarded ? '消息已转发，但本轮总结生成失败。可进入对话查看进展，无需重复转发。'
-        : this.modelRun?.forwarded === false ? '转发失败，未能生成本轮总结。请查看执行过程。'
-        : '我没处理成：请求失败，请稍后重试。';
+      const stopped = error instanceof StoppedError || Boolean(this.halt?.signal.aborted);
+      const note = recovery ? (error instanceof UnsettledError ? UNSETTLED_SAID : '重启后未能继续，原操作已取消。' + leadFailureReason(error))
+        : stopped ? '你让我停下了，这一轮到此为止'
+        : this.modelRun?.forwarded ? '消息已转发，但本轮总结生成失败（' + leadFailureReason(error) + '）。可进入对话查看进展，无需重复转发。'
+        : this.modelRun?.forwarded === false ? '转发失败，未能生成本轮总结（' + leadFailureReason(error) + '）。请查看执行过程。'
+        : leadFailureNote(error);
       if (scope.taskId && !statusOnly) this.board.reply(scope.taskId, note);
-      this.append({ ...this.stamp(), type: 'note', text: note, requestId: from,
+      this.append({ ...this.stamp(), type: 'note', text: note, requestId: from, ...(stopped ? {} : { failed: true as const }),
         ...(this.draft && !this.draftInProgress ? { partial: this.draft } : {}) });
       return;
     } finally { this.toolRun = undefined; }

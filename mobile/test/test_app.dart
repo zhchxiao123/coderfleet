@@ -99,6 +99,23 @@ Future<void> workspacePage(WidgetTester tester, String name) async {
     await settle(tester);
   }
   if (name == '对话') return;
+  if (const {'频道', '定时', '项目', '账号', '设置'}.contains(name)) {
+    if (name == '设置' && find.descendant(of: find.byType(WorkspaceDrawer), matching: find.byTooltip('设置')).evaluate().isNotEmpty) {
+      await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.byTooltip('设置')).first);
+      await settle(tester);
+      return;
+    }
+    await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('工作台')).first);
+    await settle(tester);
+    final tool = find.text(name);
+    if (tool.evaluate().isNotEmpty) {
+      await tester.tap(tool.first);
+    } else {
+      await tester.tap(find.byTooltip(name).first);
+    }
+    await settle(tester);
+    return;
+  }
   await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text(name)).first);
   await settle(tester);
 }

@@ -15,6 +15,7 @@ import { message, record, text } from './state.js';
 import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
+import { THINKING_HINT, thinkingRelated } from './lead-failure.js';
 
 /** A tool the model may call: its name, what it is for, and the JSON Schema of its input. */
 export interface ToolSpec { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> }
@@ -380,9 +381,12 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
     if (!last || last.role !== 'assistant') throw new EngineError('模型没有回答');
-    if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason)
-      // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)
-      + (reasons && last.stopReason === 'error' ? '。这个模型要是不支持思考，把领航的思考量调成「关」再试' : ''));
+    if (last.stopReason === 'error' || last.stopReason === 'aborted') {
+      const detail = last.errorMessage || last.stopReason;
+      // (A model that takes no thinking setting refuses the request: said only when the refusal is about that, never on a timeout.)
+      const hint = reasons && last.stopReason === 'error' && thinkingRelated(detail) ? '。' + THINKING_HINT : '';
+      throw new EngineError('请求系统模型失败：' + detail + hint);
+    }
     if (last.stopReason === 'length') throw new EngineError('模型输出未完成（达到长度上限）');
     return { text: written(last), ended: false, usage: usage() };
   } catch (error) {

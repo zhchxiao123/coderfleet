@@ -140,7 +140,8 @@ void main() {
       await tester.tap(find.text('任务详情加成果预览（两端）').first);
       await settle(tester);
       await screenshot(tester, '$out/$name-08-task-accept.png');
-      await tester.ensureVisible(find.byKey(const ValueKey('taskProcess')));
+      await Scrollable.ensureVisible(tester.element(find.byKey(const ValueKey('taskProcess'))), alignment: .5);
+      await settle(tester, 2);
       await tester.tap(find.byKey(const ValueKey('taskProcess')));
       await settle(tester);
       await tester.drag(find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first, const Offset(0, -600));
@@ -151,12 +152,7 @@ void main() {
 
     testWidgets('领航 等你 · 在跑 sheet without a board ($name)', skip: out.isEmpty, (tester) async {
       final b = FakeBackend()..seedLead();
-      tester.view.physicalSize = const Size(1170, 2532);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
-      await pumpApp(tester, b, mode: mode);
-      await tester.tap(find.byTooltip('领航'));
-      await settle(tester);
+      await _open(tester, b, mode);
       await screenshot(tester, '$out/$name-10-old-thread.png');
       await tester.tap(find.byKey(const ValueKey('leadWait')));
       await settle(tester, 4);

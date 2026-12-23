@@ -94,7 +94,7 @@ void main() {
       addTearDown(tester.view.reset);
       final backend = FakeBackend()..seedDemo();
       await pumpApp(tester, backend, mode: mode);
-      await tester.tap(find.byIcon(Icons.search));
+      await tester.tap(find.byTooltip('搜索对话'));
       await settle(tester, 2);
       await tester.enterText(find.byType(TextField), '登录');
       await settle(tester);

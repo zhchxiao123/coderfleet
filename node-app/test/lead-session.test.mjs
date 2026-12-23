@@ -232,7 +232,11 @@ test('思考量 goes only to a model that reasons, in the form that model takes;
   const openai = createServer((request, response) => {
     let raw = '';
     request.on('data', chunk => { raw += chunk; });
-    request.on('end', () => { seen.push(JSON.parse(raw)); response.writeHead(500, { 'content-type': 'application/json' }); response.end('{"error":{"message":"stand-in"}}'); });
+    request.on('end', () => {
+      const body = JSON.parse(raw); seen.push(body);
+      const message = body.model === 'think-fail' ? 'reasoning_effort is not supported' : 'stand-in';
+      response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message } }));
+    });
   });
   await new Promise(resolve => openai.listen(0, '127.0.0.1', resolve));
   try {
@@ -255,10 +259,13 @@ test('思考量 goes only to a model that reasons, in the form that model takes;
     const plain = await viaOpenAI('gpt-4o');
     assert.equal(plain.body.reasoning_effort ?? plain.body.reasoning, undefined);
     assert.doesNotMatch(plain.problem, /思考量/);
-    // One that reasons gets it; when the request is refused, the reason may be the setting, and that is said.
+    // One that reasons gets it; a refusal that is not about thinking is not blamed on the setting.
     const reasoning = await viaOpenAI('never-heard-of');
     assert.equal(reasoning.body.reasoning_effort, 'high');
-    assert.match(reasoning.problem, /这个模型要是不支持思考，把领航的思考量调成「关」再试/);
+    assert.doesNotMatch(reasoning.problem, /思考量/);
+    // A refusal that names the thinking setting still says to turn 思考量 off.
+    const refused = await viaOpenAI('think-fail');
+    assert.match(refused.problem, /这个模型要是不支持思考，把领航的思考量调成「关」再试/);
   } finally { await model.close(); await new Promise(resolve => { openai.closeAllConnections(); openai.close(resolve); }); }
 });
 

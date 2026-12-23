@@ -1464,7 +1464,9 @@
     if (item.type === 'going') return goingRow(item);
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') {
-      const note = h('div.turn-note', item.text, stamp(item.at));
+      const note = item.failed
+        ? h('div.lead-alert.lead-fail', { role: 'alert' }, CF.icon('alert', 15), h('span.a-text', item.text), stamp(item.at))
+        : h('div.turn-note', item.text, stamp(item.at));
       return item.partial ? leadMsg(flow(LEAD,YOU,'→'),words(item.partial),note) : note;
     }
     if (item.type === 'tool') return toolLine(item);

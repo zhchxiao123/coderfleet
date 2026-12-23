@@ -3,6 +3,29 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 
 import { LinkedAddresses, linkedOrder, unanswered } from '../dist/linked-backend.js';
+import { answerOf, readAnswer } from '../dist/backend-call.js';
+
+test('a missing model save reply keeps the HTTP status and never replays the write', async () => {
+  const linked = new LinkedAddresses();
+  for (const [status, body] of [[502, null], [403, '<html>private details</html>'], [200, '{"models":']]) {
+    let writes = 0;
+    const save = () => linked.call('b', ['https://one.example', 'https://two.example'], 'POST', async () => {
+      writes++;
+      return readAnswer(new Response(body, { status }), 'POST');
+    });
+    await assert.rejects(save(), error => {
+      assert.match(error.message, new RegExp('HTTP ' + status));
+      assert.match(error.message, /确认/);
+      assert.doesNotMatch(error.message, /private details|SyntaxError|JSON/);
+      return true;
+    });
+    assert.equal(writes, 1);
+  }
+  assert.deepEqual(await answerOf(() => readAnswer(new Response(null, { status: 502 }))),
+    { ok: false, status: 502, error: '后端返回的内容为空或格式异常（HTTP 502）' });
+  const refused = Response.json({ error: '已经有叫这个名字的模型' }, { status: 400 });
+  await assert.rejects(readAnswer(refused, 'POST'), { message: '已经有叫这个名字的模型' });
+});
 
 // Two test addresses of one backend on loopback: "lan" and "tunnel". Each counts what reached it; `down()` makes it
 // refuse connections (the network it is on is gone), `up()` brings it back on the same port.

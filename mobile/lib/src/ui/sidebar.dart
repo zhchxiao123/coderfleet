@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' show max;
+import 'dart:ui' show ImageFilter;
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
@@ -14,10 +15,19 @@ import '../clock.dart';
 import '../models.dart';
 import '../state.dart';
 import 'glass.dart';
+import 'liquid_lens.dart';
+import 'phone_drawer.dart';
 import 'theme.dart';
 import 'window_controls.dart';
 
+export 'phone_drawer.dart' show SidebarButton;
+
+part 'phone_navigation.dart';
+
 enum Destination {
+  workbench,
+  operations,
+  devices,
   compose,
   history,
   search,
@@ -41,16 +51,24 @@ double dockHeaderLeft(BuildContext context, double normal) => dockSidebar(contex
     ? max(normal, WindowControls.of(context).width - _railWidth)
     : normal;
 
+/// iPadOS portrait (600..899pt) adopts Plan 1: bottom floating 3-tab Liquid Glass
+/// bar + floating 340pt frosted glass drawer; landscape (>=900pt) uses the 54pt rail
+/// and 264pt docked sidebar.
+bool tabletPortraitGlass(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  return iosGlass(context) && width >= 600 && width < 900;
+}
+
 /// Only the available window matters, including when the app shares the screen.
 LayoutClass layoutClassOf(BuildContext context) {
   final width = MediaQuery.sizeOf(context).width;
   if (width >= 900) return LayoutClass.expanded;
-  if (width >= 600) return LayoutClass.medium;
+  if (width >= 600 && !iosGlass(context)) return LayoutClass.medium;
   return LayoutClass.compact;
 }
 
-/// Pure-icon rail appears on tablets (iPad mini portrait 744pt and landscape 1133pt).
-bool hasRail(BuildContext context) => MediaQuery.sizeOf(context).width >= 600;
+/// Pure-icon rail appears on landscape tablets (>=900pt) and non-iOS medium tablets (600..899pt).
+bool hasRail(BuildContext context) => layoutClassOf(context) != LayoutClass.compact;
 
 /// Context list docks side-by-side at >= 900pt (iPad mini landscape 1133pt).
 bool dockSidebar(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
@@ -74,12 +92,20 @@ Future<T?> showAdaptiveSheet<T>({
   double maxWidth = 480,
   double maxHeight = 620,
 }) {
-  if (!hasRail(context)) {
+  if (MediaQuery.sizeOf(context).width < 600) {
+    final ios = iosGlass(context);
+    final tones = PhoneTones.of(context);
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: isScrollControlled,
       useSafeArea: useSafeArea,
       showDragHandle: showDragHandle,
+      backgroundColor: ios ? tones.bar : null,
+      barrierColor: ios ? Colors.black.withValues(alpha: tones.dark ? .48 : .28) : null,
+      shape: ios
+          ? const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(32)))
+          : null,
+      clipBehavior: ios ? Clip.antiAlias : null,
       builder: builder,
     );
   }
@@ -794,12 +820,15 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
               // Nor can assistive technology reach them: the covered page leaves the semantics tree until it closes.
               ExcludeSemantics(
                 excluding: hasOverlay && overlayOpen,
-                child: Focus(
-                  focusNode: _mainPane,
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  descendantsAreTraversable: _takesInput(_Region.main),
-                  child: _region(_Region.main, widget.child),
+                child: NativeGlassScope(
+                  suppressed: hasOverlay && _overlayShown,
+                  child: Focus(
+                    focusNode: _mainPane,
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    descendantsAreTraversable: _takesInput(_Region.main),
+                    child: _region(_Region.main, widget.child),
+                  ),
                 ),
               ),
               if (hasOverlay)
@@ -842,7 +871,10 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                                 child: FractionalTranslation(
                                   key: const ValueKey('context-overlay'),
                                   translation: Offset(shown - 1, 0),
-                                  child: list,
+                                  child: NativeGlassScope(
+                                    suppressed: closed,
+                                    child: list!,
+                                  ),
                                 ),
                               ),
                             ),
@@ -855,19 +887,18 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                   },
                   child: SizedBox(
                     width: 286,
-                    child: Material(
-                      elevation: 14,
-                      shadowColor: Colors.black38,
-                      color: listPaneColor(context),
+                    child: _IpadGlassSidebar(
                       // The top row stays free for the toggle floating above it, on the toolbar's line.
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Container(
                             height: MediaQuery.paddingOf(context).top + kToolbarHeight,
-                            decoration: BoxDecoration(
-                              border: Border(bottom: BorderSide(color: context.palette.line, width: .5)),
-                            ),
+                            decoration: iosGlass(context)
+                                ? null
+                                : BoxDecoration(
+                                    border: Border(bottom: BorderSide(color: context.palette.line, width: .5)),
+                                  ),
                           ),
                           Expanded(
                             child: MediaQuery.removePadding(
@@ -909,6 +940,71 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           ),
         ),
       ],
+    );
+  }
+}
+
+/// iPadOS 26 floating translucent glass sidebar for the portrait 286pt slide-over list.
+class _IpadGlassSidebar extends StatelessWidget {
+  const _IpadGlassSidebar({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ios = iosGlass(context);
+    if (!ios) {
+      return Material(
+        elevation: 14,
+        shadowColor: Colors.black38,
+        color: listPaneColor(context),
+        child: child,
+      );
+    }
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    const corners = BorderRadius.horizontal(right: Radius.circular(24));
+    return ValueListenableBuilder<bool>(
+      valueListenable: reduceTransparency,
+      child: child,
+      builder: (ctx, reduce, content) {
+        final translucent = !reduce && !MediaQuery.highContrastOf(ctx);
+        final surface = translucent
+            ? (dark ? const Color(0xFF1E2027) : Colors.white).withValues(alpha: dark ? .76 : .74)
+            : listPaneColor(ctx);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: corners,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? .36 : .12),
+                blurRadius: 28,
+                offset: const Offset(6, 0),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: corners,
+            child: BackdropFilter(
+              enabled: translucent,
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: corners,
+                  border: Border(
+                    right: BorderSide(
+                      width: 0.75,
+                      color: translucent
+                          ? Colors.white.withValues(alpha: dark ? .16 : .82)
+                          : ctx.palette.line,
+                    ),
+                  ),
+                ),
+                child: Material(type: MaterialType.transparency, child: content),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -998,7 +1094,7 @@ class _SectionFadeState extends State<SectionFade> with SingleTickerProviderStat
     super.didUpdateWidget(oldWidget);
     if (widget.section == oldWidget.section) return;
     final duration = motionOf(context, const Duration(milliseconds: 160));
-    if (!hasRail(context) || duration == Duration.zero) {
+    if (duration == Duration.zero) {
       _controller.value = 1;
     } else {
       _controller.duration = duration;
@@ -1107,24 +1203,40 @@ class _SidebarToggleState extends State<SidebarToggle> {
     // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
     // button stays where it is and can be pressed again mid-way to turn the list back.
     final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
+    final ios = iosGlass(context);
+    final iconWidget = TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),
+      duration: motionOf(context, const Duration(milliseconds: 150)),
+      builder: (context, color, _) => Icon(CupertinoIcons.sidebar_left, size: 20, color: color),
+    );
+    final button = IconButton(
+      focusNode: _focus,
+      tooltip: open ? '收起侧栏' : '打开侧栏',
+      padding: EdgeInsets.zero,
+      icon: ios
+          ? Glass(
+              radius: 19,
+              capsule: true,
+              covered: widget.floating ? false : null,
+              child: SizedBox.square(dimension: 38, child: Center(child: iconWidget)),
+            )
+          : iconWidget,
+      onPressed: () {
+        _layout?._notePress(context);
+        scope.toggle();
+      },
+    );
     // A click on it counts as inside the chat input (as on the desktop): a mouse does not take the input's
     // focus away, so the draft can be typed on at once. Keyboard focus on the button itself is unchanged.
-    return TextFieldTapRegion(child: Listener(onPointerDown: _pressed, child: Semantics(
-      toggled: open,
-      child: IconButton(
-        focusNode: _focus,
-        tooltip: open ? '收起侧栏' : '打开侧栏',
-        icon: TweenAnimationBuilder<Color?>(
-          tween: ColorTween(end: highlighted ? context.palette.accent : context.palette.text),
-          duration: motionOf(context, const Duration(milliseconds: 150)),
-          builder: (context, color, _) => Icon(CupertinoIcons.sidebar_left, size: 21, color: color),
+    return TextFieldTapRegion(
+      child: Listener(
+        onPointerDown: _pressed,
+        child: Semantics(
+          toggled: open,
+          child: ios ? GlassPress(child: button) : button,
         ),
-        onPressed: () {
-          _layout?._notePress(context);
-          scope.toggle();
-        },
       ),
-    )));
+    );
   }
 
   void _pressed(PointerDownEvent event) {
@@ -1143,8 +1255,9 @@ class WorkspaceScaffold extends StatefulWidget {
     this.drawer,
     required this.appBar,
     required this.body,
-    this.onDrawerChanged,
     this.extendBodyBehindAppBar = false,
+    this.scrollUnderTabs = false,
+    this.hideTabs = false,
     this.backgroundColor,
     this.maxWidth = 760,
   });
@@ -1152,8 +1265,11 @@ class WorkspaceScaffold extends StatefulWidget {
   final Widget? drawer;
   final AppBar Function(bool rail) appBar;
   final Widget body;
-  final ValueChanged<bool>? onDrawerChanged;
   final bool extendBodyBehindAppBar;
+  // Lists opt in and add the scaffold's bottom padding after their last row.
+  final bool scrollUnderTabs;
+  /// Detail sub-pages hide the primary bottom navigation bar with the same smooth motion.
+  final bool hideTabs;
   final Color? backgroundColor;
   final double maxWidth;
 
@@ -1177,47 +1293,145 @@ class RailLeading extends StatelessWidget {
   }
 }
 
-class _WorkspaceScaffoldState extends State<WorkspaceScaffold> {
-  final _scaffold = GlobalKey<ScaffoldState>();
+class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTickerProviderStateMixin {
+  // Focus precedes the first IME frame, and a hardware keyboard has no inset.
+  // Only editors on this page count, not text selection or an overlaid route.
+  FocusNode? _editor;
+  bool _keyboard = false;
+  late final _tabsCtrl = AnimationController(
+    vsync: this,
+    value: 1.0,
+    duration: const Duration(milliseconds: 260),
+    reverseDuration: const Duration(milliseconds: 190),
+  );
+  bool _tabsTarget = true;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_focusChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_focusChanged);
+    _tabsCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncTabs(bool show, {required bool still}) {
+    if (still) {
+      _tabsTarget = show;
+      final target = show ? 1.0 : 0.0;
+      if (_tabsCtrl.value != target) _tabsCtrl.value = target;
+      return;
+    }
+    if (show == _tabsTarget) return;
+    _tabsTarget = show;
+    if (show) {
+      unawaited(_tabsCtrl.forward());
+    } else {
+      unawaited(_tabsCtrl.reverse());
+    }
+  }
+
+  void _focusChanged() {
+    final focus = FocusManager.instance.primaryFocus;
+    final editor = focus?.context?.findAncestorStateOfType<EditableTextState>();
+    final next = editor != null && !editor.widget.readOnly &&
+        editor.context.findAncestorStateOfType<_WorkspaceScaffoldState>() == this ? focus : null;
+    if (next != _editor) setState(() => _editor = next);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // Android back can hide the keyboard while leaving the field focused.
+    if (_keyboard && !keyboard && !hasRail(context)) {
+      final node = _editor;
+      if (node != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_keyboard && _editor == node && node.hasFocus) node.unfocus();
+        });
+      }
+    }
+    _keyboard = keyboard;
+  }
 
   @override
   Widget build(BuildContext context) {
     final rail =
         hasRail(context) && context.getInheritedWidgetOfExactType<_SidebarScope>() != null;
-    // Removing an open drawer leaves Scaffold's open flag set. Let it close
-    // first, including its local history entry and the chat feed callback.
-    final closing = rail && _scaffold.currentState?.isDrawerOpen == true;
-    if (closing) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.closeDrawer());
-    }
     final header = WindowAppBar(context, widget.appBar(rail));
-    return Scaffold(
-      key: _scaffold,
-      backgroundColor: widget.backgroundColor,
-      drawer: closing
-          ? const SizedBox.shrink()
-          : rail
-          ? null
-          : widget.drawer,
-      drawerEnableOpenDragGesture: !rail,
-      drawerScrimColor: Colors.black.withValues(alpha: closing ? 0 : .22),
-      onDrawerChanged: (open) {
-        if (closing && !open) setState(() {});
-        widget.onDrawerChanged?.call(open);
-      },
+    final navigation = hasRail(context) ? null : PhoneNavigation.of(context);
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final still = MediaQuery.disableAnimationsOf(context);
+    // Codex-style smooth handoff: hide immediately on editor focus; start gliding
+    // back in as the keyboard descends past the lower 120pt so the composer lands
+    // directly on the rising tab bar with no double-bounce.
+    final showTabs = navigation != null && !widget.hideTabs && _editor == null && inset < 120;
+    _syncTabs(showTabs, still: still);
+    final bottom = navigation == null
+        ? null
+        : AnimatedBuilder(
+            animation: _tabsCtrl,
+            builder: (_, _) {
+              final raw = _tabsCtrl.value;
+              if (raw == 0 && !showTabs) return const SizedBox.shrink();
+              final curve = _tabsTarget
+                  ? const Cubic(0.22, 1.0, 0.36, 1.0)
+                  : Curves.easeOutCubic;
+              final t = still ? (showTabs ? 1.0 : 0.0) : curve.transform(raw);
+              final fade = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+              return IgnorePointer(
+                ignoring: !showTabs,
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: t,
+                    child: Opacity(
+                      opacity: fade,
+                      child: Transform.translate(
+                        offset: Offset(0, (1 - t) * 14),
+                        child: Transform.scale(
+                          scale: 0.94 + 0.06 * t,
+                          child: PhoneTabs(navigation: navigation),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+    final scaffold = Scaffold(
+      backgroundColor: widget.backgroundColor ?? (navigation != null ? phoneCanvas(context) : null),
       extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
+      extendBody: widget.scrollUnderTabs && navigation != null && iosGlass(context),
       appBar: header,
+      bottomNavigationBar: bottom,
       body: Padding(
-        padding: EdgeInsets.symmetric(horizontal: hasRail(context) ? 20 : 0).copyWith(
+        padding: EdgeInsets.symmetric(horizontal: hasRail(context) ? 20 : (tabletPortraitGlass(context) ? 14 : 0)).copyWith(
           top: widget.extendBodyBehindAppBar ? header.drop : 0,
         ),
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
-            child: SizedBox(width: double.infinity, height: double.infinity, child: widget.body),
+            child: SizedBox(width: double.infinity, height: double.infinity,
+              child: Actions(actions: {
+                if (navigation != null) EditableTextTapOutsideIntent: CallbackAction<EditableTextTapOutsideIntent>(
+                  onInvoke: (intent) { intent.focusNode.unfocus(); return null; },
+                ),
+              }, child: widget.body)),
+
           ),
         ),
       ),
+    );
+    return PhoneDrawerHost(
+      drawer: rail ? null : widget.drawer,
+      child: iosGlass(context) ? BackdropGroup(child: scaffold) : scaffold,
     );
   }
 }
@@ -1337,48 +1551,94 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                             button: true,
                             selected: selected,
                             label: label,
-                            child: Material(
-                              color: p.accent.withValues(alpha: .12 * on),
-                              borderRadius: BorderRadius.circular(11),
-                              child: InkWell(
-                                key: key,
-                                borderRadius: BorderRadius.circular(11),
-                                onTap: () => _choose(to),
-                                child: SizedBox(
-                                  width: 40,
-                                  height: 40,
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      Icon(icon, size: 20, color: Color.lerp(p.text2, p.accent, on)),
-                                      if (badge > 0)
-                                        Positioned(
-                                          top: 3,
-                                          right: 3,
-                                          child: Container(
-                                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                                            padding: const EdgeInsets.symmetric(horizontal: 3.5),
-                                            decoration: BoxDecoration(
-                                              color: p.amber,
-                                              borderRadius: BorderRadius.circular(99),
-                                            ),
+                            child: iosGlass(context)
+                                ? GlassPress(
+                                    scale: 0.92,
+                                    child: Material(
+                                      color: p.accent.withValues(alpha: .13 * on),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: InkWell(
+                                        key: key,
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => _choose(to),
+                                        child: SizedBox(
+                                          width: 40,
+                                          height: 40,
+                                          child: Stack(
                                             alignment: Alignment.center,
-                                            child: Text(
-                                              badge > 9 ? '9+' : '$badge',
-                                              style: TextStyle(
-                                                color: dark ? const Color(0xFF141820) : Colors.white,
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                                height: 1.1,
-                                              ),
-                                            ),
+                                            children: [
+                                              Icon(icon, size: 20, color: Color.lerp(p.text2, p.accent, on)),
+                                              if (badge > 0)
+                                                Positioned(
+                                                  top: 3,
+                                                  right: 3,
+                                                  child: Container(
+                                                    constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                                                    decoration: BoxDecoration(
+                                                      color: p.amber,
+                                                      borderRadius: BorderRadius.circular(99),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Text(
+                                                      badge > 9 ? '9+' : '$badge',
+                                                      style: TextStyle(
+                                                        color: dark ? const Color(0xFF141820) : Colors.white,
+                                                        fontSize: 10.5,
+                                                        fontWeight: FontWeight.w700,
+                                                        height: 1.1,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
-                                    ],
+                                      ),
+                                    ),
+                                  )
+                                : Material(
+                                    color: p.accent.withValues(alpha: .12 * on),
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: InkWell(
+                                      key: key,
+                                      borderRadius: BorderRadius.circular(11),
+                                      onTap: () => _choose(to),
+                                      child: SizedBox(
+                                        width: 40,
+                                        height: 40,
+                                        child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            Icon(icon, size: 20, color: Color.lerp(p.text2, p.accent, on)),
+                                            if (badge > 0)
+                                              Positioned(
+                                                top: 3,
+                                                right: 3,
+                                                child: Container(
+                                                  constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                                                  decoration: BoxDecoration(
+                                                    color: p.amber,
+                                                    borderRadius: BorderRadius.circular(99),
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: Text(
+                                                    badge > 9 ? '9+' : '$badge',
+                                                    style: TextStyle(
+                                                      color: dark ? const Color(0xFF141820) : Colors.white,
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      height: 1.1,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                            ),
                           ),
                         ),
                       ],
@@ -1430,6 +1690,26 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
                             railItem(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
                           ],
                         ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Tooltip(
+                    message: dark ? '切换到浅色模式' : '切换到深色模式',
+                    child: GlassPress(
+                      scale: 0.92,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(11),
+                        onTap: () => toggleAppTheme(context),
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            dark ? CupertinoIcons.sun_max : CupertinoIcons.moon,
+                            size: 19,
+                            color: p.text2,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -1532,7 +1812,7 @@ class _LoadMoreSpinnerState extends State<LoadMoreSpinner> {
       );
 }
 
-/// Shared compact timeline row used by both the phone glass drawer and the tablet context list.
+/// Shared compact timeline row used by both the phone drawer and the tablet context list.
 class ConversationTimelineTile extends StatelessWidget {
   const ConversationTimelineTile({
     super.key,
@@ -1555,15 +1835,18 @@ class ConversationTimelineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final dot = item.waits ? p.amber : item.working ? p.accent : null;
-    final statusColor = item.waits ? p.amber : item.working ? p.accent : null;
+    final tones = PhoneTones.of(context);
+    final android = !surfaceSelection && !tones.ios;
+    final running = android ? tones.active : p.accent;
+    final statusColor = item.waits ? p.amber : item.working ? running : null;
+    final radius = BorderRadius.circular(android ? 24 : 11);
     final statusText = (item.waits || item.working) ? item.standing : '';
     final placeText = item.schedule.isEmpty ? place : '$place · ${item.schedule}';
     return Material(
-      color: selected ? (surfaceSelection ? p.surface : p.accent.withValues(alpha: .10)) : Colors.transparent,
-      borderRadius: BorderRadius.circular(11),
+      color: selected ? (surfaceSelection ? p.surface : tones.selection) : Colors.transparent,
+      borderRadius: radius,
       child: InkWell(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: radius,
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1572,8 +1855,8 @@ class ConversationTimelineTile extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  if (dot != null) ...[
-                    Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+                  if (statusColor != null) ...[
+                    Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle)),
                     const SizedBox(width: 7),
                   ],
                   Expanded(
@@ -1582,9 +1865,9 @@ class ConversationTimelineTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontSize: surfaceSelection ? 13.5 : 16,
                         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                        color: selected ? p.accent : p.text,
+                        color: !selected ? p.text : surfaceSelection ? p.accent : android ? tones.onSelection : p.text,
                       ),
                     ),
                   ),
@@ -1604,8 +1887,8 @@ class ConversationTimelineTile extends StatelessWidget {
                     ),
                   ],
                   if (statusText.isNotEmpty && statusColor != null) ...[
-                    Text(statusText, style: TextStyle(fontSize: 11.5, color: statusColor, fontWeight: FontWeight.w600)),
-                    Text(' · ', style: TextStyle(fontSize: 11.5, color: p.text3)),
+                    Text(statusText, style: TextStyle(fontSize: surfaceSelection ? 11.5 : 12, color: statusColor, fontWeight: FontWeight.w600)),
+                    Text(' · ', style: TextStyle(fontSize: surfaceSelection ? 11.5 : 12, color: p.text3)),
                   ],
                   if (item.schedule.isNotEmpty) ...[
                     Icon(Icons.alarm, size: 12, color: p.text3, semanticLabel: '定时开的'),
@@ -1616,7 +1899,7 @@ class ConversationTimelineTile extends StatelessWidget {
                       placeText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: p.text3),
+                      style: TextStyle(fontSize: surfaceSelection ? 11.5 : 12, color: p.text3),
                     ),
                   ),
                   if (onDismiss != null) DismissButton(onPressed: onDismiss!),
@@ -1640,7 +1923,7 @@ class ConversationTimelineTile extends StatelessWidget {
   }
 }
 
-/// Compact phone glass drawer (<600pt): streamlined workspace navigation + live conversation timeline directly below.
+/// Compact phone drawer (<600pt): streamlined workspace navigation + live conversation timeline directly below.
 class WorkspaceDrawer extends StatefulWidget {
   const WorkspaceDrawer({
     super.key,
@@ -1739,10 +2022,17 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
     final data = board, feed = widget.feed;
     final active = widget.active;
     final p = context.palette;
+    final ios = iosGlass(context);
     final manage = feed.client.canManage;
+    final tones = PhoneTones.of(context);
     void go(Destination to) {
+      final navigation = PhoneNavigation.of(context);
       Navigator.pop(context);
-      widget.select(to);
+      if (to == Destination.workbench && navigation != null) {
+        navigation.select(to);
+      } else {
+        widget.select(to);
+      }
     }
 
     final pending = data?.tasks.where((t) => t.needsDecision || t.status == 'wait').length ?? 0;
@@ -1753,17 +2043,17 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       minLeadingWidth: 24,
       horizontalTitleGap: 12,
-      minTileHeight: 42,
+      minTileHeight: 54,
       selected: !selectedPin && active == to,
-      selectedColor: p.accent,
-      selectedTileColor: p.accent.withValues(alpha: .10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      leading: SizedBox(width: 24, child: Icon(icon, size: 20)),
+      selectedColor: p.text,
+      selectedTileColor: tones.selection,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ios ? 12 : 25)),
+      leading: SizedBox(width: 24, child: Icon(icon, size: 24, color: p.text)),
       title: Text(
         name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
+        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: p.text),
       ),
       trailing: to == Destination.tasks && pending > 0
           ? Badge(backgroundColor: p.amber.withValues(alpha: .15), textColor: p.amber, label: Text('$pending'))
@@ -1771,105 +2061,46 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
       onTap: () => go(to),
     );
 
-    Widget managePill(IconData icon, String name, Destination to) {
-      final selected = active == to;
-      return Expanded(
-        child: Material(
-          color: selected ? p.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(9),
-            onTap: () => go(to),
-            child: SizedBox(
-              height: 36,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 15, color: selected ? p.accent : p.text2),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                        color: selected ? p.accent : p.text2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     final content = SafeArea(
       child: ListenableBuilder(
         listenable: feed,
         builder: (context, _) {
-          final offline = feed.loaded && feed.error != null;
-          final scoped = _projectScope.isEmpty
-              ? feed.conversations
-              : feed.conversations.where((c) => c.projectId == _projectScope).toList();
           final scopeName = _projectScope.isEmpty ? '全部项目' : (feed.project(_projectScope)?.name ?? _projectScope);
           final now = currentTime();
-          final sectionCounts = <String, int>{};
-          for (final item in scoped) {
-            final sec = conversationDateSection(item, now);
-            sectionCounts[sec] = (sectionCounts[sec] ?? 0) + 1;
+          // A running thread can be interleaved with today's completed threads.
+          // Group once per heading, preserving server order inside each group.
+          final sections = <String, List<Conversation>>{'等你回': [], '在跑': []};
+          for (final item in feed.conversations) {
+            if (_projectScope.isNotEmpty && item.projectId != _projectScope) continue;
+            (sections[conversationDateSection(item, now)] ??= []).add(item);
           }
+          final scoped = sections.values.expand((items) => items).toList();
+          final running = ios ? p.accent : tones.active;
 
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Column(
+          final headerBar = Padding(
+            padding: EdgeInsets.only(
+              top: 10,
+              bottom: 8,
+              left: max(0, WindowControls.of(context).width - MediaQuery.paddingOf(context).left - 4),
+            ),
+            child: Row(
               children: [
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: 4,
-                    bottom: 4,
-                    left: max(0, WindowControls.of(context).width - MediaQuery.paddingOf(context).left - 4),
-                  ),
-                  child: Row(
-                    children: [
-                      const SidebarButton(close: true),
-                      const SizedBox(width: 4),
-                      const Expanded(
-                        child: Text(
-                          'CoderFleet',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '搜索对话',
-                        onPressed: () => go(Destination.search),
-                        icon: Icon(iosGlass(context) ? CupertinoIcons.search : Icons.search),
-                      ),
-                      IconButton(
-                        tooltip: '新对话',
-                        onPressed: () {
-                          Navigator.pop(context);
-                          if (widget.onCompose != null) {
-                            widget.onCompose!();
-                          } else {
-                            widget.select(Destination.compose);
-                          }
-                        },
-                        icon: const Icon(CupertinoIcons.square_pencil),
-                      ),
-                    ],
+                const SizedBox(width: 14),
+                Flexible(
+                  child: Text(
+                    'CoderFleet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: p.text),
                   ),
                 ),
-                Expanded(
-                  child: ListView.builder(
-                    primary: false,
-                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
-                    itemCount: 1 +
+              ],
+            ),
+          );
+          final listView = ListView.builder(
+            primary: false,
+            padding: ios ? const EdgeInsets.fromLTRB(6, 52, 6, 78) : const EdgeInsets.fromLTRB(6, 0, 6, 12),
+            itemCount: 1 +
                         (!feed.loaded || (scoped.isEmpty && !feed.hasMore)
                             ? 1
                             : scoped.length + (feed.hasMore ? 1 : 0)) +
@@ -1879,23 +2110,9 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            link(CupertinoIcons.sparkles, '领航', Destination.lead),
-                            link(CupertinoIcons.checkmark_square, '任务', Destination.tasks),
-                            link(CupertinoIcons.number, '频道', Destination.channels),
-                            link(CupertinoIcons.clock, '定时', Destination.schedules),
-                            if (manage)
-                              Container(
-                                margin: const EdgeInsets.only(top: 6),
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(color: p.fill, borderRadius: BorderRadius.circular(12)),
-                                child: Row(
-                                  children: [
-                                    managePill(CupertinoIcons.cube, '项目', Destination.projects),
-                                    managePill(CupertinoIcons.person_2, '账号', Destination.accounts),
-                                    managePill(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
-                                  ],
-                                ),
-                              ),
+                            link(ios ? CupertinoIcons.sparkles : Icons.auto_awesome_outlined, '领航', Destination.lead),
+                            link(ios ? CupertinoIcons.list_bullet : Icons.checklist_rounded, '任务', Destination.tasks),
+                            link(ios ? CupertinoIcons.square_grid_2x2 : Icons.grid_view_rounded, '工作台', Destination.workbench),
                             if (pins.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 8),
@@ -1921,7 +2138,9 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
                                                   Icon(
-                                                    c.automatic ? CupertinoIcons.folder : CupertinoIcons.number,
+                                                    c.automatic
+                                                        ? (ios ? CupertinoIcons.folder : Icons.folder_outlined)
+                                                        : (ios ? CupertinoIcons.number : Icons.tag),
                                                     size: 13,
                                                     color: selectedPin && c.id == widget.channel ? p.accent : p.text2,
                                                   ),
@@ -1947,14 +2166,14 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                   ),
                                 ),
                               ),
-                            const Divider(height: 18),
+                            const SizedBox(height: 19),
                             Padding(
                               padding: const EdgeInsets.fromLTRB(8, 0, 2, 4),
                               child: Row(
                                 children: [
                                   Text(
                                     '对话',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text2),
+                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.text),
                                   ),
                                   const SizedBox(width: 6),
                                   Container(
@@ -1964,13 +2183,13 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                   ),
                                   const Spacer(),
                                   Material(
-                                    color: _projectScope.isEmpty ? p.fill : p.accent.withValues(alpha: .12),
+                                    color: _projectScope.isEmpty ? Colors.transparent : p.accent.withValues(alpha: .12),
                                     borderRadius: BorderRadius.circular(8),
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(8),
                                       onTap: () => unawaited(_pickProject(context)),
                                       child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
@@ -1981,7 +2200,7 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: 12,
+                                                  fontSize: 14,
                                                   fontWeight: _projectScope.isEmpty ? FontWeight.w500 : FontWeight.w600,
                                                   color: _projectScope.isEmpty ? p.text2 : p.accent,
                                                 ),
@@ -2078,17 +2297,17 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                   Text(
                                     sec,
                                     style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: item.waits ? p.amber : item.working ? running : p.text3,
                                     ),
                                   ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    '${sectionCounts[sec] ?? 0}',
+                                    '${sections[sec]!.length}',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: (item.waits ? p.amber : item.working ? p.accent : p.text3)
+                                      color: (item.waits ? p.amber : item.working ? running : p.text3)
                                           .withValues(alpha: .72),
                                     ),
                                   ),
@@ -2110,52 +2329,137 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                         ],
                       );
                     },
-                  ),
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-                  minLeadingWidth: 24,
-                  horizontalTitleGap: 12,
-                  leading: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Icon(CupertinoIcons.rectangle_stack, color: p.text),
-                      Positioned(
-                        right: -3,
-                        bottom: -2,
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: offline ? p.amber : p.green,
-                            shape: BoxShape.circle,
+                  );
+          final footerBar = Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 0, 8),
+            child: Row(children: [
+              Expanded(child: Align(alignment: AlignmentDirectional.centerStart,
+                child: Tooltip(message: '新对话', child: ios
+                  ? GlassPress(
+                      child: Glass(
+                        radius: 25,
+                        capsule: true,
+                        tint: const Color(0xD9087CF1),
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          onTap: () {
+                            Navigator.pop(context);
+                            if (widget.onCompose != null) {
+                              widget.onCompose!();
+                            } else {
+                              widget.select(Destination.compose);
+                            }
+                          },
+                          child: const SizedBox(
+                            height: 48,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 18),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(CupertinoIcons.square_pencil, size: 20, color: Colors.white),
+                                  SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '新对话',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
+                    )
+                  : FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        if (widget.onCompose != null) {
+                          widget.onCompose!();
+                        } else {
+                          widget.select(Destination.compose);
+                        }
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: tones.selection,
+                        foregroundColor: tones.onSelection,
+                        minimumSize: const Size(48, 50),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 21),
+                      label: const Text('新对话', maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                    )))),
+              const SizedBox(width: 8),
+              phoneBarGroup(context, Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: tones.dark ? '切换到浅色模式' : '切换到深色模式',
+                  onPressed: () => toggleAppTheme(context),
+                  icon: Icon(
+                    ios
+                        ? (tones.dark ? CupertinoIcons.sun_max : CupertinoIcons.moon)
+                        : (tones.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                  ),
+                ),
+                IconButton(tooltip: '搜索对话', onPressed: () => go(Destination.search),
+                  icon: Icon(ios ? CupertinoIcons.search : Icons.search_rounded)),
+                if (manage) IconButton(tooltip: '设置', onPressed: () => go(Destination.settings),
+                  icon: Icon(ios ? CupertinoIcons.gear_alt : Icons.settings_outlined)),
+              ])),
+            ]),
+          );
+          final tabletSheet = tabletPortraitGlass(context);
+          return Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: 12,
+              end: tabletSheet ? 12 : PhoneDrawerHost.dismissWidth,
+            ),
+            child: ios
+                ? Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (rect) {
+                            final h = rect.height > 0 ? rect.height : 1.0;
+                            final topStop = (56 / h).clamp(0.0, 0.25);
+                            final bottomStop = (1 - 74 / h).clamp(0.75, 1.0);
+                            return LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: const [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
+                              stops: [0.0, topStop, bottomStop, 1.0],
+                            ).createShader(rect);
+                          },
+                          child: listView,
+                        ),
+                      ),
+                      Positioned(top: 0, left: 0, right: 0, child: headerBar),
+                      Positioned(bottom: 0, left: 0, right: 0, child: footerBar),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      headerBar,
+                      Expanded(child: listView),
+                      footerBar,
                     ],
                   ),
-                  title: Text(feed.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                    '${manage ? '完整管理' : '仅对话'}${offline ? ' · 连接异常' : ''}',
-                    style: TextStyle(color: offline ? p.amber : p.text2, fontSize: 12),
-                  ),
-                  trailing: const Icon(CupertinoIcons.chevron_up_chevron_down, size: 16),
-                  onTap: () => go(Destination.servers),
-                ),
-              ],
-            ),
           );
         },
       ),
     );
     return Drawer(
-      width: (MediaQuery.sizeOf(context).width * .88).clamp(0.0, 370.0),
+      width: double.infinity,
       elevation: 0,
       backgroundColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(32))),
-      clipBehavior: Clip.antiAlias,
-      child: Glass(radius: 0, raised: false, child: content),
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(),
+      child: content,
     );
   }
 }

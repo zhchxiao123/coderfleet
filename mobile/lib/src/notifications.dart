@@ -102,7 +102,14 @@ const approveAction = 'approve', denyAction = 'deny', replyAction = 'reply';
 
 /// The buttons ask for the phone to be unlocked: they act on the user's computer, and the device token they need is in
 /// the keychain, readable only while the phone is unlocked. 回复 takes text in place (long press on the notification).
+const _openReview = {DarwinNotificationActionOption.foreground, DarwinNotificationActionOption.authenticationRequired};
 final approvalCategories = [
+  // Remote requests carry no command. Unlock and fetch it before asking for a decision.
+  DarwinNotificationCategory('cf-review', actions: [
+    DarwinNotificationAction.plain(approveAction, '查看并批准', options: _openReview),
+    DarwinNotificationAction.plain(denyAction, '查看并拒绝', options: _openReview),
+    DarwinNotificationAction.text(replyAction, '回复', buttonTitle: '下一步', placeholder: '写给这个对话', options: _openReview),
+  ]),
   DarwinNotificationCategory(approvalCategory, actions: [
     DarwinNotificationAction.plain(approveAction, '批准', options: const {DarwinNotificationActionOption.authenticationRequired}),
     DarwinNotificationAction.plain(denyAction, '拒绝', options: const {DarwinNotificationActionOption.authenticationRequired, DarwinNotificationActionOption.destructive}),
@@ -582,6 +589,12 @@ class LocalNotifier implements Notifier {
   }
 }
 
+// Ordinary completions and briefs still use local notifications.
+bool appleCovers(ConversationEventKind kind) => switch (kind) {
+  ConversationEventKind.done || ConversationEventKind.lead => false,
+  _ => true,
+};
+
 /// Watches the conversation feed while the app is in the background.
 class BackgroundWatch {
   /// [approvals]: a wait is looked into before it is told, for the buttons that settle it.
@@ -684,6 +697,7 @@ class BackgroundWatch {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       final id = event.conversation.id;
       final ticket = _latest[id] = (_latest[id] ?? 0) + 1;
+      if (client.applePushActive && appleCovers(event.kind)) continue;
       final watch = _watch;
       // A wait is read first: one to approve gets the buttons and says what would run; anything else (a question, a card
       // of 领航's that is not an approval, or no answer) is told as before, to open.

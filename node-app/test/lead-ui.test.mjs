@@ -1229,6 +1229,10 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.equal(receipt.one('lead-start-line').all('lead-time').length, 0);
   assert.equal(receipt.one('lead-reply-foot').children[0].textContent, '10:06');
   assert.deepEqual(one({ id: 'n1', type: 'note', text: '这一轮结束了', at: at('07') }).one('turn-note').children.map(child => child.textContent), ['这一轮结束了', '10:07']);
+  const failed = one({ id: 'n-fail', type: 'note', failed: true, text: '我没处理成：连不上系统模型（连接超时）', at: at('07') });
+  assert.equal(failed.one('turn-note'), undefined);
+  assert.equal(failed.one('lead-fail').one('a-text').textContent, '我没处理成：连不上系统模型（连接超时）');
+  assert.deepEqual(time(failed), ['10:07']);
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:08 – 10:09']);
   const answered = { ...asks.merged, id: 'a6', at: at('10'), resolved: { at: at('11'), answer: '收下并合并', by: 'user' } };

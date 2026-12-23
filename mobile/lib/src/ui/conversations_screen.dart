@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../apns.dart';
 import '../backend.dart';
 import '../models.dart';
 import '../management.dart';
@@ -167,7 +168,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   Future<void> _access(BackendClient client) async {
     try {
-      if (await client.checkAccess() && mounted && client == widget.state.client) setState(() {});
+      if (await client.checkAccess() && mounted && client == widget.state.client) {
+        setState(() {});
+        unawaited(ApplePush.refresh(client));
+      }
     } on BackendError {
       /* Conversation access and reconnection remain available. */
     }
@@ -240,6 +244,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _attach();
+    ApplePush.listen(_openApple);
     _taps = widget.notifier?.taps.listen(_openTapped);
     unawaited(widget.notifier?.init().catchError((_) {}).then((_) => _checkNotifying()));
   }
@@ -284,6 +289,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _restoring = client != null;
     if (feed != null) unawaited(_restore(feed!, _selection, initial: true));
     _positions.clear();
+    _parkedLead = null;
+    _navigateLead = null;
     threadDrafts.clear();
     if (draft.text.isNotEmpty) draft.clear();
     if (client != null && !client.owner && client.profile.addresses.any((s) => s.startsWith('https://'))) unawaited(_access(client));
@@ -345,6 +352,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    ApplePush.listen(null);
     _taps?.cancel();
     final entry = _entry;
     _entry = null;
@@ -376,6 +384,42 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _searchText.clear();
     search?.search('');
     if (searching && mounted) setState(() => searching = false);
+  }
+
+  Future<void> _openApple(Map<Object?, Object?> data) async {
+    if (!mounted) return;
+    final client = widget.state.client;
+    if (client == null) return;
+    final tap = AppleTap.parse(data, client.profile.id);
+    if (tap == null) {
+      showMessage(context, '请切换到接收这条推送的后端');
+      return;
+    }
+    _openTapped(tap.payload);
+    final action = tap.action;
+    if (action == null) return;
+    try {
+      final conversation = Conversation(id: tap.payload, projectId: '', name: '', status: '', attention: true,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0, waitingId: tap.request);
+      final ref = await findApproval(client, conversation, tap.profile);
+      if (!mounted || widget.state.client != client) return;
+      if (ref == null || !tap.matches(ref)) {
+        showMessage(context, '这个请求已经处理过或换了');
+        return;
+      }
+      final label = switch (action) {
+        ApprovalAction.approve => '批准',
+        ApprovalAction.deny => '拒绝',
+        ApprovalAction.reply => '发送回复',
+      };
+      final detail = action == ApprovalAction.reply ? '${ref.operation}\n\n${tap.reply}' : ref.operation;
+      final confirmed = await confirmAction(context, '确认$label', detail, action: label, danger: action == ApprovalAction.approve);
+      if (!mounted || widget.state.client != client || !confirmed) return;
+      final result = await settleApproval(client, ref, action, text: tap.reply);
+      if (mounted && widget.state.client == client) showMessage(context, result.message);
+    } on BackendError {
+      if (mounted && widget.state.client == client) showMessage(context, '无法核对请求，请在对话中查看');
+    }
   }
 
   /// An explicit notification always wins over a pending cold-start restore.
@@ -671,11 +715,53 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     setState(() => _section = child);
   }
 
+  // On a tab switch keep the active task, its draft and scroll position in
+  // the tree. The hidden lead page suspends its feed until selected again.
+  ({LeadScreen screen, Destination page, Widget? pane})? _parkedLead;
+  ValueChanged<Destination>? _navigateLead;
+
+  void _phoneTab(Destination page) {
+    final current = feed;
+    if (current == null || page == _railState.value.active) return;
+    FocusScope.of(context).unfocus();
+    _cancelRestore();
+    final section = _section;
+    if (section is LeadScreen) {
+      if (page == Destination.tasks && _navigateLead != null) {
+        _navigateLead!(page);
+        return;
+      }
+      _parkedLead = (screen: section, page: _railState.value.active, pane: _contextPane.value);
+    }
+    if (page == Destination.history) {
+      _entry?.remove();
+    } else {
+      _select(page);
+    }
+  }
+
+  void _showLead(LeadScreen screen, Destination page, {Widget? pane}) {
+    openThreads++;
+    _syncFeed();
+    _showSection(screen, page, contextList: pane, onLeave: () {
+      if (_parkedLead == null) _navigateLead = null;
+      openThreads--;
+      _syncFeed();
+    });
+  }
+
   void _lead([String task = '', Destination page = Destination.lead, String channel = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
-    openThreads++;
-    _syncFeed();
+    final parked = _parkedLead;
+    _parkedLead = null;
+    if (parked != null && parked.screen.feed == current && task.isEmpty && channel.isEmpty &&
+        (parked.page == page || _navigateLead != null)) {
+      _showLead(parked.screen, parked.page, pane: parked.pane);
+      if (parked.page != page) _navigateLead!(page);
+      return;
+    }
+    _navigateLead = null;
     late final LeadScreen screen;
     screen = LeadScreen(
       key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
@@ -687,8 +773,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           child: _menu(current, active: active, board: board, channel: ch, select: sel, openChannel: openCh),
         ),
       ),
-      onWorkspace: (active, board, contextList, settled) {
+      onWorkspace: (active, board, contextList, settled, navigate) {
         if (mounted && _section == screen) {
+          _navigateLead = navigate;
           _railState.value = (active: active, board: board ?? _railState.value.board);
           _contextPane.value = contextList;
           _leadListComing.value = !settled;
@@ -696,22 +783,35 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       },
     );
     _leadListComing.value = true;
+    _showLead(screen, task.isEmpty ? page : Destination.tasks);
+  }
+
+  void _workbench(ConversationFeed current) {
     _showSection(
-      screen,
-      task.isEmpty ? page : Destination.tasks,
-      onLeave: () {
-        openThreads--;
-        _syncFeed();
-      },
+      PhoneWorkbench(
+        feed: current,
+        drawer: _drawer(current),
+        select: _select,
+      ),
+      Destination.workbench,
+      onLeave: () {},
     );
   }
 
   void _manage(ConversationFeed current, Destination destination) {
     final menu = _menu(current, active: destination);
-    final screen = Workbench(
+    Workbench buildScreen(BuildContext source) => Workbench(
       key: ValueKey((current.client, destination)), feed: current, servers: _backends,
-      schedules: _schedules, openChat: (project) => unawaited(_startChat(project, _Asking(this, context))), sidebar: menu,
+      schedules: _schedules, openChat: (project) => unawaited(_startChat(project, _Asking(this, source))), sidebar: menu,
     );
+    if (_section is PhoneWorkbench && !hasRail(context)) {
+      // The account picker must return to the visible project route, not the hub underneath.
+      Navigator.of(context).push(MaterialPageRoute(builder: buildScreen)).then((_) {
+        if (mounted && feed == current) unawaited(current.refreshProjects().catchError((_) {}));
+      });
+      return;
+    }
+    final screen = buildScreen(context);
     if (_section is Workbench) {
       _railState.value = (active: destination, board: _railState.value.board);
       _contextPane.value = null;
@@ -980,9 +1080,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget _conversationsContextList(ConversationFeed current) {
     return _ListPresence(onShown: _listPresence, child: Builder(builder: (ctx) {
       final p = ctx.palette;
+      final glassOverlay = !dockSidebar(ctx) && iosGlass(ctx);
       return Material(
-        color: listPaneColor(ctx),
-        shape: Border(right: BorderSide(color: p.line, width: .5)),
+        color: glassOverlay ? Colors.transparent : listPaneColor(ctx),
+        shape: glassOverlay ? const RoundedRectangleBorder() : Border(right: BorderSide(color: p.line, width: .5)),
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
           child: SafeArea(
@@ -1000,13 +1101,106 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                   final sec = conversationDateSection(item, now);
                   sectionCounts[sec] = (sectionCounts[sec] ?? 0) + 1;
                 }
+                final listWidget = ListView.builder(
+                  // Docked (landscape) and slid over (portrait) are two lists in turn: one saved place per
+                  // workspace (another backend starts at its own).
+                  key: PageStorageKey<String>('conversation-context-list:${current.client.profile.id}'),
+                  primary: false,
+                  padding: EdgeInsets.fromLTRB(8, glassOverlay ? 10 : 6, 8, glassOverlay ? 24 : 16),
+                  itemCount: scoped.length + (current.hasMore ? 1 : 0),
+                  itemBuilder: (ctx, index) {
+                    if (index == scoped.length) return LoadMoreSpinner(onShown: current.loadMore);
+                    final item = scoped[index];
+                    final sec = conversationDateSection(item, now);
+                    final first = index == 0 || conversationDateSection(scoped[index - 1], now) != sec;
+                    final selected = _active != null && _activeId == item.id;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (first)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(8, index == 0 ? 4 : 12, 8, 4),
+                            child: Row(
+                                          children: [
+                                            Text(
+                                              sec,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              '${sectionCounts[sec] ?? 0}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: (item.waits ? p.amber : item.working ? p.accent : p.text3).withValues(alpha: .72),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ConversationTimelineTile(
+                                      item: item,
+                                      place: conversationPlace(current.project(item.projectId), item),
+                                      selected: selected,
+                                      surfaceSelection: true,
+                                      onTap: () {
+                                        if (!WorkspaceLayout.chosenIn(ctx)) return;
+                                        _open(conversation: item);
+                                      },
+                                      onDismiss: item.waits && item.reminder.isNotEmpty
+                                          ? () {
+                                              if (!WorkspaceLayout.actsNow(ctx)) return;
+                                              unawaited(_dismiss(item));
+                                            }
+                                          : null,
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                final listBody = !current.loaded
+                    ? Center(
+                        child: current.error != null
+                            ? Text(current.error!, style: TextStyle(color: p.text3, fontSize: 12.5))
+                            : const CircularProgressIndicator.adaptive(),
+                      )
+                    : scoped.isEmpty
+                    ? Center(child: Text('暂无对话', style: TextStyle(color: p.text3, fontSize: 13)))
+                    : glassOverlay
+                    ? ShaderMask(
+                        blendMode: BlendMode.dstIn,
+                        shaderCallback: (rect) {
+                          final h = rect.height > 0 ? rect.height : 1.0;
+                          final topStop = (16 / h).clamp(0.0, 0.12);
+                          final bottomStop = (1 - 22 / h).clamp(0.85, 1.0);
+                          return LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: const [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
+                            stops: [0.0, topStop, bottomStop, 1.0],
+                          ).createShader(rect);
+                        },
+                        child: listWidget,
+                      )
+                    : listWidget;
+                void onNewChat() {
+                  // Slid over, the list closes for the picker (the page asks); docked, it stays, and is what asked.
+                  final docked = WorkspaceLayout.listShownOf(ctx) && dockSidebar(ctx);
+                  if (!WorkspaceLayout.chosenIn(ctx)) return;
+                  unawaited(_newChat(from: docked ? ctx : null));
+                }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Container(
                       height: kToolbarHeight,
-                      padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 10), right: 4),
-                      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                      padding: EdgeInsets.only(left: dockHeaderLeft(ctx, 10), right: glassOverlay ? 10 : 4),
+                      decoration: glassOverlay
+                          ? null
+                          : BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
                       child: Row(
                         children: [
                           Expanded(
@@ -1057,85 +1251,37 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                               ),
                             ),
                           ),
-                          IconButton(
-                            tooltip: '新对话',
-                            icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
-                            onPressed: () {
-                              // Slid over, the list closes for the picker (the page asks); docked, it stays, and is what asked.
-                              final docked = WorkspaceLayout.listShownOf(ctx) && dockSidebar(ctx);
-                              if (!WorkspaceLayout.chosenIn(ctx)) return;
-                              unawaited(_newChat(from: docked ? ctx : null));
-                            },
-                          ),
+                          if (glassOverlay)
+                            Tooltip(
+                              message: '新对话',
+                              child: GlassPress(
+                                scale: 0.90,
+                                child: Glass(
+                                  radius: 18,
+                                  capsule: true,
+                                  tint: const Color(0xD9087CF1),
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: onNewChat,
+                                    child: const SizedBox(
+                                      width: 36,
+                                      height: 36,
+                                      child: Icon(CupertinoIcons.square_pencil, size: 17, color: Colors.white),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            IconButton(
+                              tooltip: '新对话',
+                              icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
+                              onPressed: onNewChat,
+                            ),
                         ],
                       ),
                     ),
-                    Expanded(
-                      child: !current.loaded
-                          ? Center(child: current.error != null ? Text(current.error!, style: TextStyle(color: p.text3, fontSize: 12.5)) : const CircularProgressIndicator.adaptive())
-                          : scoped.isEmpty
-                          ? Center(child: Text('暂无对话', style: TextStyle(color: p.text3, fontSize: 13)))
-                          : ListView.builder(
-                              // Docked (landscape) and slid over (portrait) are two lists in turn: one saved place per
-                              // workspace (another backend starts at its own).
-                              key: PageStorageKey<String>('conversation-context-list:${current.client.profile.id}'),
-                              primary: false,
-                              padding: const EdgeInsets.fromLTRB(8, 6, 8, 16),
-                              itemCount: scoped.length + (current.hasMore ? 1 : 0),
-                              itemBuilder: (ctx, index) {
-                                if (index == scoped.length) return LoadMoreSpinner(onShown: current.loadMore);
-                                final item = scoped[index];
-                                final sec = conversationDateSection(item, now);
-                                final first = index == 0 || conversationDateSection(scoped[index - 1], now) != sec;
-                                final selected = _active != null && _activeId == item.id;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (first)
-                                      Padding(
-                                        padding: EdgeInsets.fromLTRB(8, index == 0 ? 4 : 12, 8, 4),
-                                        child: Row(
-                                          children: [
-                                            Text(
-                                              sec,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: item.waits ? p.amber : item.working ? p.accent : p.text3,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              '${sectionCounts[sec] ?? 0}',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: (item.waits ? p.amber : item.working ? p.accent : p.text3).withValues(alpha: .72),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ConversationTimelineTile(
-                                      item: item,
-                                      place: conversationPlace(current.project(item.projectId), item),
-                                      selected: selected,
-                                      surfaceSelection: true,
-                                      onTap: () {
-                                        if (!WorkspaceLayout.chosenIn(ctx)) return;
-                                        _open(conversation: item);
-                                      },
-                                      onDismiss: item.waits && item.reminder.isNotEmpty
-                                          ? () {
-                                              if (!WorkspaceLayout.actsNow(ctx)) return;
-                                              unawaited(_dismiss(item));
-                                            }
-                                          : null,
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                    ),
+                    Expanded(child: listBody),
                     if (current.client.canManage)
                       InkWell(
                         onTap: () {
@@ -1145,7 +1291,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                         child: Container(
                           constraints: const BoxConstraints(minHeight: 40),
                           padding: const EdgeInsets.symmetric(horizontal: 14),
-                          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line, width: .5))),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: BorderSide(
+                                color: glassOverlay ? p.line.withValues(alpha: .45) : p.line,
+                                width: .5,
+                              ),
+                            ),
+                          ),
                           child: Row(
                             children: [
                               Icon(Icons.archive_outlined, size: 15, color: p.text2),
@@ -1212,6 +1365,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     FocusScope.of(context).unfocus();
     _cancelRestore();
     switch (destination) {
+      case Destination.workbench:
+        _workbench(current);
       case Destination.search:
         if (hasRail(context)) {
           unawaited(_openSearchDialog(current));
@@ -1248,10 +1403,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         _schedules();
       case Destination.archive:
         if (current.client.canManage) _archive();
+      case Destination.devices:
+      case Destination.operations:
       case Destination.projects:
       case Destination.accounts:
       case Destination.settings:
-        if (!current.client.canManage) return;
+        if (!current.client.canManage || (destination == Destination.devices && !current.client.owner)) return;
         _manage(current, destination);
     }
   }
@@ -1278,14 +1435,26 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         enabled: section == null,
         child: ExcludeFocus(excluding: section != null, child: _content(context, current)),
       )),
-      ?section,
+      if (section is LeadScreen || _parkedLead != null)
+        Offstage(offstage: section is! LeadScreen, child: TickerMode(
+          enabled: section is LeadScreen,
+          child: ExcludeFocus(excluding: section is! LeadScreen,
+            child: section is LeadScreen ? section : _parkedLead!.screen),
+        )),
+      if (section != null && section is! LeadScreen) section,
     ]);
     // Choosing another page on the rail fades the new one in where it is; 对话 and 新对话 are one page.
     final content = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
       valueListenable: _railState,
       child: mainStack,
       builder: (_, st, child) =>
-          SectionFade(section: _pageOf(st.active), child: child!),
+          PhoneNavigation(
+            active: st.active,
+            select: _phoneTab,
+            pending: st.board?.tasks.any((task) => task.needsDecision || task.status == 'wait') ?? false,
+            leadVisible: section is LeadScreen,
+            child: SectionFade(section: _pageOf(st.active), child: child!),
+          ),
     );
     return ListenableBuilder(
       listenable: Listenable.merge([_contextPane, _railState, _leadListComing]),
@@ -1335,24 +1504,24 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final ios = iosGlass(context);
     final rail = hasRail(context);
     return WorkspaceScaffold(
-      backgroundColor: rail ? chatCanvasColor(context) : null,
+      backgroundColor: rail ? chatCanvasColor(context) : phoneCanvas(context),
       drawer: _drawer(current),
-      onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
       appBar: (hasWorkspaceRail) => AppBar(
         automaticallyImplyLeading: !hasWorkspaceRail,
-        leading: hasWorkspaceRail ? const RailLeading() : const SidebarButton(),
+        leading: hasWorkspaceRail ? const RailLeading() : phoneBarGroup(context, const SidebarButton()),
+        leadingWidth: ios && !rail ? 62 : null,
+        centerTitle: ios && !rail,
         titleSpacing: 0,
-        backgroundColor: hasWorkspaceRail ? chatCanvasColor(context) : ios ? Colors.transparent : null,
-        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
+        backgroundColor: rail ? chatCanvasColor(context) : phoneCanvas(context),
         shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: context.palette.line, width: .5)) : null,
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _backends,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: Column(crossAxisAlignment: ios && !rail ? CrossAxisAlignment.center : CrossAxisAlignment.start, children: [
             Text(hasWorkspaceRail ? '对话' : '新对话'),
             ListenableBuilder(listenable: current, builder: (context, _) {
               final offline = current.loaded && current.error != null;
-              return Row(children: [
+              return Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text(offline ? '正在重连' : current.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: offline ? context.palette.amber : context.palette.text2, fontWeight: FontWeight.w400))),
                 const SizedBox(width: 4),

@@ -78,3 +78,7 @@ node-app/node_modules/
 
 # ── 工作草稿（原型、截图、调研过程、worktree）────────────
 .scratch/
+
+# Apple push signing material and local device registrations
+AuthKey_*.p8
+apns-devices.json

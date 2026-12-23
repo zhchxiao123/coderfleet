@@ -6,6 +6,95 @@ import flutter_local_notifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var pushChannel: FlutterMethodChannel?
+  private var pendingTap: [String: String]?
+  private var registering: FlutterResult?
+
+  private func installPushChannel(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "coderfleet/apns", binaryMessenger: messenger)
+    pushChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(nil); return }
+      switch call.method {
+      case "takeTap":
+        let tap = self.pendingTap
+        self.pendingTap = nil
+        result(tap)
+      case "register":
+        self.registering?(FlutterError(code: "replaced", message: nil, details: nil))
+        self.registering = result
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { allowed, _ in
+          DispatchQueue.main.async {
+            if allowed {
+              UIApplication.shared.registerForRemoteNotifications()
+            } else {
+              self.finishRegistration(FlutterError(code: "denied", message: nil, details: nil))
+            }
+          }
+        }
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func finishRegistration(_ response: Any) {
+    let callback = registering
+    registering = nil
+    callback?(response)
+  }
+
+  // Development-signed Release builds may also use the sandbox. App Store and TestFlight
+  // packages without an embedded development profile use production.
+  private var pushEnvironment: String {
+    if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+       let data = try? Data(contentsOf: url),
+       let start = data.range(of: Data("<plist".utf8)),
+       let end = data.range(of: Data("</plist>".utf8)), start.lowerBound < end.upperBound,
+       let profile = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+       let entitlements = profile["Entitlements"] as? [String: Any],
+       let env = entitlements["aps-environment"] as? String { return env }
+    #if DEBUG
+    return "development"
+    #else
+    return "production"
+    #endif
+  }
+
+  override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+    let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+    finishRegistration(["token": token, "environment": pushEnvironment])
+  }
+
+  override func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+    finishRegistration(FlutterError(code: "registration", message: nil, details: nil))
+  }
+
+  override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                       withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if notification.request.trigger is UNPushNotificationTrigger { completionHandler([]); return }
+    super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+  }
+
+  override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                       withCompletionHandler completionHandler: @escaping () -> Void) {
+    let request = response.notification.request
+    guard request.trigger is UNPushNotificationTrigger,
+          var info = request.content.userInfo["cf"] as? [String: String] else {
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
+      return
+    }
+    if response.actionIdentifier != UNNotificationDismissActionIdentifier {
+      // The action comes from iOS, never from the server payload.
+      info["action"] = response.actionIdentifier
+      info["reply"] = (response as? UNTextInputNotificationResponse)?.userText
+      pendingTap = info
+      pushChannel?.invokeMethod("tap", arguments: nil)
+    }
+    completionHandler()
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -22,9 +111,110 @@ import flutter_local_notifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    installPushChannel(engineBridge.applicationRegistrar.messenger())
+    let glassFactory = NativeGlassFactory()
+    engineBridge.applicationRegistrar.register(glassFactory, withId: "coderfleet/glass")
+    engineBridge.applicationRegistrar.register(glassFactory, withId: "coderfleet/tab-glass")
     let channel = FlutterEventChannel(
       name: "coderfleet/transparency", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setStreamHandler(TransparencySettings())
+  }
+}
+
+// Flutter keeps controls, focus, and accessibility actions. Only the material
+// behind them is a platform view, so UIKit can sample scrolling Flutter layers.
+private final class NativeGlassFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    if let dict = args as? [String: Any] {
+      let dark = dict["dark"] as? Bool ?? false
+      let radius = (dict["radius"] as? NSNumber)?.doubleValue ?? 0
+      let clear = dict["clear"] as? Bool ?? false
+      let tintArgb = (dict["tint"] as? NSNumber)?.uint32Value
+      return NativeGlass(frame: frame, dark: dark, radius: CGFloat(radius), clear: clear, tintArgb: tintArgb)
+    }
+    return NativeGlass(frame: frame, dark: args as? Bool ?? false, radius: 0, clear: false, tintArgb: nil)
+  }
+}
+
+private func colorFromArgb(_ argb: UInt32) -> UIColor {
+  let a = CGFloat((argb >> 24) & 0xff) / 255.0
+  let r = CGFloat((argb >> 16) & 0xff) / 255.0
+  let g = CGFloat((argb >> 8) & 0xff) / 255.0
+  let b = CGFloat(argb & 0xff) / 255.0
+  return UIColor(red: r, green: g, blue: b, alpha: a)
+}
+
+private final class NativeGlass: NSObject, FlutterPlatformView {
+  private let rootView: UIView
+
+  init(frame: CGRect, dark: Bool, radius: CGFloat, clear: Bool, tintArgb: UInt32?) {
+    if #available(iOS 26.0, *) {
+      let effect = UIGlassEffect(style: clear ? .clear : .regular)
+      if let tintArgb {
+        effect.tintColor = colorFromArgb(tintArgb)
+      }
+      let glass = UIVisualEffectView(effect: effect)
+      glass.cornerConfiguration = radius > 0 ? .capsule(maximumRadius: radius) : .capsule()
+      glass.frame = frame
+      glass.overrideUserInterfaceStyle = dark ? .dark : .light
+      glass.isUserInteractionEnabled = false
+      glass.accessibilityElementsHidden = true
+      rootView = glass
+    } else {
+      rootView = FallbackGlassView(frame: frame, dark: dark, radius: radius, clear: clear, tintArgb: tintArgb)
+    }
+    super.init()
+  }
+
+  func view() -> UIView { rootView }
+}
+
+// On iOS 15–18, wrap UIBlurEffect in a shadow container so light-mode pills
+// keep a crisp lifted silhouette without clipping the drop shadow.
+private final class FallbackGlassView: UIView {
+  private let blur: UIVisualEffectView
+  private let radius: CGFloat
+
+  init(frame: CGRect, dark: Bool, radius: CGFloat, clear: Bool, tintArgb: UInt32?) {
+    self.radius = radius
+    let style: UIBlurEffect.Style = clear ? .systemUltraThinMaterial : .systemChromeMaterial
+    self.blur = UIVisualEffectView(effect: UIBlurEffect(style: style))
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isUserInteractionEnabled = false
+    accessibilityElementsHidden = true
+
+    layer.shadowColor = UIColor.black.cgColor
+    layer.shadowOpacity = dark ? 0.30 : 0.08
+    layer.shadowRadius = 14
+    layer.shadowOffset = CGSize(width: 0, height: 5)
+
+    blur.overrideUserInterfaceStyle = dark ? .dark : .light
+    blur.isUserInteractionEnabled = false
+    blur.accessibilityElementsHidden = true
+    blur.clipsToBounds = true
+    blur.layer.cornerCurve = .continuous
+    blur.layer.borderWidth = 0.75
+    blur.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.20) : UIColor.white.withAlphaComponent(0.82)).cgColor
+    if let tintArgb {
+      blur.contentView.backgroundColor = colorFromArgb(tintArgb)
+    }
+    addSubview(blur)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    blur.frame = bounds
+    let halfMin = min(bounds.width, bounds.height) * 0.5
+    let corner = radius > 0 ? min(radius, halfMin) : halfMin
+    blur.layer.cornerRadius = corner
+    layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: corner).cgPath
   }
 }
 

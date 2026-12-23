@@ -2957,7 +2957,7 @@ void main() {
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     expect(find.byType(WorkspaceDrawer), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('定时')));
+    await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('工作台')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     final fades = find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition));

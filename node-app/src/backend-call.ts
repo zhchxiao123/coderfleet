@@ -7,9 +7,18 @@ export class BackendHttpError extends Error {
   public constructor(public readonly status: number, message: string) { super(message); }
 }
 
-/** The JSON of an answer, or a BackendHttpError with the message the window has always shown. */
-export async function readAnswer(response: Response): Promise<unknown> {
-  const result: unknown = await response.json();
+/** A proxy may return an empty body or an error page even after a write reached the backend. */
+export async function readAnswer(response: Response, method = 'GET'): Promise<unknown> {
+  let result: unknown;
+  try { result = await response.json(); }
+  catch (error) {
+    // Keep network failures intact for LinkedAddresses. Never display fragments of a malformed reply.
+    if (!(error instanceof SyntaxError)) throw error;
+    const message = '后端返回的内容为空或格式异常（HTTP ' + response.status + '）'
+      + (method === 'GET' ? '' : '，请先确认操作结果再重试。');
+    if (!response.ok) throw new BackendHttpError(response.status, message);
+    throw new Error(message);
+  }
   if (!response.ok) throw new BackendHttpError(response.status, text(record(result).error) || 'Backend returned HTTP ' + response.status);
   return result;
 }
@@ -17,7 +26,7 @@ export async function readAnswer(response: Response): Promise<unknown> {
 /**
  * A call whose HTTP failure comes back as data: across Electron's IPC and contextBridge only an error's message survives,
  * so a window that needs the status (领航 telling "the backend has no such endpoint" from a passing failure) asks this way.
- * Anything that is not an HTTP answer (network, timeout, a body that is not JSON) is thrown as before.
+ * Network errors, timeouts and unreadable success replies are thrown as before.
  */
 export type CallAnswer = { ok: true; data: unknown } | { ok: false; status: number; error: string };
 export async function answerOf(run: () => Promise<unknown>): Promise<CallAnswer> {

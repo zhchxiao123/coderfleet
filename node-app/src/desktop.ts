@@ -115,7 +115,7 @@ async function api(profile: Profile, method: string, path: string, data?: unknow
       method, redirect: 'error', signal: AbortSignal.timeout(35_000),
       headers: { Authorization: 'Bearer ' + token, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: data === undefined ? undefined : JSON.stringify(data),
-    }));
+    }), method);
   };
   // Another computer's address may stop answering while in use (the laptop left the LAN): linked-backend.ts.
   return profile.urls ? linked.call(profile.id, profile.urls, method, send) : send();
@@ -588,9 +588,21 @@ function register(): void {
 }
 
 async function createWindow(): Promise<void> {
+  const isMac = process.platform === 'darwin';
   mainWindow = new BrowserWindow({
     width: 1280, height: 840, minWidth: 900, minHeight: 600, title: 'CoderFleet',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1115' : '#ffffff', icon: appIcon,
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    ...(isMac
+      ? {
+          vibrancy: 'sidebar' as const,
+          visualEffectState: 'followWindow' as const,
+          backgroundColor: '#00000000',
+          trafficLightPosition: { x: 16, y: 15 },
+        }
+      : {
+          backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1115' : '#ffffff',
+        }),
+    icon: appIcon,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: fileURLToPath(new URL('../ui/preload.cjs', import.meta.url)),

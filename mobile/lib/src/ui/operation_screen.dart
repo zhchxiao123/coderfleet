@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../backend.dart';
 import '../models.dart';
 import '../management.dart';
+import 'glass.dart';
+import 'sidebar.dart';
 import 'theme.dart';
 import 'window_controls.dart';
 
@@ -87,7 +89,15 @@ class _OperationState extends State<OperationScreen> {
   Widget build(BuildContext context) {
     final running = item == null || item?['status'] == 'running';
     return Scaffold(
-      appBar: WindowAppBar(context, AppBar(title: Text('操作记录 · ${item?['target'] ?? ''}'))),
+      backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: WindowAppBar(
+        context,
+        iosSubpageAppBar(
+          context,
+          rail: hasRail(context),
+          title: Text('操作记录 · ${item?['target'] ?? ''}'),
+        ),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

@@ -1,4 +1,6 @@
 // ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../backend.dart';
@@ -6,10 +8,14 @@ import '../clock.dart';
 import '../models.dart';
 import '../state.dart';
 import 'file_view.dart';
+import 'glass.dart';
+import 'liquid_lens.dart';
 import 'operation_screen.dart';
 import 'sidebar.dart';
 import 'streaming_answer.dart';
 import 'theme.dart';
+
+part 'phone_tasks.dart';
 
 // The groups of the list, in order: what is the user's (a card, or a result to accept), what stands still, what goes on.
 const _labels = {
@@ -113,22 +119,83 @@ Future<String?> _choose(
 ) => showAdaptiveSheet<String>(
   context: context,
   useSafeArea: true,
-  showDragHandle: true,
-  builder: (sheet) => SafeArea(
-    child: ListView(
-      shrinkWrap: true,
-      children: [
-        ListTile(
-          title: Text(title, style: Theme.of(sheet).textTheme.titleMedium),
-        ),
-        for (final e in choices.entries)
-          ListTile(
-            title: Text(e.value),
-            onTap: () => Navigator.pop(sheet, e.key),
+  showDragHandle: !iosGlass(context),
+  builder: (sheet) {
+    final ios = iosGlass(sheet);
+    final p = sheet.palette;
+    final tones = PhoneTones.of(sheet);
+    if (ios) {
+      final entries = choices.entries.toList();
+      bool isDanger(String key) => key == 'stop' || key == 'ignore' || key == 'yes' && title.contains('删除');
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: ShapeDecoration(shape: const StadiumBorder(), color: p.text3.withValues(alpha: .35)),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12, left: 6, right: 6),
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.text),
+                ),
+              ),
+              Flexible(
+                child: Material(
+                  color: tones.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: entries.length,
+                    separatorBuilder: (_, _) => Divider(height: 1, indent: 16, color: tones.edge),
+                    itemBuilder: (_, i) {
+                      final e = entries[i];
+                      final danger = isDanger(e.key);
+                      return ListTile(
+                        title: Text(
+                          e.value,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w500,
+                            color: danger ? p.red : p.text,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(sheet, e.key),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
-      ],
-    ),
-  ),
+        ),
+      );
+    }
+    return SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            title: Text(title, style: Theme.of(sheet).textTheme.titleMedium),
+          ),
+          for (final e in choices.entries)
+            ListTile(
+              title: Text(e.value),
+              onTap: () => Navigator.pop(sheet, e.key),
+            ),
+        ],
+      ),
+    );
+  },
 );
 
 Future<String?> _prompt(
@@ -1395,21 +1462,21 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final areas = ['进展', if (!suggestion) ...['交付与验收', if (t.workers.isNotEmpty) '执行对话', '管理']];
     final area = areas.contains(_area) ? _area : '进展';
     final talk = t.active && area == '进展' ? _talk(t) : null;
+    final iosPhoneDetail = !hasRail(context) && iosGlass(context);
+    final tones = PhoneTones.of(context);
     return Column(key: ValueKey(t.id), children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
-        child: Row(children: [
-          IconButton(tooltip: '返回列表', onPressed: () {
-              setState(() => detail = '');
-              widget.onSelectTask?.call('');
-            }, icon: const Icon(Icons.arrow_back)),
-          Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: context.palette.text2, fontWeight: FontWeight.w500))),
-          IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
-            icon: Icon(t.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 19)),
-          IconButton(tooltip: '手工操作', onPressed: busy ? null : () => _run(() => _options(t)), icon: const Icon(Icons.more_horiz)),
-        ]),
-      ),
+      if (!iosPhoneDetail)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
+          child: Row(children: [
+            IconButton(tooltip: '返回列表', onPressed: closeDetail, icon: const Icon(Icons.arrow_back)),
+            Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.palette.text2, fontWeight: FontWeight.w500))),
+            IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => togglePin(t),
+              icon: Icon(t.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 19)),
+            IconButton(tooltip: '手工操作', onPressed: busy ? null : () => openOptions(t), icon: const Icon(Icons.more_horiz)),
+          ]),
+        ),
       Expanded(child: ListView(
         key: ValueKey(area),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -1427,19 +1494,61 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           if (t.outcome.isNotEmpty) Text('交付要求 · ${t.outcome}'),
           if (areas.length > 1) Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Wrap(spacing: 4, runSpacing: 4, children: [
-              for (final name in areas) TextButton(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0,36),
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  backgroundColor: area == name ? p.fill : null,
-                  foregroundColor: area == name ? p.accent : p.text2,
-                  textStyle: const TextStyle(fontSize:13, fontWeight:FontWeight.w600),
-                ),
-                onPressed: () => setState(() => _area = name),
-                child: Text(name),
-              ),
-            ]),
+            child: iosGlass(context)
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: tones.surface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: tones.edge, width: .8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final name in areas)
+                            GlassPress(
+                              scale: 0.96,
+                              child: Material(
+                                color: area == name
+                                    ? (tones.dark ? Colors.white.withValues(alpha: .14) : Colors.black.withValues(alpha: .07))
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(15),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(15),
+                                  onTap: () => setState(() => _area = name),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                                    child: Text(
+                                      name,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: area == name ? FontWeight.w600 : FontWeight.w500,
+                                        color: area == name ? p.text : p.text2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Wrap(spacing: 4, runSpacing: 4, children: [
+                    for (final name in areas) TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0,36),
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        backgroundColor: area == name ? p.fill : null,
+                        foregroundColor: area == name ? p.accent : p.text2,
+                        textStyle: const TextStyle(fontSize:13, fontWeight:FontWeight.w600),
+                      ),
+                      onPressed: () => setState(() => _area = name),
+                      child: Text(name),
+                    ),
+                  ]),
           ),
           if (area == '交付与验收') ...[
           ..._acceptance(t),
@@ -1568,31 +1677,70 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ],
         ],
       )),
-      // (柔卡: the reply is a white pill, its send button an ink circle, as 领航's own composer.)
-      if (t.active) SafeArea(top: false, child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-        padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
-        decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(24), boxShadow: context.soft.lift),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(child: TextField(
-            key: const ValueKey('taskReply'),
-            controller: reply,
-            minLines: 1, maxLines: 5,
-            decoration: InputDecoration(hintText: '补要求、问进展，直接说', hintStyle: TextStyle(color: p.text3), filled: false,
-              border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12)),
-          )),
-          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.arrow_upward_rounded, size: 20),
-            style: IconButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.inkText, disabledBackgroundColor: p.fill),
-            onPressed: busy ? null : () => _run(() async {
-              final words = reply.text.trim();
-              if (words.isEmpty) return;
-              await _act(t, 'reply', {'text': words});
-              if (mounted && reply.text.trim() == words) reply.clear();
-            })),
-        ]),
+      if (t.active) SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        child: iosGlass(context)
+            ? Glass(
+                radius: 24,
+                padding: const EdgeInsets.fromLTRB(16, 3, 5, 3),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(child: TextField(
+                    key: const ValueKey('taskReply'),
+                    controller: reply,
+                    minLines: 1, maxLines: 5,
+                    decoration: InputDecoration(hintText: '补要求、问进展，直接说', hintStyle: TextStyle(color: p.text3), filled: false,
+                      border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11)),
+                  )),
+                  IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    style: IconButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.inkText, disabledBackgroundColor: p.fill),
+                    onPressed: busy ? null : () => _run(() async {
+                      final words = reply.text.trim();
+                      if (words.isEmpty) return;
+                      await _act(t, 'reply', {'text': words});
+                      if (mounted && reply.text.trim() == words) reply.clear();
+                    })),
+                ]),
+              )
+            : Container(
+                padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
+                decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(24), boxShadow: context.soft.lift),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(child: TextField(
+                    key: const ValueKey('taskReply'),
+                    controller: reply,
+                    minLines: 1, maxLines: 5,
+                    decoration: InputDecoration(hintText: '补要求、问进展，直接说', hintStyle: TextStyle(color: p.text3), filled: false,
+                      border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12)),
+                  )),
+                  IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    style: IconButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.inkText, disabledBackgroundColor: p.fill),
+                    onPressed: busy ? null : () => _run(() async {
+                      final words = reply.text.trim();
+                      if (words.isEmpty) return;
+                      await _act(t, 'reply', {'text': words});
+                      if (mounted && reply.text.trim() == words) reply.clear();
+                    })),
+                ]),
+              ),
       )),
     ]);
+  }
+
+  void closeDetail() {
+    setState(() => detail = '');
+    widget.onSelectTask?.call('');
+  }
+
+  void togglePin(LeadTask t) {
+    if (busy) return;
+    _run(() => _act(t, 'pin'));
+  }
+
+  void openOptions(LeadTask t, [BuildContext? anchor]) {
+    if (busy) return;
+    _run(() => _options(t));
   }
   /// The tasks whose 过程 is open, kept while the page lives.
   final _process = <String>{};
@@ -1745,6 +1893,9 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   Widget _group(String status, List<LeadTask> items) {
     final folded = _folded.contains(status), p = context.palette;
+    final phone = !hasRail(context);
+    final featured = phone && status == 'wait';
+    final rows = featured ? items.skip(1).toList() : items;
     final color = switch (status) {
       'wait' => p.amber,
       'run' => p.accent,
@@ -1753,6 +1904,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!featured || items.length > 1)
         InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() {
@@ -1763,7 +1915,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             }
           }),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(2, 14, 0, 8),
+            padding: EdgeInsets.fromLTRB(2, phone ? 18 : 14, 0, phone ? 12 : 8),
             child: Row(
               children: [
                 Icon(
@@ -1776,23 +1928,37 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                   '${_labels[status]}  ${items.length}',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: color,
+                    fontSize: phone ? 17 : 13,
+                    color: phone && !featured ? p.text : color,
                   ),
                 ),
               ],
             ),
           ),
         ),
-        if (!folded)
-          for (final t in items) _entry(t),
+        if (!folded || (featured && items.length == 1)) ...[
+          if (featured) ...[
+            SizedBox(height: items.length == 1 ? 20 : 2),
+            _DecisionCard(title: _taskTitle(items.first), task: items.first, onTap: () => selectTask(items.first.id)),
+            if (rows.isNotEmpty) const SizedBox(height: 12),
+          ],
+          if (phone && rows.isNotEmpty) _taskRows(rows),
+          if (!phone) for (final t in items) _entry(t),
+        ],
       ],
     );
   }
 
   bool _inBucket(LeadTask t,String name) => _bucketOf(t) == name;
 
+  void toggleSearch() => setState(() {
+    searching = !searching;
+    _search.clear();
+  });
+
   Widget _list(List<LeadTask> tasks) {
+    final phone = !hasRail(context);
+    final tones = PhoneTones.of(context);
     final p = context.palette;
     final q = _search.text.toLowerCase().trim();
     final visible = tasks.where(
@@ -1813,53 +1979,117 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     }
     return ListView(
       key: PageStorageKey('tasks:${widget.channel}:$bucket'),
-      padding: const EdgeInsets.fromLTRB(15, 12, 15, 20),
+      padding: phone
+          ? EdgeInsets.fromLTRB(
+              18,
+              tones.ios ? 8 + MediaQuery.paddingOf(context).top : 8,
+              18,
+              tones.ios ? 20 + MediaQuery.paddingOf(context).bottom : 20,
+            )
+          : const EdgeInsets.fromLTRB(15, 12, 15, 20),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: [
         Row(children:[
-          Expanded(child: Text(board.channel(widget.channel)?.name ?? '我的任务',
+          if (phone) ...[
+            Text('任务', key: const ValueKey('taskListTitle'),
+              style: TextStyle(fontSize: 31, fontWeight: tones.ios ? FontWeight.w700 : FontWeight.w400)),
+            const SizedBox(width: 6),
+            Expanded(child: Align(alignment: AlignmentDirectional.centerStart, child: TextButton(
+              key: const ValueKey('channelPicker'), onPressed: chooseChannel,
+              style: TextButton.styleFrom(foregroundColor: p.text3, padding: const EdgeInsets.symmetric(horizontal: 6)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: Text(board.channel(widget.channel)?.name ?? '全部', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                const Icon(Icons.expand_more, size: 16),
+              ]),
+            ))),
+          ] else Expanded(child: Text(board.channel(widget.channel)?.name ?? '我的任务',
             style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700))),
           IconButton(tooltip:'新任务',icon:Icon(_writing ? Icons.close : Icons.add),
             onPressed:()=>setState(()=>_writing=!_writing)),
         ]),
-        const SizedBox(height: 10),
-        Row(
+        SizedBox(height: phone ? 13 : 10),
+        if (phone)
+          _PhoneFilter(
+            bucket: bucket,
+            counts: {
+              for (final b in ['进行中','稍后','历史','建议'])
+                if (b != '建议' || b == bucket || tasks.any((t) => _inBucket(t,b)))
+                  b: tasks.where((t) => _inBucket(t,b)).length,
+            },
+            select: (b) => setState(() { bucket = b; _search.clear(); }),
+          )
+        else Row(
           children: [
-            Expanded(child: SoftTrack(children: [
-            for (final b in ['进行中','稍后','历史','建议'])
-              Expanded(
-                child: SoftTab(
-                  selected: b == bucket,
-                  onTap: () => setState(() {
-                    bucket = b;
-                    _search.clear();
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Text(
-                      '$b ${tasks.where((t) => _inBucket(t,b)).length}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: b == bucket ? p.text : p.text2,
-                        fontWeight: b == bucket
-                            ? FontWeight.w600
-                            : FontWeight.normal,
+            Expanded(
+              child: tones.ios
+                  ? Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: ShapeDecoration(color: p.fill, shape: const StadiumBorder()),
+                      child: LiquidGlassTrack(
+                        count: 4,
+                        selectedIndex: const ['进行中', '稍后', '历史', '建议'].indexOf(bucket).clamp(0, 3),
+                        height: 36,
+                        restingColor: context.soft.raised,
+                        restingShadow: tones.dark
+                            ? null
+                            : [BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 5, offset: const Offset(0, 1))],
+                        onSelected: (index) => setState(() {
+                          bucket = const ['进行中', '稍后', '历史', '建议'][index];
+                          _search.clear();
+                        }),
+                        itemBuilder: (context, index, highlight) {
+                          final b = const ['进行中', '稍后', '历史', '建议'][index];
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              child: Text(
+                                '$b ${tasks.where((t) => _inBucket(t, b)).length}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: Color.lerp(p.text2, p.text, highlight),
+                                  fontWeight: highlight > 0.5 ? FontWeight.w600 : FontWeight.normal,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                    ),
-                  ),
-                ),
-              ),
-            ])),
+                    )
+                  : SoftTrack(children: [
+                      for (final b in ['进行中','稍后','历史','建议'])
+                        Expanded(
+                          child: SoftTab(
+                            selected: b == bucket,
+                            onTap: () => setState(() {
+                              bucket = b;
+                              _search.clear();
+                            }),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              child: Text(
+                                '$b ${tasks.where((t) => _inBucket(t,b)).length}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: b == bucket ? p.text : p.text2,
+                                  fontWeight: b == bucket
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ]),
+            ),
             const SizedBox(width: 4),
             IconButton(
               tooltip: '搜索任务',
               icon: Icon(searching ? Icons.close : Icons.search, size: 20),
-              onPressed: () => setState(() {
-                searching = !searching;
-                _search.clear();
-              }),
+              onPressed: toggleSearch,
             ),
           ],
         ),
@@ -1911,12 +2141,24 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         }),
       ),
     );
-    if(selected!=null) {return ListView(padding:const EdgeInsets.all(16),children:[
-      Row(children:[
-        IconButton(tooltip:'返回频道',icon:const Icon(Icons.arrow_back),onPressed:()=>widget.onChannel('')),
-        Expanded(child:Text(selected.name,style:Theme.of(context).textTheme.titleLarge)),
-        if(!selected.automatic) IconButton(tooltip:'编辑频道',icon:const Icon(Icons.edit_outlined),onPressed:()=>_run(()=>_channel(selected))),
-      ]),
+    if(selected!=null) {
+      final iosSub = !hasRail(context) && iosGlass(context);
+      return ListView(padding:const EdgeInsets.all(16),children:[
+      if (!iosSub)
+        Row(children:[
+          IconButton(tooltip:'返回频道',icon:const Icon(Icons.arrow_back),onPressed:()=>widget.onChannel('')),
+          Expanded(child:Text(selected.name,style:Theme.of(context).textTheme.titleLarge)),
+          if(!selected.automatic) IconButton(tooltip:'编辑频道',icon:const Icon(Icons.edit_outlined),onPressed:()=>_run(()=>_channel(selected))),
+        ])
+      else if (!selected.automatic)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => _run(() => _channel(selected)),
+            icon: const Icon(CupertinoIcons.pencil, size: 16),
+            label: const Text('编辑频道'),
+          ),
+        ),
       if(selected.purpose.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(selected.purpose, style: TextStyle(color: context.palette.text2, height: 1.5))),
       Padding(padding: const EdgeInsets.only(top: 6, bottom: 14), child: Text('关联项目 · ${selected.projects.isEmpty ? '未指定' : selected.projects.join('、')}', style: TextStyle(color: context.palette.text3, fontSize: 13))),
       FilledButton(onPressed:()=>widget.openChannel(selected.id),child:const Text('在此频道找领航')),
@@ -1986,6 +2228,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               ? widget.chat()
               : SafeArea(
                   top: false,
+                  bottom: current != null || hasRail(context) || !PhoneTones.of(context).ios,
                   child: current == null ? _list(tasks) : _detail(current),
                 ),
         ),

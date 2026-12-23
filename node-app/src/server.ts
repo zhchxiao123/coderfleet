@@ -27,6 +27,8 @@ import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript, checkpoint } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
+import { appleProvider } from './apple-provider.js';
+import { Apns, type ApplePush } from './apns.js';
 import { LeadNotifications, reminders } from './lead-notifications.js';
 import { ChangeFeed } from './change-feed.js';
 import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
@@ -241,6 +243,7 @@ const count = (value: string | null): number => {
 type AuthedRequest = IncomingMessage & { device?: Device };
 
 export interface ServeOptions {
+  readonly apns?: ApplePush;
   /** Called after an authenticated POST /v1/shutdown; only the standalone service passes it. */
   readonly onShutdown?: () => void;
   /** How long 领航 gathers a task's events before it puts them to the task's session (lead.ts `EVENT_GATHER_MS` when not given); a test passes 0. */
@@ -1712,12 +1715,26 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     const last = item.runs.at(-1);
     return last?.result === 'failed' && !last.manual ? [{ item, last }] : [];
   });
-  const notifications = new LeadNotifications(config.stateDirectory, () => {
+  function pushDevice(request: IncomingMessage) {
+    const device = (request as AuthedRequest).device;
+    if (device?.access !== 'full') throw new HttpError(403,'请使用完整管理配对');
+    return device.id;
+  }
+  const notificationSnapshot = () => {
     const latest = new Map<string, { id: string; finishedAt: string }>();
     const all = conversationList(false, latest);
-    return reminders(all, taskAlerts(all, latest), lead.notificationCards(),
+    const items = all.map(c => {
+      if (!c.attention || c.lead || !c.waitingId || !c.turnId) return c;
+      const permission = store.turn(c.turnId)?.permission;
+      return { ...c, approvable: permission?.id === c.waitingId && permission.allow &&
+        (!permission.questions || c.waitingId.startsWith(HELPER_CARD)) };
+    });
+    return reminders(items, taskAlerts(all, latest), lead.notificationCards(),
       failedSchedules().map(({ item, last }) => ({ id: item.id, at: last.at, name: item.title })));
-  });
+  };
+  const apns = new Apns(config.stateDirectory, options.apns ?? appleProvider(config.stateDirectory), notificationSnapshot,
+    () => new Set(devices.list().filter(d => d.access === 'full').map(d => d.id)));
+  const notifications = new LeadNotifications(config.stateDirectory, notificationSnapshot, apns);
   const invalidate = () => { inboxFeed.change(); leadFeed.change(); notifications.changed(); };
   const reconcile = () => { lead.changed(); invalidate(); };
   lead.onProgress(activity => {
@@ -2241,6 +2258,14 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     }],
 
     // Phones: pairing, devices and the addresses they can use (main token only)
+    ['GET', /^device\/apns$/, async request => apns.status(pushDevice(request))],
+    ['PUT', /^device\/apns$/, async request => {
+      const id = pushDevice(request);
+      const input = await body(request);
+      if (!devices.list().some(d => d.id === id)) throw new HttpError(403,'配对已撤销');
+      return apns.register(id,input);
+    }],
+    ['DELETE', /^device\/apns$/, async request => apns.remove(pushDevice(request))],
     ['GET', /^device$/, async (request) => (request as AuthedRequest).device ?? { id: '', name: '主令牌' }],
     ['GET', /^mobile$/, async () => ({
       listening: { host: config.host, port: config.port, beyondLoopback: listensBeyondLoopback(config.host) },
@@ -2269,6 +2294,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     }],
     ['DELETE', /^devices\/([\w-]+)$/, async (_request, [id]) => {
       if (!devices.revoke(identifier(id))) throw new HttpError(404, '设备不存在');
+      apns.remove(identifier(id));
       return { revoked: true };
     }],
 

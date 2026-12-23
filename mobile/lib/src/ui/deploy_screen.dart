@@ -9,6 +9,8 @@ import '../backend.dart';
 import '../models.dart';
 import '../ssh.dart';
 import '../version.dart';
+import 'glass.dart';
+import 'sidebar.dart' show hasRail, iosSubpageAppBar, phoneCanvas;
 import 'theme.dart';
 import 'window_controls.dart';
 
@@ -162,7 +164,8 @@ class _DeployState extends State<DeployScreen> {
   Widget build(BuildContext context) {
     final checked = verified != null, busy = status != null;
     return Scaffold(
-      appBar: WindowAppBar(context, AppBar(title: const Text('添加服务器'))),
+      backgroundColor: iosGlass(context) && !hasRail(context) ? phoneCanvas(context) : null,
+      appBar: WindowAppBar(context, iosSubpageAppBar(context, rail: hasRail(context), title: const Text('添加服务器'))),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

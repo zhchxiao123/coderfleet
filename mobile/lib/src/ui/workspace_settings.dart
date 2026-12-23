@@ -39,7 +39,7 @@ extension _Settings on _WorkbenchState {
       group([
         row(Icons.alarm, '定时任务', widget.schedules),
         row(Icons.explore_outlined, '领航开关', lead),
-        row(Icons.notifications_outlined, '领航通知', notifications, note: '锁屏提醒 · ntfy'),
+        row(Icons.notifications_outlined, '领航通知', notifications, note: ApplePush.supported && !api.owner ? '本机推送 · ntfy' : '锁屏提醒 · ntfy'),
         row(Icons.alt_route, '调度规则', dispatch),
         row(Icons.computer, '机器助手', helper),
       ]),
@@ -729,6 +729,29 @@ class LeadNotificationSettings extends StatefulWidget {
 }
 
 class _LeadNotificationSettingsState extends State<LeadNotificationSettings> {
+  bool get native => ApplePush.supported && !widget.client.owner;
+  Map<String, dynamic>? apple;
+  String appleError = '';
+  bool registering = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (native) unawaited(updateApple());
+  }
+
+  Future<void> updateApple([bool? value]) async {
+    setState(() { registering = true; appleError = ''; });
+    try {
+      final result = value == null ? await ApplePush.status(widget.client) : await ApplePush.setEnabled(widget.client, value);
+      if (mounted) setState(() => apple = result);
+    } on BackendError catch (e) {
+      if (mounted) setState(() => appleError = e.status == 404 ? '请更新电脑端以支持原生推送' : e.message);
+    } finally {
+      if (mounted) setState(() => registering = false);
+    }
+  }
+
   late bool enabled = widget.current['enabled'] == true;
   final url = TextEditingController();
   final token = TextEditingController();
@@ -776,6 +799,19 @@ class _LeadNotificationSettingsState extends State<LeadNotificationSettings> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('领航通知', style: Theme.of(context).textTheme.titleLarge),
+            if (native) ...[
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('本机原生推送'),
+                subtitle: Text(registering ? '正在连接…' : appleError.isNotEmpty ? appleError :
+                  apple?['available'] != true ? '请先在电脑端配置 Apple 推送密钥' :
+                  apple?['last']?.toString().isNotEmpty == true ? apple!['last'].toString() : '由 CoderFleet 接收，切换后立即生效'),
+                value: apple?['enabled'] == true,
+                onChanged: registering || (apple?['available'] != true && apple?['enabled'] != true) ? null : updateApple,
+              ),
+              if (enabled && apple?['enabled'] == true) const Text('ntfy 也已开启，两款应用可能各提醒一次。'),
+              const Divider(),
+            ],
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text('通过 ntfy 接收锁屏提醒'),

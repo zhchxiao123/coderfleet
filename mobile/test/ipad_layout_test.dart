@@ -243,7 +243,7 @@ void main() {
     await pumpApp(tester, FakeBackend(), openHistory: false);
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
-    expect(find.byTooltip('收起侧栏'), findsOneWidget);
+    expect(find.byType(WorkspaceDrawer), findsOneWidget);
     tester.view.physicalSize = const Size(1133, 744);
     await settle(tester);
     expect(find.byType(WorkspaceRail), findsOneWidget);
@@ -251,14 +251,18 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     await settle(tester);
     expect(find.byType(WorkspaceRail), findsNothing);
-    expect(find.byTooltip('收起侧栏'), findsNothing);
+    expect(find.byType(WorkspaceDrawer), findsNothing);
     await workspacePage(tester, '对话');
-    expect(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('定时')), findsOneWidget);
+    expect(find.byTooltip('展开工作台快捷入口'), findsNothing);
+    await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('工作台')));
+    await settle(tester);
+    expect(find.text('定时'), findsOneWidget);
     await teardown(tester);
   });
 
-  testWidgets('iOS renders pure-icon rail, docked list, portrait slide-over and compact iPhone cleanly', (tester) async {
+  testWidgets('iOS renders landscape rail + docked list and portrait/iPhone bottom tabs cleanly', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(2266, 1488);
     tester.view.padding = const FakeViewPadding(top: 48, bottom: 40);
@@ -275,6 +279,7 @@ void main() {
     await settle(tester);
     expect(find.text('允许').hitTestable(), findsOneWidget);
     expect(find.byType(WorkspaceRail), findsOneWidget);
+    expect(find.byType(PhoneTabs), findsNothing);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/ipad-landscape.png');
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 640);
@@ -282,20 +287,22 @@ void main() {
     expect(tester.getBottomLeft(find.byTooltip('切换服务器 · 本机')).dy, lessThan(424));
     tester.view.viewInsets = const FakeViewPadding();
 
+    // iPad portrait (744pt): Plan 1 uses bottom 3-tab Liquid Glass bar + floating 340pt drawer.
     tester.view.physicalSize = const Size(1488, 2266);
     await settle(tester);
-    expect(find.byType(WorkspaceRail), findsOneWidget);
+    expect(find.byType(WorkspaceRail), findsNothing);
+    expect(find.byType(PhoneTabs), findsOneWidget);
     expect(find.text('允许').hitTestable(), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/ipad-portrait.png');
 
     tester.view.physicalSize = const Size(780, 1688);
     await settle(tester);
     expect(find.byType(WorkspaceRail), findsNothing);
+    expect(find.byType(PhoneTabs), findsOneWidget);
     expect(find.text('允许').hitTestable(), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/iphone-chat.png');
 
     await teardown(tester);
-    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('iPhone drawer embeds live conversation list with project filter and no 对话 menu item', (tester) async {
@@ -313,9 +320,11 @@ void main() {
     expect(drawer, findsOneWidget);
     // Primary nav omits 对话; chat-only connection hides management shortcuts.
     expect(find.descendant(of: drawer, matching: find.widgetWithText(ListTile, '对话')), findsNothing);
-    for (final label in ['领航', '任务', '频道', '定时']) {
+    for (final label in ['领航', '任务', '工作台']) {
       expect(find.descendant(of: drawer, matching: find.widgetWithText(ListTile, label)), findsOneWidget);
     }
+    expect(find.byTooltip('展开工作台快捷入口'), findsNothing);
+    expect(find.descendant(of: drawer, matching: find.text('频道')), findsNothing);
     for (final label in ['项目', '账号', '设置']) {
       expect(find.descendant(of: drawer, matching: find.text(label)), findsNothing);
     }

@@ -213,7 +213,9 @@ void main() {
       await screenshot(tester, '$shotsDir/mobile-chat-alert.png');
     }
 
-    await tester.tap(find.text('Antigravity 额度核对'));
+    await tester.tap(find.byTooltip('对话选项'));
+    await settle(tester, 3);
+    await tester.tap(find.text('对话详情'));
     await settle(tester, 4);
     expect(find.text('Gemini 5 小时 已用 12%'), findsOneWidget);
     expect(find.text('Gemini 本周 已用 92%'), findsOneWidget);

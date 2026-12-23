@@ -12,6 +12,7 @@ import 'package:coderfleet_mobile/main.dart';
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/ssh.dart';
 import 'package:coderfleet_mobile/src/state.dart';
+import 'package:coderfleet_mobile/src/ui/chat_screen.dart';
 import 'package:coderfleet_mobile/src/ui/terminal_screen.dart';
 
 import 'fake_backend.dart';
@@ -26,6 +27,12 @@ Future<void> openMenu(WidgetTester tester) async {
   await settle(tester);
 }
 
+Future<void> openWorkbench(WidgetTester tester) async {
+  await openMenu(tester);
+  await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('工作台')));
+  await settle(tester);
+}
+
 void main() {
   testWidgets('chat-only workspace opens on the composer, drafts follow project selection without sending', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -36,10 +43,12 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 6);
     expect(find.byTooltip('添加附件'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+    expect(find.text('选择项目'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '先保留这个草稿');
     // Measure the same draft on both screens. CJK glyphs can be taller than the empty field.
-    await tester.pump();
+    await settle(tester, 2);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(tester, 3);
     final homeBox = tester.getRect(find.byType(TextField));
     await tester.tap(find.text('选择项目'));
     await settle(tester);
@@ -47,19 +56,28 @@ void main() {
     await settle(tester);
     expect(find.text('先保留这个草稿'), findsOneWidget);
     expect(tester.getRect(find.byType(TextField)), homeBox);
-    expect(find.text('自动'), findsOneWidget);
+    expect(find.text('自动'), findsNothing);
+    expect(find.text('独立分支'), findsNothing);
+    await tester.tap(find.byTooltip('对话选项'));
+    await settle(tester);
+    await tester.tap(find.text('发送设置'));
+    await settle(tester, 2);
+    expect(find.text('自动执行'), findsOneWidget);
     expect(find.text('独立分支'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await settle(tester, 2);
     expect(fake.requests.where((r) => r['method'] == 'POST' && r['path'] == 'conversations'), isEmpty);
     await tester.tap(find.byTooltip('新对话'));
     await settle(tester);
     expect(find.text('先保留这个草稿'), findsOneWidget);
     await openMenu(tester);
-    expect(find.text('对话'), findsOneWidget);
+    expect(find.descendant(of: find.byType(Drawer), matching: find.text('对话')), findsOneWidget);
     expect(find.text('管理'), findsNothing);
     expect(find.text('账号'), findsNothing);
-    await tester.tap(find.byTooltip('收起侧栏'));
+    await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.text('对话'), findsNothing);
+    expect(find.byType(Drawer), findsNothing);
+    expect(find.text('对话').hitTestable(), findsOneWidget);
     expect(find.text('先保留这个草稿'), findsOneWidget);
     await teardown(tester);
   });
@@ -157,6 +175,8 @@ void main() {
           ...item,
           'accounts': [
             {'name': 'codex-01', 'type': 'codex', 'typeLabel': 'Codex', 'chat': true, 'signedIn': true},
+            if (item['id'] == 'coderfleet')
+              {'name': 'claude-01', 'type': 'claude', 'typeLabel': 'Claude Code', 'chat': true, 'signedIn': true},
           ],
         },
     ];
@@ -177,6 +197,8 @@ void main() {
             });
           }
           return json(projects);
+        case 'operations':
+          return json([]);
         case 'operations/op2':
           return json({'id': 'op2', 'status': 'succeeded'});
         case 'lead-notifications':
@@ -280,18 +302,38 @@ void main() {
     }
 
     const shots = String.fromEnvironment('WORKBENCH_SHOTS');
+    final navShots = Platform.environment['CF_NAV_SHOTS'] ?? '';
+    await tap('工作台');
+    expect(find.text('完整管理'), findsOneWidget);
+    expect(find.text('设备与配对'), findsNothing); // full device, not the owner
+    if (navShots.isNotEmpty) await screenshot(tester, '$navShots/phone-workbench.png');
+    await tap('项目');
+    await tap('对话');
+    await tap('claude-01');
+    final chat = tester.widget<ChatScreen>(find.byType(ChatScreen));
+    expect(chat.projectId, 'coderfleet');
+    expect(chat.account, 'claude-01');
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.text('需要处理'), findsOneWidget);
+    await tester.pageBack();
+    await settle(tester);
+    await tap('操作记录');
+    expect(requests, contains('GET operations'));
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('暂无操作')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester, 3);
+    await tester.pageBack();
+    await settle(tester, 3);
+    await tap('对话');
     await openMenu(tester);
-    const pages = ['领航', '任务', '频道', '定时', '项目', '账号', '设置', '对话'];
+    const pages = ['领航', '任务', '工作台', '对话'];
     final drawer = find.byType(Drawer);
     final entries = find.descendant(of: drawer, matching: find.byType(Text));
     expect(tester.widgetList<Text>(entries).map((e) => e.data).where(pages.contains).toList(), pages);
-    final projY = tester.getCenter(find.descendant(of: drawer, matching: find.text('项目'))).dy;
-    final acctY = tester.getCenter(find.descendant(of: drawer, matching: find.text('账号'))).dy;
-    final setY = tester.getCenter(find.descendant(of: drawer, matching: find.text('设置'))).dy;
-    expect((projY - acctY).abs(), lessThan(2));
-    expect((projY - setY).abs(), lessThan(2));
-    final navShots = Platform.environment['CF_NAV_SHOTS'] ?? '';
     if (navShots.isNotEmpty) await screenshot(tester, '$navShots/phone-full.png');
+    await tester.tap(find.descendant(of: drawer, matching: find.text('工作台')));
+    await settle(tester);
     await tap('项目');
     expect(find.text('需要处理'), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/projects.png');
@@ -304,7 +346,7 @@ void main() {
     await tester.pageBack();
     await settle(tester);
     expect(requests, contains('DELETE terminals/s1'));
-    await openMenu(tester);
+    await openWorkbench(tester);
     await tap('账号');
     expect(find.text('41%'), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/accounts.png');
@@ -366,7 +408,7 @@ void main() {
     expect(created['accounts']['provider']['api'], 'openai-completions');
     expect(created['accounts']['provider']['models'], ['a', 'b']);
     expect(created['accounts']['provider']['apiKey'], 'test-key');
-    await openMenu(tester);
+    await openWorkbench(tester);
     await tap('项目');
     await tester.tap(find.byTooltip('创建项目'));
     await settle(tester);
@@ -380,8 +422,12 @@ void main() {
     expect(created['projects']['mode'], 'init');
     expect(created['projects']['commit'], false);
     expect(requests, contains('GET operations/op2'));
+    await tester.pageBack();
+    await settle(tester);
+    await tap('对话');
     await openMenu(tester);
-    await tap('设置');
+    await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.byTooltip('设置')));
+    await settle(tester);
     expect(find.text('开发镜像'), findsOneWidget);
     expect(find.text('Docker 不可用'), findsNothing);
     expect(find.text('设备与配对'), findsNothing);
@@ -486,7 +532,7 @@ void main() {
       await settle(tester);
     }
 
-    await openMenu(tester);
+    await openWorkbench(tester);
     await tap(find.text('项目'));
     await tap(find.byTooltip('创建项目'));
     final fields = find.byType(TextField);
@@ -544,7 +590,7 @@ void main() {
     expect(find.text('/srv/api'), findsOneWidget);
     await tap(find.text('取消'));
 
-    await openMenu(tester);
+    await openWorkbench(tester);
     await tap(find.text('账号'));
     expect(find.text('还没有登录'), findsOneWidget);
     expect(find.text('需要登录'), findsNothing);
