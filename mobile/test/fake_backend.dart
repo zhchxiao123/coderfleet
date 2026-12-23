@@ -161,6 +161,7 @@ class FakeBackend {
   String leadRules = '- 读文件、改文件、跑测试：直接批\n', leadMemory = '';
   bool leadRulesOutside = false;
   final leadPlaybooks = <Map<String, String>>[];
+  Map<String, dynamic>? leadRecall;
   int _knowledge = 0;
   void touchKnowledge() { _knowledge++; _touch(); }
   /// The version of a text: what a save of it must name.
@@ -168,6 +169,7 @@ class FakeBackend {
   static String _stored(String text) { final body = text.replaceAll('\r\n', '\n').trimRight(); return body.isEmpty ? '' : '$body\n'; }
   static String _titleOf(String text) => text.split('\n').map((line) => line.trim()).firstWhere((line) => line.isNotEmpty, orElse: () => '').replaceFirst(RegExp(r'^#\s+'), '');
   Map<String, dynamic> get _knowledgeView => {
+        if (leadRecall != null) ...{'memoryBase': 'base$_knowledge', 'recall': {'stamp': 'index$_knowledge'}, 'memories': []},
         'rules': {'text': leadRules, 'version': versionOf(leadRules), 'limit': 8000, if (leadRulesOutside) 'outside': true},
         'builtIn': ['合并：只有明确授权的任务，独立复审通过、改动不大的，你来定', '删掉整个项目、强推、发布、部署、动密钥、花钱的事：一定问我'],
         'memory': {'text': leadMemory, 'version': versionOf(leadMemory), 'limit': 16000},
@@ -680,6 +682,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         return _json({'done': done, 'left': left});
       // 规矩、记忆、打法, like the backend: read whole; a save names the version it was written against and is refused when the text
       // is another by now, or too long.
+      case ('POST', ['lead', 'recall']) when leadRecall != null:
+        return _json(leadRecall!);
+      case ('POST', ['lead', 'recall', 'review']) when leadRecall != null && body['action'] == 'decline':
+        leadRecall = {...leadRecall!, 'candidates': 0, 'pending': []};
+        touchKnowledge();
+        return _json(_knowledgeView);
       case ('GET', ['lead', 'knowledge']) when lead != null:
         return _json(_knowledgeView);
       case ('PUT', ['lead', 'knowledge', final kind]) when lead != null && (kind == 'rules' || kind == 'memory'):

@@ -360,6 +360,10 @@ test('the 工作间\'s output reaches 领航\'s model with secrets hidden, howev
 test('the phone reads the older lines of the thread it is shown', () => {
   assert.equal(deviceAllowed('GET', 'lead/earlier', 'chat'), true);
   assert.equal(deviceAllowed('GET', 'lead/settings', 'chat'), false);
+  assert.equal(deviceAllowed('POST', 'lead/recall', 'chat'), true);
+  assert.equal(deviceAllowed('POST', 'lead/recall/review', 'chat'), true);
+  assert.equal(deviceAllowed('PUT', 'lead/recall', 'chat'), false);
+  assert.equal(deviceAllowed('POST', 'lead/recall/approve', 'chat'), false);
 });
 
 test('a playbook the user has (the seeded 界面改动 too) is never replaced by 领航 by itself: a change waits for the user, on the version it was shown against', { timeout: 60_000 }, async () => {

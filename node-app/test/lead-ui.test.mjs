@@ -2890,3 +2890,85 @@ test('plain text leaves the composer immediately, a late failure never erases th
   assert.equal(box.textarea.value,'四');
   assert.match(box.container.textContent,/未确认.*一/);
 });
+
+test('memory inspector searches sources, separates history and sends a versioned change without discarding a raw draft', async () => {
+  const {open,kept,CF,calls}=memoryPage();
+  const entry={id:'a',topic:'topic',scope:'所有项目',source:'确认记忆',text:'例会周一',quote:'原话甲',active:true};
+  Object.assign(kept,{memoryBase:'one',memoryDay:'2026-12-23',memories:[entry,{...entry,id:'b',active:false,text:'例会周四',reason:'已替换'}]});
+  const api=CF.api;
+  CF.api=async(method,path,body)=>{
+    if(method==='POST'&&path==='lead/memories/a/changes'){
+      calls.push(JSON.parse(JSON.stringify([method,path,body])));
+      return {...kept,memoryBase:'two',memories:[{...entry,active:false,reason:'已停用'}]};
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  type(boxOf(sheet),'原文草稿');
+  const inspector=sheet.body.one('lead-memory');
+  assert.match(inspector.one('lm-detail').textContent,/原话甲/);
+  assert.equal(inspector.all('lm-entry').length,1);
+  inspector.one('lm-tabs').children[2].click();
+  assert.match(inspector.one('lm-entry').textContent,/例会周四/);
+  inspector.one('lm-tabs').children[0].click();
+  type(inspector.one('lm-controls').children[0],'原话甲');
+  buttonOf(inspector,'停用').click();
+  await settle();
+  assert.deepEqual(calls.find(([method])=>method==='POST'),['POST','lead/memories/a/changes',{base:'one',action:'pause'}]);
+  assert.equal(boxOf(sheet).value,'原文草稿');
+  assert.match(sheet.body.one('lm-entry').textContent,/已停用/);
+});
+
+test('a concurrent correction keeps the entry draft visible when its source has left the active list', async () => {
+  const {open,kept,CF,failures}=memoryPage();
+  const entry={id:'a',topic:'topic',scope:'所有项目',source:'确认记忆',text:'例会周一',active:true};
+  Object.assign(kept,{memoryBase:'one',memoryDay:'2026-12-23',memories:[entry]});
+  const api=CF.api;
+  CF.api=async(method,path,body)=>{
+    if(method==='POST'&&path==='lead/memories/a/changes'){
+      Object.assign(kept,{memoryBase:'two',memories:[{...entry,active:false,reason:'已替换'}]});
+      throw new Error('刚被改过');
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  const inspector=sheet.body.one('lead-memory');
+  buttonOf(inspector,'更正').click();
+  type(inspector.one('lm-form').children[0],'例会周五');
+  buttonOf(inspector,'确认保存').click();
+  await settle();
+  assert.deepEqual(failures,['刚被改过']);
+  const conflict=sheet.body.one('lm-conflict');
+  assert.equal(conflict.children[1].value,'例会周五');
+  assert.equal(buttonOf(sheet.body,'确认保存'),undefined);
+});
+
+test('memory opens from prior chat with no markdown, previews a sourced suggestion and sends consent only after editing', async () => {
+  const {CF,open,kept,failures}=memoryPage();
+  Object.assign(kept,{memoryBase:'first',recall:{stamp:'-1'},memories:[],memory:{...kept.memory,text:''}});
+  const event={id:'mine',scope:'项目 app',day:'2026-12-23',source:'用户原话',text:'我习惯看摘要',result:'先给摘要',
+    canSave:true,pending:true,reason:'可能是个人偏好',proof:'signature'};
+  const api=CF.api, changes=[];
+  CF.api=async(method,path,body)=>{
+    if(path==='lead/recall') return {journal:[event],pending:[event],experiences:1,candidates:1,scopes:[event.scope]};
+    if(path==='lead/recall/review'){
+      changes.push({...body});
+      return {...kept,memoryBase:'second',memories:[{...event,id:'saved',from:event.id,active:true,group:'项目记忆',text:body.text}]};
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  const pane=()=>sheet.body.one('lead-memory');
+  assert.match(pane().one('lm-detail').textContent,/尚未写入.*先给摘要/);
+  assert.equal(boxOf(sheet),undefined);
+  pane().one('lm-tabs').children[3].click();
+  buttonOf(pane(),'整理成记忆').click();
+  assert.equal(changes.length,0);
+  type(pane().one('lm-proposal').children[2],'摘要先给结论');
+  buttonOf(pane(),'确认保存').click();
+  await settle();
+  assert.deepEqual(changes,[{id:'mine',proof:'signature',base:'first',action:'confirm',text:'摘要先给结论',replace:''}]);
+  assert.deepEqual(failures,[]);
+  assert.match(pane().one('lm-entry').textContent,/摘要先给结论/);
+  assert.match(pane().one('lm-kinds').textContent,/项目记忆 1/);
+});

@@ -104,15 +104,20 @@ test('words said in a task go on in the task\'s own conversation, apart from 领
   } finally { await r.close(); }
 });
 
-test('思考量: high unless the user says otherwise, on either App; it reaches the model, and an answer is not capped short', { timeout: 60_000 }, async () => {
+test('思考量: low unless the user says otherwise, on either App; it reaches the model, and an answer is not capped short', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.w.script = () => '好';
     const lead = r.lead();
-    assert.equal(lead.view().thinking, 'high');
+    assert.equal(lead.view().thinking, 'low');
+    await tell(lead, '默认设置');
+    const low = r.llm.requests.at(-1).body;
+    lead.setThinking('high');
+    assert.equal(r.lead().view().thinking, 'high');
     await tell(lead, '想一想');
     const high = r.llm.requests.at(-1).body;
     assert.equal(high.thinking?.type, 'enabled');
+    assert.ok(low.thinking.budget_tokens < high.thinking.budget_tokens);
     assert.ok(high.max_tokens > 4096, 'room for more than a short decision');
 
     lead.setThinking('off');

@@ -35,21 +35,21 @@ test('models: an older system model moves over, each use picks one, and no use i
     // 领航's own pick, the same one the phone makes; its view lists what may be picked.
     const lead = (await env.put('lead/model', { model: 'fast' })).body;
     assert.deepEqual([lead.chosen, lead.names, lead.model, lead.configured], ['fast', ['gpt-6.2-sol', 'fast'], 'claude-haiku-4-5', true]);
-    // 思考量 goes the same way (the phone may set it too): high until picked, kept, and nothing else is taken for it.
-    assert.equal(lead.thinking, 'high');
-    assert.equal((await env.put('lead/model', { thinking: 'low' })).body.thinking, 'low');
-    assert.deepEqual([(await env.get('lead')).body.thinking, (await env.get('lead')).body.chosen], ['low', 'fast']);
+    // 思考量 goes the same way (the phone may set it too): low until picked, kept, and nothing else is taken for it.
+    assert.equal(lead.thinking, 'low');
+    assert.equal((await env.put('lead/model', { thinking: 'medium' })).body.thinking, 'medium');
+    assert.deepEqual([(await env.get('lead')).body.thinking, (await env.get('lead')).body.chosen], ['medium', 'fast']);
     assert.deepEqual((r => [r.status, r.body.error])(await env.put('lead/model', { thinking: 'loud' })), [400, '思考量只能是 关、低、中、高']);
     // Both in one call, one of them wrong: neither is kept.
     assert.equal((await env.put('lead/model', { thinking: 'off', model: 'nope' })).body.error, '没有这个模型：nope');
     assert.equal((await env.put('lead/model', { thinking: 'loud', model: '' })).status, 400);
-    assert.deepEqual((view => [view.thinking, view.chosen, view.thinkingLevels.map(level => level.id + level.label).join(' ')])((await env.get('lead')).body), ['low', 'fast', 'off关 low低 medium中 high高']);
+    assert.deepEqual((view => [view.thinking, view.chosen, view.thinkingLevels.map(level => level.id + level.label).join(' ')])((await env.get('lead')).body), ['medium', 'fast', 'off关 low低 medium中 high高']);
     assert.equal((await env.put('lead/model', {})).status, 400);
     // The daily cap goes the same way (the phone may set it too): none until set, kept, and a wrong one changes nothing else.
     assert.equal((await env.get('lead')).body.spend.cap, 0);
     assert.equal((await env.put('lead/model', { spendCap: 5 })).body.spend.cap, 5);
     assert.deepEqual((r => [r.status, r.body.error])(await env.put('lead/model', { spendCap: -1, thinking: 'off' })), [400, '每天的花费上限填 0 到 10000 之间的美元数，0 是不设上限']);
-    assert.deepEqual((view => [view.spend.cap, view.thinking])((await env.get('lead')).body), [5, 'low']);
+    assert.deepEqual((view => [view.spend.cap, view.thinking])((await env.get('lead')).body), [5, 'medium']);
     assert.equal((await env.put('lead/model', { spendCap: 0 })).body.spend.cap, 0);
     // 巡查 and 简报时间 go the same way: on and 09:00 until set; a wrong one changes nothing, also not what came with it.
     assert.deepEqual((view => [view.patrol, view.briefAt])((await env.get('lead')).body), [true, '09:00']);

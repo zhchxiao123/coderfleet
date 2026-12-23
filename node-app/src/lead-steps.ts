@@ -25,7 +25,7 @@ export const STEP_SUMMARY = 300;
 
 /** What each tool is called on the page. A tool that is not here still shows (`STEP_TITLE`), with whatever its input names. */
 const STEP_TITLES: Readonly<Record<string, string>> = {
-  read_conversation: '读取对话', job_status: '查看执行状态', read_file: '读取文件',
+  read_context: '查阅领航资料', read_conversation: '读取对话', job_status: '查看执行状态', read_file: '读取文件',
   list_tasks: '查询任务清单', read_task: '核对任务进展', list_schedules: '查看定时任务', schedule: '设置定时任务',
   run_schedule: '运行定时任务', ask_user: '询问用户', close_card: '关掉卡片', start_work: '派发任务',
   save_task: '保存任务', suggest_task: '建议任务', start_saved_task: '启动任务', assess_task: '核对任务成果',

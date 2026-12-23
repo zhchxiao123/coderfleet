@@ -397,14 +397,56 @@ class LeadPlaybook {
   final String slug, title, text, version;
 }
 
+/// One scoped event and its review handle, if eligible.
+class LeadRecollection {
+  LeadRecollection.fromJson(Map<String, dynamic> json)
+      : id = _text(json['id']), proof = _text(json['proof']), text = _text(json['text']),
+        day = _text(json['day']), scope = _text(json['scope']), source = _text(json['source']),
+        earlier = _text(json['earlier']), reason = _text(json['reason']), result = _text(json['result']), previous = _text(json['previous']),
+        previousText = _text(json['previousText']), pending = json['pending'] == true, canSave = json['canSave'] == true;
+  final String id, proof, text, day, scope, source, earlier, reason, result, previous, previousText;
+  final bool pending, canSave;
+}
+
+class LeadRecallPage {
+  LeadRecallPage.fromJson(Map<String, dynamic> json)
+      : journal = _maps(json['journal']).map(LeadRecollection.fromJson).toList(),
+        pending = _maps(json['pending']).map(LeadRecollection.fromJson).toList(), scopes = _strings(json['scopes']),
+        working = json['working'] == true, problem = _text(json['problem']),
+        experiences = json['experiences'] as int? ?? 0, candidates = json['candidates'] as int? ?? 0,
+        processed = json['processed'] as int? ?? 0, total = json['total'] as int? ?? 0;
+  final List<LeadRecollection> journal, pending;
+  final List<String> scopes;
+  final bool working;
+  final String problem;
+  final int experiences, candidates, processed, total;
+}
+
+/// One immutable memory version in the workspace knowledge view.
+class LeadMemoryEntry {
+  LeadMemoryEntry.fromJson(Map<String, dynamic> json)
+      : group = _text(json['group']), id = _text(json['id']), topic = _text(json['topic']), scope = _text(json['scope']),
+        text = _text(json['text']), quote = _text(json['quote']), source = _text(json['source']),
+        until = _text(json['until']), reason = _text(json['reason']), at = _text(json['at']),
+        active = json['active'] == true, locked = json['locked'] == true;
+  final String group, id, topic, scope, text, quote, source, until, reason, at;
+  final bool active, locked;
+}
+
 /// 规矩、记忆、打法 as GET lead/knowledge returns them, and each save of one ([BackendClient.leadSaveText], [BackendClient.leadSavePlaybook]).
 /// [builtIn]: the rules that are code, shown beside 规矩, not the user's to change.
 class LeadKnowledge {
-  LeadKnowledge({required this.rules, required this.memory, this.builtIn = const [], this.playbooks = const [], this.playbookLimit = 0});
+  LeadKnowledge({this.recallStamp, this.memories = const [], this.memoryBase = '', this.memoryDay = '', required this.rules, required this.memory, this.builtIn = const [], this.playbooks = const [], this.playbookLimit = 0});
   factory LeadKnowledge.fromJson(Map<String, dynamic> json) => LeadKnowledge(
-        rules: LeadText.fromJson(_map(json['rules'])), memory: LeadText.fromJson(_map(json['memory'])), builtIn: _strings(json['builtIn']),
+        rules: LeadText.fromJson(_map(json['rules'])), memory: LeadText.fromJson(_map(json['memory'])),
+        recallStamp: json['recall'] is Map ? _text(_map(json['recall'])['stamp']) : null,
+        memories: _maps(json['memories']).map(LeadMemoryEntry.fromJson).toList(),
+        memoryBase: _text(json['memoryBase']), memoryDay: _text(json['memoryDay']), builtIn: _strings(json['builtIn']),
         playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.slug.isNotEmpty).toList(),
         playbookLimit: json['playbookLimit'] is int ? json['playbookLimit'] as int : 0);
+  final List<LeadMemoryEntry> memories;
+  final String? recallStamp;
+  final String memoryBase, memoryDay;
   final LeadText rules, memory;
   final List<String> builtIn;
   final List<LeadPlaybook> playbooks;
@@ -489,7 +531,9 @@ const leadAllow = '批准', leadDeny = '拒绝';
 typedef LeadRelay = ({String conversationId, String conversation, String label, String turnId});
 
 class LeadItem {
+  final List<String> memoryRefs;
   LeadItem({
+    this.memoryRefs = const [],
     required this.id, required this.type, this.queued = false, this.steering = false, this.withdrawn = false, this.requestId = '', this.partial = '', this.into = '', this.impact = '', this.ciStatus = '', this.relays = const [], this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.own = false, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
@@ -498,6 +542,7 @@ class LeadItem {
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool, this.delivery, this.ui,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
+        memoryRefs: _strings(json['memoryRefs']),
         impact: _text(json['impact']),
         ciStatus: _text(json['ciStatus']),
         relays: _maps(json['relays']).map((row) => (

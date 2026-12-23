@@ -23,6 +23,7 @@ import 'package:flutter/rendering.dart' show ClipRectLayer, PaintingContext, Ren
 
 import '../backend.dart';
 import '../models.dart';
+import 'lead_memory.dart';
 import '../state.dart';
 import 'attachments.dart';
 import 'lead_board.dart';
@@ -1109,9 +1110,30 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
           TextButton(key: const ValueKey('knowRetry'), onPressed: () { _knowledgeError = ''; _knowledgeTick.value++; _loadKnowledge(); }, child: const Text('再读一次')),
         ]));
 
+  Future<void> _updateMemory(Future<LeadKnowledge> request) async {
+    try {
+      final got = await request;
+      if (!mounted) return;
+      _took(got);
+      _knowledgeTick.value++;
+      lead.poke();
+    } on BackendError {
+      if (mounted) await _loadKnowledge();
+      rethrow;
+    }
+  }
+
+  List<Widget> _memoryEditor(BuildContext sheet, LeadKnowledge known) {
+    final editor = _textEditor(sheet, id: 'memory', text: known.memory.text, version: known.memory.version, limit: known.memory.limit, lines: 10,
+        hint: '还没有记下什么。可以直接写，也可以跟它说「记住：…」。', save: (text, base) => widget.client.leadSaveText('memory', text: text, base: base));
+    if (known.recallStamp == null) return editor;
+    return [ExpansionTile(title: const Text('记忆原文 · 长期安排'), maintainState: true,
+      subtitle: const Text('更正、停用或修改原文后，旧版本留在历史里。'), children: editor)];
+  }
+
   /// ⋯: which model 领航 judges with, then what it goes by in four tabs: 规矩, 记忆 and 打法 (three texts the user edits, lead-files.ts)
   /// and 工具. Under 规矩: the rules that are code and the raised merge limits.
-  void _rules(LeadView shown, {String? tab}) {
+  void _rules(LeadView shown, {String? tab, List<String>? memoryRefs}) {
     if (tab != null) _rulesTab = tab;
     showAdaptiveSheet<void>(context: context, isScrollControlled: true, maxWidth: 520, maxHeight: 640, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _knowledgeTick]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
           // (It follows the thread: a limit put back or a 记住？ settled leaves the list at once.)
@@ -1137,11 +1159,17 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
               if (_rulesTab == 'tools')
                 ..._toolServers(sheet, view)
               else if (_rulesTab == 'memory') ...[
-                lede('它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
-                ..._offered(view, 'memory'),
-                if (known == null) _knowledgeWait(sheet) else
-                  ..._textEditor(sheet, id: 'memory', text: known.memory.text, version: known.memory.version, limit: known.memory.limit, lines: 10,
-                      hint: '还没有记下什么。可以直接写，也可以跟它说「记住：…」。', save: (text, base) => widget.client.leadSaveText('memory', text: text, base: base)),
+                lede(known?.recallStamp == null ? '它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'
+                    : '对话中的建议经你确认后才会保存。记忆只帮领航判断，不授予权限。'),
+                if (known == null || known.memoryBase.isEmpty)
+                  ..._offered(view, 'memory')
+                else ...[
+                  LeadMemoryPanel(known: known, refs: memoryRefs, pending: _offered(view, 'memory'),
+                    load: widget.client.leadRecall,
+                    review: (row, base, action, text, replace) => _updateMemory(widget.client.reviewLeadRecall(row, base, action, text, replace)),
+                    change: (entry, action, base, text, until) => _updateMemory(widget.client.changeLeadMemory(entry.id, action, base, text: text, until: until))),
+                ],
+                if (known == null) _knowledgeWait(sheet) else ..._memoryEditor(sheet, known),
               ] else if (_rulesTab == 'playbooks') ...[
                 lede('一类事照什么步骤做，第一行写「# 名字」。只是做法，不给权限。让它开活时说「按「名字」做」，它会带上那一份。'),
                 ..._offered(view, 'playbook'),
@@ -2095,6 +2123,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       Padding(padding: EdgeInsets.only(top: taskCard ? 0 : 2), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (item.at case final at?) MessageTime(at),
         CopyButton(text: item.text, tooltip: '复制', inLine: true),
+        if (item.memoryRefs.isNotEmpty && lead.view != null)
+          foot('本轮记忆', () => _rules(lead.view!, tab: 'memory', memoryRefs: item.memoryRefs)),
         if (item.steps.isNotEmpty) foot('执行过程 · ${leadStepsCount(item.steps)}', () => _toggle(stepsKey), key: ValueKey(stepsKey), open: stepsOpen),
         if (earlier.isNotEmpty) foot('更早 ${earlier.length} 条进展', () => _toggle(earlierKey), key: ValueKey(earlierKey), open: earlierOpen),
       ])),
