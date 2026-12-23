@@ -1,6 +1,7 @@
 // Browsing a project's files from the App (the Python Web UI's 文件 panel):
-// one directory level at a time, a text or image preview, and the raw file
+// one directory level at a time, a read-only preview, and the raw file
 // for saving. Every path stays inside the project directory, symlinks included.
+import { PdfFile } from './pdf.js';
 import type { ServerResponse } from 'node:http';
 import { closeSync, createReadStream, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname, join, relative, sep } from 'node:path';
@@ -22,6 +23,7 @@ const VIDEOS: Readonly<Record<string, string>> = {
   '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.3gp': 'video/3gpp',
 };
 const TEXT_LIMIT = 512 * 1024;
+const PDF_LIMIT = 20 * 1024 * 1024;
 const HTML_LIMIT = 10 * 1024 * 1024;
 const RAW_LIMIT = 50 * 1024 * 1024;
 
@@ -58,6 +60,7 @@ export function listFiles(root: string, rel = ''): FileEntry[] {
 }
 
 export type Preview =
+  | PdfFile
   | { kind: 'text'; name: string; size: number; content: string; truncated: boolean }
   | { kind: 'image'; name: string; size: number; mime: string; data: string }
   | { kind: 'video'; name: string; size: number; mime: string }
@@ -96,7 +99,24 @@ export class VideoStream {
   }
 }
 
-/** Video metadata (or its stream), text (first 512 KB, or complete HTML up to 10 MB), an image, or an unrecognized binary. */
+// Read no more than the checked length, even if the file grows after stat.
+function pdfFile(target: string, name: string, size: number): PdfFile {
+  if (size > RAW_LIMIT) throw new FileAccessError(413, 'PDF 超过 50 MB，无法预览或下载，请在后端直接打开');
+  if (size > PDF_LIMIT) throw new FileAccessError(413, 'PDF 超过 20 MB，无法预览，可下载后查看');
+  const bytes = new Uint8Array(size);
+  const fd = openSync(target, 'r');
+  try {
+    let offset = 0;
+    while (offset < size) {
+      const count = readSync(fd, bytes, offset, size - offset, offset);
+      if (!count) throw new FileAccessError(400, 'PDF 读取不完整，请重试');
+      offset += count;
+    }
+  } finally { closeSync(fd); }
+  return new PdfFile(name, size, bytes);
+}
+
+/** A PDF for page rendering, video metadata (or its stream), text (first 512 KB, or complete HTML up to 10 MB), an image, or an unrecognized binary. */
 export function previewFile(root: string, rel: string, stream = false): Preview | VideoStream {
   const { target } = resolveInside(root, rel);
   const stat = statSync(target);
@@ -106,6 +126,7 @@ export function previewFile(root: string, rel: string, stream = false): Preview 
   const video = VIDEOS[extension];
   if (video) return stream ? new VideoStream(target, stat.size, video) : { kind: 'video', name, size: stat.size, mime: video };
   if (stream) throw new FileAccessError(415, '不支持这种视频格式');
+  if (extension === '.pdf' || /\.pdf$/i.test(rel)) return pdfFile(target, name, stat.size);
   const mime = IMAGES[extension];
   if (mime && stat.size <= 20 * 1024 * 1024) return { kind: 'image', name, size: stat.size, mime, data: readFileSync(target).toString('base64') };
   // A partial HTML document is source only. Keep that fallback small, even for a huge file.
@@ -113,6 +134,8 @@ export function previewFile(root: string, rel: string, stream = false): Preview 
   const head = Buffer.alloc(Math.min(stat.size, limit));
   const fd = openSync(target, 'r');
   try { readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
+  // Some uploads have no extension. Check the signature before the text/binary heuristic.
+  if (head.subarray(0, 5).toString('latin1') === '%PDF-') return pdfFile(target, name, stat.size);
   if (head.subarray(0, 1024).includes(0)) return { kind: 'binary', name, size: stat.size };
   return { kind: 'text', name, size: stat.size, content: head.toString('utf8'), truncated: stat.size > limit };
 }

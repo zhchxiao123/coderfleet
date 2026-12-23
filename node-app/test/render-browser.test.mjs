@@ -486,3 +486,50 @@ test('in a real Chromium: an HTML file\'s preview runs inline scripts in isolati
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
+
+async function pdfProbe() {
+  const paths = [];
+  CF.get = async path => {
+    paths.push(path);
+    if (path.includes('broken.pdf')) return { kind: 'pdf', page: 1, error: 'PDF 已损坏' };
+    if (path.includes('old.pdf')) return { kind: 'text', content: '%PDF-1.7' };
+    return { kind: 'pdf', page: path.endsWith('&page=2') ? 2 : 1, pages: 2,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' };
+  };
+  const sheet = CF.files.sent('t1', 'out/a & b.PDF').dialog;
+  await Promise.resolve();
+  const button = title => sheet.querySelector('[title="' + title + '"]');
+  const first = button('上一页').disabled && sheet.querySelector('.pdf-page img').src.startsWith('data:image/png;base64,');
+  button('下一页').click();
+  await Promise.resolve();
+  button('放大').click();
+  const second = button('下一页').disabled && sheet.textContent.includes('2 / 2') && sheet.textContent.includes('125%');
+  button('还原').click();
+  const reset = sheet.textContent.includes('100%');
+  sheet.close();
+  const broken = CF.files.leadFile('broken.pdf').dialog;
+  await Promise.resolve();
+  const failure = broken.textContent.includes('PDF 已损坏') && broken.textContent.includes('下载');
+  broken.close();
+  const old = CF.files.tab('web', 'old.pdf').node;
+  await Promise.resolve();
+  document.getElementById('result').textContent = JSON.stringify({
+    first, second, reset, failure, legacy: old.textContent.includes('更新后端') && !old.querySelector('pre'),
+    requests: paths.slice(0, 2),
+  });
+}
+
+test('desktop PDF pages use the same authorized path, zoom and handle damaged files and old backends', { skip: !binary }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-render-pdf-'));
+  try {
+    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
+      '--virtual-time-budget=3000', '--dump-dom', pathToFileURL(page(dir, pdfProbe, ['js/files.js'])).href],
+    { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const result = /<pre id="result">(.+?)<\/pre>/.exec(dom)?.[1];
+    assert.ok(result);
+    const route = 'turns/t1/files?path=out%2Fa%20%26%20b.PDF&preview=1';
+    assert.deepEqual(JSON.parse(result.replace(/&amp;/g, '&')), {
+      first: true, second: true, reset: true, failure: true, legacy: true, requests: [route, route + '&page=2'],
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

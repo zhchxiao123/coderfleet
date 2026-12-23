@@ -47,6 +47,62 @@ List<String> watchClipboard(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('lead PDFs keep their own routes on page changes and retain download on failure', (tester) async {
+    final backend = FakeBackend()..seedLead();
+    final client = BackendClient(Profile(id: 'p1', name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
+    const upload = '/lead/uploads/0123456789abcdef-设计.pdf';
+    const path = 'deliverables/job/a & b.PDF', archive = 'task/job/a & b.PDF';
+    final bytes = utf8.encode('%PDF-1.7');
+    backend.uploads[upload] = base64Encode(bytes);
+    backend.leadFiles[path] = bytes;
+    backend.archivedFiles[archive] = bytes;
+    final files = watchFiles();
+    for (final (route, name, load, read) in [
+      ('lead/uploads/', upload, () => client.uploadPreview(null, upload), () => client.uploadFile(null, upload)),
+      ('lead/files', path, () => client.leadFilePreview(path), () => client.leadFile(path)),
+      ('lead/archive', archive, () => client.archivedPreview(archive), () => client.archivedFile(archive)),
+    ]) {
+      backend.queries.clear();
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light),
+        home: FileView(key: ValueKey(route), name: name, load: load, read: read)));
+      await settle(tester, 3);
+      await tester.tap(find.byTooltip('下一页'));
+      await settle(tester, 3);
+      expect(find.text('2 / 2'), findsOneWidget);
+      final next = backend.queries.singleWhere((url) => url.queryParameters['page'] == '2');
+      expect(next.path, contains(route));
+      expect(next.queryParameters['preview'], '1');
+      if (name != upload) expect(next.queryParameters['path'], name);
+    }
+    backend.pdfPages = [];
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: FileView(
+      name: 'broken.pdf', load: () => client.archivedPreview(archive), read: () => client.archivedFile(archive))));
+    await settle(tester, 3);
+    expect(find.textContaining('PDF 已损坏'), findsOneWidget);
+    expect(find.byTooltip('复制'), findsNothing);
+    await tester.tap(find.byTooltip('下载'));
+    await settle(tester, 3);
+    expect(files.saved.single, endsWith(':${bytes.length}'));
+    await teardown(tester);
+  });
+
+  testWidgets('old backend PDF source and oversized PDF errors never appear as copyable text', (tester) async {
+    for (final old in [true, false]) {
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: FileView(
+        key: ValueKey(old), name: 'report.PDF', read: () => throw StateError('unexpected download'),
+        load: () async {
+          if (old) return const FilePreview(kind: 'text', content: '%PDF-1.4');
+          throw BackendError('PDF 超过 20 MB，无法预览，可下载后查看', status: 413);
+        })));
+      await settle(tester, 2);
+      expect(find.textContaining(old ? '请更新后端' : 'PDF 超过 20 MB'), findsOneWidget);
+      expect(find.byTooltip('复制'), findsNothing);
+      expect(find.byTooltip('下载'), findsOneWidget);
+      expect(find.textContaining('%PDF-'), findsNothing);
+    }
+    await teardown(tester);
+  });
+
   testWidgets('in a conversation: copy each message whole, open the files the user gave and the AI sent, zoom an image and 还原', (tester) async {
     tester.view.physicalSize = const Size(390 * 3, 1400 * 3);
     tester.view.devicePixelRatio = 3;
@@ -202,6 +258,6 @@ void main() {
     expect([text.kind, text.content, text.truncated, text.bytes], ['text', '<p>', true, null]);
     final image = FilePreview.fromJson({'kind': 'image', 'name': 'a.png', 'mime': 'image/png', 'data': tinyPng});
     expect(image.bytes, Uint8List.fromList(base64Decode(tinyPng)));
-    expect(FilePreview.fromJson({'kind': 'binary', 'name': 'a.pdf', 'size': 9}).kind, 'binary');
+    expect(FilePreview.fromJson({'kind': 'binary', 'name': 'a.bin', 'size': 9}).kind, 'binary');
   });
 }

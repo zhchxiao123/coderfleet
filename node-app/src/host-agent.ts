@@ -13,7 +13,7 @@ import { siteRoutes } from './server.js';
 import { imageName } from './compose.js';
 import { Workspace } from './lead-workspace.js';
 import { assertProjectDirectory, planProject, type CreateProjectInput } from './project-create.js';
-import { resolveInside } from './files.js';
+import { resolveInside, sentFile } from './files.js';
 import { Jobs } from './jobs.js';
 import { LocalExecution, claudeModels } from './tasks.js';
 import { assertContainer, models, codexModels, grokModels } from './docker.js';
@@ -30,7 +30,7 @@ import { Uncertain, type ControlInput, type WorkerRef } from './execution.js';
 import { VERSION } from './version.js';
 import { retireBundledSkills } from './skills.js';
 import { projectAliases } from './project-match.js';
-import { sentFile } from './files.js';
+import { PdfFile } from './pdf.js';
 import { ScheduleChecks } from './schedule-check.js';
 
 export interface SiteConfig {
@@ -232,7 +232,8 @@ export class HostAgent {
       if (!match || method !== verb) continue;
       const req = Readable.from([Buffer.from(JSON.stringify(input ?? {}))]) as IncomingMessage;
       req.headers = uid ? { 'x-site-uid': uid } : {};
-      return handler(req, match.slice(1), url);
+      const result = await handler(req, match.slice(1), url);
+      return result instanceof PdfFile ? result.render(url.searchParams.get('page')) : result;
     }
     throw new SiteError('不支持这项执行机操作', 404);
   }
@@ -370,10 +371,10 @@ export class HostAgent {
         projectPath: p.path,
         platform: loadConfig(this.root).BUILD_PLATFORM || 'linux/amd64',
       });
-    if (op === 'sent')
-      return this.files.result(
-        sentFile(p.path, text(input.answer), text(input.path), input.preview === 'video' ? 'video' : input.preview === true)
-      );
+    if (op === 'sent') {
+      const result = sentFile(p.path, text(input.answer), text(input.path), input.preview === 'video' ? 'video' : input.preview === true);
+      return result instanceof PdfFile ? result.render(typeof input.page === 'string' ? input.page : null) : this.files.result(result);
+    }
     if (op === 'start') {
       if (existsSync(join(this.root, '.installing'))) throw new SiteError('执行机升级中');
       const turn = input.turn as Turn;

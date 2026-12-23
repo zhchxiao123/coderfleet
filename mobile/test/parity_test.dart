@@ -44,6 +44,13 @@ void main() {
     await tester.tap(find.text('需求说明.pdf'));
     await settle(tester, 3);
     expect(find.byTooltip('下载'), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.byTooltip('复制'), findsNothing);
+    await tester.tap(find.byTooltip('下一页'));
+    await settle(tester, 3);
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(backend.queries.singleWhere((url) => url.queryParameters['page'] == '2').path, contains('/uploads/'));
     await tester.pageBack();
     await settle(tester, 3);
     await tester.tap(find.byTooltip('发送'));
@@ -229,6 +236,18 @@ void main() {
     await settle(tester, 3);
     expect(backend.queries.singleWhere((url) => url.path.endsWith('turns/${turn['id']}/files')).queryParameters['path'], 'out/report.pdf');
     expect([saved.single.$1, utf8.decode(saved.single.$2)], ['report.pdf', 'file']);
+    await tester.tap(find.text('report.pdf'));
+    await settle(tester, 3);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一页'));
+    await settle(tester, 3);
+    expect(find.text('2 / 2'), findsOneWidget);
+    final next = backend.queries.singleWhere((url) => url.queryParameters['page'] == '2');
+    expect(next.path, endsWith("turns/${turn['id']}/files"));
+    expect(next.queryParameters, {'path': 'out/report.pdf', 'preview': '1', 'page': '2'});
+    await tester.tap(find.byTooltip('上一页'));
+    await settle(tester, 3);
+    expect(find.text('1 / 2'), findsOneWidget);
     await teardown(tester);
   });
 

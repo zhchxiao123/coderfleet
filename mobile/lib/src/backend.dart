@@ -421,8 +421,10 @@ class BackendClient {
     return (name: uploadName(path), bytes: base64Decode(data['data'] as String? ?? ''));
   }
 
-  Future<FilePreview> _preview(String route) async {
-    final data = asMap(await _call('GET', '$route=1', timeout: const Duration(seconds: 120)));
+  Future<FilePreview> _preview(String route, [int page = 1]) async {
+    final query = page == 1 ? '$route=1' : '$route=1&page=$page';
+    final data = asMap(await _call('GET', query, timeout: const Duration(seconds: 120)));
+    if (data['kind'] == 'pdf') return FilePreview.fromJson(data, loadPage: (next) => _preview(route, next));
     if (data['kind'] != 'video') return FilePreview.fromJson(data);
     return FilePreview.fromJson(data, video: VideoSource((range) async {
       final base = _base ?? await connect();

@@ -1,3 +1,4 @@
+import { twoPagePdf } from './pdf-fixture.mjs';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -252,6 +253,9 @@ test('remote files, settings, durable send receipts and offline schedules', { ti
   assert.equal((await env.get('settings?hostId=' + id)).status, 200);
   assert.equal((await env.get('projects/api/job-support')).status, 200);
   const bytes = Buffer.alloc(700000, 65);
+  const pdf = await env.upload('api', 'report.pdf', twoPagePdf());
+  const preview = await env.get('projects/api/uploads/' + pdf.body.path.split('/').pop() + '?preview=1&page=2');
+  assert.deepEqual([preview.body.kind, preview.body.page, preview.body.pages], ['pdf', 2, 2]);
   const uploaded = await env.upload('api', 'example.txt', bytes);
   assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
   assert.deepEqual(readFileSync(join(project, uploaded.body.path.slice('/workspace/'.length))), bytes);

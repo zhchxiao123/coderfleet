@@ -281,7 +281,7 @@ Future<void> openFile(BuildContext context, {required String name, required Futu
     required Future<({String name, Uint8List bytes})> Function() read}) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileView(name: name, load: load, read: read)));
 
-/// A file: an image (tap for full screen), text, Markdown rendered, or HTML rendered in a sandbox with a 预览/源码 switch
+/// A file: an image (tap for full screen), read-only PDF pages, text, Markdown rendered, or HTML rendered in a sandbox with a 预览/源码 switch
 /// (nothing of its scripts or network loads run); a binary file only named. 复制 copies text as-is; 下载 saves it whole.
 /// A failure says so and still offers 下载.
 class FileView extends StatefulWidget {
@@ -297,6 +297,7 @@ class _FileViewState extends State<FileView> {
   late final Future<FilePreview> preview = widget.load();
   bool saving = false;
   bool htmlPreview = true;
+  bool get _namedPdf => widget.name.toLowerCase().endsWith('.pdf');
 
   Future<void> _save() async {
     setState(() => saving = true);
@@ -377,11 +378,17 @@ class _FileViewState extends State<FileView> {
   Widget _body(BuildContext context, AsyncSnapshot<FilePreview> snapshot, Palette palette, TextStyle note) {
     if (snapshot.hasError) {
       final error = snapshot.error;
+      final hint = error is BackendError && error.status == 413 ? '' : '。可以试试右上角的下载。';
       return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(
-          '读取失败：${error is BackendError ? error.message : error}。可以试试右上角的下载。', textAlign: TextAlign.center, style: note)));
+          '读取失败：${error is BackendError ? error.message : error}$hint', textAlign: TextAlign.center, style: note)));
     }
     final file = snapshot.data;
     if (file == null) return const Center(child: CircularProgressIndicator.adaptive());
+    if (file.kind == 'pdf') return _PdfView(first: file);
+    if (_namedPdf && (file.kind == 'text' || file.kind == 'binary')) {
+      return Center(child: Padding(padding: const EdgeInsets.all(24),
+        child: Text('当前后端不支持 PDF 预览，请更新后端或下载后查看。', textAlign: TextAlign.center, style: note)));
+    }
     if (file.kind == 'image' && file.bytes != null) {
       return GestureDetector(onTap: () => openImage(context, file.bytes!, name: widget.name),
           child: Center(child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(file.bytes!))));
@@ -422,7 +429,7 @@ class _FileViewState extends State<FileView> {
       future: preview,
       builder: (context, snapshot) {
         final file = snapshot.data;
-        final textFile = file != null && file.kind == 'text';
+        final textFile = file != null && file.kind == 'text' && !_namedPdf;
         final ios = iosGlass(context);
         return Scaffold(
           backgroundColor: ios && !hasRail(context) ? phoneCanvas(context) : null,
@@ -431,6 +438,8 @@ class _FileViewState extends State<FileView> {
             iosSubpageAppBar(
               context,
               rail: hasRail(context),
+              // FileView is pushed full screen even when the underlying workspace has a rail.
+              leading: hasRail(context) && Navigator.canPop(context) ? const BackButton() : null,
               title: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               actions: [
                 if (textFile)
@@ -459,3 +468,79 @@ class _FileViewState extends State<FileView> {
 /// Opens a file given with a message (a project's upload, or 领航's when [projectId] is null).
 Future<void> openUpload(BuildContext context, BackendClient client, String? projectId, String path) => openFile(context, name: uploadName(path),
     load: () => client.uploadPreview(projectId, path), read: () => client.uploadFile(projectId, path));
+
+/// The backend sends just the selected page. Keep navigation usable if one page fails.
+class _PdfView extends StatefulWidget {
+  const _PdfView({required this.first});
+  final FilePreview first;
+
+  @override
+  State<_PdfView> createState() => _PdfViewState();
+}
+
+class _PdfViewState extends State<_PdfView> {
+  late FilePreview file = widget.first;
+  final transform = TransformationController();
+  bool loading = false;
+  String failure = '';
+
+  @override
+  void dispose() {
+    transform.dispose();
+    super.dispose();
+  }
+
+  Future<void> _go(int page) async {
+    setState(() => loading = true);
+    try {
+      final next = await widget.first.loadPage!(page);
+      if (!mounted) return;
+      if (next.kind != 'pdf' || next.page != page || next.bytes == null) {
+        failure = next.error.isEmpty ? '文件已变化，请重新打开。' : next.error;
+      } else {
+        file = next;
+        failure = '';
+        transform.value = Matrix4.identity();
+      }
+    } on BackendError catch (error) {
+      failure = error.message;
+    } catch (_) {
+      failure = 'PDF 页面读取失败，请重试。';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = !loading && widget.first.loadPage != null;
+    final palette = context.palette;
+    Widget note(String text) => Padding(padding: const EdgeInsets.all(20),
+      child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: palette.text2)));
+    if (file.bytes == null) return Center(child: note(file.error.isEmpty ? 'PDF 无法预览，请下载后查看。' : file.error));
+    return SafeArea(top: false, child: Column(children: [
+      Expanded(child: Container(
+        color: palette.fill,
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        child: loading ? const Center(child: CircularProgressIndicator.adaptive()) : InteractiveViewer(
+          transformationController: transform,
+          maxScale: 5,
+          child: Image.memory(file.bytes!, fit: BoxFit.contain, semanticLabel: 'PDF 第 ${file.page} 页',
+            errorBuilder: (_, _, _) => Center(child: note('PDF 页面无法显示，请下载后查看。'))),
+        ),
+      )),
+      if (failure.isNotEmpty) note(failure),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        IconButton(tooltip: '上一页', icon: const Icon(Icons.chevron_left),
+          onPressed: enabled && file.page > 1 ? () => _go(file.page - 1) : null),
+        Text('${file.page} / ${file.pages}'),
+        IconButton(tooltip: '下一页', icon: const Icon(Icons.chevron_right),
+          onPressed: enabled && file.page < file.pages ? () => _go(file.page + 1) : null),
+        const SizedBox(width: 16),
+        IconButton(tooltip: '还原', icon: const Icon(Icons.fit_screen_outlined),
+          onPressed: () => transform.value = Matrix4.identity()),
+      ]),
+    ]));
+  }
+}

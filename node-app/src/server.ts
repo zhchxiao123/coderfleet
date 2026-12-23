@@ -48,6 +48,7 @@ import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback,
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { retireBundledSkills } from './skills.js';
+import { PdfFile } from './pdf.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type FileEntry, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -161,7 +162,7 @@ function previewMode(url: URL): boolean | 'video' {
 
 /**
  * An uploaded file of `directory`, by its URL-encoded name: the whole file (up to 50 MB, as the file panel's raw read) with its
- * image type when it is one, or with `?preview=1` what the file panel shows of it (text, image or binary). Any type: a PDF or an
+ * image type when it is one, or with `?preview=1` what the file panel shows of it (text, image, video, PDF or binary). Any type: a PDF or an
  * HTML file given with a message is opened again from the message, on the desktop and on a phone.
  */
 function readUpload(directory: string, encoded: string, url: URL): Preview | VideoStream | { name: string; size: number; mime: string; data: string } {
@@ -2580,7 +2581,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       if (!turn) throw new HttpError(404, '找不到这一轮');
       const answer = [turn.answer, ...(turn.blocks ?? []).map(block => block.kind === 'text' ? block.text : '')].join('\n');
       const p=requireSite(project(turn.projectId),turn);
-      if(hostOf(p)!=='local') return fleet.call(p,'sent',{answer,path:url.searchParams.get('path'),preview:previewMode(url)});
+      if(hostOf(p)!=='local') return fleet.call(p,'sent',{answer,path:url.searchParams.get('path'),preview:previewMode(url),page:url.searchParams.get('page')});
       return fileCall(() => sentFile(p.path, answer, url.searchParams.get('path') ?? '', previewMode(url)));
     }],
     ['POST', /^turns\/([\w-]+)\/(permission|cancel)$/, async (request, [id, action]) => {
@@ -2864,6 +2865,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
           await receive(fleet,source,download,join(dir,'content'),MAX_UPLOAD);
           result=new VideoStream(join(dir,'content'),download.size,download.mime||'application/octet-stream');
         }
+        if (result instanceof PdfFile) result = await result.render(url.searchParams.get('page'));
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;

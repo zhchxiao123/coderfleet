@@ -125,18 +125,25 @@ class FakeBackend {
         if (searchIndexing != null) 'indexing': {'done': searchIndexing!.$1, 'total': searchIndexing!.$2}};
   }
 
-  /// What the backend's preview says of a file (files.ts previewFile): an image, text, or binary.
-  static Map<String, dynamic> _preview(String name, List<int> bytes) {
+  /// PDF previews return one PNG per page. An empty list simulates a damaged file.
+  List<String> pdfPages = [tinyPng, tinyPng];
+
+  Map<String, dynamic> _preview(String name, List<int> bytes, Uri uri) {
+    if (name.toLowerCase().endsWith('.pdf')) {
+      final page = int.parse(uri.queryParameters['page'] ?? '1');
+      return {'kind': 'pdf', 'name': name, 'size': bytes.length, 'page': page, 'pages': pdfPages.length,
+        if (pdfPages.isEmpty) 'error': 'PDF 已损坏或格式不受支持，无法预览。' else 'data': pdfPages[page - 1]};
+    }
     if (RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name)) return {'kind': 'image', 'name': name, 'size': bytes.length, 'mime': 'image/png', 'data': base64Encode(bytes)};
     if (bytes.take(1024).contains(0)) return {'kind': 'binary', 'name': name, 'size': bytes.length};
     return {'kind': 'text', 'name': name, 'size': bytes.length, 'content': utf8.decode(bytes, allowMalformed: true), 'truncated': false};
   }
 
   /// An upload read back, whole or (`preview`) as previewed; a missing one as the backend refuses it.
-  http.Response _upload(String file, String? data, bool preview) {
+  http.Response _upload(String file, String? data, Uri uri) {
     if (data == null) return _json({'error': '文件不存在'}, 404);
     final bytes = base64Decode(data);
-    if (preview) return _json(_preview(file, bytes));
+    if (uri.queryParameters['preview'] == '1') return _json(_preview(file, bytes, uri));
     return _json({'name': file, 'size': bytes.length, 'mime': RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(file) ? 'image/png' : '', 'data': data});
   }
   /// Whether a translation model is configured (GET system-llm).
@@ -511,14 +518,14 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         return _json({'path': path});
       case ('GET', ['lead', 'uploads', final file]) when lead != null:
         final data = uploads.entries.where((entry) => entry.key.startsWith('/lead/uploads/') && entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
-        return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
+        return _upload(Uri.decodeComponent(file), data, request.url);
       case ('POST', ['projects', _, 'uploads']):
         final path = '/workspace/.coderfleet-uploads/${_id()}a1b2-${request.url.queryParameters['name']}';
         uploads[path] = base64Encode(request.bodyBytes);
         return _json({'path': path});
       case ('GET', ['projects', _, 'uploads', final file]):
         final data = uploads.entries.where((entry) => entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
-        return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
+        return _upload(Uri.decodeComponent(file), data, request.url);
       case ('GET', ['turns', final turnId, 'tools', final toolId]):
         final turn = turns.values.expand((list) => list).firstWhere((item) => item['id'] == turnId);
         final tool = (turn['tools'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == Uri.decodeComponent(toolId));
@@ -526,19 +533,19 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
       case ('GET', ['turns', _, 'files']):
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');
-        if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes));
+        if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['lead', 'archive']) when lead != null:
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = archivedFiles[path];
         if (bytes == null) return _json({'error': '归档里没有这个文件'}, 404);
-        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes));
+        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['lead', 'files']) when lead != null:
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = leadFiles[path];
         if (bytes == null) return _json({'error': '没有这个文件'}, 404);
-        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes));
+        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['system-llm']):
         return _json({'configured': translation, 'provider': 'openai', 'model': 'demo'});

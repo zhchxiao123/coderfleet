@@ -1,3 +1,5 @@
+import { inflateSync } from 'node:zlib';
+import { twoPagePdf } from './pdf-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -91,7 +93,10 @@ test('a file given with a message is read back by its upload name, whatever its 
     const shown = (await env.get('projects/web/uploads/' + name + '?preview=1')).body;
     assert.deepEqual([shown.kind, shown.content], ['text', html]);
     const pdf = (await env.upload('web', 'scan.pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1]))).body;
-    assert.equal((await env.get('projects/web/uploads/' + pdf.path.split('/').pop() + '?preview=1')).body.kind, 'binary');
+    const broken = (await env.get('projects/web/uploads/' + pdf.path.split('/').pop() + '?preview=1')).body;
+    assert.equal(broken.kind, 'pdf');
+    assert.match(broken.error, /损坏/);
+    assert.equal(broken.data, undefined);
     // An image still comes with its type (the thumbnails' read).
     const png = (await env.upload('web', 'a.png', Buffer.from('89504e470d0a1a0a', 'hex'))).body;
     assert.equal((await env.get('projects/web/uploads/' + png.path.split('/').pop())).body.mime, 'image/png');
@@ -159,5 +164,57 @@ test('video previews offer metadata and authenticated byte ranges for project fi
     writeFileSync(join(env.root, 'secret.mp4'), data);
     symlinkSync(join(env.root, 'secret.mp4'), join(env.project, 'outside.mp4'));
     assert.equal((await video('projects/web/files/preview?path=outside.mp4')).status, 403);
+  } finally { await env.close(); }
+});
+
+test('PDF previews are bounded PNG pages on the existing project, upload, lead and archive routes', async () => {
+  const env = await environment({ accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n` });
+  try {
+    const pdf = twoPagePdf();
+    const lead = join(env.root, 'state', 'lead');
+    const archive = join(lead, 'archive', 't');
+    for (const dir of [env.project, join(lead, 'home'), join(archive, 'j')]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'report.PDF'), pdf);
+    }
+    writeFileSync(join(archive, 'manifest.json'), JSON.stringify([{ file: 't/j/report.PDF', source: 'report.PDF' }]));
+    writeFileSync(join(env.project, 'no-extension'), pdf);
+    assert.equal((await env.get('projects/web/files/preview?path=no-extension')).body.kind, 'pdf');
+    const preview = 'projects/web/files/preview?path=report.PDF';
+    const first = (await env.get(preview)).body;
+    assert.deepEqual([first.kind, first.page, first.pages, first.size], ['pdf', 1, 2, pdf.length]);
+    const pixels = page => {
+      const png = Buffer.from(page.data, 'base64');
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(png.readUInt32BE(16), 1800);
+      assert.equal(png.readUInt32BE(20), 900);
+      const chunk = png.indexOf('IDAT');
+      return [...inflateSync(png.subarray(chunk + 4, chunk + 4 + png.readUInt32BE(chunk - 4))).subarray(1, 5)];
+    };
+    assert.deepEqual(pixels(first), [255, 0, 0, 255]);
+    const routes = [preview, 'lead/files?path=report.PDF&preview=1', 'lead/archive?path=t/j/report.PDF&preview=1'];
+    for (const id of ['web', null]) {
+      const upload = (await env.upload(id, 'report.pdf', pdf)).body.path.split('/').pop();
+      routes.push((id ? 'projects/web' : 'lead') + '/uploads/' + upload + '?preview=1');
+    }
+    for (const route of routes) {
+      const second = (await env.get(route + '&page=2')).body;
+      assert.deepEqual([second.kind, second.page, second.pages], ['pdf', 2, 2], route);
+      assert.deepEqual(pixels(second), [0, 0, 255, 255]);
+    }
+    assert.equal((await env.get('lead/archive?path=t/manifest.json&preview=1&page=2')).status, 404);
+    assert.equal((await env.get('lead/files?path=report.PDF')).status, 415);
+    assert.equal((await env.get(preview + '&preview=video')).status, 415);
+    assert.equal((await env.as('wrong', 'GET', preview + '&page=2')).status, 401);
+    for (const page of ['0', '1.2', '3']) assert.match((await env.get(preview + '&page=' + page)).body.error, /页码/);
+    assert.deepEqual(Buffer.from((await env.get('projects/web/files/raw?path=report.PDF')).body.data, 'base64'), pdf);
+    symlinkSync(join(lead, 'home', 'report.PDF'), join(env.project, 'outside.pdf'));
+    assert.equal((await env.get('projects/web/files/preview?path=outside.pdf&page=2')).status, 403);
+    truncateSync(join(env.project, 'report.PDF'), 20 * 1024 * 1024 + 1);
+    const large = await env.get(preview);
+    assert.equal(large.status, 413);
+    assert.match(large.body.error, /20 MB/);
+    truncateSync(join(env.project, 'report.PDF'), 50 * 1024 * 1024 + 1);
+    assert.match((await env.get(preview)).body.error, /无法预览或下载/);
   } finally { await env.close(); }
 });

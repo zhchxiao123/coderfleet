@@ -305,11 +305,16 @@ class Turn {
 
 /// Project uploads: images get a preview, other files show as a chip.
 /// What the backend shows of a file before it is saved (files.ts previewFile): `text` (the first 512 KB, [truncated] when there is
-/// more), `image` (its bytes and type), `video` (streamed on demand), or `binary` (only its name and size).
+/// more), `image` (its bytes and type), `video` (streamed on demand), `pdf` (one PNG page), or `binary` (only its name and size).
 class FilePreview {
-  const FilePreview({required this.kind, this.name = '', this.size = 0, this.content = '', this.truncated = false, this.mime = '', this.bytes, this.video});
+  const FilePreview({required this.kind, this.name = '', this.size = 0, this.content = '', this.truncated = false, this.mime = '', this.bytes, this.video,
+    this.page = 1, this.pages = 1, this.error = '', this.loadPage});
+  final int page, pages;
+  final String error;
+  final Future<FilePreview> Function(int)? loadPage;
   final VideoSource? video;
-  factory FilePreview.fromJson(Map<String, dynamic> json, {VideoSource? video}) => FilePreview(
+  factory FilePreview.fromJson(Map<String, dynamic> json, {VideoSource? video, Future<FilePreview> Function(int)? loadPage}) => FilePreview(
+        page: json['page'] as int? ?? 1, pages: json['pages'] as int? ?? 1, error: _text(json['error']), loadPage: loadPage,
         video: video,
         kind: _text(json['kind']), name: _text(json['name']), size: json['size'] is int ? json['size'] as int : 0, content: _text(json['content']),
         truncated: json['truncated'] == true, mime: _text(json['mime']),

@@ -1,3 +1,4 @@
+import { twoPagePdf } from './pdf-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,8 +40,15 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     writeFileSync(join(env.project, 'notes.txt'), 'private');
     writeFileSync(join(env.project, 'out', 'clip.mp4'), '0123456789');
     writeFileSync(join(env.project, 'private.mp4'), 'private');
-    await env.as(phone, 'POST', 'conversations/' + conversation + '/turns', { prompt: 'file <!-- CF_SEND: ./out/report.txt --> <!-- CF_SEND: out/clip.mp4 --> not `<!-- CF_SEND: notes.txt -->`' });
+    writeFileSync(join(env.project, 'out', 'report.pdf'), twoPagePdf());
+    writeFileSync(join(env.project, 'private.pdf'), twoPagePdf());
+    await env.as(phone, 'POST', 'conversations/' + conversation + '/turns', { prompt: 'file <!-- CF_SEND: ./out/report.txt --> <!-- CF_SEND: out/clip.mp4 --> <!-- CF_SEND: out/report.pdf --> not `<!-- CF_SEND: notes.txt -->`' });
     const sent = await until(async () => (await env.as(phone, 'GET', 'conversations/' + conversation + '/turns')).body.at(-1), turn => turn?.status === 'done' && turn.answer.includes('CF_SEND'), 'turn with a file');
+    const pdf = 'turns/' + sent.id + '/files?preview=1&page=2&path=';
+    const page = (await env.as(phone, 'GET', pdf + 'out%2Freport.pdf')).body;
+    assert.deepEqual([page.kind, page.page, page.pages], ['pdf', 2, 2]);
+    assert.equal((await env.as(phone, 'GET', pdf + 'private.pdf')).status, 404);
+    assert.equal((await env.as(phone, 'GET', 'projects/app/files/preview?path=private.pdf&page=2')).status, 403);
     const file = (await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=' + encodeURIComponent('out/report.txt'))).body;
     assert.deepEqual([file.name, Buffer.from(file.data, 'base64').toString()], ['report.txt', 'done']);
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=' + encodeURIComponent('/workspace/out/report.txt'))).status, 200);

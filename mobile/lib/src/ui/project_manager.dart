@@ -504,12 +504,17 @@ class _BrowserState extends State<_Browser> {
 
   void open(Json e) {
     final encoded = Uri.encodeQueryComponent(e['path']);
+    Future<FilePreview> preview([int page = 1]) async {
+      final route = '$base/preview?path=$encoded';
+      final data = await widget.api.manage('GET', page == 1 ? route : '$route&page=$page');
+      return FilePreview.fromJson(asMap(data), loadPage: preview);
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => FileView(
           name: e['name'],
-          load: () async => FilePreview.fromJson(asMap(await widget.api.manage('GET', '$base/preview?path=$encoded'))),
+          load: preview,
           read: () async {
             final result = asMap(await widget.api.manage('GET', '$base/raw?path=$encoded'));
             return (name: result['name'] as String, bytes: base64Decode(result['data']));
