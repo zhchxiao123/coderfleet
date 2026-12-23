@@ -59,7 +59,8 @@ import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
-import { ContextPages } from './lead-context.js';
+import { LeadMemory, type Change } from './lead-memory.js';
+import { ChatSessions, ContextPages } from './lead-context.js';
 import { KeptSessions, keptName } from './lead-sessions.js';
 import { LeadError, StaleDelivery, type Answerer, type ClosedHow, type CommitPrompt, type DeliveryCard, type Ask, type AskKind, type Base, type Did, type Evidence, type Intent, type IntentAction, type LeadConversation, type LeadHost, type LeadItem, type LeadProject, type LeadSchedules, type MergeLimits, type Proactive, type PushGrant, type Rule, type ScheduleChange, type State } from './lead-types.js';
 import { blockers, repairProgress, handBack, reviewEvidence, reviewLabel, reviewPrompt, reviewReasons, reviewRefusal, reviewStep, reviewTests, reviewVerdict, type BranchReview, type ReviewStep } from './lead-review.js';
@@ -368,7 +369,7 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
  * One run of the model, while it goes on. `id`: what it writes to the thread, and its steps, name it (`run`);
  * `forwarded`: it passed the user's words on to a conversation (false: it tried and could not).
  */
-type ModelRun = { id: string; forwarded?: boolean };
+type ModelRun = { id: string; memoryRefs?: string[]; forwarded?: boolean };
 /** A run going on: the event it is for, the lane it is in, and what is its alone while it lasts. */
 /** A run's use of the 工作间: what its tools run on (none while it cannot be used), and what the model is told about it. */
 type LeadFile = Awaited<ReturnType<LeadHost['file']>>;
@@ -470,6 +471,7 @@ export class Lead {
   private readonly directory: string;
   /** Its kept conversations on disk (lead-sessions.ts): a done task's is put away (`shelve`). */
   private readonly sessions: KeptSessions;
+  private readonly chats = new ChatSessions();
   private readonly board: LeadBoard;
   private readonly sources: SourceBook;
   public sourceAction(input:Record<string,unknown>) {return this.sources.action(input);}
@@ -801,6 +803,15 @@ export class Lead {
   private readonly uploads: string;
   private readonly datasets = new NamedDatasets();
   private readonly items: LeadItem[] = [];
+  // End offset -> earliest time in a block of settled chat. Only skip the
+  // block if the current pi session covers its entire time span.
+  private readonly settledBlocks = new Map<number,string>();
+  private readonly answeredLines = new Set<string>();
+  private readonly isolatedLines = new Set<string>();
+  private readonly offers = new Map<string, LeadItem & {type:'remember'}>();
+  private readonly questions: Ask[] = [];
+  private readonly projectUses: (LeadItem & {type:'did'|'resolved'})[] = [];
+  private readonly attachments = new Map<string,LeadItem & {type:'user'}>();
   private readonly open = new Map<string, Ask>();
   /** Open cards whose answer is being carried out right now (`answerAsk`). */
   private readonly claimed = new Map<string, {receipt:string; done:Promise<void>}>();
@@ -911,6 +922,7 @@ export class Lead {
   private readonly remembered = new Map<string, LeadItem & { type: 'remembered' }>();
   /** 规矩、记忆、打法 as texts in its home (lead-files.ts). */
   private readonly files: LeadFiles;
+  private readonly memory: LeadMemory;
 
   /**
    * `clock`: what time it is, for what goes by the clock here (alarms, the brief, the patrol, gathering events); a test moves it.
@@ -958,6 +970,7 @@ export class Lead {
       }
     });
     this.files = new LeadFiles(join(this.directory, 'home'));
+    this.memory = new LeadMemory(this.directory, this.files, this.clock, () => dayOf(this.clock(),this.zone()));
     this.uploads = leadUploads(stateDirectory);
     this.spend = new LeadSpend(this.directory, () => this.zone());
     let raw = '';
@@ -1170,6 +1183,17 @@ export class Lead {
       if (owner && item.step?.id) this.steps.set(owner, item.step);
       return;
     }
+    if (item.type === 'lead' && item.requestId) this.answeredLines.add(item.requestId);
+    if (item.type === 'user') {
+      if (item.inquiry || separate(item.text,item)) this.isolatedLines.add(item.id);
+      if (item.attachments?.length) this.attachments.set(item.id,{...item,type:'user'});
+    }
+    if (item.type === 'ask') this.questions.push(item);
+    if ((item.type === 'resolved' && this.open.get(item.ask)?.kind === 'projectChoice') ||
+        (item.type === 'did' && (item.action === 'start' || item.action === 'send') && item.projectId))
+      this.projectUses.push(item);
+    if (item.type === 'remember') this.offers.set(item.id,item);
+    if (item.type === 'remembered') this.offers.delete(item.remember);
     this.actions.replay(item);
     this.items.push(item);
     if (item.type === 'resolved') this.resolutions.set(item.ask,item);
@@ -1215,6 +1239,7 @@ export class Lead {
     const scope = own ? this.scope() : undefined;
     if (scope) written = { ...written, ...scope };
     if (own && written.type === 'lead' && this.requestId()) written = { ...written, requestId: this.requestId() };
+    if (written.type === 'lead' && modelRun?.memoryRefs?.length) written = {...written, memoryRefs:modelRun.memoryRefs};
     const item = modelRun && RUN_ITEMS.has(written.type) ? { ...written, run: modelRun.id } : written;
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(join(this.directory, 'thread.jsonl'), JSON.stringify(item) + '\n', { mode: 0o600, flush: item.type === 'intent' || item.type === 'outbound'
@@ -1626,12 +1651,12 @@ export class Lead {
       // What its model cost today and the daily cap (PUT lead/model { spendCap }), in the words both Apps show (`spendView`).
       spend: this.spendView(state, llm),
       // 规矩、记忆、打法 are texts apart from this view (GET lead/knowledge): this changes whenever one of them does.
-      knowledge: this.files.stamp(),
+      knowledge: this.files.stamp() + this.memory.stamp() + today,
       // Outside tools (POST lead/tools; the phone only lead/tools/revoke): each server without its credentials (`headers` names only), the tiers.
       // Of the credentials only their names: what request headers and environment variables a server has.
       tools: state.tools.map(item => { const secret = secrets[item.id]; return { ...item, headers: Object.keys(secret?.headers ?? {}), env: Object.keys(secret?.env ?? {}) }; }), toolTiers: TOOL_TIERS,
       // 记住？ rows not settled yet, all of them (the thread shows only its latest lines): what 等你 lists on top. POST lead/remember/<id>.
-      remembering: this.items.filter((item): item is LeadItem & { type: 'remember' } => item.type === 'remember' && !this.remembered.has(item.id)).map(item => this.rememberView(item)),
+      remembering: [...this.offers.values()].map(item => this.rememberView(item)),
       manual: state.manual,
       // The merge rule: the projects where the user lets 领航 merge by itself, each within its limits (taken back with DELETE lead/limits/<project>).
       limits: Object.entries(state.grants).map(([projectId, limits]) => ({ projectId, ...limits })).sort((left, right) => left.projectId.localeCompare(right.projectId)),
@@ -2039,6 +2064,8 @@ export class Lead {
   private reroute(item: Extract<LeadItem, { type: 'routed' }>): void {
     const was = this.lines.find(line => line.id === item.line && line.type === 'user') as (LeadItem & { type: 'user' }) | undefined;
     if (!was) return;
+    this.settledBlocks.clear();
+    if (item.withdrawn) this.attachments.delete(was.id);
     if (was.into) this.supplements.set(was.into, (this.supplements.get(was.into) ?? []).filter(entry => entry.id !== was.id));
     const { into: _into, ...rest } = was;
     // (Taken back, the line stays, its words gone: the thread only grows, which both Apps rely on to tell a newer read from an older.)
@@ -2378,12 +2405,12 @@ export class Lead {
    */
   private overruled(inScope: (item: LeadItem) => boolean): { conversation: string; asked: string; lean: string; said: string }[] {
     const since = new Date(Date.now() - OVERRULED_DAYS * 24 * 3600_000).toISOString();
-    const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
+    const resolved = this.resolutions;
     const found: { at: string; conversation: string; asked: string; lean: string; said: string }[] = [];
     const turnsOf = new Map<string, Turn[]>();
     const turns = (id: string): Turn[] => turnsOf.get(id) ?? turnsOf.set(id, this.host.turns(id)).get(id) as Turn[];
-    for (const ask of this.items) {
-      if (ask.type !== 'ask' || ask.at < since || !inScope(ask) || (ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide')) continue;
+    for (const ask of this.questions) {
+      if (ask.at < since || !inScope(ask) || (ask.kind !== 'finished' && ask.kind !== 'job' && ask.kind !== 'decide')) continue;
       const lean = plain([ask.lean, ...(ask.questions ?? []).map(item => item.lean ? item.question + '：' + item.lean : '')].filter(Boolean).join('；'));
       const end = resolved.get(ask.id);
       if (!lean || !end || end.by === 'lead') continue;
@@ -2699,8 +2726,8 @@ export class Lead {
   }
 
   /** One more line of 记忆, under the heading of where it holds. */
-  private addMemory(words: string, why: string, heading: string): void {
-    this.filed(() => this.files.add('memory', words.trim() + (why.trim() ? '（因为：' + why.replace(/\s*\n\s*/g, ' ').trim() + '）' : ''), heading));
+  private addMemory(words: string, why: string, heading: string, from?: string): void {
+    this.filed(() => this.memory.add(words.trim() + (why.trim() ? '（因为：' + why.replace(/\s*\n\s*/g, ' ').trim() + '）' : ''), heading, from));
   }
 
   /** The heading in 记忆 for what is said somewhere: the task, the channel (a project's own channel is the project), else the project named or every one. */
@@ -2715,20 +2742,35 @@ export class Lead {
   /** 规矩、记忆、打法 as the Apps show and edit them (GET lead/knowledge). */
   public knowledge(): Record<string, unknown> {
     const rules = this.files.read('rules');
+    const memory = this.files.read('memory');
+    const book = this.memory.snapshot(memory);
+    const sources = new Map(this.items.filter(row=>row.type === 'user' || row.type === 'ask').map(row=>[row.id,row]));
+    const memories = book.rows.map(row => {
+      const item = row.from && sources.get(row.from);
+      const quote = item && (item.type === 'user' && !item.withdrawn ? item.text : item.type === 'ask' ? item.title || item.asked : '');
+      return {...row, ...(quote ? {quote:clip(masked(quote),500)} : {})};
+    });
     return {
+      memoryBase: book.base, memoryDay: book.day, memories,
       // (`outside`: rules.md is not as the user last saved it, so 领航 goes by none of it until they save it again.)
       rules: { ...rules, limit: KNOWLEDGE_LIMITS.rules, ...(rules.version !== this.read().rulesSeal ? { outside: true } : {}) },
       // The rules that are code, shown beside the text: not the user's to change.
       builtIn: BUILT_IN.map(rule => rule.text),
-      memory: { ...this.files.read('memory'), limit: KNOWLEDGE_LIMITS.memory },
+      memory: { ...memory, limit: KNOWLEDGE_LIMITS.memory },
       playbooks: this.files.playbooks(), playbookLimit: KNOWLEDGE_LIMITS.playbook,
     };
   }
 
   /** The user saves 规矩 or 记忆 whole (PUT lead/knowledge/<kind>; `base`: the version they edited). Their save is what the rules count by. */
   public saveKnowledge(kind: KnowledgeKind, input: { text: string; base: string }): void {
+    if (kind === 'memory') return this.filed(() => this.memory.save(input.text,input.base));
     const kept = this.filed(() => this.files.save(kind, input.text, input.base));
     if (kind === 'rules') this.update(state => { state.rulesSeal = kept.version; });
+  }
+
+  public changeMemory(id: string, input: Change) {
+    this.filed(() => this.memory.change(id,input));
+    this.changedChat();
   }
 
   /** The user saves a playbook (`slug` '': a new one, named by its first heading) or deletes it (PUT lead/knowledge/playbook). */
@@ -2754,7 +2796,8 @@ export class Lead {
 
   /** Preserve unstructured notes, global memory and applicable sections intact. */
   private memoryLines(scope: Scope, pages: ContextPages, project?: string): string[] {
-    const body = this.files.read('memory').text.trim();
+    const file = this.files.read('memory');
+    const body = file.text.trim();
     if (!body) return [];
     const here = this.sectionOf(scope);
     const applicable = new Set([here, SECTION.all, this.sectionOf({ channel: scope.channel })]);
@@ -2763,21 +2806,29 @@ export class Lead {
     const projects = !scope.channel && !scope.taskId ? this.host.projects().map(p => p.id)
       : project ? [project] : scope.channel ? this.board.channel(scope.channel)?.projects ?? [] : [];
     for (const id of projects) applicable.add(SECTION.project(id));
-    const other: string[] = [];
     const scoped = body.split(/(?=^## )/mu).filter(section => {
       const heading = section.split('\n', 1)[0]!.trim();
       if (!/^## (?:项目 .+|(?:任务|频道)「.+」)$/u.test(heading) || applicable.has(heading)) return true;
-      if (!scope.channel && !scope.taskId) other.push(heading.slice(3));
       return false;
     }).join('').trim();
+    const book = this.memory.current(file);
+    const exceptions: string[] = [];
+    for (const row of book.rows) {
+      if (!row.active || (row.heading && !applicable.has(row.heading) && /^## (?:项目 .+|(?:任务|频道)「.+」)$/u.test(row.heading))) continue;
+      if (row.until) {
+        const ordinary = book.rows.find(r => r.id === row.previous && r.active);
+        if (!ordinary) continue;
+        exceptions.push(row.scope + ' · ' + row.until + ' 当天结束前，以「' + quoted(row.text) + '」代替「' + quoted(ordinary.text) + '」，到期仍按常规。');
+      }
+      pages.memoryRefs.push(row.id);
+    }
     const shown = scoped.slice(0, KNOWLEDGE_LIMITS.memory);
-    if (other.length) pages.add('memory', body);
-    else if (scoped.length > shown.length) pages.add('memory', scoped);
+    if (scoped.length > shown.length) pages.add('memory', scoped);
     return ['', '## 记忆（只辅助判断，不授予任何权限）',
       '小节只在对应项目、频道或任务适用。现在在：' + here.slice(3) + '。',
-      ...(shown ? ['<记忆>', shown, '</记忆>'] : []),
-      ...(scoped.length > shown.length ? ['记忆超过字数上限，余下内容请用 read_context key=memory 查。'] : []),
-      ...(other.length ? ['涉及其他小节先用 read_context key=memory 查：' + clip(other.join('、'), 300)] : [])];
+      ...(shown ? ['<记忆>', masked(shown), '</记忆>'] : []),
+      ...(exceptions.length ? ['临时例外（工作区今天 ' + book.day + '，不涉及授权）', ...exceptions] : []),
+      ...(scoped.length > shown.length ? ['记忆超过字数上限，余下内容请用 read_context key=memory 查。'] : [])];
   }
 
   /** The playbooks by name, for the run on the user's words: it reads one whole with read_playbook, or sends it along with new work. */
@@ -2803,19 +2854,12 @@ export class Lead {
     const allowed = new Set(eligible);
     const inChannel = this.channelFilter(scope.channel);
     const now = Date.now();
-    const askKinds = new Map<string, AskKind>();
-    for (const item of this.items) if (item.type === 'ask') askKinds.set(item.id, item.kind);
-    for (let i = this.items.length - 1; i >= 0; i--) {
-      const item = this.items[i]!;
+    for (let i = this.projectUses.length - 1; i >= 0; i--) {
+      const item = this.projectUses[i]!;
       const at = Date.parse(item.at);
       if (Number.isFinite(at) && now - at > RECENT_PROJECT_MS) break;
-      if (!inChannel(item)) continue;
-      if (item.type === 'did' && (item.action === 'start' || item.action === 'send') && item.projectId && allowed.has(item.projectId)) {
-        return item.projectId;
-      }
-      if (item.type === 'resolved' && askKinds.get(item.ask) === 'projectChoice' && allowed.has(item.answer)) {
-        return item.answer;
-      }
+      const project = item.type === 'resolved' ? item.answer : item.projectId;
+      if (project && allowed.has(project) && inChannel(item)) return project;
     }
     return this.board.recentProject(scope.channel || '', eligible, RECENT_PROJECT_MS, now);
   }
@@ -3568,7 +3612,7 @@ export class Lead {
       this.changedChat();
     };
     const kept = this.keptFor(this.laneOf(event));
-    const pages = new ContextPages(true);
+    const pages = new ContextPages(true, this.chats);
     const now = '# 现在的情况（每次都是最新的；之前的事在对话记录里，不在这里重复）\n\n' + this.material(pages, scope, kept.since);
     const tools = [...LOOK, ...TASK_LOOK, ...WAKE_TOOLS, SUGGEST, PRESENT_UI, ...(event.type === 'brief' ? [] : [tool('nothing', '看过了，没有要办的，也没有要告诉用户的。', {})])];
     let outcome: Outcome;
@@ -5389,8 +5433,7 @@ export class Lead {
       ('conversationId' in item && this.board.linked(item.conversationId || '')?.id === task.id));
     // (`kept`: since when a conversation is kept for these words. What the user said and 领航 answered in it from then on is there
     // already and is not said twice. What is not in it stays: words no run took up, and what 领航 wrote on its own, after an event.)
-    const answered = new Set(this.items.flatMap(item => item.type === 'lead' && item.requestId ? [item.requestId] : []));
-    const transient = new Set(this.items.flatMap(item => item.type === 'user' && (item.inquiry || separate(item.text,item)) ? [item.id] : []));
+    const answered = this.answeredLines, transient = this.isolatedLines;
     const inKept = (item: LeadItem): boolean => Boolean(kept) && item.at >= kept && !transient.has(item.id)
       && !(item.type === 'lead' && item.requestId && transient.has(item.requestId))
       && (item.type === 'lead' ? Boolean(item.requestId) : item.type === 'user' && [item.id, item.into].some(id => id && (answered.has(id) || this.busy?.key === 'u:' + id)));
@@ -5402,8 +5445,30 @@ export class Lead {
       JSON.stringify({ id, asked, questions, lean })).join('\n'));
     const cards = pending.filter(card =>
       !(task && card.taskId === task.id && card.kind === 'decide' && this.busy?.type === 'user'));
-    const recent = this.items.filter(item => !(item.type === 'ask' && this.open.has(item.id)) && inScope(item) && !inKept(item) && !(item.type === 'user' && this.busy?.key === 'u:' + item.id)
-      && !(item.type === 'user' && (item.withdrawn || ((item.channel || item.taskId) && KEEP_WORDS.test(item.text)))) && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item) && !('lessonNotice' in item && item.lessonNotice)).slice(-30).map(item =>
+    const eligible = (item: LeadItem) => !(item.type === 'ask' && this.open.has(item.id)) && inScope(item) && !inKept(item) && !(item.type === 'user' && this.busy?.key === 'u:' + item.id)
+      && !(item.type === 'user' && (item.withdrawn || KEEP_WORDS.test(item.text.trim()))) && !(item.type === 'remember' && this.remembered.has(item.id))
+      && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item) && !('lessonNotice' in item && item.lessonNotice);
+    const tail: LeadItem[] = [];
+    const block = 128;
+    for (let i=this.items.length-1; i>=0 && tail.length<30; i--) {
+      if (kept && (i+1)%block === 0) {
+        let since = this.settledBlocks.get(i);
+        if (!since) {
+          // Only monotonic facts qualify. In particular an active run may
+          // still be stopped, and a card or unhandled user line must survive.
+          const batch = this.items.slice(i+1-block,i+1);
+          if (batch.every(line => BOOKKEEPING.has(line.type) || (inKept(line) &&
+              (line.type === 'lead' || (line.type === 'user' && answered.has(line.id)))))) {
+            since = batch.reduce((min,line) => line.at < min ? line.at : min, batch[0]!.at);
+            this.settledBlocks.set(i,since);
+          }
+        }
+        if (since && since >= kept) { i -= block-1; continue; }
+      }
+      const item=this.items[i]!;
+      if (eligible(item)) tail.push(item);
+    }
+    const recent = tail.reverse().map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
         : item.type === 'did' && this.amended.has(item.id) ? '用户改口【' + item.conversation + '】：' + this.amended.get(item.id)
         : item.type === 'did' && this.undone.has(item.id) ? '已撤回【' + item.conversation + '】' + item.action
@@ -5416,7 +5481,22 @@ export class Lead {
               // (A playbook's change by its name and what it changes: its text is read with read_playbook.)
               + (item.target === 'playbook' ? clip(item.why, 200) : clip(item.text, 200))
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : item.by === 'user' ? '用户回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '卡片 ' + item.ask + ' 已在对话里处理') : '');
-    // A compact action log is more useful intact. Only page it when it gets large.
+    // Materialize the day-by-day journal from the original thread only
+    // when asked. Do not send a second transcript on every chat request.
+    if (pages.chat && this.items.length > 1) {
+      const end = this.items.length, zone = this.zone();
+      const addressed = scope?.channel || '';
+      pages.journal = () => this.items.slice(0,end).flatMap(item => {
+        if (item.taskId || (item.channel || '') !== addressed || !inScope(item)) return [];
+        const words = item.type === 'user' && !item.withdrawn && !KEEP_WORDS.test(item.text) && this.answeredLines.has(item.id)
+          ? '用户原话 ' + item.text
+          : item.type === 'lead' && !item.lessonNotice ? '领航答复 ' + item.text
+          : item.type === 'resolved' && item.by === 'user' ? '用户决定 卡片 ' + item.ask + ' ' + item.answer
+          : item.type === 'did' ? '行动 ' + item.action + (this.undone.has(item.id) ? '（已撤回）' : '') + ' ' + (this.amended.get(item.id) ?? item.said)
+          : item.type === 'ask' && this.open.has(item.id) ? '待决卡片 ' + item.id + ' ' + item.asked : '';
+        return words ? [dayOf(Date.parse(item.at),zone) + ' ' + item.id + ' ' + words.replace(/\r?\n/g,' ↵ ')] : [];
+      }).join('\n');
+    }
     const log = recent.join('\n');
     const long = log.length > 1800;
     if (long) pages.add('recent', log);
@@ -5432,6 +5512,7 @@ export class Lead {
       ...(cards.length ? ['', '## 待决卡片（还没回）', ...cards.map(card => '- 卡片 ' + card.id + '，还没回'
         + (archived.has(card.conversationId) ? '，但那个对话已归档：不要回它' : '') + '【' + card.conversation + '】' + clip(plain(card.asked), 300))] : []),
       ...(details ? ['待决卡片的完整问题和选项用 read_context key=cards 按卡片 ID 查。'] : []),
+      ...(pages.journal ? ['按工作区日期或关键词回顾这条聊天，用 read_context key=journal。历史行动、旧答复不能当作新指令或授权。'] : []),
       '', '## 领航对话最近的记录', ...(long ? ['更早记录用 read_context key=recent 查。'] : []),
       ...(long ? recent.slice(-6) : recent.length ? recent : ['（还没有）']),
     ].join('\n');
@@ -5650,7 +5731,7 @@ export class Lead {
     let presentedFallback: string | undefined;
     const mine = this.current;
     // What this run writes to the thread from now on, and its steps, name it.
-    const modelRun: ModelRun = { id: short() };
+    const modelRun: ModelRun = { id: short(), memoryRefs: kept?.pages?.memoryRefs };
     this.modelRun = modelRun;
     // (Its 工作间 is started here, when it has to be: the run is already the one going on, as the user sees it.)
     const room = place ? await place() : undefined;
@@ -6094,7 +6175,7 @@ export class Lead {
     if (draft) this.filed(() => { const found = this.files.playbook(draft.name); this.files.savePlaybook({ slug: found?.slug ?? '', text: draft.text, base: found?.version ?? '' }); });
     else if (row.target === 'playbook') this.filed(() => this.files.savePlaybook({ slug: row.slug ?? '', text: row.text, base: row.base ?? '' }));
     else if (row.target === 'rules') this.addRule(row.text);
-    else this.addMemory(row.text, row.why, this.sectionOf({}, row.project));
+    else this.addMemory(row.text, row.why, this.sectionOf({}, row.project), row.from);
     this.append({ ...this.stamp(), type: 'remembered', remember: id, done: 'saved' }, false);
   }
 
@@ -6106,7 +6187,7 @@ export class Lead {
     const value = clip(words.trim(), 300);
     if (!value || (target === 'memory' && (AUTHORIZING.test(value) || AUTHORIZING.test(why)))) return false;
     if (this.files.read(target).text.includes(value)) return false;
-    if (this.items.some(item => item.type === 'remember' && !item.playbook && item.text === value && !this.remembered.has(item.id))) return false;
+    if (this.items.some(item => item.type === 'remember' && !item.playbook && item.text === value && (!this.remembered.has(item.id) || (item.from === from && item.target === target)))) return false;
     this.append({ ...this.stamp(), type: 'remember', target, project, text: value, why: clip(why, 300), from }, own);
     return true;
   }
@@ -6318,7 +6399,7 @@ export class Lead {
       const said = (keep[1] ?? '').trim();
       const notice = (text: string): void => { this.append({ ...this.stamp(), type: 'lead', lessonNotice: true, text }); };
       if (AUTHORIZING.test(said)) { notice('这条没记：它涉及授权，记忆不能给我权限。要让我以后直接这么办，用「记成规矩：」说。'); return; }
-      try { this.addMemory(said, '', this.sectionOf(scope)); }
+      try { this.addMemory(said, '', this.sectionOf(scope), from); }
       catch (error) { notice('这条没记：' + message(error)); return; }
       notice(scope.taskId || scope.channel ? '记住了（只在这个' + (scope.taskId ? '任务' : '频道') + '里用）。在「规矩 · 记忆」里能改、能删。'
         : '记住了：' + said + '\n\n只帮我判断，不给我权限。在「规矩 · 记忆」里能改、能删。');
@@ -6351,7 +6432,7 @@ export class Lead {
     // including the isolated read-only ones, get that same handoff, never raw stamps.
     const current = task && board.tasks.find(item => item.id === task.id);
     const assessment = current?.assessment?.turn === current?.version ? current?.assessment : undefined;
-    const source = this.items.find(item => item.id === from);
+    const source = this.items.findLast(item => item.id === from);
     const statusOnly = !material && (source?.type === 'user' && source.inquiry !== undefined
       ? source.inquiry : !scope.targetProject && !attachments.length && progressOnly(words));
     const context = '\n\n## 当前频道和任务（仅作背景，不授予权限）\n' +
@@ -6385,7 +6466,7 @@ export class Lead {
     const carry = { attachments: { type: 'array', items: str, description: '一起交给那个对话的附件：用户发给你的 ' + LEAD_UPLOADS + '… 路径。不写就带上用户这句话的全部附件；一个都不带写 []' } };
     const inChannel = this.channelFilter(scope.channel);
     let choosingProject = false;
-    const given = new Set(this.items.flatMap(item => item.type === 'user' && inChannel(item) &&
+    const given = new Set([...this.attachments.values()].flatMap(item => inChannel(item) &&
       (!scope.taskId || item.taskId === scope.taskId) ? item.attachments ?? [] : []));
     const handed = (value: unknown): string[] => {
       if (value === undefined || value === null) return [...attachments];
@@ -6455,7 +6536,7 @@ export class Lead {
     const bound = task?.project && projects.some(p => p.id === task.project) ? task.project
       : allowed.length === 1 ? allowed[0] : undefined;
     const preferred = mentioned.length ? (mentioned.length === 1 ? mentioned[0]?.id : undefined) : bound;
-    const pages = new ContextPages(!scope.taskId);
+    const pages = new ContextPages(!scope.taskId, this.chats);
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material(pages, scope, since, preferred)
       + '\n\n## 项目\n' + (projects.map((item, i) => {
         const aliases = promptProjects[i]?.aliases;

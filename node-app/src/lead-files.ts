@@ -30,7 +30,7 @@ export const AUTHORIZING = /(?:批准|审批|直接批|自动批|放行|同意|�
 
 export const versionOf = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 /** A text as it is stored: unix line ends, one newline at its end (none when empty). */
-const stored = (value: string): string => { const body = value.replace(/\r\n?/g, '\n').replace(/\s+$/u, ''); return body ? body + '\n' : ''; };
+export const stored = (value: string): string => { const body = value.replace(/\r\n?/g, '\n').replace(/\s+$/u, ''); return body ? body + '\n' : ''; };
 /** One line of a list: what was said, on one line. */
 const oneLine = (value: string): string => value.replace(/\s*\n\s*/g, ' ').trim();
 

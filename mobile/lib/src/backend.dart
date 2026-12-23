@@ -565,6 +565,10 @@ class BackendClient {
   Future<LeadView> leadRemember(String id, String action) async => LeadView.fromJson(asMap(await _call('POST', 'lead/remember/$id', body: {'action': action})));
 
   /// 规矩、记忆、打法: the three texts 领航 goes by, whole, each with the version a save is checked against.
+  Future<LeadKnowledge> changeLeadMemory(String id, String action, String base, {String? text, String? until}) async =>
+      LeadKnowledge.fromJson(asMap(await _call('POST', 'lead/memories/${Uri.encodeComponent(id)}/changes',
+        body: {'action': action, 'base': base, 'text': ?text, 'until': ?until})));
+
   Future<LeadKnowledge> leadKnowledge() async => LeadKnowledge.fromJson(asMap(await _call('GET', 'lead/knowledge')));
 
   /// Saves 规矩 (`rules`) or 记忆 (`memory`) whole. [base]: the version that was edited; refused (409, in words) when the text changed

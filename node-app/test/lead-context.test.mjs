@@ -557,3 +557,54 @@ test('numbered records do not crowd out changed limits or a protected entry in t
   assert.ok(system.includes('记录第60阶段'));
   assert.ok(system.length < 7500);
 });
+
+for (const [place, scope] of [['main', undefined], ['channel', {channel:'project:app'}]]) {
+  test(place + ': keep a tentative choice with its later comparison through restart, compaction and a full archive', async t => {
+    const { SessionManager } = await import('../dist/vendor/pi/index.js');
+    const r = await rig(); t.after(r.close);
+    const lead = r.lead();
+    r.w.script = () => '收到';
+    await send(lead, '树种按我最后说的选。', scope);
+    const dir = join(r.directory, 'lead/sessions', lead.sessionName(scope));
+    const kept = SessionManager.open(sessionFile(dir), dir);
+    const say = text => kept.appendMessage({role:'user',content:'## 用户刚对你说\n'+text,timestamp:42});
+    const first = '看到云杉，像是不错。', latest = '看到青松，像是更好。';
+    const ids = [say(first), say(latest)];
+    kept.appendCustomEntry('lead-history-v1', {checked:ids,transient:ids});
+    kept.appendCompaction('讨论了树种', null, 68000);
+    for (let i=0;i<10000;i++) say(i%2 ? '看到小湖'+i+'。' : '看到野花'+i+'，看着很美。');
+    const resumed = r.lead();
+    for (const question of ['后来我更看好哪种树？','最后定案了吗？']) {
+      const n = r.llm.requests.length;
+      await send(resumed, question, scope);
+      assert.equal(r.llm.requests.length, n+1);
+      const req = r.llm.requests[n];
+      const block = req.prompt.split('用户约定、限制和待核实原话')[1].split('</对话内容>')[0];
+      assert.ok(block.includes(first) && block.indexOf(latest)>block.indexOf(first));
+      assert.ok(block.length<6600);
+      assert.doesNotMatch(messages(req),/云杉|青松/);
+    }
+  });
+}
+
+test('a hot session follows an external branch change without leaking abandoned decisions or results',async t=>{
+  const {SessionManager}=await import('../dist/vendor/pi/index.js');
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead();
+  r.w.script=()=> '收到';
+  await send(lead,'开始讨论');
+  const dir=join(r.directory,'lead/sessions/main');
+  const open=()=>SessionManager.open(sessionFile(dir),dir);
+  const fork=open().getLeafId();
+  r.w.script=()=>[['reply_with_decision',{reply:'记下了'}]];
+  await send(lead,'过去的项目代号叫长夜');
+  const other=open();
+  other.branch(fork);
+  for(let i=0;i<40;i++) other.appendMessage({role:'user',content:'## 用户刚对你说\n'+(i?'讨论草稿 '+i:'项目代号改成朝阳'),timestamp:i});
+  r.w.script=()=> '好';
+  await send(lead,'项目代号是什么？');
+  const request=JSON.stringify(r.llm.requests.at(-1).body);
+  assert.match(request,/朝阳/);
+  assert.doesNotMatch(request,/长夜/);
+  assert.ok(open().getBranch().some(entry=>JSON.stringify(entry).includes('项目代号是什么')));
+});

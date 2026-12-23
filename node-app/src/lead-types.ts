@@ -176,7 +176,7 @@ export type Proactive = 'brief' | 'patrol' | 'alarm';
 /** `settles`: a note that ends an intent (a project created). */
 export type LeadItem = (Base & { type: 'model_use'; requests: number }) | (Base & { type: 'relayEnd'; conversationId: string; queueId: string; reason: string }) | (Base & { readonly type: 'user' | 'lead' | 'note'; readonly inquiry?: boolean; readonly text: string;
     /** (`lead`.) For the task's record only: nothing to decide, no result to use, not stuck. Kept in the thread, shown in 完整来往 and on the task, never in the main thread. */
-    readonly quiet?: true; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
+    readonly quiet?: true; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly memoryRefs?: string[]; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
     readonly into?: string;
     /** (A user's line.) Taken back before anything read it (`routed`): its words are gone, and neither App shows it. */

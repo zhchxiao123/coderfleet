@@ -1329,18 +1329,19 @@
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
     if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
+    const refs = item.memoryRefs?.length ? h('button.lead-link',{on:{click:()=>rulesSheet('memory',item.memoryRefs)}},'本轮记忆') : null;
     const panel = richUiOf(item, uiOpts);
     const taskReport = !item.requestId && !item.proactive && !!item.taskId;
     if (item.previous || taskReport) return h('section.lead-update',
       (showTask && item.taskId ? taskTicket(item.taskId) : null) ?? head, earlierUpdates(item), decidedUnder(item),
-      said, panel, ...attachedNodes, leadFoot(item.at, copy, process(item)));
+      said, panel, ...attachedNodes, leadFoot(item.at, copy, refs, process(item)));
     return leadMsg(
       head,
       said,
       panel,
       ...attachedNodes,
       showTask && item.taskId ? taskTicket(item.taskId) : null,
-      leadFoot(item.at, copy, process(item)));
+      leadFoot(item.at, copy, refs, process(item)));
   }
 
   /** Under the user's line: what the run on those words did; each step as it comes while it goes on, folded once it is answered. */
@@ -1619,7 +1620,8 @@
   const savedKnowledge = (key, data) => { knowledge.data = data; knowledge.drafts.delete(key); knowledge.error = ''; };
 
   /** The 规矩 sheet, on `tab` ('rules' 规矩, 'memory' 记忆, 'playbooks' 打法 or 'tools' 工具). */
-  function rulesSheet(tab = rulesTab) {
+  function rulesSheet(tab = rulesTab, refs) {
+    const memoryFilter = refs ? {refs,tab:'refs'} : {};
     rulesTab = tab;
     const tabsBar = h('div.lead-tabs');
     const tabBody = h('div.lead-tab-body');
@@ -1645,7 +1647,7 @@
       tabsBar.replaceChildren(...tabs.map(([key, label, count]) => h('button' + (key === rulesTab ? '.on' : ''), { on: { click: () => { rulesTab = key; draw(); } } }, label, count ? h('small', String(count)) : null)));
       // (`always`: a part with nothing typed in it, drawn again every time.)
       const always = ++drawn;
-      const parts = rulesTab === 'tools' ? [part('tools', always, () => toolsTab(state, draw))] : knowledgeParts(state, knowledge.data, part, always, draw, () => sheet?.close());
+      const parts = rulesTab === 'tools' ? [part('tools', always, () => toolsTab(state, draw))] : knowledgeParts(state, knowledge.data, part, always, draw, () => sheet?.close(), memoryFilter);
       const wanted = parts.map(([, node]) => node);
       for (const child of [...tabBody.children]) if (!wanted.includes(child)) child.remove();
       wanted.forEach((node, index) => { if (tabBody.children[index] !== node) tabBody.insertBefore(node, tabBody.children[index] ?? null); });
@@ -1661,7 +1663,114 @@
    * The parts of a tab of texts, top to bottom: what it is for, 记住？ rows for it still open, the text, and what belongs with it.
    * `data` null: the texts are not here yet (being fetched, or not read), said where the text would be.
    */
-  function knowledgeParts(state, data, part, always, draw, close) {
+  // The original editor and the inspector share one knowledge snapshot. A
+  // change from the inspector must never clear a draft in the raw editor.
+  function memoryInspector(data, state, filter) {
+    const rows = data.memories;
+    const waiting = (state.remembering ?? []).filter(item => (item.target ?? 'memory') === 'memory');
+    const short = value => value.length > 64 ? value.slice(0, 64) + '…' : value;
+    const summary = row => [row.scope, row.reason || (row.until ? '有效至 ' + row.until : row.source)].join(' · ');
+    const root = h('div.lead-memory');
+    const list = h('div.lm-list');
+    const conflict = h('div.lm-conflict');
+    const detail = h('div.lm-detail');
+    const tabs = h('div.lm-tabs');
+    const search = h('input', {type:'search', placeholder:'搜索记忆或原话', 'aria-label':'搜索记忆或原话', on:{input:e=>{filter.query=e.target.value; filter.count=30; update();}}});
+    search.value = filter.query || '';
+    const scopes = [...new Set([...rows.map(r=>r.scope), ...waiting.map(r=>r.project ? '项目 '+r.project : '所有项目')])];
+    const scope = h('select', {'aria-label':'记忆范围', on:{change:e=>{filter.scope=e.target.value;filter.count=30;update();}}},
+      h('option',{value:''},'全部范围'), scopes.map(s=>h('option',{value:s},s)));
+    scope.value = scopes.includes(filter.scope) ? filter.scope : '';
+    const apply = async (button, row, action, body = {}) => CF.busy(button, async () => {
+      const backend = CF.state.backendId;
+      try {
+        const saved = await CF.api('POST','lead/memories/'+row.id+'/changes',{base:data.memoryBase,action,...body});
+        if (backend !== CF.state.backendId) return;
+        knowledge.data = saved;
+        filter.edit = null;
+        filter.tab = action === 'pause' ? 'history' : 'active';
+        filter.id = action === 'pause' ? row.id : saved.memories.findLast(r=>r.active && r.topic===row.topic)?.id;
+        filter.query = '';
+        rulesRedraw?.draw();
+        await CF.lead.refresh();
+      } catch (error) { await loadKnowledge(); throw error; }
+    });
+    const action = (label, click) => h('button.btn.small',{on:{click:e=>click(e.currentTarget)}},label);
+    function details(row) {
+      const chain = rows.filter(r=>r.topic===row.topic);
+      const current = chain.find(r=>r.active && !r.until);
+      const extra = chain.find(r=>r.active && r.until);
+      const buttons = [];
+      const edit = mode => {
+        if (filter.edit && filter.edit.base !== data.memoryBase) { conflict.querySelector('textarea')?.focus(); return; }
+        filter.edit = {id:row.id, base:data.memoryBase, mode, text:mode==='edit'?row.text:'', until:data.memoryDay};
+        update();
+      };
+      if (row.locked) buttons.push('涉及限制、权限或敏感资料，请核对原文。');
+      else if (row.active) {
+        if (!extra) buttons.push(action('更正',()=>edit('edit')), action('临时例外',()=>edit('exception')));
+        if (!extra || row.until) buttons.push(action('停用', async button => {
+          if (await CF.confirm('停用这条记忆？',row.until?'常规安排立即恢复。':'历史仍然可以查阅。',{label:'停用'})) await apply(button,row,'pause');
+        }));
+        else buttons.push('有生效的临时例外，变更前请先停用例外。');
+      } else if (!row.until && !extra && row.reason!=='原文变更') buttons.push(action('恢复', async button=>{
+        if (await CF.confirm('恢复这条记忆？',current?'将替换「'+current.text+'」':'将在原范围重新生效。',{label:'确认恢复'})) await apply(button,row,'restore');
+      }));
+      const draft = filter.edit;
+      let form = null;
+      if (draft?.id === row.id && draft.base === data.memoryBase) {
+        const field = h('textarea',{rows:3,'aria-label':'记忆内容',on:{input:e=>{draft.text=e.target.value;}}});
+        field.value = draft.text;
+        const until = h('input',{type:'date',min:data.memoryDay,'aria-label':'有效至',on:{input:e=>{draft.until=e.target.value;}}});
+        until.value = draft.until;
+        form = h('div.lm-form',field,draft.mode==='exception'?h('label','有效至（含当天）',until):null,
+            action('确认保存',button=>apply(button,row,draft.mode,{text:draft.text,until:draft.until})),
+          action('取消',()=>{filter.edit=null;update();}));
+      }
+      return h('div', h('small',summary(row)), h('p.lm-text',row.text),
+        extra ? h('p.lm-until','截至 '+extra.until+' 采用「'+extra.text+'」，之后恢复「'+current?.text+'」。') : null,
+        form || h('div.lm-actions',buttons),
+        h('strong','来源与变更'),chain.slice().reverse().map(e=>h('div.lm-source',
+          h('small',[day(e.at),e.source,e.reason].filter(Boolean).join(' · ')),h('div',e.text),e.quote?h('div','原话　'+e.quote):null)));
+    }
+    function update() {
+      const match = (scope,words) => (!filter.scope || filter.scope===scope) && words.toLowerCase().includes((filter.query||'').trim().toLowerCase());
+      // The edited row may have moved to History on another device.
+      // Keep an unsaved draft reachable even if all filters now exclude it.
+      conflict.replaceChildren();
+      if (filter.edit && filter.edit.base !== data.memoryBase) {
+        const field = h('textarea',{rows:3,'aria-label':'未保存的记忆草稿',readOnly:true});
+        field.value = filter.edit.text;
+        conflict.append(h('p.lead-know-warn','版本已更新，请复制草稿后重新核对。'+
+          (filter.edit.mode==='exception'?'原定有效至 '+filter.edit.until:'')),field,
+          action('放弃草稿',()=>{filter.edit=null;update();}));
+      }
+      const matched = rows.filter(r=>match(r.scope,[r.scope,r.text,r.quote].join(' ')));
+      const pending = waiting.filter(r=>match(r.project?'项目 '+r.project:'所有项目',[r.text,r.fromText,r.why].join(' ')));
+      const groups = {active:matched.filter(r=>r.active),pending,history:matched.filter(r=>!r.active).reverse()};
+      if (filter.refs) groups.refs = matched.filter(r=>filter.refs.includes(r.id));
+      const labels = {active:'正在用',pending:'待确认',history:'历史',refs:'当时提供'};
+      const selected = filter.tab || 'active';
+      tabs.replaceChildren(...Object.keys(groups).map(key=>h('button'+(key===selected?'.on':''),{on:{click:()=>{
+        filter.tab=key;filter.count=30;filter.id=null;update();
+      }}},labels[key]+' '+groups[key].length)));
+      const found = groups[selected];
+      const chosen = found.find(r=>r.id===filter.id) || found[0];
+      const limit = filter.count || 30;
+      const entries = found.slice(0,limit).map(r=>selected==='pending'?rememberRow(r):
+        h('button.lm-entry'+(r===chosen?'.on':''),{on:{click:()=>{filter.id=r.id;update();}}},h('strong',short(r.text)),h('small',summary(r))));
+      if (found.length>limit) entries.push(action('查看更多',()=>{filter.count=limit+30;update();}));
+      if (!found.length) entries.push(h('p.lead-rules-lede',selected==='refs'?'当时的记录不可用或不匹配。':'没有匹配的记忆。'));
+      list.replaceChildren(...entries);
+      detail.hidden = selected==='pending'||!chosen;
+      detail.replaceChildren(...(detail.hidden?[]:[details(chosen)]));
+    }
+    root.append(conflict,tabs,h('div.lm-controls',search,scope),h('div.lm-grid',list,detail));
+    update();
+    return root;
+  }
+
+  function knowledgeParts(state, data, part, always, draw, close, filter) {
     const offers = target => part('offers', always, () => (state.remembering ?? []).filter(item => (item.target ?? 'memory') === target).map(item => rememberRow(item)));
     const lede = words => part('lede', 0, () => h('p.lead-rules-lede', words));
     const wait = part('wait', always, () => knowledge.error
@@ -1669,8 +1778,11 @@
       : h('p.lead-mem-empty', '正在读…'));
     if (!data) return rulesTab === 'rules' ? [wait, part('limits', always, () => limitsPart(state, close))] : [wait];
     if (rulesTab === 'memory') return [
-      lede('它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
-      offers('memory'),
+      lede(data.memories ? '记忆只帮领航判断，不授予权限。更正、停用或修改原文后，旧版本留在历史里。' : '它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
+      ...(data.memories ? [
+        part('memories', JSON.stringify([data.memoryBase,data.memoryDay,state.remembering]), () => memoryInspector(data,state,filter)),
+        part('original',0,()=>h('p.lead-know-title','记忆原文 · 长期安排')),
+      ] : [offers('memory')]),
       ...textEditor(part, draw, { key: 'memory', read: () => knowledge.data.memory, limit: data.memory.limit, rows: 18, path: 'lead/knowledge/memory', placeholder: '还没有记下什么。可以直接写，也可以跟它说「记住：…」。' }),
     ];
     if (rulesTab === 'playbooks') {

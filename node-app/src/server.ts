@@ -212,7 +212,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // Words said while 领航 answers and not read yet: 插话 or 排队, or taken back to edit.
   ['POST', /^lead\/messages\/[\w-]+\/route$/], ['DELETE', /^lead\/messages\/[\w-]+$/],
   // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
-  ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
+  ['GET', /^lead\/knowledge$/], ['POST', /^lead\/memories\/[a-f0-9-]+\/changes$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
   ['POST', /^schedules\/[\w-]+\/run$/],
@@ -2676,6 +2676,12 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     })],
     // 规矩、记忆、打法: the three texts 领航 goes by (lead-files.ts), whole, each with the `version` a save is checked against.
     ['GET', /^lead\/knowledge$/, async () => lead.knowledge()],
+    ['POST', /^lead\/memories\/([a-f0-9-]+)\/changes$/, async (request,[id]) => leadCall(async () => {
+      const input = await body(request);
+      if (!id || typeof input.base !== 'string' || typeof input.action !== 'string') throw new HttpError(400,'无效的记忆变更');
+      lead.changeMemory(id,{base:input.base,action:input.action,text:text(input.text),until:text(input.until)});
+      return lead.knowledge();
+    })],
     // { text, base }: the user saves 规矩 or 记忆 whole. `base`: the version they edited; refused (409, in words) when it changed meanwhile.
     ['PUT', /^lead\/knowledge\/(rules|memory)$/, async (request, [kind]) => leadCall(async () => {
       const input = await body(request);

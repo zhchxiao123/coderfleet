@@ -12,7 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
-import { DECISION_REPLY, prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
+import { chatWindow, DECISION_REPLY, prepareHistory, READ_CONTEXT, type ContextPages, type SessionHistory } from './lead-context.js';
 import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type WorkspaceRun } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -128,6 +128,7 @@ interface PiTool {
 }
 type PiToolMaker = (cwd: string, options?: Record<string, unknown>) => PiTool;
 interface Pi {
+  buildSessionProjection(path: unknown[]): unknown;
   createReadToolDefinition: PiToolMaker; createLsToolDefinition: PiToolMaker; createGrepToolDefinition: PiToolMaker;
   createFindToolDefinition: PiToolMaker; createBashToolDefinition: PiToolMaker; createWriteToolDefinition: PiToolMaker;
   createAgentSession(options: Record<string, unknown>): Promise<{ session: PiSession }>;
@@ -286,7 +287,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     } catch (error) { return { output: masked(message(error)), failed: true }; }
   };
   const file = kept && sessionFile(kept);
-  const history = kept ? (file ? sdk.SessionManager.open(file, kept) : sdk.SessionManager.create(options.directory, kept)) : undefined;
+  const pool = options.pages?.chat ? options.pages.sessions : undefined;
+  const history = kept ? (file ? pool?.take(file) ?? sdk.SessionManager.open(file, kept) : sdk.SessionManager.create(options.directory, kept)) : undefined;
   const recall = history && options.pages ? prepareHistory(history, options.pages, options.prompt) : '';
   const system = options.system + recall;
   // pi 1.6.1 persists changes to the loader's system sections. Its before_agent_start
@@ -330,7 +332,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => 'CoderFleet 领航。以本轮系统提示为准。', getSystemPromptSource: () => undefined,
       getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources: () => {}, reload: async () => {},
     },
-    sessionManager: history ?? sdk.SessionManager.inMemory(options.directory),
+    sessionManager: history && options.pages?.chat ? chatWindow(history, sdk.buildSessionProjection) : history ?? sdk.SessionManager.inMemory(options.directory),
     // Chat already projects a bounded window and indexes the original entries.
     // pi's automatic summary reads the entire branch BEFORE the context hook,
     // including on resume with stale usage. Keep it for unwindowed runs only.
@@ -434,5 +436,6 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     // What was said holds rules, memories and what tools returned: the user's alone to read, as the thread and the state are.
     const file = kept && sessionFile(kept);
     if (file) try { chmodSync(file, 0o600); } catch { /* gone meanwhile */ }
+    if (file && history && !options.signal?.aborted) pool?.release(file, history);
   }
 }

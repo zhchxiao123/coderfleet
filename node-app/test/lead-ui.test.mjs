@@ -2886,3 +2886,55 @@ test('plain text leaves the composer immediately, a late failure never erases th
   assert.equal(box.textarea.value,'四');
   assert.match(box.container.textContent,/未确认.*一/);
 });
+
+test('memory inspector searches sources, separates history and sends a versioned change without discarding a raw draft', async () => {
+  const {open,kept,CF,calls}=memoryPage();
+  const entry={id:'a',topic:'topic',scope:'所有项目',source:'确认记忆',text:'例会周一',quote:'原话甲',active:true};
+  Object.assign(kept,{memoryBase:'one',memoryDay:'2026-12-23',memories:[entry,{...entry,id:'b',active:false,text:'例会周四',reason:'已替换'}]});
+  const api=CF.api;
+  CF.api=async(method,path,body)=>{
+    if(method==='POST'&&path==='lead/memories/a/changes'){
+      calls.push(JSON.parse(JSON.stringify([method,path,body])));
+      return {...kept,memoryBase:'two',memories:[{...entry,active:false,reason:'已停用'}]};
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  type(boxOf(sheet),'原文草稿');
+  const inspector=sheet.body.one('lead-memory');
+  assert.match(inspector.one('lm-detail').textContent,/原话甲/);
+  assert.equal(inspector.all('lm-entry').length,1);
+  inspector.one('lm-tabs').children[2].click();
+  assert.match(inspector.one('lm-entry').textContent,/例会周四/);
+  inspector.one('lm-tabs').children[0].click();
+  type(inspector.one('lm-controls').children[0],'原话甲');
+  buttonOf(inspector,'停用').click();
+  await settle();
+  assert.deepEqual(calls.find(([method])=>method==='POST'),['POST','lead/memories/a/changes',{base:'one',action:'pause'}]);
+  assert.equal(boxOf(sheet).value,'原文草稿');
+  assert.match(sheet.body.one('lm-entry').textContent,/已停用/);
+});
+
+test('a concurrent correction keeps the entry draft visible when its source has left the active list', async () => {
+  const {open,kept,CF,failures}=memoryPage();
+  const entry={id:'a',topic:'topic',scope:'所有项目',source:'确认记忆',text:'例会周一',active:true};
+  Object.assign(kept,{memoryBase:'one',memoryDay:'2026-12-23',memories:[entry]});
+  const api=CF.api;
+  CF.api=async(method,path,body)=>{
+    if(method==='POST'&&path==='lead/memories/a/changes'){
+      Object.assign(kept,{memoryBase:'two',memories:[{...entry,active:false,reason:'已替换'}]});
+      throw new Error('刚被改过');
+    }
+    return api(method,path,body);
+  };
+  const sheet=await open('memory');
+  const inspector=sheet.body.one('lead-memory');
+  buttonOf(inspector,'更正').click();
+  type(inspector.one('lm-form').children[0],'例会周五');
+  buttonOf(inspector,'确认保存').click();
+  await settle();
+  assert.deepEqual(failures,['刚被改过']);
+  const conflict=sheet.body.one('lm-conflict');
+  assert.equal(conflict.children[1].value,'例会周五');
+  assert.equal(buttonOf(sheet.body,'确认保存'),undefined);
+});

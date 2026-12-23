@@ -124,7 +124,7 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['GET', 'lead/files'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['POST', 'lead/memories/abc123/changes'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
   // 改口 and the grid are gone: the user says it in the task.
@@ -243,6 +243,14 @@ test('规矩、记忆、打法 over HTTP: read whole, saved against the version 
     assert.equal((await env.put('lead/knowledge/playbook', { slug: '修-bug', text: '', base: bug.version, remove: true })).status, 409, 'deleted against an old version');
     const removed = await env.put('lead/knowledge/playbook', { slug: '修-bug', text: '', base: changed.body.playbooks.find(item => item.slug === '修-bug').version, remove: true });
     assert.ok(!removed.body.playbooks.some(item => item.slug === '修-bug'));
+    const snapshot = await knowledge();
+    const report = snapshot.memories.find(row=>row.active && row.text.includes('周报'));
+    const path = 'lead/memories/' + report.id + '/changes';
+    const correction = {base:snapshot.memoryBase,action:'edit',text:'周报只写重点'};
+    const revised = await env.post(path, correction);
+    assert.equal(revised.status,200);
+    assert.ok(revised.body.memories.some(row=>row.active && row.previous===report.id && row.text===correction.text));
+    assert.equal((await env.post(path, correction)).status,409);
     // On disk: in 领航's home, the user's alone to read.
     const home = join(env.root, 'state', 'lead', 'home');
     assert.equal(statSync(home).mode & 0o777, 0o700);
