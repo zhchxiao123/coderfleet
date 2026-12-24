@@ -320,7 +320,7 @@ void main() {
     await settle(tester);
     await tap('操作记录');
     expect(requests, contains('GET operations'));
-    expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('暂无操作')), findsOneWidget);
+    expect(find.text('暂无操作'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester, 3);
     await tester.pageBack();

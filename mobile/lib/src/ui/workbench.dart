@@ -13,7 +13,9 @@ import '../backend.dart';
 import '../models.dart';
 import '../management.dart';
 import '../state.dart';
+import '../version.dart';
 import 'file_view.dart';
+import 'native_settings.dart';
 import 'operation_screen.dart';
 import 'terminal_screen.dart';
 import 'theme.dart';
@@ -363,79 +365,108 @@ class _WorkbenchState extends State<Workbench> {
   Widget build(BuildContext context) {
     final projectsTab = widget.sidebar.active == Destination.projects;
     final accountsTab = widget.sidebar.active == Destination.accounts;
+    final settingsTab = !projectsTab && !accountsTab;
     final ios = iosGlass(context);
     final rail = hasRail(context);
+    final sp = SettingsPalette.of(context);
+    final floatingSettingsBar = settingsTab && ios && !rail;
     return WorkspaceScaffold(
       drawer: null,
       hideTabs: !rail,
-      backgroundColor: ios && !rail ? phoneCanvas(context) : null,
-      appBar: (hasWorkspaceRail) => iosSubpageAppBar(
-        context,
-        rail: hasWorkspaceRail,
-        title: Text(
-          projectsTab
-              ? '项目'
-              : accountsTab
-              ? '账号'
-              : '设置',
-          style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 17 : 22, fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          if (projectsTab)
-            IconButton(
-              tooltip: '全部容器',
-              onPressed: containersBusy || loading || busy || error != null ? null : containers,
-              icon: Icon(ios ? CupertinoIcons.cube : Icons.view_in_ar),
-            ),
-          if (projectsTab)
-            IconButton(
-              tooltip: '搜索项目',
-              onPressed: () async {
-                final v = await edit(context, '搜索项目', {'query': '项目名称'}, initial: {'query': query}, save: '搜索');
-                if (v != null && mounted) setState(() => query = v['query'].trim());
-              },
-              icon: Icon(ios ? CupertinoIcons.search : Icons.search),
-            ),
-          IconButton(
-            tooltip: '刷新',
-            icon: Icon(ios ? CupertinoIcons.refresh : Icons.refresh),
-            onPressed: busy ? null : load,
-          ),
-          if (projectsTab || accountsTab)
-            if (ios && !hasWorkspaceRail)
-              IconButton(
-                tooltip: projectsTab ? '创建项目' : '添加账号',
-                onPressed: busy || loading || error != null
-                    ? null
-                    : projectsTab
-                    ? newProject
-                    : addAccount,
-                icon: const Icon(CupertinoIcons.add),
-              )
-            else
-              IconButton.filled(
-                tooltip: projectsTab ? '创建项目' : '添加账号',
-                onPressed: busy || loading || error != null
-                    ? null
-                    : projectsTab
-                    ? newProject
-                    : addAccount,
-                icon: Icon(Icons.add, color: context.palette.inkText),
+      extendBodyBehindAppBar: floatingSettingsBar,
+      backgroundColor: settingsTab
+          ? sp.canvas
+          : (ios && !rail ? phoneCanvas(context) : null),
+      appBar: (hasWorkspaceRail) => settingsTab
+          ? settingsAppBar(
+              context,
+              title: '设置',
+              rail: hasWorkspaceRail,
+              closeButton: widget.sidebar.active == Destination.settings,
+              actions: [
+                IconButton(
+                  tooltip: '刷新',
+                  icon: Icon(ios ? CupertinoIcons.refresh : Icons.refresh),
+                  onPressed: busy ? null : load,
+                ),
+              ],
+            )
+          : iosSubpageAppBar(
+              context,
+              rail: hasWorkspaceRail,
+              title: Text(
+                projectsTab ? '项目' : '账号',
+                style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 17 : 22, fontWeight: FontWeight.w600),
               ),
-        ],
-      ),
+              actions: [
+                if (projectsTab)
+                  IconButton(
+                    tooltip: '全部容器',
+                    onPressed: containersBusy || loading || busy || error != null ? null : containers,
+                    icon: Icon(ios ? CupertinoIcons.cube : Icons.view_in_ar),
+                  ),
+                if (projectsTab)
+                  IconButton(
+                    tooltip: '搜索项目',
+                    onPressed: () async {
+                      final v = await edit(context, '搜索项目', {'query': '项目名称'}, initial: {'query': query}, save: '搜索');
+                      if (v != null && mounted) setState(() => query = v['query'].trim());
+                    },
+                    icon: Icon(ios ? CupertinoIcons.search : Icons.search),
+                  ),
+                IconButton(
+                  tooltip: '刷新',
+                  icon: Icon(ios ? CupertinoIcons.refresh : Icons.refresh),
+                  onPressed: busy ? null : load,
+                ),
+                if (ios && !hasWorkspaceRail)
+                  IconButton(
+                    tooltip: projectsTab ? '创建项目' : '添加账号',
+                    onPressed: busy || loading || error != null
+                        ? null
+                        : projectsTab
+                        ? newProject
+                        : addAccount,
+                    icon: const Icon(CupertinoIcons.add),
+                  )
+                else
+                  IconButton.filled(
+                    tooltip: projectsTab ? '创建项目' : '添加账号',
+                    onPressed: busy || loading || error != null
+                        ? null
+                        : projectsTab
+                        ? newProject
+                        : addAccount,
+                    icon: Icon(Icons.add, color: context.palette.inkText),
+                  ),
+              ],
+            ),
       body: loading
           ? const Center(child: CircularProgressIndicator.adaptive())
           : Column(
               children: [
                 // WorkspaceScaffold already starts the body below the fixed app bar.
-                if (busy) const LinearProgressIndicator(),
+                if (busy)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
+                    ),
+                    child: const LinearProgressIndicator(minHeight: 2),
+                  ),
                 Expanded(
                   child: RefreshIndicator.adaptive(
+                    edgeOffset: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
                     onRefresh: load,
                     child: ListView(
-                      padding: EdgeInsets.fromLTRB(15, 10, 15, 24 + MediaQuery.paddingOf(context).bottom),
-                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(
+                        settingsTab ? 16 : 15,
+                        floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight + 8 : 10,
+                        settingsTab ? 16 : 15,
+                        28 + MediaQuery.paddingOf(context).bottom,
+                      ),
+                      physics: settingsTab && ios
+                          ? const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics())
+                          : const AlwaysScrollableScrollPhysics(),
                       children: [
                         if (error != null) ...[
                           Text(error!, style: TextStyle(color: context.palette.red)),
@@ -443,7 +474,7 @@ class _WorkbenchState extends State<Workbench> {
                           OutlinedButton(onPressed: load, child: const Text('重试')),
                           TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
                         ] else ...[
-                          if (!accountsTab) banner(),
+                          if (projectsTab) banner(),
                           if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
                         ],
                       ],

@@ -15,7 +15,7 @@ import '../management.dart';
 import '../notifications.dart';
 import '../state.dart';
 // ignore: deprecated_member_use
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
 import 'glass.dart';
 import 'sidebar.dart';
 import 'chat_screen.dart';
@@ -909,7 +909,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     );
     if (_section is PhoneWorkbench && !hasRail(context)) {
       // The account picker must return to the visible project route, not the hub underneath.
-      Navigator.of(context).push(MaterialPageRoute(builder: buildScreen)).then((_) {
+      final route = iosGlass(context)
+          ? CupertinoPageRoute<void>(
+              fullscreenDialog: destination == Destination.settings,
+              builder: buildScreen,
+            )
+          : MaterialPageRoute<void>(builder: buildScreen);
+      Navigator.of(context).push(route).then((_) {
         if (mounted && feed == current) unawaited(current.refreshProjects().catchError((_) {}));
       });
       return;
