@@ -93,14 +93,24 @@ const ROOM = 'coderfleet-lead-workspace';
 const room = () => existsSync(state + '/lead-workspace.json') ? JSON.parse(readFileSync(state + '/lead-workspace.json', 'utf8')) : undefined;
 if (command === 'inspect' && args.at(-1) === ROOM) {
   if (!containers[ROOM] || !room()) { console.error('Error: No such object: ' + ROOM); process.exit(1); }
+  if (args.includes('{{index .Config.Labels "coderfleet.lead-workspace"}}\t{{.State.Error}}')) {
+    console.log(room().label + '\t' + (process.env.FAKE_ROOM_STATE_ERROR || '')); process.exit(0);
+  }
   console.log((containers[ROOM] === 'running') + '\t' + room().label);
   process.exit(0);
 }
+if (command === 'start' && args.at(-1) === ROOM && process.env.FAKE_ROOM_START_FAIL) {
+  console.error(process.env.FAKE_ROOM_START_FAIL); process.exit(1);
+}
 if (command === 'run' && args.includes(ROOM)) {
-  if (process.env.FAKE_ROOM_FAIL) { console.error('docker: ' + process.env.FAKE_ROOM_FAIL); process.exit(125); }
-  const mounts = args.flatMap((value, index) => args[index - 1] === '-v' ? [value.split(':')] : []);
-  writeFileSync(state + '/lead-workspace.json', JSON.stringify({ label: args[args.indexOf('--label') + 1].split('=')[1], mounts, args }));
-  containers[ROOM] = 'running'; save();
+  const failure = process.env.FAKE_ROOM_FAIL;
+  // A failed run leaves a container to inspect only when the test supplied its State.Error.
+  if (!failure || process.env.FAKE_ROOM_STATE_ERROR !== undefined) {
+    const mounts = args.flatMap((value, index) => args[index - 1] === '-v' ? [value.split(':')] : []);
+    writeFileSync(state + '/lead-workspace.json', JSON.stringify({ label: args[args.indexOf('--label') + 1].split('=')[1], mounts, args }));
+    containers[ROOM] = failure ? 'created' : 'running'; save();
+  }
+  if (failure) { console.error('docker: ' + failure); process.exit(125); }
   process.exit(0);
 }
 if (command === 'stop') { for (const name of args.filter(value => !value.startsWith('-') && containers[value])) containers[name] = 'exited'; save(); process.exit(0); }

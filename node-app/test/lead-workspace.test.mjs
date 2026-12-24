@@ -74,7 +74,7 @@ test('which projects go in: not one whose directory is gone, nor one that holds 
   assert.deepEqual(workspaceMounts(projects.slice(0, 2), [], path => path.endsWith('web') ? '不行' : '').mounts.map(item => item.id), ['app']);
 });
 
-test('made on first use, made again when the projects change, started when it stopped; why it cannot be, in plain words', { timeout: 60_000 }, async () => {
+test('made on first use, made again when the projects change, started when it stopped; why it cannot be, in plain words', { timeout: 60_000 }, async t => {
   const root = scratch('docker');
   for (const name of ['bin', 'app', 'web', 'ws/accounts', 'state']) mkdirSync(join(root, name), { recursive: true });
   writeFileSync(join(root, 'bin', 'docker'), fakeDocker);
@@ -153,15 +153,42 @@ test('made on first use, made again when the projects change, started when it st
     process.env.FAKE_IMAGE = 'missing';
     await assert.rejects(fresh().start(), /要用的镜像 coderfleet:latest 还没有，先在设置里下载或构建镜像/);
     delete process.env.FAKE_IMAGE;
-    process.env.FAKE_ROOM_FAIL = 'Error response from daemon: invalid mount config';
-    await assert.rejects(fresh().start(), /容器没起来（.*invalid mount config）/);
-    delete process.env.FAKE_ROOM_FAIL;
+    await t.test('logs full multiline stderr and any State.Error before removing the failed container', async t => {
+      const logs = [];
+      t.mock.method(console, 'error', (...parts) => logs.push({ text: parts.join(' '), count: calls().length }));
+      process.env.FAKE_ROOM_FAIL = 'Error response from daemon: invalid mount config\n' + 'detail '.repeat(50) + "\n\nRun 'docker run --help' for more information";
+      const stderr = 'docker: ' + process.env.FAKE_ROOM_FAIL;
+      for (const stateError of ['runtime failed to start', '', undefined]) {
+        if (stateError === undefined) delete process.env.FAKE_ROOM_STATE_ERROR;
+        else process.env.FAKE_ROOM_STATE_ERROR = stateError;
+        await assert.rejects(fresh().start(), { message: '容器没起来（' + stderr + '）' });
+        const log = logs.pop();
+        assert.ok(log.text.includes(stderr));
+        assert.equal(log.text.includes('State.Error'), !!stateError);
+        if (stateError) assert.ok(log.text.includes(stateError));
+        assert.deepEqual(calls().slice(log.count - 2, log.count).map(call => call[0]), ['run', 'inspect']);
+        assert.deepEqual(calls().slice(log.count), [['rm', '-f', WORKSPACE_CONTAINER]]);
+        assert.deepEqual(JSON.parse(readFileSync(join(root, 'containers.json'), 'utf8')), {});
+      }
+      delete process.env.FAKE_ROOM_FAIL;
+
+      // A failed restart still falls through to removal and re-creation.
+      await fresh().start();
+      writeFileSync(join(root, 'containers.json'), JSON.stringify({ [WORKSPACE_CONTAINER]: 'exited' }));
+      process.env.FAKE_ROOM_START_FAIL = 'start failed\nError: failed to start containers';
+      process.env.FAKE_ROOM_STATE_ERROR = 'restart detail';
+      await new Workspace(join(root, 'bin', 'docker'), options).start();
+      const log = logs.pop();
+      assert.ok(log.text.includes(process.env.FAKE_ROOM_START_FAIL) && log.text.includes('restart detail'));
+      assert.deepEqual(calls().slice(log.count - 2, log.count).map(call => call[0]), ['start', 'inspect']);
+      assert.deepEqual(calls().slice(log.count).map(call => call[0]), ['rm', 'image', 'run']);
+    });
     process.env.FAKE_DOCKER_DOWN = '1';
     await assert.rejects(fresh().start(), /Docker 没有响应/);
     delete process.env.FAKE_DOCKER_DOWN;
     await assert.rejects(new Workspace(join(root, 'bin', 'no-docker'), options).start(), /这台机器上没找到 Docker/);
     await assert.rejects(new Workspace(join(root, 'bin', 'no-docker'), options).exec('true'), /这台机器上没找到 Docker/);
-  } finally { for (const name of ['FAKE_IMAGE', 'FAKE_ROOM_FAIL', 'FAKE_DOCKER_DOWN']) delete process.env[name]; }
+  } finally { for (const name of ['FAKE_IMAGE', 'FAKE_ROOM_FAIL', 'FAKE_ROOM_START_FAIL', 'FAKE_ROOM_STATE_ERROR', 'FAKE_DOCKER_DOWN']) delete process.env[name]; }
 });
 
 test('what is not read, run or written there', () => {
