@@ -388,6 +388,47 @@ dialog.sheet[open] { animation: sheet-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); di
 .toast button.toast-close:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
+/* ── Streamed file download progress tray ── */
+.downloads-tray {
+  position: fixed; right: 20px; bottom: 20px; z-index: 62;
+  display: grid; gap: 8px; width: min(360px, calc(100vw - 40px)); pointer-events: none;
+}
+.dl-item {
+  pointer-events: auto; display: grid; gap: 6px; padding: 11px 13px; border-radius: 12px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg); font-size: 12.5px; animation: toast-in 0.18s ease-out;
+}
+.dl-item.error { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); }
+.dl-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13px; }
+.dl-pct { flex: none; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-2); }
+.dl-item.done .dl-pct { color: var(--green, #22a06b); font-weight: 600; }
+.dl-item.error .dl-pct { color: var(--red, #e5484d); font-weight: 600; }
+.dl-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.dl-btn {
+  border: 1px solid var(--line-strong); background: var(--surface-2, var(--surface)); color: var(--text);
+  border-radius: 7px; padding: 2px 8px; font-size: 11.5px; cursor: pointer; line-height: 1.5;
+}
+.dl-btn:hover:not(:disabled) { background: var(--hover, var(--line)); }
+.dl-btn:disabled { opacity: 0.5; cursor: default; }
+.dl-close {
+  border: 0; background: none; color: var(--text-2); width: 22px; height: 22px; padding: 0;
+  border-radius: 6px; display: grid; place-items: center; cursor: pointer;
+}
+.dl-close:hover { color: var(--text); background: var(--hover, var(--line)); }
+.dl-bar { position: relative; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.dl-bar-fill { height: 100%; width: 0%; border-radius: 99px; background: var(--accent); transition: width 0.12s linear; }
+.dl-item.done .dl-bar-fill { background: var(--green, #22a06b); }
+.dl-item.error .dl-bar-fill { background: var(--red, #e5484d); }
+.dl-bar.indeterminate .dl-bar-fill {
+  width: 36%; position: absolute; left: 0; top: 0;
+  animation: dl-slide 1.15s ease-in-out infinite;
+}
+@keyframes dl-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(320%); } }
+.dl-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dl-meta { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-item.error .dl-meta { color: var(--red, #e5484d); white-space: normal; }
+
 .log {
   margin: 0; height: 380px; overflow: auto; padding: 14px 16px; border-radius: 12px;
   background: #0f1115; color: #cfd5e2; font: 12px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word;
@@ -2412,9 +2453,9 @@ dialog.lightbox::backdrop { background: transparent; }
 .rail .rail-btn.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
 .rail-btn.on::before { display:none; }
 .nav-label { text-align:left; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.workspace-backend { border-top:1px solid var(--line); padding:8px; }
-.workspace-backend .rail-btn { height:48px; }
-.workspace-backend small { display:block; color:var(--text-3); margin-top:4px; }
+.workspace-backend { border-top:1px solid var(--line); padding:8px 10px 10px; }
+.workspace-backend .rail-btn { height:auto; min-height:44px; padding:6px 10px; }
+.workspace-backend small { display:block; color:var(--text-3); margin-top:2px; font-size:11.5px; line-height:1.3; }
 .app:not(.sidebar-hidden) .rail-count { position:static; color:var(--amber); background:var(--amber-soft); box-shadow:none; font-size:12px; }
 .sidebar-hidden .rail :is(.nav-label,.sidebar-top,.lb-side,.activity-host) { display:none; }
 .sidebar-hidden .workspace-nav { padding:6px; }
@@ -2988,138 +3029,350 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 
 @media (prefers-reduced-motion: reduce) { .rui-bar-fill, .rui-metric-fill, .rui-check-fill, .rui-stack-seg, .rui-diagram-stage { transition: none; } }
 
-/* ── macOS Tahoe / 26 native vibrancy & restrained Liquid Glass polish ──
-   Glass lives only on chrome (winbar, rail, sidebar, popovers, dialogs, composer);
-   reading surfaces (main chat canvas, diffs, code, terminal) stay crisp and opaque. */
+/* ── macOS native split-view styling ──
+   Clean 3-pane macOS hierarchy: translucent vibrant source list (left rail),
+   crisp quiet conversation list (middle pane), and pure opaque reading canvas (right). */
 html:has(body.platform-darwin),
 body.platform-darwin {
   background: transparent;
 }
 body.platform-darwin {
-  --glass-chrome: rgba(255, 255, 255, 0.28);
-  --glass-rail: rgba(255, 255, 255, 0.34);
-  --glass-sidebar: rgba(248, 249, 252, 0.56);
-  --glass-float: rgba(255, 255, 255, 0.80);
-  --glass-composer: rgba(255, 255, 255, 0.88);
+  --mac-rail: rgba(246, 246, 248, 0.80);
+  --mac-list: #fafafb;
+  --mac-row-hover: rgba(0, 0, 0, 0.04);
+  --mac-row-selected: rgba(0, 0, 0, 0.072);
+  --mac-control-bg: rgba(0, 0, 0, 0.052);
+  --mac-control-hover: rgba(0, 0, 0, 0.08);
+  --mac-seg-thumb: #ffffff;
+  --mac-seg-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  --glass-float: rgba(255, 255, 255, 0.86);
+  --glass-composer: rgba(255, 255, 255, 0.94);
   --glass-rim: rgba(255, 255, 255, 0.78);
-  --glass-pill-on: rgba(255, 255, 255, 0.76);
-  --glass-shadow: 0 0 0 0.5px rgba(20, 28, 45, 0.08), inset 0 1px 0 var(--glass-rim), 0 12px 36px rgba(20, 28, 45, 0.14);
+  --glass-shadow: 0 0 0 0.5px rgba(20, 28, 45, 0.10), inset 0 1px 0 var(--glass-rim), 0 12px 34px rgba(20, 28, 45, 0.14);
 }
 @media (prefers-color-scheme: dark) {
   body.platform-darwin {
-    --glass-chrome: rgba(18, 20, 26, 0.34);
-    --glass-rail: rgba(16, 18, 24, 0.44);
-    --glass-sidebar: rgba(22, 24, 30, 0.56);
-    --glass-float: rgba(28, 31, 39, 0.80);
-    --glass-composer: rgba(28, 31, 38, 0.88);
-    --glass-rim: rgba(255, 255, 255, 0.13);
-    --glass-pill-on: rgba(141, 160, 255, 0.18);
+    --mac-rail: rgba(26, 28, 34, 0.76);
+    --mac-list: #15171d;
+    --mac-row-hover: rgba(255, 255, 255, 0.055);
+    --mac-row-selected: rgba(255, 255, 255, 0.105);
+    --mac-control-bg: rgba(255, 255, 255, 0.07);
+    --mac-control-hover: rgba(255, 255, 255, 0.11);
+    --mac-seg-thumb: #262a34;
+    --mac-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+    --glass-float: rgba(30, 33, 41, 0.86);
+    --glass-composer: rgba(28, 31, 38, 0.92);
+    --glass-rim: rgba(255, 255, 255, 0.10);
     --glass-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.10), inset 0 1px 0 var(--glass-rim), 0 16px 44px rgba(0, 0, 0, 0.52);
   }
 }
 
+/* Seamless full-height split panes: traffic-light bar flows straight into each column. */
 body.platform-darwin .app:not(.no-sidebar) {
   --chrome: transparent;
   background: transparent;
 }
 body.platform-darwin .winbar {
-  background: var(--glass-chrome);
+  background: linear-gradient(
+    to right,
+    var(--mac-rail) 0,
+    var(--mac-rail) calc(var(--nav-w) - 1px),
+    var(--line) calc(var(--nav-w) - 1px),
+    var(--line) var(--nav-w),
+    var(--canvas) var(--nav-w),
+    var(--canvas) 100%
+  );
+  box-shadow: inset 0 -1px 0 0 transparent;
+}
+body.platform-darwin .app.work-chat:not(.sidebar-hidden) .winbar {
+  background: linear-gradient(
+    to right,
+    var(--mac-rail) 0,
+    var(--mac-rail) calc(var(--nav-w) - 1px),
+    var(--line) calc(var(--nav-w) - 1px),
+    var(--line) var(--nav-w),
+    var(--mac-list) var(--nav-w),
+    var(--mac-list) calc(var(--nav-w) + var(--list-w) - 1px),
+    var(--line) calc(var(--nav-w) + var(--list-w) - 1px),
+    var(--line) calc(var(--nav-w) + var(--list-w)),
+    var(--canvas) calc(var(--nav-w) + var(--list-w)),
+    var(--canvas) 100%
+  );
+}
+body.platform-darwin .winbar .win-page {
+  border-bottom: 1px solid var(--line);
 }
 body.platform-darwin .rail {
-  background: var(--glass-rail);
-  border-block-start-color: var(--line);
-  border-right-color: var(--line);
+  background: var(--mac-rail);
+  border-block-start: 0;
+  border-right: 1px solid var(--line);
 }
 body.platform-darwin .sidebar {
-  background: var(--glass-sidebar);
+  background: var(--mac-list);
+  border-top: 0;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
   box-shadow: none;
 }
 body.platform-darwin .main-col {
   background: var(--canvas);
-  border-top-left-radius: 14px;
-  overflow: hidden;
-  box-shadow: -0.5px 0 0 var(--line), 0 -0.5px 0 var(--line);
-}
-body.platform-darwin .app.no-sidebar .main-col {
+  border-top: 0;
+  border-left: 0;
   border-radius: 0;
   box-shadow: none;
+}
+body.platform-darwin .app.sidebar-hidden .main-col {
+  border-left: 0;
+  border-radius: 0;
 }
 body.platform-darwin .app > .term-dock {
   background: var(--surface);
 }
 body.platform-darwin .app > .term-dock .term-head {
-  background: var(--glass-chrome);
+  background: var(--mac-list);
 }
 
-/* Soft edge feathering for scrolling sidebar navigation & conversation lists. */
-body.platform-darwin .sidebar-scroll,
+/* Native macOS Source List (left navigation rail). */
+body.platform-darwin .rail .sidebar-top {
+  padding: 6px 10px 8px;
+}
+body.platform-darwin .rail .search {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--mac-control-bg);
+  box-shadow: none;
+}
+body.platform-darwin .rail .search:focus-within {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 0 0 3px var(--accent-soft);
+}
+body.platform-darwin .rail .search input {
+  height: 28px;
+  font-size: 12.5px;
+}
 body.platform-darwin .workspace-nav {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 14px), transparent);
+  padding: 4px 8px 10px;
 }
-
-/* Restrained tactile controls matching the iOS/iPadOS 26 design language. */
-body.platform-darwin .winbar .icon-btn {
-  border-radius: 8px;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
-}
-body.platform-darwin .winbar .icon-btn:active:not(:disabled) {
-  transform: scale(0.93);
+body.platform-darwin .workspace-nav hr {
+  margin: 10px 8px;
 }
 body.platform-darwin .rail .rail-btn {
-  border-radius: 11px;
-  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+  height: 32px;
+  padding: 0 10px;
+  gap: 9px;
+  margin: 1px 0;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-2);
+  transition: background 0.12s ease, color 0.12s ease;
 }
-body.platform-darwin .rail .rail-btn:active {
-  transform: scale(0.97);
+body.platform-darwin .rail .rail-btn:hover {
+  background: var(--mac-row-hover);
+  color: var(--text);
 }
 body.platform-darwin .rail .rail-btn.on {
-  background: var(--glass-pill-on);
-  box-shadow: 0 1px 3px rgba(20, 28, 45, 0.06), inset 0 0.5px 0 var(--glass-rim);
+  background: var(--mac-row-selected);
+  color: var(--text);
+  font-weight: 560;
+  box-shadow: none;
+}
+body.platform-darwin .rail .rail-btn.on svg {
+  color: var(--accent);
+}
+body.platform-darwin .rail .rail-btn.lead {
+  color: var(--text-2);
+}
+body.platform-darwin .rail .rail-btn.lead svg {
+  color: var(--accent);
+}
+body.platform-darwin .rail .rail-btn.lead.on {
+  color: var(--text);
+}
+body.platform-darwin .workspace-backend {
+  border-top: 1px solid var(--line);
+  padding: 6px 8px 8px;
+}
+body.platform-darwin .workspace-backend .rail-btn {
+  height: auto;
+  min-height: 42px;
+  padding: 6px 10px;
+}
+body.platform-darwin .sidebar-hidden .workspace-nav {
+  padding: 4px 6px;
+}
+body.platform-darwin .sidebar-hidden .rail .rail-btn {
+  height: 34px;
+  padding: 0;
+}
+
+/* Native macOS conversation list header: segmented control + quiet project picker. */
+body.platform-darwin .sidebar-top.list-top {
+  padding: 6px 10px 6px;
+  gap: 6px;
+}
+body.platform-darwin .origin-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--mac-control-bg);
+}
+body.platform-darwin .origin-tabs button {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 480;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+body.platform-darwin .origin-tabs button:hover {
+  color: var(--text);
+}
+body.platform-darwin .origin-tabs button[aria-pressed="true"] {
+  background: var(--mac-seg-thumb);
+  color: var(--text);
+  font-weight: 560;
+  box-shadow: var(--mac-seg-shadow);
+}
+body.platform-darwin .sidebar .new-chat {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+}
+body.platform-darwin .sidebar .new-chat:hover {
+  background: var(--mac-row-hover);
+  color: var(--text);
+}
+body.platform-darwin .scope {
+  width: calc(100% - 20px);
+  height: 28px;
+  margin: 2px 10px 6px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--mac-control-bg);
+  font-size: 12px;
+}
+body.platform-darwin .scope:hover {
+  background: var(--mac-control-hover);
+}
+
+/* Native macOS conversation list sections & rows: seamless header background, crisp flat selection. */
+body.platform-darwin .sidebar-scroll {
+  padding: 0 8px 14px;
+}
+body.platform-darwin .conv-section-head {
+  height: 24px;
+  margin-top: 10px;
+  padding: 0 10px;
+  background: var(--mac-list);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+body.platform-darwin .conv-section:first-child .conv-section-head {
+  margin-top: 2px;
+}
+body.platform-darwin .conv-rows {
+  display: grid;
+  gap: 1px;
+}
+body.platform-darwin .conv-row {
+  padding: 7px 10px;
+  gap: 2px;
+  border-radius: 8px;
+  transition: background 0.1s ease;
+}
+body.platform-darwin .conv-row:hover {
+  background: var(--mac-row-hover);
 }
 body.platform-darwin .conv-row.selected,
 body.platform-darwin .nav-item.selected {
-  background: var(--glass-pill-on);
-  box-shadow: 0 1px 3px rgba(20, 28, 45, 0.06), inset 0 0.5px 0 var(--glass-rim);
+  background: var(--mac-row-selected);
+  box-shadow: none;
+}
+body.platform-darwin .conv-row .title {
+  font-size: 13px;
+  font-weight: 480;
+  color: var(--text);
+}
+body.platform-darwin .conv-row.selected .title {
+  font-weight: 600;
+  color: var(--text);
+}
+body.platform-darwin .conv-row .sub-line {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+body.platform-darwin .conv-row.selected .sub-line {
+  color: var(--text-2);
+}
+body.platform-darwin .conv-row .meta {
+  font-size: 11px;
 }
 
-/* Frosted glass floating surfaces: menus, sheets, search modal, turn peek & toasts. */
+/* Window bar controls. */
+body.platform-darwin .winbar .icon-btn {
+  border-radius: 7px;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.platform-darwin .winbar .icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* Frosted floating surfaces: menus, sheets, search modal & turn peek. */
 body.platform-darwin .menu,
 body.platform-darwin dialog.sheet,
 body.platform-darwin .turn-peek,
 body.platform-darwin .lead-background-list {
   background: var(--glass-float);
-  backdrop-filter: blur(24px) saturate(165%);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
   box-shadow: var(--glass-shadow);
 }
 body.platform-darwin .menu {
-  border-radius: 14px;
-  padding: 5px;
+  border-radius: 11px;
+  padding: 4px;
 }
 body.platform-darwin .menu button {
-  border-radius: 9px;
+  border-radius: 7px;
 }
 body.platform-darwin dialog.sheet {
-  border-radius: 18px;
+  border-radius: 16px;
 }
 body.platform-darwin dialog.sheet::backdrop {
-  background: rgba(15, 18, 26, 0.26);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(15, 18, 26, 0.24);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
-/* Elevated frosted composer keeping all desktop model / branch / auto shortcuts. */
+/* Clean elevated composer. */
 body.platform-darwin .composer {
-  border-radius: 20px;
+  border-radius: 18px;
   background: var(--glass-composer);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  box-shadow: 0 0 0 0.5px var(--line-strong), inset 0 1px 0 var(--glass-rim), 0 8px 26px rgba(20, 28, 45, 0.08);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 0 0 0.5px var(--line-strong), 0 4px 18px rgba(20, 28, 45, 0.06);
 }
 @media (prefers-color-scheme: dark) {
   body.platform-darwin .composer {
-    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), inset 0 1px 0 var(--glass-rim), 0 10px 30px rgba(0, 0, 0, 0.36);
+    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 6px 22px rgba(0, 0, 0, 0.34);
   }
 }
 
@@ -3127,12 +3380,7 @@ body.platform-darwin .composer {
   html:has(body.platform-darwin),
   body.platform-darwin {
     background: var(--canvas);
-  }
-  body.platform-darwin .app:not(.no-sidebar),
-  body.platform-darwin .winbar,
-  body.platform-darwin .rail,
-  body.platform-darwin .sidebar {
-    background: var(--sidebar);
+    --mac-rail: #f4f5f7;
   }
   body.platform-darwin .menu,
   body.platform-darwin dialog.sheet,
@@ -3144,13 +3392,19 @@ body.platform-darwin .composer {
     -webkit-backdrop-filter: none;
   }
 }
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  body.platform-darwin {
+    --mac-rail: #191b22;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   body.platform-darwin .winbar .icon-btn,
-  body.platform-darwin .rail .rail-btn {
+  body.platform-darwin .rail .rail-btn,
+  body.platform-darwin .origin-tabs button,
+  body.platform-darwin .conv-row {
     transition: none;
   }
-  body.platform-darwin .winbar .icon-btn:active,
-  body.platform-darwin .rail .rail-btn:active {
+  body.platform-darwin .winbar .icon-btn:active {
     transform: none;
   }
 }
