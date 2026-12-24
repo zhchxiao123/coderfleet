@@ -11,7 +11,7 @@
   const commands = new Map();
   let session = null; // the mounted conversation view
 
-  const STATUS = { starting: '正在启动', running: '正在处理' };
+  const STATUS = { starting: '正在启动…', running: '思考中…' };
   const isActive = turn => turn.status === 'starting' || turn.status === 'running';
   /** While an answer runs: how long one request waits at the backend for a change, and how often the job card is asked. */
   const BUSY_WAIT = 2000;
@@ -39,16 +39,10 @@
   const TOOL_VERBS = {
     read: '读取', search: '搜索', edit: '修改', command: '运行', web: '联网', agent: '子任务', other: '工具',
   };
-  const TOOL_KIND_ICONS = {
-    read: 'file', search: 'search', edit: 'edit', command: 'terminal', web: 'globe', agent: 'fork', other: 'tool',
-  };
 
-  function toolGlyph(status, kind) {
+  function toolGlyph(status) {
     if (status === 'running') return h('span.spinner.tool-spinner');
     if (status === 'waiting') return h('span.tool-glyph.waiting', h('span.dot.waiting'));
-    if (status === 'completed' && kind) {
-      return h('span.tool-glyph.kind-' + kind, CF.icon(TOOL_KIND_ICONS[kind] || 'tool', 13));
-    }
     const icon = { completed: 'check', failed: 'x', denied: 'block', interrupted: 'square', unknown: 'dash' }[status] || 'tool';
     return h('span.tool-glyph.' + (TOOL_STATES[status]?.className || 'completed'), CF.icon(icon, 12));
   }
@@ -174,7 +168,7 @@
         node.replaceWith(toolRow(turn, tool, { highlight }));
       } },
     },
-      toolGlyph(tool.status, kind),
+      toolGlyph(tool.status),
       h('span.tool-verb', TOOL_VERBS[kind] || '工具'),
       h('span.tool-main' + (isMono ? '.mono' : ''), split.name),
       split.dir ? h('span.tool-dir', split.dir) : null,
@@ -216,9 +210,10 @@
         node.replaceWith(diffFileRow(turn, item, showDir));
       } },
     },
+      toolGlyph(item.running ? 'running' : 'completed'),
       h('span.diff-fname', split.name),
       showDir && split.dir ? h('span.tool-dir', split.dir) : null,
-      item.running ? h('span.spinner.tool-spinner') : diffStatEl(item.added, item.removed),
+      item.running ? h('span.tool-state.tool-running', '运行中') : diffStatEl(item.added, item.removed),
       h('span.chev', CF.icon('chevron', 11)));
     node.append(row);
     if (open) node.append(toolPanel(turn, item.tool));
@@ -269,10 +264,7 @@
         ? summarizeProcessTools(processTools)
         : (done ? '执行中 · 已完成 ' + done + ' 步' : '正在执行…');
 
-      const headGlyph = running ? h('span.spinner.tool-spinner')
-        : waiting ? h('span.tool-glyph.waiting', h('span.dot.waiting'))
-          : failed ? toolGlyph('failed')
-            : h('span.tool-glyph.kind-process', CF.icon('layers', 13));
+      const headGlyph = toolGlyph(running ? 'running' : waiting ? 'waiting' : failed ? 'failed' : 'completed');
 
       const card = h('div.tool-card' + (open ? '.open' : ''));
       const head = h('button.tool-card-head', {
@@ -286,7 +278,8 @@
         headGlyph,
         h('span.tool-card-title' + (settled ? '' : '.live'), headText),
         waiting ? h('span.tool-state.tool-waiting', '等你确认')
-          : failed ? h('span.tool-state.tool-failed', failed + ' 个失败') : null,
+          : running ? h('span.tool-state.tool-running', '运行中')
+            : failed ? h('span.tool-state.tool-failed', failed + ' 个失败') : null,
         !settled ? h('span.tool-card-count', processTools.length + ' 步') : null,
         h('span.chev', CF.icon('down', 12)));
       card.append(head);
@@ -303,6 +296,7 @@
     }
 
     if (edits.length) {
+      const anyRunning = edits.some(item => item.running);
       const totalAdded = edits.reduce((sum, item) => sum + item.added, 0);
       const totalRemoved = edits.reduce((sum, item) => sum + item.removed, 0);
       const baseCounts = new Map();
@@ -312,8 +306,8 @@
       }
       group.append(h('div.diff-card',
         h('div.diff-card-head',
-          h('span.diff-card-title', h('span.tool-glyph.kind-edit', CF.icon('edit', 13)), '修改了 ' + edits.length + ' 个文件'),
-          diffStatEl(totalAdded, totalRemoved)),
+          h('span.diff-card-title', toolGlyph(anyRunning ? 'running' : 'completed'), (anyRunning ? '正在修改 ' : '修改了 ') + edits.length + ' 个文件'),
+          h('span.diff-card-right', anyRunning ? h('span.tool-state.tool-running', '运行中') : null, diffStatEl(totalAdded, totalRemoved))),
         h('div.diff-card-files', edits.map(item => diffFileRow(turn, item, (baseCounts.get(splitToolPath(item.path).name) || 0) > 1)))));
     }
 
@@ -604,7 +598,17 @@
   /** Whether 领航 still has this turn's card: it follows the conversation and has not handed it to the user. */
   const watched = turn => { const record = CF.findConversation(turn.conversationId); return Boolean(record?.lead && !record.attention); };
 
+  function showRunningStatus(turn) {
+    if (!isActive(turn) || turn.permission) return false;
+    if (turn.stopping) return true;
+    const hasRunningTool = (turn.tools || []).some(tool => tool.status === 'running' || tool.status === 'waiting');
+    const last = (turn.blocks || []).at(-1);
+    const streamingText = last?.kind === 'text' && Boolean((last.text || '').trim());
+    return !hasRunningTool && !streamingText;
+  }
+
   function turnNode(turn) {
+    const statusText = turn.stopping ? '正在停止…' : STATUS[turn.status];
     const node = h('div.turn' + (turn.inherited ? '.inherited' : ''),
       turn.checkRound || turn.role ? CF.job.systemLine(turn) : userBubble(turn.projectId, turn.prompt, turn.images, turn.lead?.prompt ? '领航 替你回' : null, turn.sentAt || turn.createdAt),
       translationStatus(turn),
@@ -612,7 +616,7 @@
       turnActions(turn),
       turn.permission ? approvalCard(turn) : null,
       turn.permission && watched(turn) ? h('div.turn-note', CF.icon('lead', 12), '领航在看这件事；你直接定也行，先到的算数。') : null,
-      isActive(turn) && !turn.permission ? h('div.running-status', h('span.orb'), h('span.shimmer', { dataset: { text: STATUS[turn.status] } }, STATUS[turn.status])) : null,
+      showRunningStatus(turn) ? h('div.running-status', h('span.orb'), h('span.shimmer', { dataset: { text: statusText } }, statusText)) : null,
       turn.status === 'cancelled' ? h('div.turn-note', CF.icon('square', 12), '已中断') : null,
       turn.status === 'queued' ? h('div.turn-note', CF.icon('dash', 12), '在原服务里排队，还没有运行') : null,
       turn.status === 'failed' ? h('div.turn-error', turn.error || '执行失败') : null,
@@ -621,7 +625,7 @@
   }
 
   /** Everything a turn's node depends on except how much text has arrived. */
-  const shape = turn => [turn.status, turn.permission?.id || '', turn.error || '', JSON.stringify(turn.lead ?? ''), watched(turn) ? 1 : 0, (turn.blocks || []).length,
+  const shape = turn => [turn.status, turn.stopping ? 1 : 0, showRunningStatus(turn) ? 1 : 0, turn.permission?.id || '', turn.error || '', JSON.stringify(turn.lead ?? ''), watched(turn) ? 1 : 0, (turn.blocks || []).length,
     textBlocks(turn).map(([index]) => translations.get(turn.id + ':' + index)?.showing ? 1 : 0).join(''), translateReady.get(CF.state.backendId) ? 1 : 0,
     JSON.stringify(translating.get(turn.id) ?? null),
     turn.tools.map(tool => tool.id + tool.status + (tool.detail || '')).join(',')].join('|');

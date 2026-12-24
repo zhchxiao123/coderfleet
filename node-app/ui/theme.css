@@ -752,10 +752,10 @@ button.flow-row.tool-toggle { cursor: default; }
 .tool-toggle:hover .chev, .tool.open > .tool-toggle .chev, .tool-toggle:focus-visible .chev { opacity: 1; }
 .tool-panel { margin: 4px 0 6px; border: 1px solid var(--line); box-shadow: none; }
 
-/* ── Cursor-style grouped process card + Diff summary card ── */
+/* ── Clean white grouped process card + Diff summary card ── */
 .tool-group { display: flex; flex-direction: column; gap: 7px; margin: 2px 0 8px; min-width: 0; }
 .tool-card {
-  background: var(--fill); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; min-width: 0;
 }
 .tool-card-head {
   appearance: none; border: 0; background: transparent; width: 100%; min-width: 0;
@@ -781,27 +781,26 @@ button.flow-row.tool-toggle { cursor: default; }
 .tool-item.active { background: var(--accent-soft); }
 .tool-item.tool-failed { background: var(--red-soft); }
 .tool-verb {
-  flex: none; font-size: 10.5px; font-weight: 600; color: var(--text-3);
-  background: var(--fill); padding: 1px 5.5px; border-radius: 4.5px;
+  flex: none; font-size: 12px; font-weight: 500; color: var(--text-3);
 }
-.tool-item.tool-failed .tool-verb { background: var(--red-soft); color: var(--red); }
+.tool-item.tool-failed .tool-verb { color: var(--red); }
 .tool-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text-2); }
 .tool-main.mono { font-family: var(--mono); font-size: 11.8px; }
+.tool-item.tool-running .tool-main { color: var(--text); }
 .tool-item.tool-failed .tool-main { color: var(--red); }
 .tool-item.tool-denied .tool-main, .tool-item.tool-interrupted .tool-main { color: var(--text-3); text-decoration: line-through; }
 .tool-dir { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--text-3); opacity: 0.78; }
-.tool-glyph.kind-process, .tool-glyph.kind-read, .tool-glyph.kind-search, .tool-glyph.kind-command, .tool-glyph.kind-web, .tool-glyph.kind-agent, .tool-glyph.kind-other { color: var(--text-3); }
-.tool-glyph.kind-edit { color: var(--accent); }
 .tool-children { margin-left: 12px; padding-left: 10px; border-left: 1.5px solid var(--line); }
 
 .diff-card {
-  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 13px; overflow: hidden; min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; min-width: 0;
 }
 .diff-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 12px 4px; font-size: 12px; font-weight: 600; color: var(--text-2);
+  padding: 8px 12px 4px; font-size: 12.5px; font-weight: 600; color: var(--text-2);
 }
-.diff-card-title { display: inline-flex; align-items: center; gap: 6px; }
+.diff-card-title { display: inline-flex; align-items: center; gap: 7px; }
+.diff-card-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .diff-card-files { padding: 0 5px 5px; display: flex; flex-direction: column; gap: 1px; }
 .diff-file-row {
   appearance: none; border: 0; background: transparent; width: 100%; min-width: 0;

@@ -130,7 +130,11 @@ class _TurnViewState extends State<TurnView> {
           ? QuestionCard(turn: turn, permission: permission, client: widget.client, onDone: widget.onChanged)
           : ApprovalCard(turn: turn, permission: permission, client: widget.client, onDone: widget.onChanged));
     }
-    if (turn.active && permission == null) children.add(RunningStatus(stopping: turn.stopping));
+    final hasRunningTool = turn.tools.any((tool) => tool.status == ToolStatus.running || tool.status == ToolStatus.waiting);
+    final streamingText = turn.blocks.isNotEmpty && turn.blocks.last is TextBlock && (turn.blocks.last as TextBlock).text.trim().isNotEmpty;
+    if (turn.active && permission == null && (turn.stopping || (!hasRunningTool && !streamingText))) {
+      children.add(RunningStatus(stopping: turn.stopping, starting: turn.status == 'starting'));
+    }
     if (turn.status == 'cancelled') children.add(_Note(icon: Icons.stop_circle_outlined, text: '已中断', color: palette.text3));
     if (turn.status == 'queued') children.add(_Note(icon: Icons.schedule, text: '在原服务里排队，还没有运行', color: palette.text3));
     if (turn.status == 'failed') {
@@ -536,7 +540,6 @@ class _ToolGroupState extends State<ToolGroup> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final processTools = <Tool>[];
     final editsByPath = <String, _EditedFile>{};
 
@@ -570,20 +573,19 @@ class _ToolGroupState extends State<ToolGroup> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (processTools.isNotEmpty) _processCard(context, palette, dark, processTools),
+        if (processTools.isNotEmpty) _processCard(context, palette, processTools),
         if (processTools.isNotEmpty && edits.isNotEmpty) const SizedBox(height: 7),
         if (edits.isNotEmpty) _diffCard(context, palette, edits),
       ]),
     );
   }
 
-  Widget _processCard(BuildContext context, Palette palette, bool dark, List<Tool> tools) {
+  Widget _processCard(BuildContext context, Palette palette, List<Tool> tools) {
     final running = tools.any((t) => t.status == ToolStatus.running);
     final waiting = tools.any((t) => t.status == ToolStatus.waiting);
     final settled = !running && !waiting;
     final failed = tools.where((t) => t.status == ToolStatus.failed).length;
     final done = tools.where((t) => t.settled).length;
-    final cardBg = dark ? const Color(0xFF181B22) : const Color(0xFFF5F6F9);
     final headText = settled
         ? summarizeProcessTools(tools)
         : done > 0 ? '执行中 · 已完成 $done 步' : '正在执行…';
@@ -602,9 +604,9 @@ class _ToolGroupState extends State<ToolGroup> {
 
     return Container(
       decoration: BoxDecoration(
-        color: cardBg,
+        color: palette.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.line, width: 0.6),
+        border: Border.all(color: palette.line, width: 0.8),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -622,6 +624,7 @@ class _ToolGroupState extends State<ToolGroup> {
                 style: TextStyle(color: settled ? palette.text2 : palette.text, fontSize: 13, fontWeight: FontWeight.w500),
               )),
               if (waiting) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '等你确认', color: palette.amber))
+              else if (running) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '运行中', color: palette.accent))
               else if (failed > 0) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '$failed 个失败', color: palette.red)),
               if (!settled)
                 Padding(
@@ -661,13 +664,14 @@ class _ToolGroupState extends State<ToolGroup> {
   }
 
   Widget _headerIcon(Palette palette, {required bool running, required bool waiting, required bool failed}) {
-    if (running) return SizedBox(width: 15, height: 15, child: Padding(padding: const EdgeInsets.all(1.5), child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)));
-    if (waiting) return SizedBox(width: 15, height: 15, child: Center(child: Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.amber, shape: BoxShape.circle))));
-    if (failed) return Icon(Icons.error_outline_rounded, size: 15, color: palette.red);
-    return Icon(Icons.layers_outlined, size: 15, color: palette.text3);
+    if (running) return const ToolGlyph(status: ToolStatus.running);
+    if (waiting) return const ToolGlyph(status: ToolStatus.waiting);
+    if (failed) return const ToolGlyph(status: ToolStatus.failed);
+    return const ToolGlyph(status: ToolStatus.completed);
   }
 
   Widget _diffCard(BuildContext context, Palette palette, List<_EditedFile> edits) {
+    final anyRunning = edits.any((item) => item.running);
     final totalAdded = edits.fold(0, (sum, item) => sum + item.added);
     final totalRemoved = edits.fold(0, (sum, item) => sum + item.removed);
     final baseCounts = <String, int>{};
@@ -684,16 +688,20 @@ class _ToolGroupState extends State<ToolGroup> {
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(11, 8, 11, 4),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Row(children: [
-            Icon(Icons.edit_outlined, size: 14, color: palette.accent),
-            const SizedBox(width: 6),
-            Expanded(child: Text('修改了 ${edits.length} 个文件', style: TextStyle(color: palette.text2, fontSize: 12, fontWeight: FontWeight.w600))),
+            ToolGlyph(status: anyRunning ? ToolStatus.running : ToolStatus.completed),
+            const SizedBox(width: 8),
+            Expanded(child: Text(
+              anyRunning ? '正在修改 ${edits.length} 个文件' : '修改了 ${edits.length} 个文件',
+              style: TextStyle(color: anyRunning ? palette.text : palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600),
+            )),
+            if (anyRunning) Padding(padding: const EdgeInsets.only(right: 6), child: _Pill(text: '运行中', color: palette.accent)),
             if (totalAdded > 0 || totalRemoved > 0) _DiffStat(added: totalAdded, removed: totalRemoved),
           ]),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 5),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final item in edits) _diffFileRow(context, palette, item, showDir: (baseCounts[_splitPath(item.path).name] ?? 0) > 1),
           ]),
@@ -710,6 +718,8 @@ class _ToolGroupState extends State<ToolGroup> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         child: Row(children: [
+          ToolGlyph(status: item.running ? ToolStatus.running : ToolStatus.completed),
+          const SizedBox(width: 7),
           Expanded(
             child: Row(children: [
               Flexible(
@@ -735,7 +745,7 @@ class _ToolGroupState extends State<ToolGroup> {
           ),
           const SizedBox(width: 8),
           if (item.running)
-            SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: palette.accent))
+            _Pill(text: '运行中', color: palette.accent)
           else if (item.added > 0 || item.removed > 0)
             _DiffStat(added: item.added, removed: item.removed),
           const SizedBox(width: 4),
@@ -761,29 +771,15 @@ class _DiffStat extends StatelessWidget {
 }
 
 class ToolGlyph extends StatelessWidget {
-  const ToolGlyph({super.key, required this.status, this.kind});
+  const ToolGlyph({super.key, required this.status});
   final ToolStatus status;
-  /// When provided, completed steps show a low-saturation semantic action icon instead of a loud green checkmark.
-  final ToolKind? kind;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    if (status == ToolStatus.completed && kind != null) {
-      final icon = switch (kind!) {
-        ToolKind.read => Icons.description_outlined,
-        ToolKind.search => Icons.search_rounded,
-        ToolKind.edit => Icons.edit_outlined,
-        ToolKind.command => Icons.terminal_rounded,
-        ToolKind.web => Icons.language_rounded,
-        ToolKind.agent => Icons.account_tree_outlined,
-        ToolKind.other => Icons.build_outlined,
-      };
-      return SizedBox(width: 15, height: 15, child: Icon(icon, size: 14, color: kind == ToolKind.edit ? palette.accent : palette.text3));
-    }
     return SizedBox(width: 15, height: 15, child: switch (status) {
       ToolStatus.running => Padding(padding: const EdgeInsets.all(1.5), child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)),
       ToolStatus.waiting => Center(child: Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.amber, shape: BoxShape.circle))),
-      ToolStatus.completed => Icon(Icons.check, size: 15, color: palette.green),
+      ToolStatus.completed => Icon(Icons.check_rounded, size: 14, color: palette.green),
       ToolStatus.failed => Container(decoration: BoxDecoration(color: palette.red, shape: BoxShape.circle), child: const Icon(Icons.close, size: 10.5, color: Colors.white)),
       ToolStatus.denied => Icon(Icons.block, size: 14, color: palette.text3),
       ToolStatus.interrupted => Icon(Icons.stop, size: 14, color: palette.text3),
@@ -879,24 +875,17 @@ class _ToolRowState extends State<ToolRow> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5.5),
           child: Row(children: [
-            ToolGlyph(status: tool.status, kind: tool.kind),
+            ToolGlyph(status: tool.status),
             const SizedBox(width: 7),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
-              decoration: BoxDecoration(
-                color: failed ? palette.red.withValues(alpha: 0.14) : palette.fill,
-                borderRadius: BorderRadius.circular(4.5),
-              ),
-              child: Text(verb, style: TextStyle(color: failed ? palette.red : palette.text3, fontSize: 10.5, fontWeight: FontWeight.w600)),
-            ),
-            const SizedBox(width: 7),
+            Text(verb, style: TextStyle(color: failed ? palette.red : palette.text3, fontSize: 12, fontWeight: FontWeight.w500)),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 split.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: (isMono ? mono.copyWith(fontSize: 11.8) : const TextStyle(fontSize: 12.5)).copyWith(
-                  color: failed ? palette.red : struck ? palette.text3 : palette.text2,
+                  color: failed ? palette.red : struck ? palette.text3 : tool.status == ToolStatus.running ? palette.text : palette.text2,
                   fontWeight: FontWeight.w500,
                   decoration: struck ? TextDecoration.lineThrough : null,
                 ),
@@ -1024,7 +1013,7 @@ class _ToolSheetState extends State<ToolSheet> {
           };
           return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 32), children: [
             Row(children: [
-              ToolGlyph(status: tool.status, kind: tool.kind),
+              ToolGlyph(status: tool.status),
               const SizedBox(width: 8),
               Expanded(child: Text(
                 tool.target.isNotEmpty && (tool.kind == ToolKind.read || tool.kind == ToolKind.edit)
@@ -1315,15 +1304,18 @@ class ActionCard extends StatelessWidget {
 }
 
 class RunningStatus extends StatelessWidget {
-  const RunningStatus({super.key, this.stopping = false});
+  const RunningStatus({super.key, this.stopping = false, this.starting = false});
   final bool stopping;
+  final bool starting;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final color = stopping ? palette.accent : palette.text3;
+    final label = stopping ? '正在停止…' : starting ? '正在启动…' : '思考中…';
     return Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
-      SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)),
-      const SizedBox(width: 8),
-      Text(stopping ? '正在停止…' : '正在处理', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w500)),
+      SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: color)),
+      const SizedBox(width: 7),
+      Text(label, style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w500)),
     ]));
   }
 }

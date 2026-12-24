@@ -55,10 +55,13 @@ void main() {
 
     await tester.pumpWidget(_wrap(ToolGroup(tools: turn.tools, turn: turn, client: client)));
 
-    // Process card shows semantic summary + failure pill, collapsed by default.
+    // Process card uses crisp white surface and shows semantic summary + failure pill, collapsed by default.
     expect(find.text('查阅 2 个文件 · 1 次搜索 · 运行 1 条命令'), findsOneWidget);
     expect(find.text('1 个失败'), findsOneWidget);
     expect(find.text('glass.dart'), findsNothing);
+    final cardContainers = tester.widgetList<Container>(find.byType(Container)).where((c) => c.decoration is BoxDecoration).toList();
+    expect(cardContainers.any((c) => (c.decoration! as BoxDecoration).color == Colors.white), isTrue);
+    expect(cardContainers.any((c) => (c.decoration! as BoxDecoration).color == const Color(0xFFF5F6F9)), isFalse);
 
     // Independent Diff card deduplicates workspace_settings.dart and sums line stats.
     expect(find.text('修改了 2 个文件'), findsOneWidget);
@@ -69,14 +72,16 @@ void main() {
     expect(find.text('+116'), findsOneWidget);
     expect(find.text('-41'), findsOneWidget);
 
-    // Tapping the process card expands its compact list with short filenames and dim dirs.
+    // Tapping the process card expands its compact list with completed checkmarks and failure pill.
     await tester.tap(find.text('查阅 2 个文件 · 1 次搜索 · 运行 1 条命令'));
     await tester.pumpAndSettle();
     expect(find.text('glass.dart'), findsOneWidget);
     expect(find.text('flutter test'), findsOneWidget);
+    expect(find.text('失败'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsWidgets);
   });
 
-  testWidgets('running Cursor process card bounds live preview to latest 3 steps plus waiting approvals', (tester) async {
+  testWidgets('running process card and running edit card show clear running status pills', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final client = _client(backend);
     final turn = Turn.fromJson({
@@ -88,6 +93,7 @@ void main() {
         {'id': 'r3', 'title': 'Read', 'status': 'completed', 'detail': 'c.dart', 'kind': 'read', 'target': 'c.dart', 'hasDetail': true},
         {'id': 'r4', 'title': 'Read', 'status': 'completed', 'detail': 'd.dart', 'kind': 'read', 'target': 'd.dart', 'hasDetail': true},
         {'id': 'c5', 'title': 'Bash', 'status': 'running', 'detail': 'flutter analyze', 'kind': 'command', 'target': 'flutter analyze', 'hasDetail': true},
+        {'id': 'e6', 'title': 'Edit', 'status': 'running', 'detail': 'mobile/lib/src/ui/theme.dart', 'kind': 'edit', 'target': 'mobile/lib/src/ui/theme.dart', 'hasDetail': true},
       ],
     });
 
@@ -102,11 +108,51 @@ void main() {
     expect(find.text('flutter analyze'), findsOneWidget);
     expect(find.text('a.dart'), findsNothing);
     expect(find.text('b.dart'), findsNothing);
+    // Running edit card clearly says 正在修改 and shows 运行中 pill.
+    expect(find.text('正在修改 1 个文件'), findsOneWidget);
+    expect(find.text('运行中'), findsWidgets);
 
-    // Tapping header expands all 6 steps.
+    // Tapping header expands all 6 process steps.
     await tester.tap(find.text('执行中 · 已完成 4 步'));
     await tester.pump();
     expect(find.text('a.dart'), findsOneWidget);
     expect(find.text('b.dart'), findsOneWidget);
+  });
+
+  testWidgets('TurnView hides RunningStatus while a tool is running and shows quiet thinking hint only in gaps', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final client = _client(backend);
+    final images = UploadCache(client, 'coderfleet');
+
+    // 1. Active tool running -> no duplicate RunningStatus below the card.
+    final runningToolTurn = Turn.fromJson({
+      'id': 't-run', 'prompt': '检查代码', 'status': 'running',
+      'tools': [
+        {'id': 'r1', 'title': 'Read', 'status': 'running', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
+      ],
+    });
+    await tester.pumpWidget(_wrap(TurnView(turn: runningToolTurn, client: client, images: images, onChanged: () {})));
+    expect(find.byType(RunningStatus), findsNothing);
+    expect(find.text('运行中'), findsWidgets);
+
+    // 2. All tools finished, model thinking before writing answer -> quiet 思考中… appears.
+    final thinkingTurn = Turn.fromJson({
+      'id': 't-think', 'prompt': '检查代码', 'status': 'running',
+      'tools': [
+        {'id': 'r1', 'title': 'Read', 'status': 'completed', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
+      ],
+    });
+    await tester.pumpWidget(_wrap(TurnView(turn: thinkingTurn, client: client, images: images, onChanged: () {})));
+    expect(find.text('思考中…'), findsOneWidget);
+
+    // 3. Stopping -> always shows 正在停止… even if a tool is still running.
+    final stoppingTurn = Turn.fromJson({
+      'id': 't-stop', 'prompt': '检查代码', 'status': 'running', 'stopping': true,
+      'tools': [
+        {'id': 'r1', 'title': 'Read', 'status': 'running', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
+      ],
+    });
+    await tester.pumpWidget(_wrap(TurnView(turn: stoppingTurn, client: client, images: images, onChanged: () {})));
+    expect(find.text('正在停止…'), findsOneWidget);
   });
 }
