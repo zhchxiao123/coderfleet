@@ -1574,9 +1574,9 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
         : { turnId: text(sent.turn.id), ...(sent.delivered === 'message' ? { toolId: 'message' } : {}) };
     },
     accept: async (id, automatic, binding) => (await mergeJob(id, automatic ?? false, binding)).id,
-    target: async (projectId, requested) => {
-      const target = chatProject(projectId);
-      if (!target) throw new LeadError('项目不存在');
+    target: async (projectId, requested, account) => {
+      const target = chatProject(projectId, account);
+      if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
       // (A project that cannot have a branch at all: starting says so, as it always did.)
       if (!(await jobs.support(target)).supported) return undefined;
       try { return await jobs.resolveTarget(target, requested); } catch (error) { throw new LeadError(message(error)); }

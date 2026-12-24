@@ -6196,7 +6196,7 @@ export class Lead {
     // 统一交付: a new branch (nothing to take over) delivers where the task's does: the target the user named for it, else as
     // at dispatch (configured branch, main line), asked about when it cannot be told. A branch taken over keeps its own.
     const requested = this.board.targetOf(id);
-    const delivery = job && !fresh.checkout && this.host.target ? await this.host.target(project.id, requested) : undefined;
+    const delivery = job && !fresh.checkout && this.host.target ? await this.host.target(project.id, requested, account) : undefined;
     if (automatic && (!this.on() || !this.following(from) || this.halt?.signal.aborted ||
         !this.host.projects().find(p=>p.id===info.project)?.accounts.some(a=>a.name===account && !a.paid && a.used!==null && a.used<90))) throw new LeadError('委托或可用账号已变化');
     const current = this.transferable(id,from);
@@ -6304,7 +6304,7 @@ export class Lead {
     // task), else the project's configured branch or its main line; never guessed from what happens to be checked out.
     const named = text(input.target).trim();
     const requested = named || this.board.targetOf(at.key);
-    const delivery = mode.job && this.host.target ? await this.host.target(project.id, requested) : undefined;
+    const delivery = mode.job && this.host.target ? await this.host.target(project.id, requested, plan.first.account) : undefined;
     if (launching?.halt.signal.aborted || this.board.task(at.key)?.paused) throw new LeadError('已取消派发');
     at.ready?.();
     // No conversation yet: the card names the project.
@@ -6312,7 +6312,7 @@ export class Lead {
       const dispatch = reviewer && plan.fallback?.account === reviewer ? { first: plan.first } : plan;
       const review = reviewer ? { reviewPolicy: 'required' as const, reviewer } : mode.reviewPolicy ? { reviewPolicy: mode.reviewPolicy } : {};
       const { pick, result: started, retried } = await this.attempt(project.id, dispatch, item => '用账号 ' + item.account + ' 开对话没成功：',
-        item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...review, taskId: at.key, ...(delivery && requested ? { target: requested } : {}) }, item.model));
+        item => this.host.start(project.id, item.account, first, at.sent, { job: mode.job, answer: mode.answer, ...review, taskId: at.key, ...(mode.job && requested ? { target: requested } : {}) }, item.model));
       const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words), status: '', attention: false, job: '', account: pick.account };
       this.board.opened(at.scope, at.key, at.said || words, opened, {...part,model:pick.model||undefined,answerOnly:mode.answer,autoSwitch:!text(input.account)&&!text(input.model)&&!at.sent.length}, undefined, agreement, text(input.title));
       // A withdrawal may have arrived while awaiting start. It belongs to the

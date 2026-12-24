@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { preamble } from '../dist/jobs.js';
-import { environment, lastTurn, until } from './helpers.mjs';
-import { jobCodex } from './fakes.mjs';
+import { environment, lastTurn, systemModel, until } from './helpers.mjs';
+import { fakeAcpAgent, fakeAgy, jobCodex } from './fakes.mjs';
 
 // The service runs in this process: the command line must not block it.
 const cli = async (...args) => (await promisify(execFile)(process.execPath, ['dist/cli.js', ...args], { encoding: 'utf8' })).stdout;
@@ -19,13 +19,16 @@ const ended = async (env, conversation, count) => (await until(() => env.get('co
   result => result.body.length === count && result.body.every(turn => !['starting', 'running'].includes(turn.status)), count + ' turns')).body;
 /** How the author's turn says it was started. */
 const started = turn => JSON.parse(turn.answer.split('\n')[0]);
-const repository = env => {
-  git(env.project, 'init', '-q', '-b', 'main');
+const initialCommit = env => {
   git(env.project, 'config', 'user.email', 'test@example.com');
   git(env.project, 'config', 'user.name', 'Test');
   writeFileSync(join(env.project, 'readme.md'), 'one\n');
   git(env.project, 'add', 'readme.md');
   git(env.project, 'commit', '-q', '-m', 'first');
+};
+const repository = env => {
+  git(env.project, 'init', '-q', '-b', 'main');
+  initialCommit(env);
 };
 
 // 在独立分支上做: the branch only says where the work happens. It is open, or closed (merged, dropped), read from the facts in
@@ -48,6 +51,107 @@ test('a branch\'s first turn is told the facts, to merge or drop it only on the 
   assert.match(owned, /只提交到分支，不要合并、不要推送：合不合由任务定/);
   assert.doesNotMatch(owned, /close_branch/);
 });
+
+// Write relative to the CLI process and record the directory the worker passed over ACP separately.
+const jobAcp = cli => cli.replace("  else if (method === 'session/new') {", `
+  if (method === 'session/new' || method === 'session/resume') {
+    const { appendFileSync } = await import('node:fs');
+    const { execFileSync } = await import('node:child_process');
+    appendFileSync('work.txt', method + ' ' + params.cwd + '\\n');
+    execFileSync('git', ['add', 'work.txt']);
+    execFileSync('git', ['commit', '-q', '-m', method, '--', 'work.txt']);
+  }
+  if (method === 'session/new') {`);
+
+for (const [type, bin, cli] of [['grok', 'grok', fakeAcpAgent], ['antigravity', 'agy', fakeAgy]]) {
+  test(type + ' manual branch requires a Git commit and never falls back to the project directory', async () => {
+    const env = await environment({
+      accounts: `NAME=author TYPE=${type}\n`, projects: project => `NAME=web ACCOUNT=author PATH=${project}\n`,
+      containers: { [type + '-web']: 'running' }, bins: { [bin]: jobAcp(cli) },
+    });
+    try {
+      const id = (await env.post('conversations', { projectId: 'web' })).body.id;
+      const start = () => env.post('conversations/' + id + '/turns', { prompt: 'write work.txt', job: true });
+      git(env.project, 'init', '-q', '-b', 'main');
+      const refused = await start();
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error, /还没有任何提交/);
+      assert.equal(await jobOf(env, id), null);
+      assert.deepEqual(await turnsOf(env, id), []);
+      initialCommit(env);
+      assert.equal((await start()).status, 200);
+      const [turn] = await ended(env, id, 1);
+      assert.equal(turn.status, 'done', turn.error);
+      assert.match(turn.answer, /close_branch/);
+      const job = await until(() => jobOf(env, id), value => value?.ahead, 'branch commit');
+      assert.equal(job.owner, undefined);
+      assert.equal(git(env.project, 'show', job.branch + ':work.txt'), 'session/new ' + join(env.project, '.coderfleet-work', job.id));
+      assert.equal(existsSync(join(env.project, 'work.txt')), false);
+    } finally { await env.close(); }
+  });
+
+  test(type + ' starts and resumes 领航 work on its own branch, leaving main alone', { timeout: 60_000 }, async () => {
+    const account = type + '-a';
+    const env = await environment({
+      accounts: `NAME=k TYPE=kimi\nNAME=${account} TYPE=${type}\n`,
+      projects: project => `NAME=web ACCOUNT=k SECONDARY_ACCOUNTS=${account} PATH=${project}\n`,
+      containers: { 'kimi-web': 'running' }, bins: { [bin]: jobAcp(cli) },
+    });
+    const llm = await systemModel((prompt, results) => {
+      if (results) return results.join();
+      if (!prompt.includes('## 用户刚对你说\n')) return [['nothing', {}]];
+      return [['start_work', { project: 'web', account, text: '写入 work.txt', branch: true, target: 'release' }]];
+    });
+    try {
+      repository(env);
+      const home = type === 'grok' ? '.grok' : '.gemini';
+      writeFileSync(join(env.root, 'mounts.json'), JSON.stringify({ 'kimi-web': ['/workspace', '/home/byclaw/' + home] }));
+      git(env.project, 'branch', 'release');
+      git(env.project, 'commit', '-q', '--allow-empty', '-m', 'main only');
+      const main = git(env.project, 'rev-parse', 'main');
+      const release = git(env.project, 'rev-parse', 'release');
+      writeFileSync(join(env.project, 'readme.md'), 'uncommitted\n');
+      writeFileSync(join(env.workspace, 'models.conf'), `NAME=m MODEL=m API_KEY=sk-ant-test-secret-000 BASE_URL=http://127.0.0.1:${llm.port}\n`);
+      await env.put('lead/settings', { enabled: true });
+      assert.equal((await env.post('lead/messages', { text: '用 ' + account + ' 写入 work.txt，交付到 release' })).status, 200);
+      const items = await until(async () => (await env.get('lead')).body.items, list => list.some(i => i.type === 'lead'), 'dispatch');
+      const id = items.find(i => i.type === 'did')?.conversationId;
+      assert.ok(id, items.find(i => i.type === 'lead').text);
+      assert.equal((await env.get('projects/web/job-support?account=k')).body.supported, false);
+      assert.deepEqual((await env.get('projects/web/job-support?account=' + account)).body, { supported: true, reason: '' });
+      const job = await jobOf(env, id);
+      assert.ok(job.owner.taskId);
+      assert.deepEqual([job.target, job.base, job.dirtyAtStart], ['release', release, true]);
+      const work = join(env.project, '.coderfleet-work', job.id);
+      const [first] = await ended(env, id, 1);
+      assert.equal(first.status, 'done', first.error);
+      assert.equal(first.account, account);
+      assert.equal(first.auto, true);
+      assert.ok(first.answer.includes(job.branch));
+      assert.match(first.answer, /只提交到分支，不要合并、不要推送/);
+      // A turn can be done before the backend has finished reading its commit for delivery.
+      const handBack = () => {
+        const head = git(work, 'rev-parse', 'HEAD');
+        return until(() => jobOf(env, id), value => value?.candidate?.head === head, 'hand-back');
+      };
+      await handBack();
+      assert.equal((await env.post('conversations/' + id + '/turns', { prompt: '继续' })).status, 200);
+      const [, next] = await ended(env, id, 2);
+      assert.equal(next.status, 'done', next.error);
+      assert.ok(next.answer.includes('resumed=' + first.sessionId));
+      assert.equal(git(work, 'branch', '--show-current'), job.branch);
+      assert.equal(git(env.project, 'show', job.branch + ':work.txt'), `session/new ${work}\nsession/resume ${work}`);
+      assert.equal(readFileSync(join(work, 'readme.md'), 'utf8'), 'one\n');
+      const back = await handBack();
+      assert.equal(back.state, 'open');
+      assert.deepEqual(back.candidate.landing.files.map(file => file.path), ['work.txt']);
+      assert.equal(git(env.project, 'rev-parse', 'main'), main);
+      assert.equal(git(env.project, 'rev-parse', 'release'), release);
+      assert.equal(existsSync(join(env.project, 'work.txt')), false);
+      assert.equal(readFileSync(join(env.project, 'readme.md'), 'utf8'), 'uncommitted\n');
+    } finally { await env.close(); await llm.close(); }
+  });
+}
 
 test('a branch works in its own worktree, stays open while it is handed back, and closes by the facts: merged once its commits are in main, dropped once its worktree is gone', { timeout: 180_000 }, async () => {
   const env = await environment({

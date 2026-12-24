@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { type WorkspaceProject } from './conf.js';
 import { assertContainer, containerPath, quote } from './docker.js';
 import { atomicJSON, record, text } from './state.js';
+import { AUTO_KEEPS_FIXED_RULES } from './tasks.js';
 
 const run = promisify(execFile);
 const WORK = '.coderfleet-work';
@@ -430,7 +431,8 @@ export class Jobs {
   public async support(project: WorkspaceProject): Promise<{ supported: boolean; reason: string }> {
     if(this.remote(project)) return this.site!(project,'support',{});
     const no = (reason: string) => ({ supported: false, reason });
-    if (project.account.type !== 'claude' && project.account.type !== 'codex') return no('目前只支持 Claude Code 和 Codex 账号');
+    // Branch turns run in auto mode even when the user did not select it (server.ts startTurn).
+    if (!AUTO_KEEPS_FIXED_RULES.has(project.account.type)) return no('这个账号不支持在独立分支上自动执行');
     try { await assertContainer(this.dockerPath, project); } catch { return no('项目容器没有运行'); }
     let prefix = '';
     try { prefix = (await this.git(project, ROOT, 'rev-parse', '--show-prefix')).trim(); }
