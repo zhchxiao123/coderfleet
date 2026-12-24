@@ -58,6 +58,7 @@ CoderFleet's job is to let one operator run more AI-coding-CLI work than any sin
 - **Never silently fall back to a stale or "most recent" default when a reference is invalid — reject or warn explicitly.**
 - **A list rerender must not discard an in-progress inline edit.**
 - **A model field must be fully wired end-to-end (read + write + UI) before it ships — no half-wired placeholder fields.**
+- **All temporary, scratch, and delivery-only files go under `.scratch/<topic>/`, never the repository root or `docs/`.** Screenshots, HTML previews/comparisons, simulator zips, recordings, review/acceptance directories, scratch CSVs, temporary worktrees, and ephemeral `CF_SEND` deliverables all live in `.scratch/` (gitignored; `CF_SEND` serves files inside `.scratch/` directly). Only committed docs/prototypes belong in `docs/` or `prototypes/`.
 
 ## Iron rules
 

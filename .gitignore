@@ -76,8 +76,12 @@ skills-lock.json
 node-app/dist/
 node-app/node_modules/
 
-# ── 工作草稿（原型、截图、调研过程、worktree）────────────
+# ── 工作草稿与临时目录（原型、截图、预览、验收/评审产物、worktree）──
 .scratch/
+.tmp/
+/tmp/
+.cf-review-*/
+.coderfleet-work/
 
 # Apple push signing material and local device registrations
 AuthKey_*.p8
