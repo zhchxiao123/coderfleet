@@ -211,8 +211,8 @@ export interface WorkspaceOptions {
 
 const said = (error: unknown): string => {
   const failed = error as { stderr?: unknown; message?: unknown };
-  const stderr = typeof failed.stderr === 'string' ? failed.stderr.trim().split('\n').at(-1) ?? '' : '';
-  return (stderr || (typeof failed.message === 'string' ? failed.message : String(error))).slice(0, 300);
+  const stderr = typeof failed.stderr === 'string' ? failed.stderr.trim() : '';
+  return stderr || (typeof failed.message === 'string' ? failed.message : String(error)).slice(0, 300);
 };
 const missing = (error: unknown): boolean => (error as { code?: unknown }).code === 'ENOENT';
 
@@ -238,6 +238,18 @@ export class Workspace implements LeadWorkspace {
     return this.starting;
   }
 
+  /** Read the failed container before removal. Docker may have failed before creating it at all. */
+  private async logStartFailure(action: 'start' | 'run', error: unknown, signature: string): Promise<string> {
+    const detail = said(error);
+    const format = '{{index .Config.Labels "' + WORKSPACE_LABEL + '"}}\t{{.State.Error}}';
+    const { stdout } = await run(this.dockerPath, ['inspect', '--type', 'container', '--format', format, WORKSPACE_CONTAINER], { timeout: 10_000 })
+      .catch(() => ({ stdout: '' }));
+    // A name conflict can leave a different container there.
+    const stateError = stdout.startsWith(signature + '\t') ? stdout.slice(signature.length + 1).trim() : '';
+    console.error('docker ' + action + ' failed for ' + WORKSPACE_CONTAINER + ':\n' + detail + (stateError ? '\nState.Error: ' + stateError : ''));
+    return detail;
+  }
+
   private async ensure(): Promise<WorkspaceState> {
     const { mounts, left } = workspaceMounts(this.options.projects(), this.options.kept(), path => this.options.refused?.(path) ?? '');
     const image = this.options.image();
@@ -258,11 +270,11 @@ export class Workspace implements LeadWorkspace {
       found = { running: running === 'true', signature: label };
     } catch (error) {
       if (missing(error)) throw new WorkspaceDown('这台机器上没找到 Docker');
-      if (!/no such/i.test(said(error))) throw new WorkspaceDown('Docker 没有响应');
+      if (!/no such[^\n]*$/i.test(said(error))) throw new WorkspaceDown('Docker 没有响应');
     }
     if (found?.signature === signature && !found.running) {
       try { await run(this.dockerPath, ['start', WORKSPACE_CONTAINER], { timeout: 60_000 }); found = { ...found, running: true }; }
-      catch { /* made again below: what it mounts may be gone */ }
+      catch (error) { await this.logStartFailure('start', error, signature); } // Made again below.
     }
     if (found?.signature !== signature || !found.running) {
       await run(this.dockerPath, ['rm', '-f', WORKSPACE_CONTAINER], { timeout: 60_000 }).catch(() => undefined);
@@ -278,8 +290,9 @@ export class Workspace implements LeadWorkspace {
       try {
         await run(this.dockerPath, workspaceArgs({ image, platform, home: this.options.home, mounts, signature, user, timeZone: this.options.timeZone(), empty, secrets }), { timeout: 120_000, maxBuffer: 4_000_000 });
       } catch (error) {
+        const detail = await this.logStartFailure('run', error, signature);
         await run(this.dockerPath, ['rm', '-f', WORKSPACE_CONTAINER], { timeout: 60_000 }).catch(() => undefined);
-        throw new WorkspaceDown('容器没起来（' + said(error) + '）');
+        throw new WorkspaceDown('容器没起来（' + detail + '）');
       }
     }
     this.ready = { made, at: Date.now() };
