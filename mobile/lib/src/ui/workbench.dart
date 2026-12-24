@@ -60,7 +60,8 @@ class _WorkbenchState extends State<Workbench> {
   BackendClient get api => widget.feed.client;
   Json overview = {};
   List<Json> accounts = [], projects = [];
-  bool loading = true, busy = false;
+  bool? leadEnabled;
+  bool loading = true, busy = false, leadBusy = false;
   void change(VoidCallback fn) => setState(fn);
   String? error;
   int filter = 0;
@@ -174,6 +175,7 @@ class _WorkbenchState extends State<Workbench> {
         api.manage('GET', 'projects'),
         api.manage('GET', 'conversations'),
         projectPins(api),
+        api.manage('GET', 'lead').then<bool?>((v) => asMap(v)['enabled'] == true).catchError((Object _) => null),
       ]);
       if (!mounted || request != generation) return;
       setState(() {
@@ -182,6 +184,7 @@ class _WorkbenchState extends State<Workbench> {
         projects = records(data[2]);
         conversations = records(data[3]);
         pins = data[4] as List<String>;
+        leadEnabled = data[5] as bool?;
         poll?.cancel();
         if (records(overview['operations']).any((o) => o['status'] == 'running')) {
           poll = Timer(const Duration(seconds: 3), load);
@@ -224,11 +227,23 @@ class _WorkbenchState extends State<Workbench> {
     String method = 'POST',
     Json? body,
     String? confirm,
+    String? confirmTitle,
+    String? confirmActionLabel,
     bool operation = false,
     bool? danger,
     String message = '已保存',
   }) => run(() async {
-    if (confirm != null && !await confirmAction(context, '确认操作', confirm, danger: danger ?? method == 'DELETE')) return;
+    final isDanger = danger ?? method == 'DELETE';
+    if (confirm != null &&
+        !await confirmAction(
+          context,
+          confirmTitle ?? '确认操作',
+          confirm,
+          action: confirmActionLabel ?? '确认',
+          danger: isDanger,
+        )) {
+      return;
+    }
     final data = await api.manage(method, path, body: body);
     if (!mounted) return;
     final done = !operation || await trackOperation(context, api, asMap(data));
@@ -443,44 +458,42 @@ class _WorkbenchState extends State<Workbench> {
             ),
       body: loading
           ? const Center(child: CircularProgressIndicator.adaptive())
-          : Column(
+          : Stack(
               children: [
-                // WorkspaceScaffold already starts the body below the fixed app bar.
-                if (busy)
-                  Padding(
-                    padding: EdgeInsets.only(
-                      top: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
+                RefreshIndicator.adaptive(
+                  edgeOffset: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
+                  onRefresh: load,
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      settingsTab ? 16 : 15,
+                      floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight + 8 : 10,
+                      settingsTab ? 16 : 15,
+                      28 + MediaQuery.paddingOf(context).bottom,
                     ),
-                    child: const LinearProgressIndicator(minHeight: 2),
-                  ),
-                Expanded(
-                  child: RefreshIndicator.adaptive(
-                    edgeOffset: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
-                    onRefresh: load,
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        settingsTab ? 16 : 15,
-                        floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight + 8 : 10,
-                        settingsTab ? 16 : 15,
-                        28 + MediaQuery.paddingOf(context).bottom,
-                      ),
-                      physics: settingsTab && ios
-                          ? const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics())
-                          : const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        if (error != null) ...[
-                          Text(error!, style: TextStyle(color: context.palette.red)),
-                          const SizedBox(height: 10),
-                          OutlinedButton(onPressed: load, child: const Text('重试')),
-                          TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
-                        ] else ...[
-                          if (projectsTab) banner(),
-                          if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
-                        ],
+                    physics: settingsTab && ios
+                        ? const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics())
+                        : const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      if (error != null) ...[
+                        Text(error!, style: TextStyle(color: context.palette.red)),
+                        const SizedBox(height: 10),
+                        OutlinedButton(onPressed: load, child: const Text('重试')),
+                        TextButton(onPressed: widget.servers, child: const Text('切换服务器')),
+                      ] else ...[
+                        if (projectsTab) banner(),
+                        if (projectsTab) ...projectList() else if (accountsTab) ...accountList() else ...settings(),
                       ],
-                    ),
+                    ],
                   ),
                 ),
+                // Overlay progress without shifting the list down below the floating AppBar.
+                if (busy)
+                  Positioned(
+                    top: floatingSettingsBar ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0,
+                    left: 0,
+                    right: 0,
+                    child: const LinearProgressIndicator(minHeight: 2),
+                  ),
               ],
             ),
     );

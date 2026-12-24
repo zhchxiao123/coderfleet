@@ -1,6 +1,15 @@
 import 'dart:async';
 
 // ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoActionSheet,
+        CupertinoActionSheetAction,
+        CupertinoAlertDialog,
+        CupertinoDialogAction,
+        showCupertinoDialog,
+        showCupertinoModalPopup;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../backend.dart';
@@ -11,23 +20,83 @@ import 'sidebar.dart';
 import 'theme.dart';
 import 'window_controls.dart';
 
-Future<bool> confirmAction(BuildContext context, String title, String message, {String action = '确认', bool danger = false}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(
-            style: danger ? FilledButton.styleFrom(backgroundColor: ctx.palette.red, foregroundColor: Colors.white) : null,
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(action),
+Future<bool> confirmAction(
+  BuildContext context,
+  String title,
+  String message, {
+  String action = '确认',
+  bool danger = false,
+}) async {
+  if (iosGlass(context)) {
+    final baseFont = Theme.of(context).textTheme.bodyMedium;
+    final fontStyle = baseFont?.fontFamily != null || baseFont?.fontFamilyFallback != null
+        ? TextStyle(fontFamily: baseFont?.fontFamily, fontFamilyFallback: baseFont?.fontFamilyFallback)
+        : null;
+    if (MediaQuery.sizeOf(context).width < 600) {
+      return await showCupertinoModalPopup<bool>(
+            context: context,
+            builder: (ctx) => CupertinoActionSheet(
+              title: Text(title, style: fontStyle),
+              message: message.isEmpty ? null : Text(message, style: fontStyle),
+              actions: [
+                CupertinoActionSheetAction(
+                  isDestructiveAction: danger,
+                  isDefaultAction: !danger,
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(action, style: fontStyle),
+                ),
+              ],
+              cancelButton: CupertinoActionSheetAction(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text('取消', style: fontStyle),
+              ),
+            ),
+          ) ??
+          false;
+    }
+    return await showCupertinoDialog<bool>(
+          context: context,
+          builder: (ctx) => CupertinoAlertDialog(
+            title: Text(title, style: fontStyle),
+            content: message.isEmpty
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(message, style: fontStyle),
+                  ),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text('取消', style: fontStyle),
+              ),
+              CupertinoDialogAction(
+                isDestructiveAction: danger,
+                isDefaultAction: !danger,
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(action, style: fontStyle),
+              ),
+            ],
           ),
-        ],
-      ),
-    ) ??
-    false;
+        ) ??
+        false;
+  }
+  return await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(
+              style: danger ? FilledButton.styleFrom(backgroundColor: ctx.palette.red, foregroundColor: Colors.white) : null,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
 
 Future<bool> trackOperation(BuildContext context, BackendClient client, Json response, {bool history = false}) async {
   final item = asMap(response['operation'] ?? response);

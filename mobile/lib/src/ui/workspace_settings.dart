@@ -124,11 +124,20 @@ extension _Settings on _WorkbenchState {
             title: '定时任务',
             onTap: widget.schedules,
           ),
-          SettingsRow(
-            icon: ios ? CupertinoIcons.compass : Icons.explore_outlined,
-            title: '领航开关',
-            onTap: lead,
-          ),
+          if (leadEnabled != null)
+            SettingsSwitchRow(
+              icon: ios ? CupertinoIcons.compass : Icons.explore_outlined,
+              title: '领航开关',
+              subtitle: leadEnabled! ? '已开启 · 自动跟进已委托任务' : '已暂停',
+              value: leadEnabled!,
+              onChanged: leadBusy ? null : setLeadEnabled,
+            )
+          else
+            SettingsRow(
+              icon: ios ? CupertinoIcons.compass : Icons.explore_outlined,
+              title: '领航开关',
+              onTap: lead,
+            ),
           SettingsRow(
             icon: ios ? CupertinoIcons.bell : Icons.notifications_outlined,
             title: '领航通知',
@@ -232,6 +241,8 @@ extension _Settings on _WorkbenchState {
     'image/$action',
     operation: true,
     message: '镜像已就绪',
+    confirmTitle: action == 'build' ? '构建开发镜像' : '下载开发镜像',
+    confirmActionLabel: action == 'build' ? '构建' : '下载',
     confirm: action == 'build'
         ? '使用服务器上的 Dockerfile 构建镜像？'
         : '下载开发镜像到 ${api.profile.name}？已有容器需重启后才会使用新镜像。',
@@ -296,7 +307,14 @@ extension _Settings on _WorkbenchState {
                 title: '重启代理中继',
                 onTap: () {
                   Navigator.pop(page);
-                  mutate('helper/restart-relay', operation: true, confirm: '重启会暂时中断代理连接，继续吗？');
+                  mutate(
+                    'helper/restart-relay',
+                    operation: true,
+                    confirmTitle: '重启代理中继',
+                    confirmActionLabel: '重启',
+                    danger: true,
+                    confirm: '重启会暂时中断代理连接，继续吗？',
+                  );
                 },
               ),
             ],
@@ -345,6 +363,9 @@ extension _Settings on _WorkbenchState {
                         'containers/${entry.key}',
                         operation: true,
                         message: '操作已完成',
+                        confirmTitle: entry.value.$1,
+                        confirmActionLabel: entry.value.$1,
+                        danger: entry.key != 'start',
                         confirm:
                             '${entry.value.$1}？${entry.key == 'start' ? '只启动已启用的项目和 relay，运行中的不受影响。' : '这会中断当前任务。进行中的对话有 ${conversations.where((c) => ['starting', 'running'].contains(c['status'])).length} 个。'}',
                       );
@@ -410,6 +431,9 @@ extension _Settings on _WorkbenchState {
         onRemoveAddress: (url, remaining) => mutate(
           'mobile',
           method: 'PUT',
+          confirmTitle: '移除地址',
+          confirmActionLabel: '移除',
+          danger: true,
           confirm: '移除地址 $url？',
           body: {'addresses': remaining},
         ),
@@ -475,11 +499,27 @@ extension _Settings on _WorkbenchState {
     });
   }
 
+  Future<void> setLeadEnabled(bool next) async {
+    if (leadBusy) return;
+    change(() => leadBusy = true);
+    try {
+      await api.manage('PUT', 'lead/settings', body: {'enabled': next});
+      if (!mounted) return;
+      change(() => leadEnabled = next);
+      showMessage(context, next ? '已启用领航' : '已停用领航');
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString());
+    } finally {
+      if (mounted) change(() => leadBusy = false);
+    }
+  }
+
   Future<void> lead() => run(() async {
     final enabled = asMap(await api.manage('GET', 'lead'))['enabled'] == true;
-    if (!mounted || !await confirmAction(context, '领航', enabled ? '暂停领航自动跟进？' : '开启领航，按已有授权自动跟进对话？')) return;
     await api.manage('PUT', 'lead/settings', body: {'enabled': !enabled});
-    if (mounted) showMessage(context, enabled ? '已停用领航' : '已启用领航');
+    if (!mounted) return;
+    change(() => leadEnabled = !enabled);
+    showMessage(context, enabled ? '已停用领航' : '已启用领航');
   });
 
   Future<void> preferences() => run(() async {
@@ -507,7 +547,14 @@ extension _Settings on _WorkbenchState {
         api: api,
         initial: info,
         onAction: helperAction,
-        onRestartRelay: () => mutate('helper/restart-relay', operation: true, confirm: '重启会暂时中断代理连接，继续吗？'),
+        onRestartRelay: () => mutate(
+          'helper/restart-relay',
+          operation: true,
+          confirmTitle: '重启代理中继',
+          confirmActionLabel: '重启',
+          danger: true,
+          confirm: '重启会暂时中断代理连接，继续吗？',
+        ),
         onPolicy: policy,
         onAudit: audit,
       ),
@@ -515,7 +562,14 @@ extension _Settings on _WorkbenchState {
   });
 
   Future<void> helperAction(String key, String text) async {
-    if (await confirmAction(context, '机器助手', '$text机器助手？此操作会修改服务器上的助手服务。') && mounted) {
+    if (await confirmAction(
+          context,
+          '$text机器助手',
+          '$text机器助手？此操作会修改服务器上的助手服务。',
+          action: text,
+          danger: key == 'stop',
+        ) &&
+        mounted) {
       await mutate('helper/$key', message: '已$text');
     }
   }
@@ -618,7 +672,15 @@ extension _Settings on _WorkbenchState {
     );
     if (!mounted || result == null) return false;
     if (result['action'] == 'remove') {
-      await mutate(path, method: 'DELETE', confirm: '删除该模型及其 API Key？', message: '已删除');
+      await mutate(
+        path,
+        method: 'DELETE',
+        confirmTitle: '删除模型',
+        confirmActionLabel: '删除',
+        danger: true,
+        confirm: '删除该模型及其 API Key？',
+        message: '已删除',
+      );
     } else {
       showMessage(context, '已保存');
       await refresh();
@@ -1224,7 +1286,8 @@ class _HelperPageState extends State<_HelperPage> {
     final ios = iosGlass(context);
     final p = context.palette;
     final runningNow = _info['running'] == true;
-    final installed = _info['installed'] == true;
+    final rawInstalled = _info['installed'];
+    final installed = rawInstalled == true || (rawInstalled is String && rawInstalled.isNotEmpty);
     final statusLabel = runningNow
         ? (_info['compatible'] == false ? '在运行，但版本太旧' : '运行中')
         : (installed ? '已停止' : '未安装');

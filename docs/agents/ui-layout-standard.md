@@ -140,6 +140,12 @@
 - **`width >= 600`（iPad mini 竖/横屏 & Mac）**：
   - 搜索、新建选项目、切换后端、领航「模型与规矩」采用居中限宽圆角浮层（`460–540pt`，圆角 `18–22pt`）。
   - 轻操作（如对话 `⋯`、任务手工操作、添加附件、项目筛选）优先使用锚定 Popover / 菜单，不再从 1133pt 屏底拉起宽条。
+- **开关与二次确认（方案 B · 统一单手体验）**：
+  - **可逆状态切换**（如设置里的「领航开关」「检查更新」）：行内直接使用平台原生开关（iOS 绿色 `CupertinoSwitch` / Android `Switch.adaptive`），即时生效，不弹二次确认框。
+  - **操作二次确认（`confirmAction`）**：
+    - iOS 手机 / 窄屏（`width < 600`）：所有需要二次确认的操作统一使用原生底部弹出 **`CupertinoActionSheet`**（破坏/中断性操作标红 `isDestructiveAction: true`，带独立「取消」项），保持交互一致并方便单手操作；禁止在 iOS 上弹出 Material `AlertDialog`。
+    - iOS 平板 / 宽屏（`width >= 600`）：统一使用原生居中 **`CupertinoAlertDialog`**。
+    - Android：保持 Material `AlertDialog`。
 
 ---
 

@@ -248,14 +248,16 @@ class SettingsSubpageScaffold extends StatelessWidget {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: Column(
+          child: Stack(
             children: [
+              content,
               if (busy)
-                Padding(
-                  padding: EdgeInsets.only(top: floatingBar ? media.padding.top + kToolbarHeight : 0),
+                Positioned(
+                  top: floatingBar ? media.padding.top + kToolbarHeight + header.drop : 0,
+                  left: 0,
+                  right: 0,
                   child: const LinearProgressIndicator(minHeight: 2),
                 ),
-              Expanded(child: content),
             ],
           ),
         ),
@@ -496,7 +498,7 @@ class SettingsRow extends StatelessWidget {
               const SizedBox(width: 12),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width * 0.42,
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.36,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,

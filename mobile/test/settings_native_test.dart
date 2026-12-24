@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 // ignore: deprecated_member_use
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
+import 'package:flutter/cupertino.dart'
+    show CupertinoActionSheet, CupertinoAlertDialog, CupertinoIcons, CupertinoSwitch;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,7 +30,9 @@ Future<void> _loadCupertinoIcons() async {
   await icons.load();
 }
 
-Future<({AppState state, Map<String, dynamic> saved})> _setupManageBackend() async {
+Future<({AppState state, Map<String, dynamic> saved})> _setupManageBackend({
+  Completer<void>? helperGate,
+}) async {
   const url = 'https://work.example.com';
   final fake = FakeBackend(reachable: {url})..seedDemo();
   final saved = <String, dynamic>{};
@@ -72,6 +76,11 @@ Future<({AppState state, Map<String, dynamic> saved})> _setupManageBackend() asy
         return jsonResp([]);
       case 'operations':
         return jsonResp([]);
+      case 'lead':
+        return jsonResp({'enabled': saved['lead/settings']?['enabled'] ?? true});
+      case 'lead/settings':
+        if (request.method == 'PUT') saved[path] = jsonDecode(request.body);
+        return jsonResp({'enabled': saved[path]?['enabled'] == true});
       case 'lead-notifications':
         if (request.method == 'PUT') saved[path] = jsonDecode(request.body);
         return jsonResp({
@@ -107,7 +116,8 @@ Future<({AppState state, Map<String, dynamic> saved})> _setupManageBackend() asy
         saved[path] = jsonDecode(request.body);
         return jsonResp({});
       case 'helper':
-        return jsonResp({'installed': true, 'running': true, 'compatible': true, 'version': '0.7.0', 'relay': 'ok'});
+        if (helperGate != null) await helperGate.future;
+        return jsonResp({'installed': '0.2.0', 'running': true, 'compatible': true, 'version': '0.2.0', 'relay': 'ok'});
       default:
         final copy = http.Request(request.method, request.url)
           ..headers.addAll(request.headers)
@@ -228,4 +238,112 @@ void main() {
       await teardown(tester);
     }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
   }
+
+  testWidgets('tapping an async settings row never shifts the list down while busy', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await loadFonts();
+    await _loadCupertinoIcons();
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(780, 1688);
+    tester.view.padding = const FakeViewPadding(top: 94, bottom: 68);
+    addTearDown(tester.view.reset);
+
+    final helperGate = Completer<void>();
+    final env = await _setupManageBackend(helperGate: helperGate);
+    await tester.pumpWidget(
+      CoderFleetApp(
+        state: env.state,
+        themeMode: ThemeMode.light,
+        fontFamily: 'Roboto',
+        fontFamilyFallback: const ['NotoCJK'],
+      ),
+    );
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('phone-tab-workbench')));
+    await settle(tester, 4);
+    await tester.tap(find.byTooltip('设置'));
+    await settle(tester, 4);
+
+    final beforeTop = tester.getRect(find.byType(SettingsGroup).first).top;
+    await tester.tap(find.text('机器助手'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Busy indicator is overlaid without shifting the top settings card downward.
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(tester.getRect(find.byType(SettingsGroup).first).top, beforeTop);
+
+    helperGate.complete();
+    await settle(tester, 4);
+    expect(find.text('停止'), findsOneWidget);
+    expect(find.text('安装并启动'), findsNothing);
+
+    await teardown(tester);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+  testWidgets('Plan B: inline switch for 领航开关, bottom CupertinoActionSheet on iPhone, CupertinoAlertDialog on iPad', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await loadFonts();
+    await _loadCupertinoIcons();
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(780, 1688);
+    tester.view.padding = const FakeViewPadding(top: 94, bottom: 68);
+    addTearDown(tester.view.reset);
+
+    final env = await _setupManageBackend();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: appKey,
+        child: CoderFleetApp(
+          state: env.state,
+          themeMode: ThemeMode.light,
+          fontFamily: 'Roboto',
+          fontFamilyFallback: const ['NotoCJK'],
+        ),
+      ),
+    );
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('phone-tab-workbench')));
+    await settle(tester, 4);
+    await tester.tap(find.byTooltip('设置'));
+    await settle(tester, 4);
+
+    // 领航开关 uses an inline CupertinoSwitch and toggles immediately without any confirmation dialog.
+    expect(find.byType(CupertinoSwitch), findsOneWidget);
+    await tester.tap(find.text('领航开关'));
+    await settle(tester, 3);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(env.saved['lead/settings'], {'enabled': false});
+
+    // Confirmation on iPhone (< 600pt) uses a native bottom CupertinoActionSheet.
+    await tester.tap(find.text('开发镜像'));
+    await settle(tester, 4);
+    await tester.tap(find.text('重启代理中继'));
+    await settle(tester, 4);
+    expect(find.byType(CupertinoActionSheet), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    if (_shots.isNotEmpty) await screenshot(tester, '$_shots/ios-action-sheet-light.png');
+    await tester.tap(find.text('取消'));
+    await settle(tester, 3);
+
+    // On iPad (>= 600pt), confirmAction switches to a centered native CupertinoAlertDialog.
+    tester.view.physicalSize = const Size(2266, 1488);
+    await settle(tester, 4);
+    await tester.tap(find.text('开发镜像'));
+    await settle(tester, 4);
+    await tester.tap(find.text('重启代理中继'));
+    await settle(tester, 4);
+    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.text('取消'));
+    await settle(tester, 3);
+
+    await teardown(tester);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 }
