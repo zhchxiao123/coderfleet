@@ -155,8 +155,9 @@ test('pinned conversations stay fixed in the top 置顶 section while keeping th
   assert.ok(section(list, 'pinned').one('conv-section-head').one('pin-icon'), 'pinned section shows pin icon');
   assert.deepEqual(list.all('conv-section-head').filter(item => item.one('pip')).map(item => item.one('name').textContent), ['等你回']);
   const rows = Object.fromEntries(list.all('conv-row').map(item => [item.dataset.id, item]));
-  assert.ok(rows['pin-wait'].one('conv-line').one('dot').classList.contains('waiting'));
-  assert.ok(rows['pin-run'].one('conv-line').one('dot').classList.contains('busy'));
+  assert.ok(rows['pin-wait'].one('status-rail').one('dot').classList.contains('waiting'));
+  assert.ok(rows['pin-run'].one('status-rail').one('dot').classList.contains('busy'));
+  assert.ok(rows['pin-idle'].one('status-rail').one('pin-glyph'));
   assert.equal(rows['pin-idle'].one('conv-line').one('meta').textContent, 'd20');
 });
 
@@ -176,17 +177,17 @@ test('a row has its title and time on one line, then the project and account it 
   assert.deepEqual(plain(calls.go), [{ name: 'chat', conversationId: 'today', projectId: 'dsh' }]);
 });
 
-test('two dots only take the place of the time: amber when the next move is the user\'s, blue when it is at work; what exactly is in the tooltip', () => {
+test('two status indicators live in the left status gutter while keeping the timestamp: amber when waiting, blue spinner when at work; what exactly is in the tooltip', () => {
   const { sidebar } = load({ conversations: [
     conv('followed', 'aiw', 0, { status: 'running', lead: true, turn: 'ai', says: '领航在处理' }), conv('busy', 'aiw', 0, { status: 'running', turn: 'ai', says: '在做' }),
     conv('wait', 'aiw', 0, { attention: true, turn: 'you', says: '做完了，等你收下' }), conv('failed', 'aiw', 0, { status: 'failed', turn: 'you', says: '失败了' }),
     conv('rest', 'aiw', 0, { status: 'failed', job: 'review', lead: true }),
   ] });
   const rows = Object.fromEntries(sidebar.list().all('conv-row').map(item => [item.dataset.id, item]));
-  const dot = id => { const node = rows[id].one('conv-line').one('dot'); return node ? [[...node.classes].filter(name => name !== 'dot').join(), node.attributes.title] : null; };
+  const dot = id => { const node = rows[id].one('status-rail').one('dot'); return node ? [[...node.classes].filter(name => name !== 'dot' && name !== 'status-spinner').join(), node.attributes.title] : null; };
   assert.deepEqual([dot('followed'), dot('busy')], [['busy', '领航在处理'], ['busy', '在做']]);
   assert.deepEqual([dot('wait'), dot('failed')], [['waiting', '等你：做完了，等你收下'], ['waiting', '等你：失败了']]);
-  for (const id of ['followed', 'busy', 'wait', 'failed']) assert.equal(rows[id].one('meta'), undefined, 'a state takes the place of the time');
+  for (const id of ['followed', 'busy', 'wait', 'failed']) assert.equal(rows[id].one('conv-line').one('meta').textContent, 'd0', 'each row keeps its short timestamp aligned on the right');
   // No tag for 领航 following, no dot of a job's own, no red dot: at rest it shows its time.
   assert.equal(rows.followed.one('conv-line').one('lead-tag'), undefined);
   assert.equal(dot('rest'), null);

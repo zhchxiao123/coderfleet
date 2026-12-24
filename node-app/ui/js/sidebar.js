@@ -76,7 +76,7 @@
       total++;
     }
     const count = id => id ? counts.get(id) ?? 0 : total;
-    const node = h('button.scope', {
+    const node = h('button.scope' + (chosen ? '.active' : ''), {
       title: (chosen ? chosen.name + (CF.pins.has(chosen.id) ? ' · 已置顶' : '') : '全部项目') + ' · ' + count(current) + ' 个对话（点击按项目看）', 'aria-haspopup': 'menu',
       on: {
         click: () => CF.menu(node, [
@@ -89,9 +89,9 @@
         ], { alignStart: true }),
         contextmenu: event => { event.preventDefault(); if (chosen) CF.menu(node, projectMenu(chosen)); },
       },
-    }, h('span.scope-icon', CF.icon(chosen ? (CF.pins.has(chosen.id) ? 'pin' : 'folder') : 'layers', 14)),
+    }, h('span.scope-dot'),
     h('span.name', chosen ? chosen.name : '全部项目'),
-    h('span.count', h('span', String(count(current))), h('span', '个对话')), h('span.caret', CF.icon('down', 11)));
+    h('span.count', h('span', String(count(current))), h('span.unit', '个对话')), h('span.caret', CF.icon('down', 10)));
     return node;
   };
 
@@ -114,42 +114,68 @@
     reset: () => { write(WIDTH.key, null); return WIDTH.initial; },
   };
 
-  function meta(item) {
-    // Two dots only: amber, the next move is the user's; blue, it is at work. What exactly is in the tooltip.
+  function statusIndicator(item) {
+    // Dedicated 12px left status gutter: amber dot when waiting for you, crisp blue spinner when at work, pin glyph when pinned at rest.
     if (item.turn === 'you') return h('span.dot.waiting', { title: '等你：' + (item.says || '有事要你定') });
-    if (item.turn === 'ai') return h('span.dot.busy', { title: item.says || '在做' });
-    return h('span.meta', { title: CF.fullTime(item.updatedAt) }, CF.shortTime(item.updatedAt));
+    if (item.turn === 'ai') return h('span.dot.busy.status-spinner', { title: item.says || '在做' });
+    if (item.pinned) return h('span.pin-glyph', { title: '已置顶' }, CF.icon('pin', 11));
+    return null;
   }
 
   /**
-   * One conversation: its title on one line, cut when it does not fit, with its time or state at the end;
-   * under it the project and account it runs on.
+   * One conversation: 12px left status gutter locking every title to one vertical axis,
+   * title + short tabular timestamp on line 1, project · account (and subtle lead mark) on line 2.
    */
   function row(item) {
     const { view } = CF.state;
     const projectName = CF.state.projects.find(entry => entry.id === item.projectId)?.name || item.projectId;
     const account = CF.conversationAccount(item);
     const where = [projectName, account, item.schedule || ''].filter(Boolean).join(' · ');
-    const task = CF.leadBoard?.linked(item.id);
-    const state = meta(item);
-    // ⋯ on hover (and right-click): rename, archive, delete.
-    const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
+    const task = CF.leadBoard?.linked?.(item.id);
+    const dispatched = Boolean(CF.leadBoard?.dispatched?.(item));
+    const selected = view.name === 'chat' && view.conversationId === item.id;
+    const emphasis = item.turn === 'you' || item.turn === 'ai';
+    const quickPin = !item.archived ? h('span.row-act' + (item.pinned ? '.pinned' : ''), {
+      role: 'button', tabIndex: 0,
+      title: item.pinned ? '取消置顶' : '置顶对话',
+      'aria-label': item.pinned ? '取消置顶' : '置顶对话',
+      on: {
+        click: event => {
+          event.stopPropagation();
+          CF.conversationMenu(item).find(entry => entry && entry.icon === 'pin')?.run?.();
+        },
+        keydown: event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault(); event.stopPropagation();
+            CF.conversationMenu(item).find(entry => entry && entry.icon === 'pin')?.run?.();
+          }
+        },
+      },
+    }, CF.icon('pin', 12)) : null;
+    // ⋯ on hover (and right-click): pin, rename, archive, delete.
+    const more = h('span.row-act.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
       on: {
         click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); },
         // A span is not pressed by the keyboard on its own.
         keydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } },
-      } }, CF.icon('more', 14));
-    const node = h('button.conv-row' + (view.name === 'chat' && view.conversationId === item.id ? '.selected' : ''), {
-      title: [item.name, projectName, account, CF.fullTime(item.updatedAt)].filter(Boolean).join(' · '), dataset: { id: item.id },
+      } }, CF.icon('more', 13));
+    const actions = h('span.row-hover-actions', quickPin, more);
+    const node = h('button.conv-row' + (selected ? '.selected' : '') + (emphasis ? '.emphasis' : ''), {
+      title: [item.name, projectName, account, task?.title || item.taskTitle || '', CF.fullTime(item.updatedAt)].filter(Boolean).join(' · '),
+      dataset: { id: item.id },
       on: {
         click: () => CF.app.go({ name: 'chat', conversationId: item.id, projectId: item.projectId }),
         contextmenu: event => { event.preventDefault(); CF.menu(node, CF.conversationMenu(item)); },
       },
-    }, h('span.conv-line',
-      item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 12)) : null,
-      h('span.title', item.name), state, more),
-    h('span.sub-line', where),
-    task || item.taskTitle ? h('span.sub-line.origin',CF.leadBoard?.dispatched(item)?'领航派发 · ':'关联任务 · ',task?.title || item.taskTitle) : null);
+    },
+    h('span.status-rail', statusIndicator(item)),
+    h('span.conv-main',
+      h('span.conv-line',
+        item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 11)) : null,
+        h('span.title', item.name),
+        h('span.meta', { title: CF.fullTime(item.updatedAt) }, CF.shortTime(item.updatedAt)),
+        actions),
+      h('span.sub-line', where, dispatched ? h('span.lead-mark', ' · ✦ 领航') : null)));
     return node;
   }
 
@@ -263,11 +289,13 @@
     return h('button.conv-row.message-hit' + (view.name === 'chat' && view.conversationId === item.conversationId ? '.selected' : ''), {
       title: item.name + ' · ' + projectName + ' · ' + CF.fullTime(item.at), dataset: { id: item.conversationId, ...(message ? { turn: message.turnId } : {}) },
       on: { click: () => void openResult(item) },
-    }, h('span.conv-line', h('span.title', ...marked(item.name, item.title?.highlights)),
-      item.archived ? h('span.meta.archived-tag', '已归档') : null,
-      message && message.hits > 1 ? h('span.meta', message.hits + ' 处') : h('span.meta', { title: CF.fullTime(item.at) }, CF.shortTime(item.at))),
-    message ? h('span.sub-line.snippet', message.role === 'user' ? h('span.who', '你：') : null, ...marked(message.snippet.text, message.snippet.highlights))
-      : h('span.sub-line', projectName));
+    }, h('span.status-rail'),
+    h('span.conv-main',
+      h('span.conv-line', h('span.title', ...marked(item.name, item.title?.highlights)),
+        item.archived ? h('span.meta.archived-tag', '已归档') : null,
+        message && message.hits > 1 ? h('span.meta', message.hits + ' 处') : h('span.meta', { title: CF.fullTime(item.at) }, CF.shortTime(item.at))),
+      message ? h('span.sub-line.snippet', message.role === 'user' ? h('span.who', '你：') : null, ...marked(message.snippet.text, message.snippet.highlights))
+        : h('span.sub-line', projectName)));
   }
 
   /** What a search shows: 含已归档, then the results or why there are none yet. */
@@ -302,7 +330,7 @@
     }, closed.has(part.key)));
     // A new conversation not sent yet sits on top, selected.
     const draft = view.name === 'chat' && !view.conversationId && view.projectId
-      ? h('button.conv-row.single.selected', h('span.conv-line', h('span.title', '新对话'), h('span.meta', projectName(view.projectId)))) : null;
+      ? h('button.conv-row.single.selected', h('span.status-rail'), h('span.conv-main', h('span.conv-line', h('span.title', '新对话'), h('span.meta', projectName(view.projectId))))) : null;
     const archivedItems = (archived || []).filter(item => accepts(item) && (!current || item.projectId === current));
     // 已归档 is loaded when opened, so its count is shown only once known.
     const archivedPart = section('archived', '已归档', closed.has('archived') ? null : archivedItems,
@@ -315,6 +343,16 @@
     return h('div', draft, parts, archivedPart);
   }
 
+  const archivedOpen = () => !folded().has('archived');
+  const toggleArchived = () => {
+    const set = folded();
+    const opening = set.has('archived');
+    opening ? set.delete('archived') : set.add('archived');
+    write(FOLDED_KEY, [...set]);
+    if (opening) void CF.app.refreshArchived();
+    CF.app.rerender();
+  };
+
   // Keep the controls mounted across conversation updates so keyboard focus survives.
   function originTabs(onChange) {
     const buttons = ['全部', '领航派发', '我发起的'].map(name =>
@@ -324,5 +362,5 @@
     return { node: h('div.origin-tabs', { role: 'group', 'aria-label': '对话来源' }, buttons), select };
   }
 
-  CF.sidebar = { sections, scope, list, project, width, searchMessages, originTabs };
+  CF.sidebar = { sections, scope, list, project, width, searchMessages, originTabs, archivedOpen, toggleArchived };
 })();

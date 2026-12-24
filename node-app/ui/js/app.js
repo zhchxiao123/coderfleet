@@ -50,8 +50,8 @@
     },
     /** Redraws the sidebar and the current page (after a local change such as a pin). */
     rerender() { renderSidebar(); if (['projects'].includes(CF.state.view.name)) renderMain(); },
-    /** Redraws the icon rail alone (a count on it changed). */
-    renderRail: () => { if (CF.state.backendId) renderRail(); },
+    /** Redraws the sidebar navigation and footer (a count or update state changed). */
+    renderRail: () => { if (CF.state.backendId) renderSidebarChrome(); },
     isLocal: () => CF.state.profiles.find(item => item.id === CF.state.backendId)?.kind === 'local',
 
     go(view, fromTrail = false) {
@@ -110,7 +110,7 @@
       if (!CF.state.appVersion) { try { CF.state.appVersion = (await CF.transport.bundle?.())?.app || ''; } catch { /* no bundle */ } }
       // A read that fails leaves what was known: a moment without the backend does not take the news away.
       try { CF.state.updates = await CF.get('updates'); } catch { /* an older backend has no such answer; nothing was known then */ }
-      renderRail();
+      renderSidebarChrome();
     },
     async refreshOverview() {
       try { CF.state.overview = await CF.get('overview'); } catch (error) { return connectionLost(error); }
@@ -143,7 +143,7 @@
     CF.state.connected = false;
     localStorage.setItem('cf.backend', id);
     sidebar.hidden = false;
-    rail.hidden = false;
+    rail.hidden = true;
     winbar.hidden = false;
     trail.length = 0; trailAt = -1;
     document.getElementById('app').classList.remove('no-sidebar');
@@ -227,60 +227,94 @@
       remote)));
   }
 
-  // The one search of the window (⌘K), at the top of the left column on every page. On the conversations page it
-  // narrows their list (names, projects and what was said) and the left column lists the tasks it finds; elsewhere
-  // the left column lists both.
+  // The one search of the window (⌘K / magnifying glass), revealed on demand at the top of the single sidebar.
+  // Keeping the input mounted in the DOM prevents live polls from cutting short IME composition (拼音).
   let filter = '';
+  let searchOpen = false;
   const searchFor = () => { filter = leadSearch.value.trim(); CF.sidebar.searchMessages(filter); renderSidebar(); };
-  const clearSearch = () => { leadSearch.value = ''; filter = ''; CF.sidebar.searchMessages(''); };
+  const clearSearch = () => {
+    leadSearch.value = '';
+    filter = '';
+    searchOpen = false;
+    CF.sidebar.searchMessages('');
+    syncSearchBar();
+  };
+  const openSearch = () => {
+    searchOpen = true;
+    if (!sidebarOpen()) setSidebar(true);
+    syncSearchBar();
+    renderWinbar();
+    leadSearch.focus();
+    leadSearch.select();
+  };
+  const toggleSearch = () => {
+    if (searchOpen && !filter) {
+      searchOpen = false;
+      syncSearchBar();
+      renderWinbar();
+      return;
+    }
+    openSearch();
+  };
   // While an input method is composing (拼音 before a 汉字 is picked), the text is not the words yet: the search waits for them.
-  const leadSearch = h('input', {placeholder:'搜索对话、任务', spellcheck:false, 'aria-label':'搜索对话、任务', on:{
-    input:e=>{if(!e.isComposing) searchFor();}, compositionend:searchFor,
-    keydown:e=>{if(e.key==='Escape'){clearSearch();renderSidebar();}}
-  }});
-  const leadTop = h('div.sidebar-top',h('label.search',CF.icon('search',14),leadSearch,h('span.kbd',CF.transport?.platform==='darwin'?'⌘K':'Ctrl K')));
+  const leadSearch = h('input', { placeholder: '搜索对话、任务或消息…', spellcheck: false, 'aria-label': '搜索对话、任务', on: {
+    input: e => { if (!e.isComposing) searchFor(); }, compositionend: searchFor,
+    keydown: e => { if (e.key === 'Escape') { clearSearch(); renderSidebar(); } },
+  } });
+  const clearSearchBtn = h('button.icon-btn.sb-search-clear', { type: 'button', title: '关闭搜索 (Esc)', 'aria-label': '关闭搜索', on: {
+    click: () => { clearSearch(); renderSidebar(); },
+  } }, CF.icon('x', 12));
+  const searchWrap = h('div.sb-search-wrap',
+    h('label.search.sb-search', CF.icon('search', 14), leadSearch, clearSearchBtn));
+  const syncSearchBar = () => {
+    const shown = searchOpen || Boolean(filter);
+    searchWrap.classList.toggle('open', shown);
+  };
+  syncSearchBar();
+
   let origin = '全部';
   const matchesOrigin = c => origin === '全部' || (origin === '领航派发') === CF.leadBoard.dispatched(c);
-  const navigation = h('div.workspace-nav');
-  const backendHost = h('div.workspace-backend');
-  rail.append(leadTop, navigation, backendHost);
-  const conversationsHost = h('div');
-  // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
-  // the project is switched from the chip in the composer.
-  const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
+  const startNewChat = () => {
     const target = CF.chat.defaultProject(CF.sidebar.project() || CF.state.view.projectId);
     if (!target) { CF.app.go({ name: 'projects' }); CF.toast('先新建一个项目'); return; }
     CF.app.go({ name: 'chat', projectId: target.id });
-  } } }, CF.icon('compose', 15));
-  // The conversation list's own row: where they come from, and a new one. Searching is the left column's.
-  const originTabs = CF.sidebar.originTabs(name => { origin = name; renderSidebar(); });
-  const searchTop = h('div.sidebar-top.list-top', originTabs.node, newChat);
-  const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter, matchesOrigin));
-  // Background operations (image builds, container starts): a progress row above the backend row.
+  };
+
+  // Unified single-sidebar persistent DOM skeleton (search stays mounted at firstChild for IME safety).
+  const navigation = h('nav.workspace-nav', { 'aria-label': '主导航' });
+  const shortcutsHost = h('div.sb-shortcuts');
+  const convHeaderHost = h('div.conv-header');
+  const activeFiltersHost = h('div.active-filters');
+  const conversationsHost = h('div.sb-conversations');
+  const sidebarScroll = h('div.sidebar-scroll', navigation, shortcutsHost, convHeaderHost, activeFiltersHost, conversationsHost);
+  sidebarScroll.addEventListener('scroll', () => {
+    winbar.classList.toggle('sidebar-scrolled', sidebarScroll.scrollTop > 4);
+  }, { passive: true });
+  // Compact background operations indicator in the sidebar footer (never prefixed with 后台任务).
   const activityHost = h('div.activity-host');
   const renderActivity = () => {
     const running = CF.activity.running();
     if (!running.length) { activityHost.replaceChildren(); return; }
     const first = running[0];
-    const percent = first.step ? Math.round(first.step.current / first.step.total * 100) : null;
-    const row = h('button.activity-row', {
+    const row = h('button.icon-btn.activity-row', {
       title: running.map(item => CF.operationLabel(item) + ' · ' + CF.operationProgress(item)).join('\n'),
+      'aria-label': running.length > 1 ? running.length + ' 项任务运行中' : CF.operationLabel(first),
       on: { click: () => {
         if (running.length === 1) { CF.operationLog(first, CF.operationLabel(first)); return; }
         CF.activitySheet();
       } },
-    }, h('span.spinner'),
-      h('span.activity-text', h('strong', running.length > 1 ? running.length + ' 个后台任务' : CF.operationLabel(first)),
-        h('small', running.length > 1 ? running.map(CF.operationLabel).join('、') : (first.hostName || '本机') + ' · ' + CF.operationProgress(first) + (first.lastLine ? ' · ' + first.lastLine : ''))),
-      percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' })));
+    }, h('span.spinner.bg-ring'));
     activityHost.replaceChildren(row);
   };
   CF.activity.subscribe(renderActivity);
+  const sbFoot = h('div.sb-foot');
+  sidebar.replaceChildren(searchWrap, sidebarScroll, sbFoot);
+  rail.hidden = true;
+  const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter, matchesOrigin));
   // The sidebar can be hidden (⌘\ / Ctrl+\), remembered across launches.
   const appNode = document.getElementById('app');
-  // Only folding and unfolding moves the columns (.folding, for the length of the motion): going to another page,
-  // which also brings the conversation list or takes it away, swaps them in place.
-  // Opened on the way to a page (the rail's 对话), it is in place at once: { animate: false }.
+  // Only folding and unfolding moves the columns (.folding, for the length of the motion): going to another page
+  // swaps the main view in place without sliding the sidebar.
   let folding = 0;
   const setSidebar = (open, { animate = true } = {}) => {
     if (open === !appNode.classList.contains('sidebar-hidden')) return;
@@ -291,7 +325,7 @@
     } else settleFold();
     if (!open) endResize?.();
     appNode.classList.toggle('sidebar-hidden', !open);
-    // Folding away, the list takes no keys or clicks from the start, while it still fades.
+    // Folding away, the sidebar takes no keys or clicks from the start, while it still fades.
     sidebar.inert = !open;
     try { localStorage.setItem('cf.sidebarHidden', open ? '' : '1'); } catch { /* storage unavailable */ }
   };
@@ -341,8 +375,11 @@
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
-      leadSearch.focus(); leadSearch.select();
+      openSearch();
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && CF.state.connected && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      startNewChat();
     }
     // Held down, the key repeats: only the first press folds or opens the list.
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); if (!event.repeat) CF.app.toggleSidebar(); }
@@ -358,116 +395,153 @@
   };
 
   /**
-   * The strip across the top of the window (like Codex): the macOS window buttons sit at its
-   * left, then back, forward and the sidebar switch, then the open page's own row
-   * (CF.app.setBar). The rest of it drags the window.
+   * The 48px unified top window bar:
+   * - .win-nav (aligned to the sidebar when open): macOS traffic lights inset, collapse toggle, search & new chat icons.
+   * - .win-page (aligned to the reading canvas): back/forward history arrows + the open page's own row (CF.app.setBar).
    */
   const winNav = h('div.win-nav');
-  const winPage = h('div.win-page');
+  const winHist = h('div.win-hist');
+  const winBarSlot = h('div.win-bar-slot');
+  const winPage = h('div.win-page', winHist, winBarSlot);
   // Background operations are opened from the settings page (设置 → 后台任务), not from this bar.
   winbar.append(winNav, winPage);
   /** The open page's own row in the window bar (a conversation's title and buttons), or none. */
-  const setBar = node => winPage.replaceChildren(...(node ? [node] : []));
+  const setBar = node => winBarSlot.replaceChildren(...(node ? [node] : []));
   CF.app.setBar = setBar;
   function renderWinbar() {
     const mod = CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+';
     // A mouse press leaves the focus where it was (the draft keeps taking keys); Tab and Enter/Space still reach them.
-    const button = (cls, icon, title, run, disabled) => h('button.icon-btn' + cls, { title, 'aria-label': title, disabled: disabled || null,
-      on: { click: run, mousedown: event => event.preventDefault() } }, CF.icon(icon, 16));
+    const button = (cls, icon, size, title, run, disabled) => h('button.icon-btn' + cls, {
+      title, 'aria-label': title, disabled: disabled || null,
+      on: { click: run, mousedown: event => event.preventDefault() },
+    }, CF.icon(icon, size));
     // Drawn anew on every change: a button that had the keyboard focus hands it to its successor.
-    const kinds = ['win-back', 'win-forward', 'sidebar-toggle', 'win-new'];
-    const held = winNav.contains(document.activeElement) ? kinds.find(kind => document.activeElement.classList.contains(kind)) : null;
+    const kinds = ['win-back', 'win-forward', 'sidebar-toggle', 'win-search', 'win-new'];
+    const held = (winNav.contains(document.activeElement) || winHist.contains(document.activeElement))
+      ? kinds.find(kind => document.activeElement.classList.contains(kind)) : null;
+    const open = sidebarOpen();
     winNav.replaceChildren(
-      button('.win-back', 'chevron', '后退', () => travel(-1), trailTarget(-1) < 0),
-      button('.win-forward', 'chevron', '前进', () => travel(1), trailTarget(1) < 0),
-      button('.sidebar-toggle', 'sidebar', (sidebarOpen() ? '隐藏' : '显示') + '侧边栏（' + mod + '\\）', () => CF.app.toggleSidebar()),
-      sidebarOpen() ? null : button('.win-new', 'compose', '新对话', () => newChat.click()),
+      button('.sidebar-toggle', 'sidebar', 15, (open ? '收起' : '展开') + '侧栏（' + mod + '\\）', () => CF.app.toggleSidebar()),
+      open ? h('span.spacer') : null,
+      button('.win-search' + (searchOpen || filter ? '.on' : ''), 'search', 14.5, '搜索（' + mod + 'K）', () => toggleSearch()),
+      button('.win-new', 'compose', 14.5, '新对话（' + mod + 'N）', () => startNewChat()),
     );
-    if (held) (winNav.querySelector('.' + held + ':not(:disabled)') || winNav.querySelector('.sidebar-toggle')).focus();
+    winHist.replaceChildren(
+      button('.win-back', 'chevron', 14, '后退', () => travel(-1), trailTarget(-1) < 0),
+      button('.win-forward', 'chevron', 14, '前进', () => travel(1), trailTarget(1) < 0),
+    );
+    if (held) (winbar.querySelector('.' + held + ':not(:disabled)') || winNav.querySelector('.sidebar-toggle'))?.focus();
   }
 
   /**
-   * Persistent workspace navigation. Keep the search input mounted through live updates.
+   * Renders the single sidebar's top 4 bare navigation items, optional shortcuts, and 44px single-row footer.
    */
-  function renderRail() {
+  function renderSidebarChrome() {
     const { view, profiles, backendId, projects, connected } = CF.state;
     const current = profiles.find(item => item.id === backendId);
     const running = projects.filter(item => item.state === 'running').length;
     const kindText = profile => profile.kind === 'local' ? '这台电脑' : profile.kind === 'ssh' ? 'SSH · ' + profile.host : profile.linked ? '另一台电脑' : '远端';
-    const item = (icon, label, active, run, title = label) => h('button.rail-btn' + (active ? '.on' : ''), {
-      title, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
-    }, CF.icon(icon, 18), h('span.nav-label',label));
-    const backendButton = item('server', (current?.name || '未连接') + (connected && current ? ' · ' + kindText(current) + ' · ' + running + ' 个容器运行中' : ' · 未连接') + '（点击切换后端）', false,
-      () => CF.menu(backendButton, [
+    const navRow = (cls, icon, label, active, run, trailing = null) => h('button.sb-nav-item.rail-btn' + cls + (active ? '.on' : ''), {
+      title: label, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
+    }, CF.icon(icon, 15), h('span.nav-label', label), trailing);
+
+    const board = CF.state.lead?.board;
+    const activeLead = view.name === 'lead' ? view.section || '领航' : '';
+    const leadPage = (cls, icon, label, trailing = null) => navRow(cls, icon, label, activeLead === label, () => CF.app.go({ name: 'lead', section: label }), trailing);
+    const pending = board?.tasks.filter(CF.leadBoard.attention).length;
+    const leadDot = CF.state.lead?.enabled ? h('span.nav-lead-dot', { title: '自动巡航中' }) : null;
+    const taskBadge = pending ? h('span.nav-badge', String(pending)) : null;
+
+    const searching = Boolean(filter);
+    navigation.hidden = searching;
+    navigation.replaceChildren(
+      leadPage('.lead', 'lead', '领航', leadDot),
+      leadPage('', 'tasks', '任务', taskBadge),
+      leadPage('', 'hash', '频道'),
+      navRow('', 'alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
+    );
+
+    const query = leadSearch.value.trim();
+    const shortcuts = board || query ? CF.leadBoard.shortcutsPanel(query, { conversations: false }) : null;
+    shortcutsHost.replaceChildren(...(shortcuts ? [shortcuts] : []));
+
+    // 44px single-row footer: host switcher left | activity spinner + hairline + management icons right.
+    const hostTitle = (current?.name || '未连接') + (connected && current ? ' · ' + kindText(current) + ' · ' + running + ' 个容器运行中' : ' · 未连接') + '（点击切换后端）';
+    const hostBtn = h('button.host-trigger', {
+      title: hostTitle, 'aria-haspopup': 'menu',
+      on: { click: () => CF.menu(hostBtn, [
         ...profiles.map(profile => ({ label: profile.name, hint: kindText(profile), avatar: (profile.name || '?').slice(0, 1), checked: profile.id === backendId,
           run: () => { if (profile.id !== backendId) void connect(profile.id); } })),
         '-',
         { label: '通过 SSH 添加后端…', icon: 'plus', run: async () => { const result = await CF.addSshBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
         { label: '连接另一台电脑…', icon: 'link', run: async () => { const result = await CF.addLinkBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
-      ]));
-    if (!connected) backendButton.append(h('span.dot.failed'));
-    const board = CF.state.lead?.board;
-    const active = view.name === 'lead' ? view.section || '领航' : '';
-    const leadPage = (icon,label) => item(icon,label,active === label,()=>CF.app.go({name:'lead',section:label}));
-    const tasks = leadPage('tasks','任务');
-    const pending = board?.tasks.filter(CF.leadBoard.attention).length;
-    if (pending) tasks.append(h('span.rail-count',String(pending)));
-    const settings = item('tune','设置',view.name==='settings',()=>CF.app.go({name:'settings'}));
-    if (CF.updateForApp(CF.state.updates)?.available) settings.append(h('span.rail-dot'));
-    const query = leadSearch.value.trim();
-    const scroll = navigation.scrollTop;
-    navigation.replaceChildren(...[
-      leadPage('lead','领航'),
-      item('chats','对话',view.name==='chat',()=>{
-        if (!sidebarOpen()) { setSidebar(true, { animate: false }); renderWinbar(); }
-        if (view.name==='chat') return;
-        const last = CF.state.lastChat;
-        const recent = CF.state.conversations[0];
-        if (last) CF.app.closeSettings();
-        else if (recent) CF.app.go({name:'chat',conversationId:recent.id,projectId:recent.projectId});
-        else CF.app.closeSettings();
-      }),
-      tasks, leadPage('hash','频道'),
-      item('clock','定时',view.name==='schedules',()=>CF.app.go({name:'schedules'})),
-      h('hr'),
-      item('container','项目',view.name==='projects',()=>CF.app.go({name:'projects'})),
-      item('accounts','账号',view.name==='accounts',()=>CF.app.go({name:'accounts'})),
-      settings,
-      board || query ? CF.leadBoard.shortcutsPanel(query, { conversations: view.name !== 'chat' }) : null,
-    ].filter(Boolean));
-    navigation.scrollTop = scroll;
-    backendButton.querySelector('.nav-label').replaceChildren(h('b',current?.name || '未连接'),
-      h('small',connected && current ? '已连接 · '+kindText(current) : '未连接'));
-    backendHost.replaceChildren(activityHost,backendButton);
+      ], { alignStart: true }) },
+    },
+    h('span.host-dot' + (connected ? '' : '.failed')),
+    h('span.name', current?.name || '未连接'),
+    h('span.chev', CF.icon('down', 10)));
+
+    const mod = CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+';
+    const footIcon = (icon, label, title, active, run, dot = null) => h('button.icon-btn.rail-btn' + (active ? '.on' : ''), {
+      title, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
+    }, CF.icon(icon, 15), dot);
+    const updateDot = CF.updateForApp(CF.state.updates)?.available ? h('span.rail-dot') : null;
+    const mgmtIcons = h('div.mgmt-icons',
+      footIcon('container', '项目', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
+      footIcon('accounts', '账号', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
+      footIcon('tune', '设置', '设置（' + mod + ',）', view.name === 'settings', () => CF.app.go({ name: 'settings' }), updateDot),
+    );
+    sbFoot.replaceChildren(hostBtn, h('span.spacer'), activityHost, h('span.foot-sep'), mgmtIcons);
   }
 
   /**
-   * The sidebar: search and new conversation in one row, the project line, then one
-   * timeline where every conversation appears once (CF.sidebar).
+   * The single unified sidebar: on-demand search (always mounted), 4 primary nav rows,
+   * quiet inline project scope + origin/archived filter popover, one timeline of conversations,
+   * and a 44px single-row footer. Stays visible across all connected pages unless folded (⌘\).
    */
   function renderSidebar() {
     if (!CF.state.backendId) return;
     renderWinbar();
-    renderRail();
+    renderSidebarChrome();
     const chat = CF.state.view.name === 'chat';
-    appNode.classList.toggle('work-chat',chat);
-    if (!chat) endResize?.();
-    sidebar.hidden = !chat;
-    if (!chat) return;
+    appNode.classList.toggle('work-chat', chat);
+    sidebar.hidden = false;
+    rail.hidden = true;
+    syncSearchBar();
+
+    const searching = Boolean(filter);
+    convHeaderHost.hidden = searching || !CF.state.connected;
+    if (!searching && CF.state.connected) {
+      const filterBtn = h('button.filter-btn' + (origin !== '全部' ? '.active' : ''), {
+        type: 'button', title: '筛选来源与归档', 'aria-label': '筛选来源与归档', 'aria-haspopup': 'menu',
+        on: { click: () => CF.menu(filterBtn, [
+          { label: '全部来源', checked: origin === '全部', run: () => { origin = '全部'; renderSidebar(); } },
+          { label: '领航派发', icon: 'lead', checked: origin === '领航派发', run: () => { origin = '领航派发'; renderSidebar(); } },
+          { label: '我发起的', checked: origin === '我发起的', run: () => { origin = '我发起的'; renderSidebar(); } },
+          '-',
+          { label: CF.sidebar.archivedOpen() ? '收起已归档对话' : '展开已归档对话', icon: 'box', checked: CF.sidebar.archivedOpen(), run: () => CF.sidebar.toggleArchived() },
+        ]) },
+      }, CF.icon('filter', 14));
+      convHeaderHost.replaceChildren(CF.sidebar.scope(matchesOrigin), h('span.spacer'), filterBtn);
+    } else {
+      convHeaderHost.replaceChildren();
+    }
+
+    const showChips = !searching && origin !== '全部';
+    activeFiltersHost.hidden = !showChips;
+    if (showChips) {
+      activeFiltersHost.replaceChildren(h('button.filter-chip', {
+        type: 'button', title: '清除筛选',
+        on: { click: () => { origin = '全部'; renderSidebar(); } },
+      }, (origin === '领航派发' ? '✦ 领航派发' : origin) + ' ×'));
+    } else {
+      activeFiltersHost.replaceChildren();
+    }
+
+    const scrollTop = sidebarScroll.scrollTop;
     renderConversations();
-    // The list is rebuilt on every change (selection, status dots): keep where the user scrolled to.
-    const scrollTop = sidebar.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
-    // The search field never leaves the page on a redraw: taking it out, even for a moment, ends what an input
-    // method is composing and leaves the 拼音 typed so far in the field.
-    if (sidebar.firstChild !== searchTop) sidebar.replaceChildren(searchTop);
-    while (searchTop.nextSibling) searchTop.nextSibling.remove();
-    originTabs.select(origin);
-    sidebar.append(...[
-      CF.state.connected ? CF.sidebar.scope(matchesOrigin) : null,
-      h('div.sidebar-scroll',conversationsHost),
-    ].filter(Boolean));
-    const scroller = sidebar.querySelector('.sidebar-scroll');
-    if (scroller) scroller.scrollTop = scrollTop;
+    sidebarScroll.scrollTop = scrollTop;
+    winbar.classList.toggle('sidebar-scrolled', sidebarScroll.scrollTop > 4);
   }
 
   let shownView = '';

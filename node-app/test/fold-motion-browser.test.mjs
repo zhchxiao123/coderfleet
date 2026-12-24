@@ -250,37 +250,37 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       assert.equal(await evaluate(COLUMNS), folded);
       await clean('after folding');
 
-      // Folded, on 项目, then 对话 from the rail: rail and list are in place at once, only the page fades in.
+      // Open sidebar again, then switch between pages: the single sidebar stays in place without folding, only the new page fades in.
+      await fold();
+      await settled();
+      assert.equal(await evaluate(COLUMNS), open);
       await click('.rail-btn[aria-label="项目"]');
       await until(`CF.state.view.name === 'projects'`, 'did not open 项目');
-      await pause(300);
-      assert.equal(await evaluate(`document.querySelector('.rail').getBoundingClientRect().width`), 52);
-      await click('.rail-btn[aria-label="对话"]');
       assert.equal(await evaluate(FOLDING), false, 'no fold motion on a menu');
-      await pause(16);
-      const back = await evaluate(COLUMNS);
-      assert.equal(back, open, 'the rail and the list are in place on the first frame');
-      assert.equal(await evaluate(`document.querySelector('.rail').getBoundingClientRect().width`), 226);
+      assert.equal(await evaluate(COLUMNS), open, 'the single sidebar stays open on secondary pages');
       assert.equal(await evaluate(`document.querySelector('#main .view').classList.contains('view-enter')`), true);
-      await pause(200);
+      await click('.sidebar .conv-row[data-id="c1"]');
+      await until(`!!document.querySelector('.app.work-chat .composer textarea')`, 'did not return to the conversation');
+      assert.equal(await evaluate(FOLDING), false, 'no fold motion returning to a conversation');
       assert.equal(await evaluate(COLUMNS), open);
+      assert.equal(await evaluate(`document.querySelector('#main .view').classList.contains('view-enter')`), true);
       assert.equal(await evaluate(`${DRAFT}.value`), '折叠时别丢123', 'the draft is still there');
 
-      // A menu while a fold is still moving: the columns land at once.
+      // Navigating via shortcut while a fold is still moving: the columns land at once.
       await fold();
       await pause(40);
       assert.ok(await evaluate(FOLDING));
-      await click('.rail-btn[aria-label="领航"]');
+      await key(',', 'Comma', 188, 2);
+      await until(`CF.state.view.name === 'settings'`, 'did not open 设置');
       assert.equal(await evaluate(FOLDING), false);
       await pause(16);
       const landed = await evaluate(COLUMNS);
       await pause(250);
-      assert.equal(await evaluate(COLUMNS), landed, 'nothing still moving after the menu');
-      assert.equal(await evaluate(`document.querySelector('.rail').getBoundingClientRect().width`), 52);
+      assert.equal(await evaluate(COLUMNS), landed, 'nothing still moving after page change');
       await fold();
       await settled();
 
-      // Other pages on the rail: the list goes at once, the new page fades in; the same page drawn again does not.
+      // Other pages in the sidebar: the new page fades in; the same page drawn again does not.
       await click('.rail-btn[aria-label="任务"]');
       await pause(50);
       assert.equal(await evaluate(FOLDING), false);
@@ -288,18 +288,18 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await evaluate(`CF.app.go({ name: 'lead', section: '任务' })`);
       await pause(50);
       assert.equal(await evaluate(`document.querySelector('#main .view').classList.contains('view-enter')`), false);
-      await click('.rail-btn[aria-label="对话"]');
+      await click('.sidebar .conv-row[data-id="c1"]');
       await until(`!!document.querySelector('.app.work-chat .composer textarea')`, 'did not go back to the conversation');
-      assert.equal(await evaluate(COLUMNS), open, 'the list came back in one step');
+      assert.equal(await evaluate(COLUMNS), open, 'the single sidebar stayed in place');
 
-      // A narrower window (its list is 240px): the list keeps that width while it folds, no jump at the start.
+      // A narrower window (its sidebar is 240px): the sidebar keeps that width while it folds, no jump at the start.
       await page('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
       await pause(300);
-      const listWidth = () => evaluate(`document.querySelector('.sidebar > .sidebar-scroll, .sidebar > *:last-child').getBoundingClientRect().width`);
+      const listWidth = () => evaluate(`document.querySelector('.sidebar > .sidebar-scroll').getBoundingClientRect().width`);
       const narrowOpen = await listWidth();
       await fold();
       await pause(30);
-      assert.ok(Math.abs(await listWidth() - narrowOpen) <= 1, 'the list kept its width while folding');
+      assert.ok(Math.abs(await listWidth() - narrowOpen) <= 1, 'the sidebar kept its width while folding');
       await settled();
       await fold();
       await settled();
@@ -313,7 +313,7 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await pause(30);
       assert.equal(await evaluate(COLUMNS), folded);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.sidebar')).opacity`), '0');
-      await click('.rail-btn[aria-label="项目"]');
+      await key(',', 'Comma', 188, 2);
       await pause(30);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('#main .view')).animationName`), 'none');
       await fold();
@@ -324,7 +324,7 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       // A row of the list focused (Tab), Ctrl+\ folds and Space comes at once: the row is not opened, the
       // conversation and its draft stay. Unfolded again, the keyboard opens a row as before.
       const OTHER = `[...document.querySelectorAll('.sidebar .conv-row')].find(row => row.textContent.includes('另一个对话'))`;
-      await click('.rail-btn[aria-label="对话"]');
+      await click('.sidebar .conv-row[data-id="c1"]');
       await until(`!!document.querySelector('.app.work-chat .composer textarea')`, 'did not go back to the conversation');
       await pause(300);
       assert.equal(await listOpen(), true);
@@ -363,7 +363,7 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await evaluate(`${OTHER}.focus()`);
       await key(' ', 'Space', 32);
       await until(`CF.state.view.conversationId === 'c2'`, 'Space on the row after unfolding did not open it');
-      // The list's edge dragged wider and, still held, Ctrl+\ folds the list: the drag ends there. The width it
+      // The sidebar's edge dragged wider and, still held, Ctrl+\ folds it: the drag ends there. The width it
       // reached is the one kept; moving on and releasing after the fold change neither the columns nor the setting.
       const WIDTH = `getComputedStyle(document.getElementById('app')).getPropertyValue('--sidebar-w').trim()`;
       const widthBefore = await evaluate(WIDTH);
@@ -385,29 +385,6 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await fold();
       await settled();
       assert.equal(await evaluate(WIDTH), reached, 'unfolded at the width reached');
-      // A page without the list (设置 by Ctrl+, ; 项目 by the keyboard on the rail) hides it while its edge is still
-      // dragged: the drag ends there too, at the width reached when it was hidden.
-      for (const [name, go, view] of [
-        ['Ctrl+,', () => key(',', 'Comma', 188, 2), 'settings'],
-        ['项目 on the rail', async () => { await evaluate(`document.querySelector('.rail-btn[aria-label="项目"]').focus()`); await key('Enter', 'Enter', 13); }, 'projects'],
-      ]) {
-        const edge = await evaluate(`(() => { const box = document.querySelector('.sidebar-grip').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 50 }; })()`);
-        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', ...edge });
-        await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...edge, button: 'left', buttons: 1, clickCount: 1 });
-        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.x + 15, y: edge.y, button: 'left', buttons: 1 });
-        await pause(60);
-        const atHide = await evaluate(WIDTH);
-        await go();
-        await until(`CF.state.view.name === '${view}'`, `${name} did not open ${view}`);
-        assert.equal(await evaluate(`document.getElementById('app').classList.contains('resizing')`), false, `${name} ended the drag`);
-        await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.x + 120, y: edge.y, button: 'left', buttons: 1 });
-        await pause(60);
-        await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edge.x + 120, y: edge.y, button: 'left', buttons: 0, clickCount: 1 });
-        assert.equal(await evaluate(WIDTH), atHide, `${name}: a move after the list was hidden did not change the width`);
-        assert.equal(await evaluate(`localStorage.getItem('cf.sidebarWidth') + 'px'`), atHide, `${name}: the setting is the width at the moment it was hidden`);
-        await evaluate(`document.querySelector('.rail-btn[aria-label="对话"]').click()`);
-        await until(`!!document.querySelector('.app.work-chat') && !!document.querySelector('.sidebar .conv-row')`, 'back to the conversations');
-      }
       await clean('at the end');
     } finally { close(); }
   } finally {

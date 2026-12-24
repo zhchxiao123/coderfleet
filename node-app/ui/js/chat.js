@@ -977,11 +977,13 @@
       const renderHeader = () => {
         const info = project();
         const own = account();
-        const name = CF.findConversation(current.conversationId)?.name;
+        const record = CF.findConversation(current.conversationId);
+        const name = record?.name;
         title.textContent = name || '新对话';
+        const statusWord = record?.turn === 'ai' ? '正在运行' : record?.turn === 'you' ? '等你回复' : '';
+        const subParts = [info?.name, own?.typeLabel || own?.name, statusWord].filter(Boolean);
         meta.replaceChildren(
-          info ? h('span', info.name) : null,
-          own ? CF.typeBadge(own.type, own.typeLabel) : null,
+          subParts.length ? h('span.title-sub-text', subParts.join(' · ')) : null,
           // The container only needs mentioning when it is not running.
           info && info.state !== 'running' ? h('span.container-warn', h('span.dot.waiting'), '容器' + CF.stateText(info.state)) : null,
           own ? CF.accounts.usagePill(own.name, modelSelect.value) : null,
@@ -989,7 +991,6 @@
         textarea.placeholder = info ? '给 ' + info.name + ' 发消息' : '描述你想做的事';
         welcome.querySelector('h2').textContent = info ? '在 ' + info.name + ' 里做点什么？' : '新对话';
         const ready = info?.state === 'running';
-        const record = CF.findConversation(current.conversationId);
         taskButton.hidden = !(record && CF.state.lead?.board && CF.leadBoard);
         const task = record && CF.leadBoard?.linked(record.id);
         taskContext.hidden = !task;
@@ -1463,7 +1464,7 @@
       }}});
       // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
       CF.dock.enter(projectId || '');
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, more, projectId ? CF.dock.button(projectId) : null);
+      const topbar = h('div.topbar.chat-topbar', h('div.title-stack', title, meta), h('div.spacer'), taskButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);
