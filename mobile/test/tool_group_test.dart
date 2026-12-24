@@ -27,6 +27,14 @@ void main() {
     final search = Tool.fromJson({'id': 's1', 'title': 'ls -la && find . -maxdepth 4', 'status': 'completed', 'detail': '', 'hasDetail': true});
     expect(search.kind, ToolKind.search);
 
+    final codexShell = Tool.fromJson({'id': 'c1', 'title': 'Shell', 'status': 'completed', 'detail': "/bin/bash -lc 'export L=1 && npm test'", 'hasDetail': true});
+    expect(codexShell.kind, ToolKind.command);
+    expect(codexShell.target, 'export L=1 && npm test');
+
+    final codexSearch = Tool.fromJson({'id': 'c2', 'title': 'Shell', 'status': 'completed', 'detail': "/bin/bash -lc 'ls -la'", 'hasDetail': true});
+    expect(codexSearch.kind, ToolKind.search);
+    expect(codexSearch.target, 'ls -la');
+
     final edit = Tool.fromJson({
       'id': 'e1', 'title': 'Edit', 'status': 'completed', 'detail': '/workspace/src/a.ts', 'hasDetail': true,
       'kind': 'edit', 'target': 'src/a.ts', 'diff': {'added': 12, 'removed': 4},
@@ -119,40 +127,71 @@ void main() {
     expect(find.text('b.dart'), findsOneWidget);
   });
 
-  testWidgets('TurnView hides RunningStatus while a tool is running and shows quiet thinking hint only in gaps', (tester) async {
+  testWidgets('TurnView keeps trailing live tool card height steady across thinking gaps (zero jitter)', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final client = _client(backend);
     final images = UploadCache(client, 'coderfleet');
 
-    // 1. Active tool running -> no duplicate RunningStatus below the card.
-    final runningToolTurn = Turn.fromJson({
-      'id': 't-run', 'prompt': '检查代码', 'status': 'running',
-      'tools': [
-        {'id': 'r1', 'title': 'Read', 'status': 'running', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
-      ],
-    });
-    await tester.pumpWidget(_wrap(TurnView(turn: runningToolTurn, client: client, images: images, onChanged: () {})));
-    expect(find.byType(RunningStatus), findsNothing);
-    expect(find.text('运行中'), findsWidgets);
-
-    // 2. All tools finished, model thinking before writing answer -> quiet 思考中… appears.
-    final thinkingTurn = Turn.fromJson({
-      'id': 't-think', 'prompt': '检查代码', 'status': 'running',
-      'tools': [
-        {'id': 'r1', 'title': 'Read', 'status': 'completed', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
-      ],
-    });
-    await tester.pumpWidget(_wrap(TurnView(turn: thinkingTurn, client: client, images: images, onChanged: () {})));
+    // 1. Before any tool or text arrives -> quiet 思考中… appears.
+    final emptyActive = Turn.fromJson({'id': 't-empty', 'prompt': '检查代码', 'status': 'running', 'tools': const [], 'blocks': const []});
+    await tester.pumpWidget(_wrap(TurnView(turn: emptyActive, client: client, images: images, onChanged: () {})));
     expect(find.text('思考中…'), findsOneWidget);
 
-    // 3. Stopping -> always shows 正在停止… even if a tool is still running.
-    final stoppingTurn = Turn.fromJson({
-      'id': 't-stop', 'prompt': '检查代码', 'status': 'running', 'stopping': true,
-      'tools': [
-        {'id': 'r1', 'title': 'Read', 'status': 'running', 'detail': 'a.dart', 'kind': 'read', 'target': 'a.dart', 'hasDetail': true},
-      ],
-    });
-    await tester.pumpWidget(_wrap(TurnView(turn: stoppingTurn, client: client, images: images, onChanged: () {})));
+    // 2. Active turn with 3 tools, #3 running -> live card open, no duplicate RunningStatus below.
+    Turn makeTurn(List<Map<String, dynamic>> tools, {bool active = true, bool stopping = false}) => Turn.fromJson({
+          'id': 't-steady', 'prompt': '检查代码', 'status': active ? 'running' : 'done', 'stopping': stopping,
+          'tools': tools,
+          'blocks': [for (final t in tools) {'kind': 'tool', 'id': t['id']}],
+        });
+
+    await tester.pumpWidget(_wrap(TurnView(
+      turn: makeTurn([
+        {'id': 'c1', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd1', 'kind': 'command', 'target': 'cmd1', 'hasDetail': true},
+        {'id': 'c2', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd2', 'kind': 'command', 'target': 'cmd2', 'hasDetail': true},
+        {'id': 'c3', 'title': 'Bash', 'status': 'running', 'detail': 'cmd3', 'kind': 'command', 'target': 'cmd3', 'hasDetail': true},
+      ]),
+      client: client, images: images, onChanged: () {},
+    )));
+    expect(find.byType(RunningStatus), findsNothing);
+    expect(find.text('执行中 · 已完成 2 步'), findsOneWidget);
+    final hRunning3 = tester.getSize(find.byType(ToolGroup)).height;
+
+    // 3. Tool #3 completes, model pauses to think before calling #4 -> card MUST NOT collapse or change height!
+    await tester.pumpWidget(_wrap(TurnView(
+      turn: makeTurn([
+        {'id': 'c1', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd1', 'kind': 'command', 'target': 'cmd1', 'hasDetail': true},
+        {'id': 'c2', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd2', 'kind': 'command', 'target': 'cmd2', 'hasDetail': true},
+        {'id': 'c3', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd3', 'kind': 'command', 'target': 'cmd3', 'hasDetail': true},
+      ]),
+      client: client, images: images, onChanged: () {},
+    )));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(RunningStatus), findsNothing);
+    expect(find.text('思考中… · 已完成 3 步'), findsOneWidget);
+    final hThinkingGap = tester.getSize(find.byType(ToolGroup)).height;
+    expect(hThinkingGap, hRunning3);
+
+    // 4. Tool #4 starts -> still 3 visible rows, exact same height (0 px jitter!).
+    await tester.pumpWidget(_wrap(TurnView(
+      turn: makeTurn([
+        {'id': 'c1', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd1', 'kind': 'command', 'target': 'cmd1', 'hasDetail': true},
+        {'id': 'c2', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd2', 'kind': 'command', 'target': 'cmd2', 'hasDetail': true},
+        {'id': 'c3', 'title': 'Bash', 'status': 'completed', 'detail': 'cmd3', 'kind': 'command', 'target': 'cmd3', 'hasDetail': true},
+        {'id': 'c4', 'title': 'Bash', 'status': 'running', 'detail': 'cmd4', 'kind': 'command', 'target': 'cmd4', 'hasDetail': true},
+      ]),
+      client: client, images: images, onChanged: () {},
+    )));
+    await tester.pump(const Duration(milliseconds: 250));
+    final hRunning4 = tester.getSize(find.byType(ToolGroup)).height;
+    expect(hRunning4, hRunning3);
+
+    // 5. Stopping -> always shows 正在停止….
+    await tester.pumpWidget(_wrap(TurnView(
+      turn: makeTurn([
+        {'id': 'c1', 'title': 'Bash', 'status': 'running', 'detail': 'cmd1', 'kind': 'command', 'target': 'cmd1', 'hasDetail': true},
+      ], stopping: true),
+      client: client, images: images, onChanged: () {},
+    )));
     expect(find.text('正在停止…'), findsOneWidget);
   });
 }

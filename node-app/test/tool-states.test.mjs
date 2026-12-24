@@ -168,5 +168,12 @@ test('describeTool normalizes kinds, clean targets and diff stats across CLIs', 
   assert.deepEqual(describeTool({ title: 'Agent', detail: 'Review the diff' }, true), {
     kind: 'agent', target: 'Review the diff',
   });
+  // Codex /bin/bash -lc '...' wrapper is stripped so the real command shows and read-only searches classify cleanly.
+  assert.deepEqual(describeTool({ title: 'Shell', detail: "/bin/bash -lc 'ls -la && find .'", input: { command: ['/bin/bash', '-lc', 'ls -la && find .'] } }), {
+    kind: 'search', target: 'ls -la && find .',
+  });
+  assert.deepEqual(describeTool({ title: 'Shell', detail: "/bin/bash -lc 'export L=1 && npm test'", input: { command: "/bin/bash -lc 'export L=1 && npm test'" } }), {
+    kind: 'command', target: 'export L=1 && npm test',
+  });
   assert.deepEqual(countTextDiff('a\nb\nc', 'a\nb\nc'), { added: 0, removed: 0 });
 });

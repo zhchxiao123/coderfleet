@@ -91,10 +91,15 @@ class _TurnViewState extends State<TurnView> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final children = <Widget>[turn.bySystem ? SystemLine(turn: turn) : UserMessage(text: turn.prompt, images: turn.images, cache: widget.images, time: turn.sentAt ?? turn.createdAt)];
+    final permission = turn.permission;
     final group = <Tool>[];
-    void flush() {
+    var trailingLiveCard = false;
+    void flush({bool liveTail = false}) {
       if (group.isEmpty) return;
-      children.add(ToolGroup(tools: [...group], turn: turn, client: widget.client));
+      final tools = [...group];
+      final cardLive = liveTail && turn.active && permission == null;
+      if (cardLive) trailingLiveCard = true;
+      children.add(ToolGroup(key: ValueKey('tools-${tools.first.id}'), tools: tools, turn: turn, client: widget.client, liveTail: cardLive));
       group.clear();
     }
 
@@ -123,8 +128,7 @@ class _TurnViewState extends State<TurnView> {
           children.add(UserMessage(text: text, images: paths, cache: widget.images, label: '插话', time: at));
       }
     }
-    flush();
-    final permission = turn.permission;
+    flush(liveTail: true);
     if (permission != null && turn.active) {
       children.add(permission.questions != null
           ? QuestionCard(turn: turn, permission: permission, client: widget.client, onDone: widget.onChanged)
@@ -132,7 +136,7 @@ class _TurnViewState extends State<TurnView> {
     }
     final hasRunningTool = turn.tools.any((tool) => tool.status == ToolStatus.running || tool.status == ToolStatus.waiting);
     final streamingText = turn.blocks.isNotEmpty && turn.blocks.last is TextBlock && (turn.blocks.last as TextBlock).text.trim().isNotEmpty;
-    if (turn.active && permission == null && (turn.stopping || (!hasRunningTool && !streamingText))) {
+    if (turn.active && permission == null && (turn.stopping || (!trailingLiveCard && !hasRunningTool && !streamingText))) {
       children.add(RunningStatus(stopping: turn.stopping, starting: turn.status == 'starting'));
     }
     if (turn.status == 'cancelled') children.add(_Note(icon: Icons.stop_circle_outlined, text: '已中断', color: palette.text3));
@@ -526,10 +530,13 @@ class _EditedFile {
 /// Cursor-style grouped process card (bounded live window while running, compact scrollable card when expanded)
 /// paired with an independent edited-files Diff summary card below it.
 class ToolGroup extends StatefulWidget {
-  const ToolGroup({super.key, required this.tools, required this.turn, required this.client});
+  const ToolGroup({super.key, required this.tools, required this.turn, required this.client, this.liveTail = false});
   final List<Tool> tools;
   final Turn turn;
   final BackendClient client;
+  /// True when this group is the active tail of a running turn: keeps its bounded live window open
+  /// across brief thinking gaps between consecutive tools so the chat list never bounces up and down.
+  final bool liveTail;
   @override
   State<ToolGroup> createState() => _ToolGroupState();
 }
@@ -583,16 +590,19 @@ class _ToolGroupState extends State<ToolGroup> {
   Widget _processCard(BuildContext context, Palette palette, List<Tool> tools) {
     final running = tools.any((t) => t.status == ToolStatus.running);
     final waiting = tools.any((t) => t.status == ToolStatus.waiting);
-    final settled = !running && !waiting;
+    final thinkingGap = widget.liveTail && !running && !waiting;
+    final showLiveWindow = (!open) && (running || waiting || thinkingGap);
     final failed = tools.where((t) => t.status == ToolStatus.failed).length;
     final done = tools.where((t) => t.settled).length;
-    final headText = settled
-        ? summarizeProcessTools(tools)
-        : done > 0 ? '执行中 · 已完成 $done 步' : '正在执行…';
+    final headText = running || waiting
+        ? (done > 0 ? '执行中 · 已完成 $done 步' : '正在执行…')
+        : thinkingGap
+            ? '思考中… · 已完成 $done 步'
+            : summarizeProcessTools(tools);
 
     final liveTools = <Tool>[];
-    if (!settled && !open) {
-      // Show any waiting approval + up to the 3 most recent steps so running turns never flood the screen.
+    if (showLiveWindow) {
+      // Show any waiting approval + up to the 3 most recent steps so running turns stay rock-steady in height.
       for (final tool in tools) {
         if (tool.status == ToolStatus.waiting && !liveTools.contains(tool)) liveTools.add(tool);
       }
@@ -600,6 +610,37 @@ class _ToolGroupState extends State<ToolGroup> {
       for (final tool in tail) {
         if (!liveTools.contains(tool)) liveTools.add(tool);
       }
+    }
+
+    final reducedMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final Widget body;
+    if (open) {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Divider(height: 0.5, thickness: 0.5, color: palette.line),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 264),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final tool in tools)
+                ToolRow(key: ValueKey(tool.id), tool: tool, turn: widget.turn, client: widget.client),
+            ]),
+          ),
+        ),
+      ]);
+    } else if (showLiveWindow && liveTools.isNotEmpty) {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Divider(height: 0.5, thickness: 0.5, color: palette.line),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final tool in liveTools)
+              ToolRow(key: ValueKey('live-${tool.id}'), tool: tool, turn: widget.turn, client: widget.client, highlight: tool.status == ToolStatus.running),
+          ]),
+        ),
+      ]);
+    } else {
+      body = const SizedBox.shrink();
     }
 
     return Container(
@@ -612,60 +653,47 @@ class _ToolGroupState extends State<ToolGroup> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
           onTap: () => setState(() => open = !open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(children: [
-              _headerIcon(palette, running: running, waiting: waiting, failed: failed > 0),
-              const SizedBox(width: 8),
-              Expanded(child: Text(
-                headText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: settled ? palette.text2 : palette.text, fontSize: 13, fontWeight: FontWeight.w500),
-              )),
-              if (waiting) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '等你确认', color: palette.amber))
-              else if (running) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '运行中', color: palette.accent))
-              else if (failed > 0) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '$failed 个失败', color: palette.red)),
-              if (!settled)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Text('${tools.length} 步', style: TextStyle(color: palette.text3, fontSize: 11.5, fontFeatures: const [FontFeature.tabularFigures()])),
-                ),
-              const SizedBox(width: 4),
-              Icon(open ? Icons.expand_less : Icons.expand_more, size: 17, color: palette.text3),
-            ]),
-          ),
-        ),
-        if (!settled && !open && liveTools.isNotEmpty) ...[
-          Divider(height: 0.5, thickness: 0.5, color: palette.line),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final tool in liveTools)
-                ToolRow(key: ValueKey('live-${tool.id}'), tool: tool, turn: widget.turn, client: widget.client, highlight: tool.status == ToolStatus.running),
-            ]),
-          ),
-        ],
-        if (open) ...[
-          Divider(height: 0.5, thickness: 0.5, color: palette.line),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 264),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                for (final tool in tools)
-                  ToolRow(key: ValueKey(tool.id), tool: tool, turn: widget.turn, client: widget.client),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 38),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                _headerIcon(palette, running: running, waiting: waiting, thinking: thinkingGap, failed: failed > 0),
+                const SizedBox(width: 8),
+                Expanded(child: Text(
+                  headText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: (running || waiting) ? palette.text : palette.text2, fontSize: 13, fontWeight: FontWeight.w500),
+                )),
+                if (waiting) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '等你确认', color: palette.amber))
+                else if (running) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '运行中', color: palette.accent))
+                else if (failed > 0) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '$failed 个失败', color: palette.red)),
+                if (running || waiting || thinkingGap)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Text('${tools.length} 步', style: TextStyle(color: palette.text3, fontSize: 11.5, fontFeatures: const [FontFeature.tabularFigures()])),
+                  ),
+                const SizedBox(width: 4),
+                Icon(open ? Icons.expand_less : Icons.expand_more, size: 17, color: palette.text3),
               ]),
             ),
           ),
-        ],
+        ),
+        AnimatedSize(
+          duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: body,
+        ),
       ]),
     );
   }
 
-  Widget _headerIcon(Palette palette, {required bool running, required bool waiting, required bool failed}) {
+  Widget _headerIcon(Palette palette, {required bool running, required bool waiting, required bool thinking, required bool failed}) {
     if (running) return const ToolGlyph(status: ToolStatus.running);
     if (waiting) return const ToolGlyph(status: ToolStatus.waiting);
+    if (thinking) return SizedBox(width: 15, height: 15, child: Padding(padding: const EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 1.5, color: palette.text3)));
     if (failed) return const ToolGlyph(status: ToolStatus.failed);
     return const ToolGlyph(status: ToolStatus.completed);
   }
@@ -872,9 +900,11 @@ class _ToolRowState extends State<ToolRow> {
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: tool, turn: widget.turn, client: widget.client)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5.5),
-          child: Row(children: [
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 30),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            child: Row(children: [
             ToolGlyph(status: tool.status),
             const SizedBox(width: 7),
             Text(verb, style: TextStyle(color: failed ? palette.red : palette.text3, fontSize: 12, fontWeight: FontWeight.w500)),
@@ -910,6 +940,7 @@ class _ToolRowState extends State<ToolRow> {
           ]),
         ),
       ),
+    ),
     );
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
     final children = widget.turn.children(tool.id);

@@ -221,7 +221,7 @@
   }
 
   /** Cursor-style grouped process card (bounded live window while running) + independent Diff summary card. */
-  function toolFlow(turn, tools = turn.tools, key = turn.id) {
+  function toolFlow(turn, tools = turn.tools, key = turn.id, { liveTail = false } = {}) {
     if (!tools.length) return null;
     const processTools = [];
     const editsByPath = new Map();
@@ -256,15 +256,20 @@
     if (processTools.length) {
       const running = processTools.some(t => t.status === 'running');
       const waiting = processTools.some(t => t.status === 'waiting');
-      const settled = !running && !waiting;
+      const thinkingGap = liveTail && !running && !waiting;
+      const showLive = running || waiting || thinkingGap;
       const failed = processTools.filter(t => t.status === 'failed').length;
       const done = processTools.filter(t => SETTLED.has(t.status)).length;
       const open = openFlows.has(key);
-      const headText = settled
-        ? summarizeProcessTools(processTools)
-        : (done ? '执行中 · 已完成 ' + done + ' 步' : '正在执行…');
+      const headText = (running || waiting)
+        ? (done ? '执行中 · 已完成 ' + done + ' 步' : '正在执行…')
+        : thinkingGap
+          ? '思考中… · 已完成 ' + done + ' 步'
+          : summarizeProcessTools(processTools);
 
-      const headGlyph = toolGlyph(running ? 'running' : waiting ? 'waiting' : failed ? 'failed' : 'completed');
+      const headGlyph = thinkingGap
+        ? h('span.spinner.tool-spinner.quiet')
+        : toolGlyph(running ? 'running' : waiting ? 'waiting' : failed ? 'failed' : 'completed');
 
       const card = h('div.tool-card' + (open ? '.open' : ''));
       const head = h('button.tool-card-head', {
@@ -272,19 +277,19 @@
         'aria-expanded': String(open),
         on: { click: () => {
           open ? openFlows.delete(key) : openFlows.add(key);
-          group.replaceWith(toolFlow(turn, tools, key));
+          group.replaceWith(toolFlow(turn, tools, key, { liveTail }));
         } },
       },
         headGlyph,
-        h('span.tool-card-title' + (settled ? '' : '.live'), headText),
+        h('span.tool-card-title' + (running || waiting ? '.live' : ''), headText),
         waiting ? h('span.tool-state.tool-waiting', '等你确认')
           : running ? h('span.tool-state.tool-running', '运行中')
             : failed ? h('span.tool-state.tool-failed', failed + ' 个失败') : null,
-        !settled ? h('span.tool-card-count', processTools.length + ' 步') : null,
+        showLive ? h('span.tool-card-count', processTools.length + ' 步') : null,
         h('span.chev', CF.icon('down', 12)));
       card.append(head);
 
-      if (!settled && !open) {
+      if (showLive && !open) {
         const liveTools = [];
         for (const t of processTools) if (t.status === 'waiting' && !liveTools.includes(t)) liveTools.push(t);
         for (const t of processTools.slice(-3)) if (!liveTools.includes(t)) liveTools.push(t);
@@ -398,8 +403,8 @@
     const byId = new Map(turn.tools.map(tool => [tool.id, tool]));
     const nodes = [];
     let group = [];
-    const flush = () => {
-      if (group.length) nodes.push(toolFlow(turn, group, turn.id + ':' + nodes.length));
+    const flush = (liveTail = false) => {
+      if (group.length) nodes.push(toolFlow(turn, group, turn.id + ':' + group[0].id, { liveTail: liveTail && live && !turn.permission }));
       group = [];
     };
     // While the turn runs its text is written out by stream.js; a stream stays until all of
@@ -434,7 +439,7 @@
         ? h('div.assistant.translated', answerContent(turn.projectId, state.text))
         : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text)));
     });
-    flush();
+    flush(true);
     // A right-click on the answer's words offers all of them (as the copy button under it does); the user's messages have their own.
     for (const node of nodes) if (node?.classList?.contains('assistant')) CF.wholeText(node, () => shownText(turn));
     if (streams) {
@@ -601,10 +606,13 @@
   function showRunningStatus(turn) {
     if (!isActive(turn) || turn.permission) return false;
     if (turn.stopping) return true;
+    const blocks = turn.blocks?.length ? turn.blocks
+      : [...(turn.tools || []).filter(tool => !tool.parent).map(tool => ({ kind: 'tool', id: tool.id })), ...(turn.answer ? [{ kind: 'text', text: turn.answer }] : [])];
+    const last = blocks.at(-1);
+    const trailingTools = last?.kind === 'tool';
     const hasRunningTool = (turn.tools || []).some(tool => tool.status === 'running' || tool.status === 'waiting');
-    const last = (turn.blocks || []).at(-1);
     const streamingText = last?.kind === 'text' && Boolean((last.text || '').trim());
-    return !hasRunningTool && !streamingText;
+    return !trailingTools && !hasRunningTool && !streamingText;
   }
 
   function turnNode(turn) {

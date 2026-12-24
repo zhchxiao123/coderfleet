@@ -199,8 +199,20 @@ final _webKindRe = RegExp(r'^(web|websearch|webfetch|search_web|fetch_url|read_u
 final _searchKindRe = RegExp(r'^(grep|glob|search|find|list|ls|ripgrep|rg|find_by_name|list_dir|grep_search|codebase_search)\b', caseSensitive: false);
 final _readKindRe = RegExp(r'^(read|file|view|cat|open|read_file|view_file)\b', caseSensitive: false);
 final _cmdKindRe = RegExp(r'^(bash|shell|terminal|run|exec|run_command|command)\b', caseSensitive: false);
+final _shellWrapperRe = RegExp(r'''^(?:/(?:usr/)?bin/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+([\s\S]+)$''', caseSensitive: false);
 final _readOnlyCmdRe = RegExp(r'^(?:rtk\s+)?(?:ls|find|rg|grep|egrep|fgrep|fd|tree|sort|head|tail|wc|uniq|cut|tr)\b', caseSensitive: false);
 final _mutatingCmdRe = RegExp(r'[<>]|-i\b|-delete\b|-exec\b|\brm\b|\bmv\b|\bcp\b|\btee\b');
+
+String _unwrapShellCommand(String command) {
+  final trimmed = command.trim();
+  final match = _shellWrapperRe.firstMatch(trimmed);
+  if (match == null) return trimmed;
+  var inner = (match.group(1) ?? '').trim();
+  if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
+    inner = inner.substring(1, inner.length - 1).trim();
+  }
+  return inner.isNotEmpty ? inner : trimmed;
+}
 
 /// Fallback classification when talking to an older backend that omits `tool.kind`.
 ToolKind inferToolKind(String title, String detail) {
@@ -210,8 +222,8 @@ ToolKind inferToolKind(String title, String detail) {
   if (_webKindRe.hasMatch(t)) return ToolKind.web;
   if (_searchKindRe.hasMatch(t)) return ToolKind.search;
   if (_readKindRe.hasMatch(t)) return ToolKind.read;
-  final cmd = detail.trim().isNotEmpty ? detail.trim() : t;
-  if (_cmdKindRe.hasMatch(t) || _readOnlyCmdRe.hasMatch(t)) {
+  final cmd = _unwrapShellCommand(detail.trim().isNotEmpty ? detail.trim() : t);
+  if (_cmdKindRe.hasMatch(t) || _shellWrapperRe.hasMatch(t) || _readOnlyCmdRe.hasMatch(t)) {
     if (!_mutatingCmdRe.hasMatch(cmd)) {
       final parts = cmd.split(RegExp(r'\s*(?:&&|\|\||;|\|)\s*')).where((p) => p.isNotEmpty).toList();
       if (parts.isNotEmpty && parts.every(_readOnlyCmdRe.hasMatch)) return ToolKind.search;
@@ -223,12 +235,15 @@ ToolKind inferToolKind(String title, String detail) {
 
 String _inferToolTarget(String target, String title, String detail, ToolKind kind) {
   String clean(String value) => value.trim().replaceFirst(RegExp(r'^/workspace/'), '').replaceFirst(RegExp(r'^\./'), '');
-  if (target.trim().isNotEmpty) return clean(target);
-  if (detail.trim().isNotEmpty) return clean(detail);
+  if (target.trim().isNotEmpty) return kind == ToolKind.command || kind == ToolKind.search ? _unwrapShellCommand(clean(target)) : clean(target);
+  if (detail.trim().isNotEmpty) return kind == ToolKind.command || kind == ToolKind.search ? _unwrapShellCommand(clean(detail)) : clean(detail);
   final t = title.trim();
   if (kind == ToolKind.read || kind == ToolKind.edit) {
     final stripped = clean(t.replaceFirst(RegExp(r'^(?:file|read|edit|write|view|open|create|patch|update)\s+', caseSensitive: false), ''));
     if (stripped.isNotEmpty && stripped != t) return stripped;
+  }
+  if (kind == ToolKind.command || kind == ToolKind.search) {
+    return _unwrapShellCommand(t);
   }
   if (kind == ToolKind.web) {
     return t.replaceFirst(RegExp(r'\s+on\s+Web$', caseSensitive: false), '').replaceAll(RegExp(r'^"|"$'), '').trim();

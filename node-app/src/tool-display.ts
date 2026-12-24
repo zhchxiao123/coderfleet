@@ -25,6 +25,20 @@ const stripWorkspace = (value: string): string =>
 const cleanLine = (value: string): string =>
   value.replace(/\s+/g, ' ').trim().slice(0, 160);
 
+const SHELL_WRAPPER_RE = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+([\s\S]+)$/i;
+
+/** Unwraps `bash -lc '...'` / `/bin/sh -c "..."` wrappers (e.g. Codex Shell) so the real command is visible. */
+export function unwrapShellCommand(command: string): string {
+  const trimmed = command.trim();
+  const match = SHELL_WRAPPER_RE.exec(trimmed);
+  if (!match) return cleanLine(trimmed);
+  let inner = (match[1] ?? '').trim();
+  if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
+    inner = inner.slice(1, -1).trim();
+  }
+  return cleanLine(inner || trimmed);
+}
+
 const AGENT_RE = /^(agent|task|subagent|invoke_subagent)\b/i;
 const EDIT_RE = /^(edit|write|create|patch|update|replace|multiedit|notebookedit|apply_patch|edit_file|write_file|edit files|replace_file_content|multi_replace_file_content)\b/i;
 const WEB_RE = /^(web|websearch|webfetch|search_web|fetch_url|read_url_content|browse)\b/i;
@@ -120,8 +134,8 @@ function extractDiff(raw: Record<string, unknown>): ToolDiffStat | undefined {
 
 function extractCommand(raw: Record<string, unknown>): string {
   const value = raw.command ?? raw.cmd ?? raw.CommandLine;
-  if (Array.isArray(value)) return cleanLine(value.map(text).join(' '));
-  return cleanLine(text(value));
+  if (Array.isArray(value)) return unwrapShellCommand(value.map(text).join(' '));
+  return unwrapShellCommand(text(value));
 }
 
 function extractFile(raw: Record<string, unknown>): string {
@@ -172,8 +186,8 @@ export function describeTool(tool: Pick<Tool, 'title' | 'detail' | 'input'>, has
     kind = 'search';
   } else if (READ_RE.test(title)) {
     kind = 'read';
-  } else if (command || CMD_RE.test(title) || SHELL_HEAD_RE.test(title)) {
-    const cmdText = command || detail || (GENERIC_CMD_NAME_RE.test(title) ? '' : title);
+  } else if (command || CMD_RE.test(title) || SHELL_HEAD_RE.test(title) || SHELL_WRAPPER_RE.test(title)) {
+    const cmdText = command || unwrapShellCommand(detail) || (GENERIC_CMD_NAME_RE.test(title) ? '' : unwrapShellCommand(title));
     kind = isReadOnlySearchCommand(cmdText) ? 'search' : 'command';
   } else if (file) {
     kind = 'read';
@@ -185,9 +199,9 @@ export function describeTool(tool: Pick<Tool, 'title' | 'detail' | 'input'>, has
   if (kind === 'read' || kind === 'edit') {
     target = file || detail || (READ_RE.test(title) || EDIT_RE.test(title) ? stripTitlePrefix(title) : '');
   } else if (kind === 'command') {
-    target = command || detail || (GENERIC_CMD_NAME_RE.test(title) ? '' : cleanLine(title));
+    target = command || unwrapShellCommand(detail) || (GENERIC_CMD_NAME_RE.test(title) ? '' : unwrapShellCommand(title));
   } else if (kind === 'search') {
-    target = command || query || detail || file || (SEARCH_RE.test(title) ? cleanLine(title) : '');
+    target = command || query || unwrapShellCommand(detail) || file || (SEARCH_RE.test(title) ? cleanLine(title) : unwrapShellCommand(title));
   } else if (kind === 'web') {
     target = query || url || detail || cleanLine(title.replace(/\s+on\s+Web$/i, '').replace(/^"(.*)"$/, '$1'));
   } else if (kind === 'agent') {
