@@ -749,4 +749,40 @@ void main() {
 
     await tester.pump(const Duration(seconds: 2));
   });
+
+  testWidgets('Line chart renders null gaps as 未知 without disguising missing days as 0 while keeping partial day values', (tester) async {
+    final store = RichUiStateStore();
+    final spec = <String, dynamic>{
+      'version': 1,
+      'blocks': [
+        {
+          'id': 'spend-tokens',
+          'type': 'chart',
+          'variant': 'line',
+          'title': '近 3 天每日 Token 趋势',
+          'max': 4000,
+          'categories': ['12-21', '12-22*', '12-23*'],
+          'series': [
+            {'name': '总 Token', 'tone': 'info', 'values': [4000, null, 2000]},
+            {'name': '输入', 'tone': 'neutral', 'values': [3000, null, 1500]},
+          ],
+        },
+      ],
+    };
+    await tester.pumpWidget(_wrap(RichUiPanel(spec: spec, stateKey: 'spend-gap', store: store), width: 360));
+    await tester.pumpAndSettle();
+
+    // Active index defaults to last category (12-23*, partial day): preserves known values
+    expect(find.text('12-23*'), findsOneWidget);
+    expect(find.text('2000'), findsOneWidget);
+    expect(find.text('1500'), findsOneWidget);
+
+    // Tap middle point (12-22*, completely missing day): readout shows 未知 (not 0)
+    final paint = find.descendant(of: find.byKey(const ValueKey('rui-line:spend-tokens')), matching: find.byType(CustomPaint)).first;
+    final box = tester.getRect(paint);
+    await tester.tapAt(Offset(box.left + 42 + (box.width - 54) * 0.5, box.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.text('12-22*'), findsOneWidget);
+    expect(find.text('未知'), findsNWidgets(2));
+  });
 }

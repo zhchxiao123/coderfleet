@@ -720,4 +720,84 @@ void main() {
     expect(find.text(proof), findsOneWidget);
     await teardown(tester);
   });
+
+  testWidgets('任务详情在管理页展示累计 Token 用量分项，并明确区分未知/部分缺失', (tester) async {
+    final backend = FakeBackend()..seedLead();
+    final task = <String, dynamic>{
+      'id': 't-usage',
+      'status': 'run',
+      'title': 'Token 监控任务',
+      'budget': 12,
+      'rounds': 3,
+      'cost': r'$0.42',
+      'usage': {
+        'status': 'complete',
+        'total': 70000,
+        'input': 12000,
+        'output': 3000,
+        'cacheRead': 50000,
+        'cacheWrite': 5000,
+        'runs': 3,
+        'requests': 6,
+        'missingRuns': 0,
+        'partialRuns': 0,
+        'text': '7 万 token',
+        'detail': '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000',
+      },
+    };
+    backend.lead!['board'] = boardWith([task]);
+    await pumpApp(tester, backend);
+    await workspacePage(tester, '任务');
+    await tester.tap(find.text('Token 监控任务').first);
+    await settle(tester);
+    expect(find.textContaining(r'推进了 3 轮 · 花费 $0.42 · 用量 7 万 token'), findsOneWidget);
+
+    await tester.tap(find.text('管理'));
+    await settle(tester);
+    expect(find.textContaining('用量 7 万 token'), findsOneWidget);
+    expect(find.byKey(const ValueKey('taskUsageDetail')), findsOneWidget);
+    expect(find.text('输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000'), findsOneWidget);
+
+    // Switch to missing usage: shows 用量未知, never 0 token
+    task['cost'] = '';
+    task['usage'] = {
+      'status': 'missing',
+      'total': null,
+      'input': null,
+      'output': null,
+      'cacheRead': null,
+      'cacheWrite': null,
+      'runs': 2,
+      'requests': 2,
+      'missingRuns': 2,
+      'partialRuns': 0,
+      'text': '用量未知',
+      'detail': '上游未返回 token 用量',
+    };
+    backend.changed();
+    await settle(tester);
+    expect(find.textContaining('推进了 3 轮 · 用量未知'), findsOneWidget);
+    expect(find.text('上游未返回 token 用量'), findsOneWidget);
+
+    // Switch to partial usage
+    task['usage'] = {
+      'status': 'partial',
+      'total': 1200,
+      'input': 1000,
+      'output': 200,
+      'cacheRead': 0,
+      'cacheWrite': 0,
+      'runs': 2,
+      'requests': 3,
+      'missingRuns': 1,
+      'partialRuns': 0,
+      'text': '已记录 1200 token（1 次缺失）',
+      'detail': '输入 1000 · 输出 200 · 缓存 0（部分上报缺失）',
+    };
+    backend.changed();
+    await settle(tester);
+    expect(find.textContaining('用量 已记录 1200 token（1 次缺失）'), findsOneWidget);
+    expect(find.text('输入 1000 · 输出 200 · 缓存 0（部分上报缺失）'), findsOneWidget);
+    await teardown(tester);
+  });
 }

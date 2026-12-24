@@ -1344,22 +1344,171 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   /// A cap as it is written: `5`, `2.5`.
   static String _amount(double cap) => cap == cap.roundToDouble() ? cap.toStringAsFixed(0) : '$cap';
 
+  /// Opens the live Rich UI `spend_trends` view (7d / 30d) using `POST lead/ui/live`, matching the desktop trend sheet.
+  Future<void> _openSpendTrends(BuildContext context, {int initialDays = 7}) async {
+    var days = initialDays;
+    Map<String, dynamic>? liveBlock;
+    String? error;
+    var loading = true;
+    var started = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setModalState) {
+          Future<void> load(int nextDays) async {
+            setModalState(() {
+              days = nextDays;
+              loading = true;
+              error = null;
+            });
+            try {
+              final data = await widget.client.leadUiLive({'source': 'spend_trends', 'days': nextDays});
+              if (!sheet.mounted) return;
+              setModalState(() {
+                liveBlock = data;
+                loading = false;
+              });
+            } catch (e) {
+              if (!sheet.mounted) return;
+              setModalState(() {
+                error = '$e';
+                loading = false;
+              });
+            }
+          }
+          if (!started) {
+            started = true;
+            Future.microtask(() => load(days));
+          }
+          final palette = sheet.palette;
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.78,
+            minChildSize: 0.45,
+            maxChildSize: 0.94,
+            builder: (sheet, scroll) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+                  child: Row(children: [
+                    const Expanded(child: Text('近期 Token 与花费趋势', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+                    IconButton(onPressed: () => Navigator.pop(sheet), icon: const Icon(Icons.close), tooltip: '关闭'),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(children: [
+                    for (final n in const [7, 30]) ...[
+                      ChoiceChip(
+                        key: ValueKey('spendTrendsDays:$n'),
+                        label: Text('近 $n 天'),
+                        selected: days == n,
+                        onSelected: (_) { if (days != n) load(n); },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ]),
+                ),
+                Expanded(
+                  child: ListView(
+                    controller: scroll,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    children: [
+                      if (loading)
+                        const Padding(padding: EdgeInsets.symmetric(vertical: 32), child: Center(child: CircularProgressIndicator()))
+                      else if (error != null)
+                        Text('加载失败：$error', style: TextStyle(color: palette.red, fontSize: 13.5))
+                      else if (liveBlock != null)
+                        RichUiPanel(
+                          spec: {'version': 1, 'blocks': [liveBlock!]},
+                          stateKey: 'lead-spend-trends:$days',
+                          store: _richUiState,
+                          onConversation: openConversation,
+                          onTask: _showTask,
+                          onAsk: _openCard,
+                          onDraft: _fillDraft,
+                          onRefreshLive: widget.client.leadUiLive,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   /// Sets the daily cap: a number of USD, empty or 0 for none. The backend checks it and says what is wrong with it.
-  /// [today]: what today came to and what to know about the cap just now, in the backend's words.
-  Future<void> _spendCap(BuildContext sheet, double cap, String today) async {
-    var value = cap > 0 ? _amount(cap) : '';
-    final typed = await showDialog<String>(context: sheet, builder: (dialog) => AlertDialog(
+  /// Also displays today's token total & input/output/cache breakdown and offers the 7-day trend sheet.
+  Future<void> _spendCap(BuildContext sheet, LeadSpend spend) async {
+    final today = [spend.said, if (spend.note.isNotEmpty) spend.note].join('；');
+    final hasTokenInfo = spend.tokenSaid.isNotEmpty || spend.tokenDetail.isNotEmpty;
+    final warnUsage = spend.usageStatus == 'missing' || spend.usageStatus == 'partial';
+    var value = spend.cap > 0 ? _amount(spend.cap) : '';
+    var openTrends = false;
+    final typed = await showDialog<String>(context: sheet, builder: (dialog) {
+      final palette = dialog.palette;
+      return AlertDialog(
           title: const Text('每天的花费上限'),
           scrollable: true,
-          content: TextFormField(
-            key: const ValueKey('spendCapInput'), initialValue: value, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '$today。到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 6),
-            onChanged: (text) => value = text,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasTokenInfo) ...[
+                Container(
+                  key: const ValueKey('spendTokenBox'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: warnUsage ? Color.alphaBlend(dialog.soft.emberSoft, palette.surface) : dialog.soft.raised,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        spend.tokenSaid.isNotEmpty ? spend.tokenSaid : '今日 Token',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: warnUsage ? palette.amber : palette.text),
+                      ),
+                      if (spend.tokenDetail.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(spend.tokenDetail, key: const ValueKey('spendTokenDetail'), style: TextStyle(fontSize: 12, color: palette.text2)),
+                      ],
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          key: const ValueKey('spendTrendsOpen'),
+                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6)),
+                          onPressed: () { openTrends = true; Navigator.pop(dialog); },
+                          child: const Text('查看近 7 天趋势'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextFormField(
+                key: const ValueKey('spendCapInput'), initialValue: value, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '$today。到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 6),
+                onChanged: (text) => value = text,
+              ),
+            ],
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
             FilledButton(key: const ValueKey('spendCapSave'), onPressed: () => Navigator.pop(dialog, value.trim()), child: const Text('保存')),
-          ]));
+          ]);
+    });
+    if (openTrends) {
+      if (sheet.mounted) await _openSpendTrends(sheet);
+      return;
+    }
     if (typed == null) return;
     await act(() => widget.client.leadSpendCap(typed.isEmpty ? 0 : num.tryParse(typed) ?? typed));
   }
@@ -1385,10 +1534,32 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     return [
       if (spend != null || (patrol != null && briefAt != null)) const SizedBox(height: 10),
       if (spend != null)
-        line(words(spend.note.isNotEmpty ? spend.note : spend.said, key: const ValueKey('spendSaid')), [
-          Text(spend.cap > 0 ? '每天上限 \$${_amount(spend.cap)}' : '不设上限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
-          Icon(Icons.chevron_right, size: 18, color: palette.text3),
-        ], key: const ValueKey('spendCap'), onTap: () => _spendCap(sheet, spend.cap, [spend.said, if (spend.note.isNotEmpty) spend.note].join('；'))),
+        line(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              words(spend.note.isNotEmpty ? spend.note : spend.said, key: const ValueKey('spendSaid')),
+              if (spend.tokenSaid.isNotEmpty)
+                Text(
+                  spend.tokenSaid,
+                  key: const ValueKey('spendTokens'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: (spend.usageStatus == 'missing' || spend.usageStatus == 'partial') ? palette.amber : palette.text2,
+                    fontSize: 12.5,
+                  ),
+                ),
+            ],
+          ),
+          [
+            Text(spend.cap > 0 ? '每天上限 \$${_amount(spend.cap)}' : '不设上限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+            Icon(Icons.chevron_right, size: 18, color: palette.text3),
+          ],
+          key: const ValueKey('spendCap'),
+          onTap: () => _spendCap(sheet, spend),
+        ),
       if (patrol != null && briefAt != null) ...[
         line(words('巡查'), [Switch(key: const ValueKey('patrol'), value: patrol, onChanged: (on) => act(() => widget.client.leadPatrol(on)))]),
         line(words('简报时间'), [

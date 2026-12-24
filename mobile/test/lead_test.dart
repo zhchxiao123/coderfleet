@@ -1598,6 +1598,112 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('手机端展示今日 Token 总量与分项、用量未知/部分缺失提示，并可直达近 7/30 天 Rich UI 趋势', (tester) async {
+    final backend = FakeBackend()
+      ..lead = {
+        'configured': true,
+        'enabled': true,
+        'names': ['gpt'],
+        'chosen': '',
+        'thinking': 'high',
+        'thinkingLevels': [{'id': 'high', 'label': '高'}],
+        'spend': {
+          'cap': 5,
+          'said': r'今天花了 $0.42（3 次）',
+          'tokenSaid': '今日 Token：7 万',
+          'tokenDetail': '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000',
+          'usageStatus': 'complete',
+          'tokens': 70000,
+          'input': 12000,
+          'output': 3000,
+          'cacheRead': 50000,
+          'cacheWrite': 5000,
+          'runs': 3,
+          'usageMissing': 0,
+          'usagePartial': 0,
+          'note': '',
+        },
+        'rules': [],
+        'watching': [],
+        'rest': 0,
+        'working': null,
+        'draft': '',
+        'step': '',
+      }
+      ..leadUiLive = (query) => {
+        'id': 'live-spend',
+        'type': 'live',
+        'source': query['source'],
+        'title': '近期 Token 与花费趋势（${query['days']} 天）',
+        'resolvedAt': '2026-12-23T12:00:00Z',
+        'blocks': [
+          {
+            'id': 'spend-metrics',
+            'type': 'metrics',
+            'items': [
+              {'label': '今日 Token', 'value': '7 万', 'note': '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000'},
+              {'label': '近 ${query['days']} 天 Token', 'value': '9.2 万'},
+            ],
+          },
+        ],
+      };
+
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('spendTokens')), findsOneWidget);
+    expect(find.text('今日 Token：7 万'), findsOneWidget);
+
+    // Open spend dialog: shows breakdown and opens 7d/30d trend sheet via POST lead/ui/live
+    await tester.tap(find.byKey(const ValueKey('spendCap')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('spendTokenBox')), findsOneWidget);
+    expect(find.text('输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('spendTrendsOpen')));
+    await settle(tester, 4);
+    expect(backend.requests.where((r) => r['path'] == 'lead/ui/live').last['body'], {'source': 'spend_trends', 'days': 7});
+    expect(find.text('近期 Token 与花费趋势（7 天）'), findsOneWidget);
+    expect(find.text('9.2 万'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('spendTrendsDays:30')));
+    await settle(tester, 4);
+    expect(backend.requests.where((r) => r['path'] == 'lead/ui/live').last['body'], {'source': 'spend_trends', 'days': 30});
+    expect(find.text('近期 Token 与花费趋势（30 天）'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('关闭'));
+    await settle(tester);
+
+    // Missing usage: never disguised as 0 token
+    backend.lead!['spend'] = {
+      'cap': 5,
+      'said': '今天用量未知（2 次），金额未知',
+      'tokenSaid': '今日 Token：用量未知（2 次）',
+      'tokenDetail': '上游未返回 token 用量',
+      'usageStatus': 'missing',
+      'tokens': null,
+      'input': null,
+      'output': null,
+      'cacheRead': null,
+      'cacheWrite': null,
+      'runs': 2,
+      'usageMissing': 2,
+      'usagePartial': 0,
+      'note': '',
+    };
+    backend.changed();
+    await settle(tester);
+    expect(find.text('今日 Token：用量未知（2 次）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('spendCap')));
+    await settle(tester);
+    expect(find.text('上游未返回 token 用量'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    await teardown(tester);
+  });
+
   testWidgets('巡查 and 简报时间 are set on the phone under the model, one line each as on the desktop; what 领航 said unasked is marked; an older backend shows neither', (tester) async {
     final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'patrol': true, 'briefAt': '09:00', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     backend.leadItems.addAll([

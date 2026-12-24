@@ -57,7 +57,7 @@ import { describePlan, type CreateProjectInput, type ProjectPlan } from './proje
 import { matchMentionedProjects, resolveProjectInput, type MatchableProject } from './project-match.js';
 import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, WORKER_LIMIT, type Review } from './lead-progress.js';
-import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
+import { LeadSpend, spendCapOf, sumTallies, tokenText, tokens, usageGapText, usageStatusOf, usageSummary, usdText } from './lead-spend.js';
 import { goalSummary, LeadBoard, BoardError, type BoardFacts, type Scope } from './lead-board.js';
 import { LeadRecall, memoryGroup } from './lead-recall.js';
 import { LeadMemory, type Change } from './lead-memory.js';
@@ -347,7 +347,7 @@ const SYSTEM = [
   '说话用简短的中文大白话，不要客套。跟用户提到某个对话时写成链接 [对话名](conv:对话ID)，不要把 ID 单独写出来。每次调用动作工具时，reason 写一句用户看得懂的理由。',
   '',
   '用户要反复查看文件、Agent 交付数据或已配置数据源时，用 present_ui 的 live + dataset 绑定列名，刷新时后端重读原数据，不手抄。新上传的附件有新路径，需重新绑定。只有粘贴的数字时可直接生成图表，不声称能刷新。',
-  '展示结构化信息（多文件分支审查、舰队/定时/花费/任务/配额/待决实况驾驶舱、多维折线或堆叠图表、条件联动与实时推演拍板表单、带状态筛选与行内操作的表格、多方案对比、前后 Diff、架构/流程图、阶段时间线、可回流检查清单、命令摘录）时，可调用 present_ui 附加一块原生交互视图。展示实时账号额度、待决卡片、任务列表、开放分支变更、定时任务或近期花费趋势时优先使用 live 块（accounts_quota / pending_decisions / project_tasks / branch_changes / schedules_status / spend_trends），由系统直出实时真值且支持一键刷新，不必手抄数字；需要用户一次确认多个选项或做参数推演时优先使用 decision 拍板卡；审查多个文件/分支时优先使用 master_detail 主从联动块。正文用一两句简洁结论收尾，不要把视图里的数据用纯文本重复抄一遍。普通一两句话能说清的问答不要调用 present_ui。',
+  '展示结构化信息（多文件分支审查、舰队/定时/花费/Token/任务/配额/待决实况驾驶舱、多维折线或堆叠图表、条件联动与实时推演拍板表单、带状态筛选与行内操作的表格、多方案对比、前后 Diff、架构/流程图、阶段时间线、可回流检查清单、命令摘录）时，可调用 present_ui 附加一块原生交互视图。展示实时账号额度、待决卡片、任务列表、开放分支变更、定时任务或近期 Token 与花费趋势时优先使用 live 块（accounts_quota / pending_decisions / project_tasks / branch_changes / schedules_status / spend_trends），由系统直出实时真值且支持一键刷新，不必手抄数字；需要用户一次确认多个选项或做参数推演时优先使用 decision 拍板卡；审查多个文件/分支时优先使用 master_detail 主从联动块。正文用一两句简洁结论收尾，不要把视图里的数据用纯文本重复抄一遍。普通一两句话能说清的问答不要调用 present_ui。',
 ].join('\n');
 
 /** 定时 as 领航 manages them (the user's own messages only). */
@@ -1659,6 +1659,7 @@ export class Lead {
       if (!w.previous) w.control=this.control(state,task.id,w.id);
     const tasks = board.tasks.map(task => {
       const cost = this.spend.task(task.id);
+      const taskUsage = cost ? usageSummary(cost) : undefined;
       const inbox = decisions.filter(d=>d.taskId===task.id).map(d=>{
         const blocked = task.conversations.filter(id=>id===d.conversation);
         const continuing = task.workers.filter(w=>!w.previous && !blocked.includes(w.id) && !w.attention && (w.running || w.reviewing)).map(w=>w.id);
@@ -1668,6 +1669,7 @@ export class Lead {
         return {...d, blocked, continuing, context};
       });
       return {...task, sources:this.sources.view(task), inbox, suggestions:suggestions(task), cost:cost && cost.usd>0 ? usdText(cost.usd) : '',
+        ...(taskUsage && taskUsage.status !== 'none' ? { usage: taskUsage } : {}),
         finishedToday:!!task.completedAt && dayOf(Date.parse(task.completedAt),zone)===today};
     });
     return {
@@ -1850,19 +1852,38 @@ export class Lead {
     }
     const cap = state.spendCap;
     const capped = cap > 0 && today.usd >= cap;
+    const usage = usageSummary(today);
     const runs = '（' + today.runs + ' 次）';
+    const gap = usageGapText(today);
     const said = !today.runs ? '今天还没有花费'
-      : today.unpriced >= today.runs ? '今天用了 ' + tokenText(tokens(today)) + ' token' + runs + '，金额未知'
-      : '今天花了 ' + usdText(today.usd) + runs + (today.unpriced ? '，另有 ' + today.unpriced + ' 次金额未知' : '');
+      : usage.status === 'missing'
+        ? (today.unpriced >= today.runs ? '今天用量未知' + runs + '，金额未知' : '今天花了 ' + usdText(today.usd) + runs + '，用量未知')
+      : today.unpriced >= today.runs
+        ? (usage.status === 'partial'
+          ? '今天已记录 ' + tokenText(usage.total!) + ' token' + runs + '，' + gap + '，金额未知'
+          : '今天用了 ' + tokenText(usage.total!) + ' token' + runs + '，金额未知')
+      : '今天花了 ' + usdText(today.usd) + runs
+        + (today.unpriced ? '，另有 ' + today.unpriced + ' 次金额未知' : '')
+        + (usage.status === 'partial' ? '，' + gap : '');
+    const tokenSaid = usage.status === 'none' ? '今天还没有 Token 用量'
+      : usage.status === 'missing' ? '今日 Token：用量未知' + runs
+      : usage.status === 'partial' ? '今日 Token：' + usage.text
+      : '今日 Token：' + tokenText(usage.total!);
     // (Short: the desktop says it on one line of a menu.)
     const note = known === false ? '这个模型查不到价格，金额算不出，上限管不到它'
       : capped ? '今天到上限了，只回你的话' : '';
-    return { day: today.day, usd: today.usd, runs: today.runs, tokens: tokens(today), unpriced: today.unpriced, cap, capped, priced: known ?? null, said, note };
+    return {
+      day: today.day, usd: today.usd, runs: today.runs, requests: today.requests,
+      tokens: usage.total, input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
+      usageStatus: usage.status, usageMissing: usage.missingRuns, usagePartial: usage.partialRuns,
+      unpriced: today.unpriced, cap, capped, priced: known ?? null,
+      said, tokenSaid, tokenDetail: usage.detail, note,
+    };
   }
 
   /** A run of the model is over: what it used goes on the day's account, and on the task's it was for (lead-spend.ts). */
   private account(usage: Usage, llm: SystemLLMConfig, taskId: string): void {
-    this.pricing.set(llm.provider + ' ' + llm.model, usage.cost !== null);
+    if (usage.completeness !== 'missing') this.pricing.set(llm.provider + ' ' + llm.model, usage.cost !== null);
     // (Nothing was asked of the model: a run stopped before its first request.)
     if (!usage.requests) return;
     try { this.spend.add(usage, taskId); } catch (error) { console.error('Lead spend not recorded:', message(error)); }
@@ -3958,46 +3979,171 @@ export class Lead {
       const days = query.days ?? 7;
       const history = this.spend.recentDays(days, new Date(this.clock()));
       const state = this.read();
-      const todayTally = history.at(-1);
-      const totalUsd = history.reduce((acc, item) => acc + item.usd, 0);
-      const totalRuns = history.reduce((acc, item) => acc + item.runs, 0);
-      const totalTokens = history.reduce((acc, item) => acc + tokens(item), 0);
+      const todayTally = history.at(-1) ?? { runs: 0, requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 0, usageMissing: 0, usagePartial: 0, day: '' };
+      const windowSum = sumTallies(history);
+      const todayUsage = usageSummary(todayTally);
+      const windowUsage = usageSummary(windowSum);
+      const totalUsd = windowSum.usd;
+      const totalRuns = windowSum.runs;
       const cap = state.spendCap;
-      const todayPct = cap > 0 && todayTally ? Math.min(100, Math.round((todayTally.usd / cap) * 100)) : undefined;
+      const todayPct = cap > 0 ? Math.min(100, Math.round((todayTally.usd / cap) * 100)) : undefined;
 
-      const usdValues = history.map(item => Number(item.usd.toFixed(4)));
+      const todayUsdUnknown = todayTally.runs > 0 && todayTally.usd === 0 && (todayTally.unpriced >= todayTally.runs || todayUsage.status === 'missing');
+      const windowUsdUnknown = totalRuns > 0 && totalUsd === 0 && (windowSum.unpriced >= totalRuns || windowUsage.status === 'missing');
+
+      const todayTokenMetric = todayUsage.status === 'none'
+        ? { label: '今日 Token', value: '0', tone: 'neutral' as const, note: '今天还没有运行' }
+        : todayUsage.status === 'missing'
+          ? { label: '今日 Token', value: '用量未知', tone: 'warn' as const, delta: `${todayUsage.missingRuns} 次缺失`, note: todayUsage.detail }
+        : todayUsage.status === 'partial'
+          ? { label: '今日 Token', value: `已记录 ${tokenText(todayUsage.total!)}`, tone: 'warn' as const, delta: usageGapText(todayTally), note: todayUsage.detail }
+          : { label: '今日 Token', value: tokenText(todayUsage.total!), tone: 'info' as const, note: todayUsage.detail };
+
+      const todaySpendMetric = todayUsdUnknown
+        ? {
+            label: '今日花费',
+            value: '未知',
+            tone: 'warn' as const,
+            note: todayUsage.status === 'missing' ? '用量缺失，金额无法计算' : '模型查不到价格',
+          }
+        : {
+            label: '今日花费',
+            value: usdText(todayTally.usd),
+            tone: (todayPct !== undefined && todayPct >= 85 ? 'bad' : todayPct !== undefined && todayPct >= 65 ? 'warn' : 'info') as 'bad' | 'warn' | 'info',
+            ...(todayPct !== undefined ? { progress: todayPct, delta: `上限 ${usdText(cap)}` } : {}),
+            ...(todayTally.unpriced > 0 ? { note: `另有 ${todayTally.unpriced} 次金额未知` } : {}),
+          };
+
+      const windowTokenMetric = windowUsage.status === 'none'
+        ? { label: `近 ${history.length} 天 Token`, value: '0', tone: 'neutral' as const, note: '暂无运行记录' }
+        : windowUsage.status === 'missing'
+          ? { label: `近 ${history.length} 天 Token`, value: '用量未知', tone: 'warn' as const, delta: `${windowUsage.missingRuns} 次缺失`, note: windowUsage.detail }
+        : windowUsage.status === 'partial'
+          ? { label: `近 ${history.length} 天 Token`, value: `已记录 ${tokenText(windowUsage.total!)}`, tone: 'warn' as const, delta: usageGapText(windowSum), note: windowUsage.detail }
+          : { label: `近 ${history.length} 天 Token`, value: tokenText(windowUsage.total!), tone: 'neutral' as const, note: windowUsage.detail };
+
+      const windowSpendMetric = windowUsdUnknown
+        ? { label: `近 ${history.length} 天花费`, value: '未知', tone: 'warn' as const, delta: `${totalRuns} 次` }
+        : { label: `近 ${history.length} 天花费`, value: usdText(totalUsd), tone: 'neutral' as const, delta: `${totalRuns} 次` };
+
+      const missingDays = history.filter(item => usageStatusOf(item) === 'missing').map(item => item.day.slice(5));
+      const partialDays = history.filter(item => usageStatusOf(item) === 'partial').map(item => item.day.slice(5));
+      const affectedDays = [...missingDays, ...partialDays];
+      const dayLabels = history.map(item => {
+        const st = usageStatusOf(item);
+        return item.day.slice(5) + (st === 'missing' || st === 'partial' ? '*' : '');
+      });
+
+      const isMissingDay = (item: typeof todayTally): boolean => usageStatusOf(item) === 'missing';
+      const isUsdUnknownDay = (item: typeof todayTally): boolean =>
+        item.runs > 0 && item.usd === 0 && (item.unpriced >= item.runs || usageStatusOf(item) === 'missing');
+
+      const hasReportedTokens = windowUsage.status === 'complete' || windowUsage.status === 'partial';
+      const rawTotals = history.filter(item => !isMissingDay(item)).map(item => tokens(item));
+      const peakTokens = Math.max(...rawTotals, 0);
+      const scaleWan = peakTokens >= 10_000;
+      const scaleVal = (n: number): number => scaleWan ? Number((n / 10_000).toFixed(2)) : Math.round(n);
+      const tokenVal = (item: typeof todayTally, n: number): number | null => isMissingDay(item) ? null : scaleVal(n);
+      const tokenMax = Math.max(...rawTotals.map(scaleVal), scaleWan ? 0.1 : 1);
+
+      const usdValues = history.map(item => isUsdUnknownDay(item) ? null : Number(item.usd.toFixed(4)));
       const runValues = history.map(item => item.runs);
-      const maxUsd = Math.max(...usdValues, cap > 0 ? cap : 0, 0.01);
+      const maxUsd = Math.max(...usdValues.filter((v): v is number => v !== null), cap > 0 ? cap : 0, 0.01);
+
+      const makeStack = (label: string, sum: typeof windowSum, status: typeof todayUsage.status) => {
+        const total = tokens(sum);
+        const denom = total > 0 ? total : 1;
+        const segments = [
+          { label: '输入', value: sum.input, ratio: Number((sum.input / denom).toFixed(4)), tone: 'info' as const },
+          { label: '输出', value: sum.output, ratio: Number((sum.output / denom).toFixed(4)), tone: 'good' as const },
+          { label: '缓存读', value: sum.cacheRead, ratio: Number((sum.cacheRead / denom).toFixed(4)), tone: 'warn' as const },
+          { label: '缓存写', value: sum.cacheWrite, ratio: Number((sum.cacheWrite / denom).toFixed(4)), tone: 'neutral' as const },
+        ];
+        return {
+          label,
+          totalDisplay: status === 'partial' ? `已记录 ${tokenText(total)}` : tokenText(total),
+          segments,
+        };
+      };
+
+      const stacks = hasReportedTokens
+        ? [
+            ...(todayUsage.status === 'complete' || todayUsage.status === 'partial' ? [makeStack('今日', todayTally, todayUsage.status)] : []),
+            makeStack(`近 ${history.length} 天`, windowSum, windowUsage.status),
+          ]
+        : [];
+
+      const gapDetails: string[] = [];
+      if (missingDays.length) gapDetails.push(`完全缺失日期（${missingDays.join('、')}）在折线图中留空显示为「未知」`);
+      if (partialDays.length) gapDetails.push(`部分上报日期（${partialDays.join('、')}）保留已记录值并标 *`);
+
+      const gapCallout: RichUiStaticLeafBlock[] = windowUsage.status === 'missing'
+        ? [{
+            id: 'spend-usage-gap',
+            type: 'callout' as const,
+            tone: 'warn' as const,
+            title: 'Token 用量未知',
+            text: `近 ${history.length} 天有 ${windowUsage.missingRuns} 次运行未返回用量${affectedDays.length ? `（涉及 ${affectedDays.join('、')}）` : ''}，未按 0 估算。`,
+          }]
+        : windowUsage.status === 'partial'
+          ? [{
+              id: 'spend-usage-gap',
+              type: 'callout' as const,
+              tone: 'warn' as const,
+              title: '部分用量未完整上报',
+              text: `近 ${history.length} 天有 ${usageGapText(windowSum)}${gapDetails.length ? `；${gapDetails.join('；')}` : ''}，均未对缺失请求按 0 估算。`,
+            }]
+          : [];
 
       const blocks: RichUiStaticLeafBlock[] = [
         {
           id: 'spend-metrics',
           type: 'metrics',
-          items: [
-            {
-              label: '今日花费',
-              value: usdText(todayTally?.usd ?? 0),
-              tone: todayPct !== undefined && todayPct >= 85 ? 'bad' : todayPct !== undefined && todayPct >= 65 ? 'warn' : 'info',
-              ...(todayPct !== undefined ? { progress: todayPct, delta: `上限 ${usdText(cap)}` } : {}),
-            },
-            { label: `近 ${history.length} 天累计`, value: usdText(totalUsd), tone: 'neutral' },
-            { label: '运行次数', value: `${totalRuns} 次`, tone: 'good' },
-            { label: '累计 Token', value: tokenText(totalTokens), tone: 'neutral' },
-          ],
+          items: [todayTokenMetric, todaySpendMetric, windowTokenMetric, windowSpendMetric],
         },
-        {
-          id: 'spend-line',
-          type: 'chart',
-          variant: 'line',
-          title: `近 ${history.length} 天每日花费（USD）`,
-          unit: '$',
-          max: Number(maxUsd.toFixed(4)),
-          categories: history.map(item => item.day.slice(5)),
-          series: [
-            { name: '每日花费 ($)', tone: 'info', values: usdValues },
-          ],
-        },
-        ...(totalRuns > 0
+        ...gapCallout,
+        ...(hasReportedTokens && history.length >= 2
+          ? [{
+              id: 'spend-tokens',
+              type: 'chart' as const,
+              variant: 'line' as const,
+              title: `近 ${history.length} 天每日 Token 趋势${scaleWan ? '（万）' : ''}`,
+              ...(scaleWan ? { unit: '万' } : {}),
+              max: tokenMax,
+              categories: dayLabels,
+              series: [
+                { name: '总 Token', tone: 'info' as const, values: history.map(item => tokenVal(item, tokens(item))) },
+                { name: '输入', tone: 'neutral' as const, values: history.map(item => tokenVal(item, item.input)) },
+                { name: '输出', tone: 'good' as const, values: history.map(item => tokenVal(item, item.output)) },
+                { name: '缓存', tone: 'warn' as const, values: history.map(item => tokenVal(item, item.cacheRead + item.cacheWrite)) },
+              ],
+            }]
+          : []),
+        ...(stacks.length
+          ? [{
+              id: 'spend-token-mix',
+              type: 'chart' as const,
+              variant: 'stacked' as const,
+              title: 'Token 构成（输入 / 输出 / 缓存）',
+              max: Math.max(...stacks.map(st => st.segments.reduce((a, s) => a + s.value, 0)), 1),
+              stacks,
+            }]
+          : []),
+        ...(!windowUsdUnknown && usdValues.some(v => v !== null) && (totalRuns === 0 || totalUsd > 0 || cap > 0) && history.length >= 2
+          ? [{
+              id: 'spend-line',
+              type: 'chart' as const,
+              variant: 'line' as const,
+              title: `近 ${history.length} 天每日花费（USD）`,
+              unit: '$',
+              max: Number(maxUsd.toFixed(4)),
+              categories: dayLabels,
+              series: [
+                { name: '每日花费 ($)', tone: 'info' as const, values: usdValues },
+              ],
+            }]
+          : []),
+        ...(totalRuns > 0 && history.length >= 2
           ? [{
               id: 'spend-runs',
               type: 'chart' as const,
@@ -4005,7 +4151,7 @@ export class Lead {
               title: `近 ${history.length} 天每日运行次数`,
               unit: '次',
               max: Math.max(...runValues, 1),
-              categories: history.map(item => item.day.slice(5)),
+              categories: dayLabels,
               series: [
                 { name: '运行次数', tone: 'good' as const, values: runValues },
               ],

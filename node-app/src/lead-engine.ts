@@ -31,13 +31,21 @@ export const THINKING = ['off', 'low', 'medium', 'high'] as const;
 export type Thinking = typeof THINKING[number];
 export const thinkingOf = (value: unknown): Thinking | undefined => THINKING.find(level => level === value);
 
+/** How complete the token usage reported for a run or request is; never disguises unknown usage as 0. */
+export type UsageCompleteness = 'complete' | 'partial' | 'missing';
+
 /** What a run used: every request it made (compaction's too), in tokens, and what they cost. */
 export interface Usage {
   readonly requests: number;
   /** Tokens put to the model that no cache held, written by it, read from its cache, and written to its cache. */
   readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number;
-  /** In USD, by the price pi's catalog has for the model. null: the catalog has none, and none is guessed. */
+  /** In USD, by the price pi's catalog has for the model. null: the catalog has none, or usage was missing, and none is guessed. */
   readonly cost: number | null;
+  /** Whether every counted request reported usable input/output tokens ('complete'), only some did ('partial'), or none did ('missing'). */
+  readonly completeness: UsageCompleteness;
+  /** Requests in this run whose usage was missing or partially missing. */
+  readonly missingRequests: number;
+  readonly partialRequests: number;
 }
 
 export class EngineError extends Error {}
@@ -97,7 +105,7 @@ export interface RunOptions {
 interface PiCost { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number }
 interface PiModel { readonly id: string; readonly provider?: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown; readonly cost?: PiCost }
 /** What a request used, as pi says it on the assistant's message (and on a compaction's result): tokens, and their cost by the model's registered price. */
-interface PiUsage { readonly input?: number; readonly output?: number; readonly cacheRead?: number; readonly cacheWrite?: number; readonly cost?: { readonly total?: number } }
+export interface PiUsage { readonly input?: number; readonly output?: number; readonly cacheRead?: number; readonly cacheWrite?: number; readonly totalTokens?: number; readonly cost?: { readonly total?: number } }
 type PiStream = (model: unknown, context: unknown, options?: Record<string, unknown>) => unknown;
 interface PiRuntime {
   getModels(): readonly PiModel[];
@@ -112,6 +120,7 @@ interface PiEvent {
   readonly type: string; readonly message?: PiMessage; readonly toolName?: string; readonly args?: unknown;
   /** (`compaction_end`.) */
   readonly result?: { readonly usage?: PiUsage };
+  readonly aborted?: boolean;
   readonly assistantMessageEvent?: { readonly type: string; readonly delta?: string };
 }
 interface PiSession {
@@ -200,6 +209,47 @@ export function sessionFile(directory: string): string | undefined {
 
 /** The text of a message, without its tool calls. */
 const written = (message: PiMessage): string => (Array.isArray(message.content) ? message.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
+
+const hasOutput = (message: PiMessage): boolean =>
+  Array.isArray(message.content) && message.content.some(block => {
+    const item = record(block);
+    if (item.type === 'text') return text(item.text).trim().length > 0;
+    if (item.type === 'thinking') return text(item.thinking).trim().length > 0;
+    return item.type === 'toolCall' || item.type === 'tool_use';
+  });
+
+const tokenCount = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+
+/**
+ * Classifies one provider request's reported usage so missing or partial upstream metrics are tagged explicitly
+ * instead of silently recorded as zero.
+ */
+export function classifyRequestUsage(
+  usage: PiUsage | undefined,
+  options: { readonly producedOutput: boolean; readonly failedWithoutOutput?: boolean },
+): { readonly status: 'ignored' | UsageCompleteness; readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number; readonly cost: number } {
+  const input = tokenCount(usage?.input);
+  const output = tokenCount(usage?.output);
+  const cacheRead = tokenCount(usage?.cacheRead);
+  const cacheWrite = tokenCount(usage?.cacheWrite);
+  const reportedTotal = tokenCount(usage?.totalTokens);
+  const cost = tokenCount(usage?.cost?.total);
+  const promptTotal = input + cacheRead + cacheWrite;
+  const sumTokens = promptTotal + output;
+  if (options.failedWithoutOutput && sumTokens === 0 && reportedTotal === 0) {
+    return { status: 'ignored', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  }
+  if (!usage || sumTokens === 0) {
+    return { status: 'missing', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  }
+  const missingPrompt = promptTotal === 0;
+  const missingOutput = output === 0 && options.producedOutput;
+  const unattributed = reportedTotal > sumTokens;
+  if (missingPrompt || missingOutput || unattributed) {
+    return { status: 'partial', input, output, cacheRead, cacheWrite, cost };
+  }
+  return { status: 'complete', input, output, cacheRead, cacheWrite, cost };
+}
 
 /**
  * pi's own read, ls, grep, find, bash and write, with their backends in 领航's 工作间: what a call reads, lists, searches,
@@ -347,18 +397,31 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
   }));
   let draft = '';
-  const used = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  const count = (usage: PiUsage | undefined): void => {
-    if (!usage) return;
+  const used = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, missingRequests: 0, partialRequests: 0 };
+  const count = (piUsage: PiUsage | undefined, opts: { readonly producedOutput: boolean; readonly failedWithoutOutput?: boolean }): void => {
+    const item = classifyRequestUsage(piUsage, opts);
+    if (item.status === 'ignored') return;
     used.requests += 1;
-    used.input += usage.input ?? 0; used.output += usage.output ?? 0; used.cacheRead += usage.cacheRead ?? 0; used.cacheWrite += usage.cacheWrite ?? 0;
-    used.cost += usage.cost?.total ?? 0;
+    used.input += item.input; used.output += item.output; used.cacheRead += item.cacheRead; used.cacheWrite += item.cacheWrite;
+    used.cost += item.cost;
+    if (item.status === 'missing') used.missingRequests += 1;
+    else if (item.status === 'partial') used.partialRequests += 1;
   };
-  const usage = (): Usage => ({ ...used, cost: price ? used.cost : null });
+  const usage = (): Usage => {
+    const total = used.input + used.output + used.cacheRead + used.cacheWrite;
+    const completeness: UsageCompleteness =
+      used.missingRequests === 0 && used.partialRequests === 0 ? 'complete'
+      : total === 0 ? 'missing'
+      : 'partial';
+    return { ...used, cost: price && completeness !== 'missing' ? used.cost : null, completeness };
+  };
   session.subscribe(event => {
     // Every request ends in an assistant's message (one that failed or was cut off too), but a compaction's: that says its own.
-    if (event.type === 'message_end' && event.message?.role === 'assistant') count(event.message.usage);
-    else if (event.type === 'compaction_end') count(event.result?.usage);
+    if (event.type === 'message_end' && event.message?.role === 'assistant') {
+      const producedOutput = hasOutput(event.message);
+      count(event.message.usage, { producedOutput, failedWithoutOutput: event.message.stopReason === 'error' && !producedOutput });
+    }
+    else if (event.type === 'compaction_end' && !event.aborted && event.result) count(event.result.usage, { producedOutput: true });
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
     else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
     else if (event.type === 'message_end' && event.message?.role === 'assistant') {

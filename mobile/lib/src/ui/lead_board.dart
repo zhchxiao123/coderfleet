@@ -1435,6 +1435,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       if (t.steps.isNotEmpty) '第 ${(finished + 1).clamp(1, t.steps.length)} / ${t.steps.length} 步',
       if (t.active || done) '推进了 ${t.rounds} 轮',
       if (t.cost.isNotEmpty) '花费 ${t.cost}',
+      if (t.usage != null && t.usage!.text.isNotEmpty) (t.usage!.text.startsWith('用量') ? t.usage!.text : '用量 ${t.usage!.text}'),
       current.isNotEmpty ? '${current.length} 个对话' : t.active || done ? '领航自己做的' : '',
     ].where((s) => s.isNotEmpty).join(' · ');
     final action = t.primary ?? (t.phase=='ask' ? 'decide' : t.phase=='accept' && t.canFinish ? 'finish'
@@ -1572,6 +1573,18 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             _box([for (final w in [...current, ...t.workers.where((w) => w.previous)]) _worker(t, w)]),
           ] else if (area == '管理') ...[
             _hint(meta),
+            if (t.usage != null && t.usage!.detail.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  t.usage!.detail,
+                  key: const ValueKey('taskUsageDetail'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: (t.usage!.status == 'missing' || t.usage!.status == 'partial') ? p.amber : p.text2,
+                  ),
+                ),
+              ),
               if (!t.waitOnly && (t.active || later)) ...[
                 const SizedBox(height: 16),
                 Text('设置', style: heading),

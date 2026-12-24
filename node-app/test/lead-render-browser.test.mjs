@@ -1338,3 +1338,48 @@ test('external discussion stays in task management, offers a draft and never exe
   assert.match(result.text,/建议复查[\s\S]*thread1[\s\S]*待确认/);
   assert.doesNotMatch(result.text,/审阅并回复/);
 });
+
+test('desktop task management shows cumulative token usage breakdown and warning style for missing/partial usage', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const task = {
+      id: 't-tok', title: 'Token 监控任务', project: 'app', state: 'active', status: 'run', phase: 'work',
+      workers: [], conversations: [], steps: [], deliverables: [], history: [], budget: 12, rounds: 3, cost: '$0.42',
+      usage: { status: 'complete', total: 70000, input: 12000, output: 3000, cacheRead: 50000, cacheWrite: 5000, runs: 3, requests: 6, missingRuns: 0, partialRuns: 0, text: '7 万 token', detail: '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000' },
+    };
+    CF.state.lead = { board: { tasks: [task], channels: [], lessons: [] }, items: [], tools: [] };
+    CF.state.backendId = 'local';
+    const boardNode = CF.h('div.lb-host', { style: 'width:420px;height:780px' });
+    document.body.append(boardNode);
+    CF.app = { rerender() {}, go() {} };
+    CF.leadBoard.navigate({ section: '任务', taskId: 't-tok' });
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap: {}, transcript: {} }, draw);
+    draw();
+    [...boardNode.querySelectorAll('nav button')].find(n => n.textContent === '管理').click();
+    const read = () => ({
+      meta: boardNode.querySelector('.lb-usage')?.textContent ?? '',
+      detail: boardNode.querySelector('.lb-usage-detail')?.textContent ?? '',
+      warn: boardNode.querySelector('.lb-usage-detail')?.classList.contains('warn') ?? false,
+    });
+    const complete = read();
+    task.cost = '';
+    task.usage = { status: 'missing', total: null, input: null, output: null, cacheRead: null, cacheWrite: null, runs: 2, requests: 2, missingRuns: 2, partialRuns: 0, text: '用量未知', detail: '上游未返回 token 用量' };
+    draw();
+    const missing = read();
+    task.usage = { status: 'partial', total: 1200, input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, runs: 2, requests: 3, missingRuns: 1, partialRuns: 0, text: '已记录 1200 token（1 次缺失）', detail: '输入 1000 · 输出 200 · 缓存 0（部分上报缺失）' };
+    draw();
+    const partial = read();
+    document.querySelector('#result').textContent = JSON.stringify({ complete, missing, partial });
+  });
+  assert.equal(result.crash, undefined, result.crash);
+  assert.match(result.complete.meta, /推进了 3 轮 · 花费 \$0\.42 · 用量 7 万 token/);
+  assert.equal(result.complete.detail, '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000');
+  assert.equal(result.complete.warn, false);
+  assert.match(result.missing.meta, /推进了 3 轮 · 用量未知/);
+  assert.doesNotMatch(result.missing.meta, /用量 用量未知/);
+  assert.equal(result.missing.detail, '上游未返回 token 用量');
+  assert.equal(result.missing.warn, true);
+  assert.match(result.partial.meta, /用量 已记录 1200 token（1 次缺失）/);
+  assert.equal(result.partial.detail, '输入 1000 · 输出 200 · 缓存 0（部分上报缺失）');
+  assert.equal(result.partial.warn, true);
+});

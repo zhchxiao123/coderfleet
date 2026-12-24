@@ -12,8 +12,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { until } from './helpers.mjs';
 import { rig } from './lead-world.mjs';
-import { catalogPrice, priced, run } from '../dist/lead-engine.js';
-import { LeadSpend, SPEND_DAYS, localDay, spendCapOf, tokenText, usdText } from '../dist/lead-spend.js';
+import { catalogPrice, classifyRequestUsage, priced, run } from '../dist/lead-engine.js';
+import { LeadSpend, SPEND_DAYS, localDay, spendCapOf, tokenBreakdownText, tokenText, usageStatusOf, usageSummary, usdText } from '../dist/lead-spend.js';
 import { BUDGET_MORE, BUDGET_STOP } from '../dist/lead.js';
 import { TASK_BUDGET } from '../dist/lead-progress.js';
 import { deviceAllowed } from '../dist/server.js';
@@ -45,13 +45,15 @@ function meteredModel(script) {
       const stop_reason = said.calls ? 'tool_use' : 'end_turn';
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (type, data) => response.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n');
-      send('message_start', { message: { id: 'msg-' + requests.length, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, usage: { ...said.usage, output_tokens: 0 } } });
+      const startUsage = said.usage === null ? {} : { usage: { ...said.usage, output_tokens: 0 } };
+      send('message_start', { message: { id: 'msg-' + requests.length, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, ...startUsage } });
       for (const [index, block] of content.entries()) {
         if (block.type === 'text') { send('content_block_start', { index, content_block: { type: 'text', text: '' } }); send('content_block_delta', { index, delta: { type: 'text_delta', text: block.text } }); }
         else { send('content_block_start', { index, content_block: { type: 'tool_use', id: block.id, name: block.name, input: {} } }); send('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } }); }
         send('content_block_stop', { index });
       }
-      send('message_delta', { delta: { stop_reason }, usage: { output_tokens: said.usage.output_tokens } });
+      const deltaUsage = said.usage && said.usage.output_tokens !== undefined ? { usage: { output_tokens: said.usage.output_tokens } } : {};
+      send('message_delta', { delta: { stop_reason }, ...deltaUsage });
       send('message_stop', {});
       response.end();
     });
@@ -79,7 +81,7 @@ test('a run says what all its requests used together, and what that costs by the
     const result = await run(engine(model, PRICED, { onUsage: usage => { told = usage; } }));
     assert.equal(result.text, '好了');
     const { cost, ...counted } = result.usage;
-    assert.deepEqual(counted, { requests: 3, input: 600, output: 60, cacheRead: 1000, cacheWrite: 200 });
+    assert.deepEqual(counted, { requests: 3, input: 600, output: 60, cacheRead: 1000, cacheWrite: 200, completeness: 'complete', missingRequests: 0, partialRequests: 0 });
     near(cost, costOf({ input: 600, output: 60, cacheRead: 1000, cacheWrite: 200 }));
     // The same is said through the callback: once, when the run is over.
     assert.deepEqual(told, result.usage);
@@ -101,7 +103,7 @@ test('a compaction\'s request is counted with the run\'s own', { timeout: 60_000
     const { usage } = await run(engine(model, PRICED, { session: join(root, 'kept'), call: async () => ({ output: 'x'.repeat(200_000) }) }));
     assert.equal(compactions.length, 1, 'the run was compacted once');
     const { cost, ...counted } = usage;
-    assert.deepEqual(counted, { requests: 4, input: 100 + 199_000 + 700 + 300, output: 10 + 20 + 50 + 30, cacheRead: 0, cacheWrite: 0 });
+    assert.deepEqual(counted, { requests: 4, input: 100 + 199_000 + 700 + 300, output: 10 + 20 + 50 + 30, cacheRead: 0, cacheWrite: 0, completeness: 'complete', missingRequests: 0, partialRequests: 0 });
     near(cost, costOf({ input: 200_100, output: 110 }));
   } finally { await model.close(); }
 });
@@ -110,7 +112,7 @@ test('a model the catalog does not price has tokens and no amount; a run that fa
   const model = await meteredModel(body => body.messages.length <= 1 ? { calls: [['look', {}]], usage: { input_tokens: 100, output_tokens: 10 } } : { text: '好了', usage: { input_tokens: 200, output_tokens: 20 } });
   try {
     const { usage } = await run(engine(model, 'never-heard-of'));
-    assert.deepEqual(usage, { requests: 2, input: 300, output: 30, cacheRead: 0, cacheWrite: 0, cost: null });
+    assert.deepEqual(usage, { requests: 2, input: 300, output: 30, cacheRead: 0, cacheWrite: 0, cost: null, completeness: 'complete', missingRequests: 0, partialRequests: 0 });
     // Stopped after its first request: that one is said.
     const halt = new AbortController();
     let told;
@@ -161,11 +163,11 @@ test('runs add up by the user\'s day, in their time zone, and by task; an unpric
   spend.add(used(0.25), 't1', late);
   spend.add(used(null), 't1', late);
   spend.add(used(0.5), '', early);
-  assert.deepEqual(spend.day(late), { runs: 2, requests: 4, input: 2000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.25, unpriced: 1, day: '2026-12-14' });
+  assert.deepEqual(spend.day(late), { runs: 2, requests: 4, input: 2000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.25, unpriced: 1, usageMissing: 0, usagePartial: 0, day: '2026-12-14' });
   assert.deepEqual([spend.day(early).day, spend.day(early).usd, spend.day(early).runs], ['2026-12-15', 0.5, 1]);
   // The day has turned: nothing is spent yet on the new one.
   assert.deepEqual([spend.day(new Date('2026-12-15T16:30:00Z')).usd, spend.day(new Date('2026-12-15T16:30:00Z')).runs], [0, 0]);
-  assert.deepEqual(spend.task('t1'), { runs: 2, requests: 4, input: 2000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.25, unpriced: 1 });
+  assert.deepEqual(spend.task('t1'), { runs: 2, requests: 4, input: 2000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.25, unpriced: 1, usageMissing: 0, usagePartial: 0 });
   assert.equal(spend.task('none'), undefined);
   // In another zone the same moments are another day's.
   zone = 'UTC';
@@ -223,13 +225,13 @@ const ended = (w, c, extra = {}) => w.turn(c, { status: 'done', answer: '查完�
 const idle = lead => until(() => lead.view().working, value => value === null, 'idle');
 const replies = lead => lead.view().items.filter(item => item.type === 'lead').map(item => item.text);
 const notes = lead => lead.view().items.filter(item => item.type === 'note').map(item => item.text);
-const today = () => localDay(new Date(), systemTimeZone());
+const today = (r) => localDay(new Date(), r?.host?.timeZone?.() ?? 'UTC');
 const spendFile = r => JSON.parse(readFileSync(join(r.directory, 'lead', 'spend.json'), 'utf8'));
 /** The model the stand-in backend names, as one the catalog prices: each of its requests is one token in and one out. */
 const pricedModel = r => { const llm = r.host.llm(); r.host.llm = () => ({ ...llm, model: PRICED }); };
 const perRequest = costOf({ input: 1, output: 1 });
 /** What was spent before the backend started: today's amount so far. */
-const spentToday = (r, usd) => { mkdirSync(join(r.directory, 'lead'), { recursive: true }); writeFileSync(join(r.directory, 'lead', 'spend.json'), JSON.stringify({ days: { [today()]: { runs: 9, requests: 9, input: 9, output: 9, usd } }, tasks: {} })); };
+const spentToday = (r, usd) => { mkdirSync(join(r.directory, 'lead'), { recursive: true }); writeFileSync(join(r.directory, 'lead', 'spend.json'), JSON.stringify({ days: { [today(r)]: { runs: 9, requests: 9, input: 9, output: 9, usd } }, tasks: {} })); };
 
 test('each run of 领航 is put on the day\'s account and on its task\'s; both Apps are told the day in a line', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
@@ -247,7 +249,7 @@ test('each run of 领航 is put on the day\'s account and on its task\'s; both A
     ended(r.w, c);
     await r.settle(lead);
     const file = spendFile(r);
-    const day = file.days[today()];
+    const day = file.days[today(r)];
     // (The words, what stopped in the conversation, and the task's overall check that came by itself after it.)
     assert.equal(day.runs, 3);
     const requests = r.llm.requests.length + r.checks.length;
@@ -399,10 +401,10 @@ test('two runs that end at the same moment both leave their record', { timeout: 
     await idle(lead);
     const file = spendFile(r);
     // (Each task's overall check came by itself after its run: one more run each, one request.)
-    assert.equal(file.days[today()].runs, 4);
+    assert.equal(file.days[today(r)].runs, 4);
     assert.deepEqual(Object.values(file.tasks).map(task => task.runs), [2, 2]);
     assert.deepEqual(Object.keys(file.tasks).sort(), [lead.taskLinks().get(one.id).taskId, lead.taskLinks().get(two.id).taskId].sort());
-    near(file.days[today()].usd, perRequest * 4);
+    near(file.days[today(r)].usd, perRequest * 4);
   } finally { for (const release of waiting) release(); await r.close(); }
 });
 
@@ -597,4 +599,179 @@ test('a thousand chat turns and stale high usage never start a full-branch summa
     assert.ok(model.requests[i].tools?.length);
     assert.ok(JSON.stringify(model.requests[i]).length < 25000);
   }
+});
+
+// ── Usage completeness, breakdown & unknown/partial handling (A1 & A2) ──
+
+test('classifyRequestUsage distinguishes complete (including 100% cache hit), partial, missing and refused requests', () => {
+  assert.equal(classifyRequestUsage({ input: 100, output: 20, cacheRead: 0, cacheWrite: 0 }, { producedOutput: true }).status, 'complete');
+  assert.equal(classifyRequestUsage({ input: 0, output: 20, cacheRead: 500, cacheWrite: 0 }, { producedOutput: true }).status, 'complete');
+  assert.equal(classifyRequestUsage(undefined, { producedOutput: true }).status, 'missing');
+  assert.equal(classifyRequestUsage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, { producedOutput: true }).status, 'missing');
+  assert.equal(classifyRequestUsage({ input: 0, output: 0, totalTokens: 300 }, { producedOutput: true }).status, 'missing');
+  assert.equal(classifyRequestUsage({ input: 400, output: 0 }, { producedOutput: true }).status, 'partial');
+  assert.equal(classifyRequestUsage({ input: 0, output: 50 }, { producedOutput: true }).status, 'partial');
+  assert.equal(classifyRequestUsage({ input: 100, output: 20, totalTokens: 200 }, { producedOutput: true }).status, 'partial');
+  assert.equal(classifyRequestUsage({ input: 0, output: 0 }, { producedOutput: false, failedWithoutOutput: true }).status, 'ignored');
+});
+
+test('engine marks missing and partial upstream usage explicitly without disguising unknown as zero', { timeout: 60_000 }, async () => {
+  // Anthropic-style proxy returning all-zero usage on a real response
+  const zeroUsageModel = await meteredModel(() => ({ text: '好了', usage: { input_tokens: 0, output_tokens: 0 } }));
+  try {
+    const { usage } = await run(engine(zeroUsageModel, PRICED));
+    assert.deepEqual(usage, {
+      requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+      cost: null, completeness: 'missing', missingRequests: 1, partialRequests: 0,
+    });
+  } finally { await zeroUsageModel.close(); }
+
+  // OpenAI-compatible proxy omitting `usage` in streaming chunks completely
+  const openaiNoUsage = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: ' + JSON.stringify({ id: 'cmpl-1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: '好了' }, finish_reason: null }] }) + '\n\n');
+    res.write('data: ' + JSON.stringify({ id: 'cmpl-1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\n');
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  await new Promise(resolve => openaiNoUsage.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = openaiNoUsage.address().port;
+    const root = scratch();
+    const { usage } = await run({
+      llm: { name: 'x', provider: 'openai', apiKey: 'sk-test', model: 'gpt-4o', baseUrl: 'http://127.0.0.1:' + port + '/v1', proxy: '', problem: '' },
+      directory: join(root, 'engine'), system: '你是领航。', prompt: '你好', tools: [], call: async () => ({ output: '' }), limitMs: 30_000,
+    });
+    assert.deepEqual(usage, {
+      requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+      cost: null, completeness: 'missing', missingRequests: 1, partialRequests: 0,
+    });
+  } finally { await new Promise(done => { openaiNoUsage.closeAllConnections(); openaiNoUsage.close(done); }); }
+
+  const partialOutputModel = await meteredModel(() => ({ text: '好了', usage: { input_tokens: 400 } }));
+  try {
+    const { usage } = await run(engine(partialOutputModel, PRICED));
+    assert.equal(usage.completeness, 'partial');
+    assert.equal(usage.input, 400);
+    assert.equal(usage.output, 0);
+    assert.equal(usage.partialRequests, 1);
+    assert.equal(usage.missingRequests, 0);
+  } finally { await partialOutputModel.close(); }
+
+  const mixedSteps = [
+    { calls: [['look', {}]], usage: { input_tokens: 150, output_tokens: 25, cache_read_input_tokens: 300 } },
+    { text: '好了', usage: { input_tokens: 0, output_tokens: 0 } },
+  ];
+  const mixedModel = await meteredModel((_body, n) => mixedSteps[n - 1]);
+  try {
+    const { usage } = await run(engine(mixedModel, PRICED));
+    assert.equal(usage.requests, 2);
+    assert.equal(usage.completeness, 'partial');
+    assert.equal(usage.missingRequests, 1);
+    assert.equal(usage.partialRequests, 0);
+    assert.equal(usage.input, 150);
+    assert.equal(usage.output, 25);
+    assert.equal(usage.cacheRead, 300);
+  } finally { await mixedModel.close(); }
+});
+
+test('LeadSpend and lead.view expose today token breakdown, task cumulative usage, and never disguise missing/partial usage as zero', { timeout: 60_000 }, async () => {
+  const directory = join(scratch(), 'lead');
+  const spend = new LeadSpend(directory, () => 'UTC');
+  const day1 = new Date('2026-12-20T12:00:00Z');
+  const day2 = new Date('2026-12-21T12:00:00Z');
+  const day3 = new Date('2026-12-22T12:00:00Z');
+
+  // Complete with cache breakdown
+  spend.add({ requests: 2, input: 12_000, output: 3_000, cacheRead: 50_000, cacheWrite: 5_000, cost: 0.42, completeness: 'complete', missingRequests: 0, partialRequests: 0 }, 't-complete', day1);
+  const s1 = usageSummary(spend.day(day1));
+  assert.equal(s1.status, 'complete');
+  assert.equal(s1.total, 70_000);
+  assert.equal(s1.text, '7 万 token');
+  assert.equal(s1.detail, '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000');
+  assert.equal(tokenBreakdownText({ input: 100, output: 20, cacheRead: 0, cacheWrite: 0 }), '输入 100 · 输出 20 · 缓存 0');
+
+  // Completely missing usage -> total/input/output/cache are null, never 0
+  spend.add({ requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: null, completeness: 'missing', missingRequests: 1, partialRequests: 0 }, 't-missing', day2);
+  const s2 = usageSummary(spend.day(day2));
+  assert.equal(s2.status, 'missing');
+  assert.deepEqual([s2.total, s2.input, s2.output, s2.cacheRead, s2.cacheWrite], [null, null, null, null, null]);
+  assert.equal(s2.text, '用量未知');
+  assert.match(s2.detail, /未返回/);
+
+  // Partial usage (one complete + one missing)
+  spend.add({ requests: 1, input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, cost: 0.01, completeness: 'complete', missingRequests: 0, partialRequests: 0 }, 't-partial', day3);
+  spend.add({ requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: null, completeness: 'missing', missingRequests: 1, partialRequests: 0 }, 't-partial', day3);
+  const s3 = usageSummary(spend.day(day3));
+  assert.equal(s3.status, 'partial');
+  assert.equal(s3.total, 1200);
+  assert.equal(s3.missingRuns, 1);
+  assert.equal(s3.text, '已记录 1200 token（1 次缺失）');
+  assert.equal(s3.detail, '输入 1000 · 输出 200 · 缓存 0（部分上报缺失）');
+
+  // Legacy spend.json without usageMissing/usagePartial: runs>0 && tokens===0 is treated as missing, never 0
+  writeFileSync(join(directory, 'spend.json'), JSON.stringify({
+    days: { '2026-12-23': { runs: 2, requests: 2, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 2 } },
+    tasks: { 't-legacy': { day: '2026-12-23', runs: 1, requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 1 } },
+  }));
+  const legacy = new LeadSpend(directory, () => 'UTC');
+  assert.equal(usageStatusOf(legacy.day(new Date('2026-12-23T12:00:00Z'))), 'missing');
+  assert.equal(usageSummary(legacy.task('t-legacy')).total, null);
+
+  // End-to-end lead.view() exposes today's spend breakdown + task cumulative usage + missing/partial views
+  const r = await rig({ delegated: true });
+  try {
+    pricedModel(r);
+    r.seed(null, on);
+    const c = r.w.conv('统计任务');
+    const lead0 = r.lead();
+    const taskId = lead0.taskLinks().get(c.id).taskId;
+    const dayKey = today(r);
+
+    // Seed complete + cache for today & task
+    mkdirSync(join(r.directory, 'lead'), { recursive: true });
+    writeFileSync(join(r.directory, 'lead', 'spend.json'), JSON.stringify({
+      days: { [dayKey]: { runs: 2, requests: 4, input: 12_000, output: 3_000, cacheRead: 50_000, cacheWrite: 5_000, usd: 0.42, unpriced: 0, usageMissing: 0, usagePartial: 0 } },
+      tasks: { [taskId]: { day: dayKey, runs: 2, requests: 4, input: 12_000, output: 3_000, cacheRead: 50_000, cacheWrite: 5_000, usd: 0.42, unpriced: 0, usageMissing: 0, usagePartial: 0 } },
+    }));
+    const vComplete = r.lead().view();
+    assert.equal(vComplete.spend.usageStatus, 'complete');
+    assert.equal(vComplete.spend.tokens, 70_000);
+    assert.deepEqual([vComplete.spend.input, vComplete.spend.output, vComplete.spend.cacheRead, vComplete.spend.cacheWrite], [12_000, 3_000, 50_000, 5_000]);
+    assert.equal(vComplete.spend.tokenSaid, '今日 Token：7 万');
+    assert.equal(vComplete.spend.tokenDetail, '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000');
+    const tComplete = vComplete.board.tasks.find(item => item.id === taskId);
+    assert.equal(tComplete.cost, '$0.42');
+    assert.equal(tComplete.usage.status, 'complete');
+    assert.equal(tComplete.usage.text, '7 万 token');
+    assert.equal(tComplete.usage.detail, '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000');
+
+    // Seed missing usage for today & task
+    writeFileSync(join(r.directory, 'lead', 'spend.json'), JSON.stringify({
+      days: { [dayKey]: { runs: 1, requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 1, usageMissing: 1, usagePartial: 0 } },
+      tasks: { [taskId]: { day: dayKey, runs: 1, requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 1, usageMissing: 1, usagePartial: 0 } },
+    }));
+    const vMissing = r.lead().view();
+    assert.equal(vMissing.spend.usageStatus, 'missing');
+    assert.equal(vMissing.spend.tokens, null);
+    assert.equal(vMissing.spend.said, '今天用量未知（1 次），金额未知');
+    assert.equal(vMissing.spend.tokenSaid, '今日 Token：用量未知（1 次）');
+    assert.equal(vMissing.spend.tokenDetail, '上游未返回 token 用量');
+    const tMissing = vMissing.board.tasks.find(item => item.id === taskId);
+    assert.equal(tMissing.usage.status, 'missing');
+    assert.equal(tMissing.usage.total, null);
+    assert.equal(tMissing.usage.text, '用量未知');
+
+    // Seed partial usage for today & task
+    writeFileSync(join(r.directory, 'lead', 'spend.json'), JSON.stringify({
+      days: { [dayKey]: { runs: 2, requests: 3, input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.01, unpriced: 1, usageMissing: 1, usagePartial: 0 } },
+      tasks: { [taskId]: { day: dayKey, runs: 2, requests: 3, input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.01, unpriced: 1, usageMissing: 1, usagePartial: 0 } },
+    }));
+    const vPartial = r.lead().view();
+    assert.equal(vPartial.spend.usageStatus, 'partial');
+    assert.equal(vPartial.spend.tokens, 1200);
+    assert.equal(vPartial.spend.tokenSaid, '今日 Token：已记录 1200 token（1 次缺失）');
+    assert.match(vPartial.spend.said, /1 次缺失/);
+    assert.equal(vPartial.board.tasks.find(item => item.id === taskId).usage.status, 'partial');
+  } finally { await r.close(); }
 });

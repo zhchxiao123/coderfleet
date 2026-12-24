@@ -1886,6 +1886,14 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 /* What 领航 said with a budget card (the class name predates the card). */
 .lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .lead-spend-said { margin: 0 0 10px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
+.lead-spend-tokens { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--soft-r-row); background: var(--soft-block); }
+.lead-spend-tokens.warn { background: var(--ember-soft); }
+.lead-spend-tokens-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lead-spend-tokens-head strong { font-size: 13px; color: var(--text); font-weight: 600; }
+.lead-spend-tokens.warn .lead-spend-tokens-head strong { color: var(--ember); }
+.lead-spend-breakdown { margin: 4px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.lead-spend-trends-bar { display: inline-flex; gap: 4px; margin: 0 0 12px; padding: 3px; border-radius: 999px; background: var(--soft-block); }
+.lead-spend-trends-body { min-height: 120px; }
 /* One of a few to pick (a tool's tier, 网址 / 本地命令): pills in one track; the picked one is raised and heavier, and says so to a screen reader (aria-pressed). */
 .lead-pill { border: 0; background: none; font-size: 12.5px; padding: 4px 12px; border-radius: 999px; color: var(--text-2); white-space: nowrap; }
 .lead-pill:hover { color: var(--text); }
@@ -2266,6 +2274,8 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-host .lb-reply { display:flex; align-items:flex-end; gap:8px; padding:12px 15px; margin: auto 0 0; }
 .lb-host .lb-reply textarea { flex:1; min-width:0; max-height:150px; field-sizing:content; resize:none; }
 .lb-detail .lb-usage { font-size:13px; color:var(--text-2); }
+.lb-detail .lb-usage-detail { margin-top:4px; font-size:12px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.lb-detail .lb-usage-detail.warn { color:var(--ember); }
 .lb-signal { display:grid; place-items:center; align-self:flex-start; margin-top:5px; width:10px; height:10px; border:1px dashed var(--text-3); border-radius:50%; flex:none; }
 .lb-signal.run { border:2px solid var(--accent-soft); border-top-color:var(--accent); border-left-color:var(--accent); }
 .lb-signal.wait { border:none; background:var(--ember); }
@@ -2849,6 +2859,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .rui-readout-cat { font-weight: 640; color: var(--text); padding: 1px 7px; border-radius: 999px; background: var(--fill); font-variant-numeric: tabular-nums; }
 .rui-readout-item { display: inline-flex; align-items: center; gap: 5px; }
 .rui-readout-val { color: var(--text); font-variant-numeric: tabular-nums; }
+.rui-readout-val.unknown { color: var(--ember); }
 .rui-chart-legend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rui-legend-btn, .rui-legend-static { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); }
 .rui-legend-btn { border: 0; background: var(--fill); padding: 2px 8px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 550; }
@@ -2863,6 +2874,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .rui-chart-svg { width: 100%; height: auto; display: block; }
 .rui-svg-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
 .rui-svg-guide { stroke: var(--accent); stroke-opacity: 0.35; stroke-width: 1.2; stroke-dasharray: 2 3; }
+.rui-svg-gap { stroke: var(--ember); stroke-opacity: 0.45; stroke-width: 1.2; stroke-dasharray: 3 3; }
 .rui-svg-axis { fill: var(--text-3); font-size: 10.5px; font-family: inherit; }
 .rui-svg-hit { cursor: pointer; }
 .rui-stack-track { display: flex; height: 10px; border-radius: 999px; background: var(--fill); overflow: hidden; gap: 1px; }

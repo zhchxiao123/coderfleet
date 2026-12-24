@@ -59,6 +59,7 @@ class FakeBackend {
   String _now() => DateTime.fromMillisecondsSinceEpoch(currentTime().millisecondsSinceEpoch, isUtc: true).toIso8601String();
   String Function(Map<String, dynamic>)? boardAction;
   Map<String, dynamic>? Function(Map<String, dynamic>)? boardExtra;
+  Map<String, dynamic> Function(Map<String, dynamic>)? leadUiLive;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
@@ -837,6 +838,16 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         lead!['chosen'] = name;
         _touch();
         return _json(lead!);
+      case ('POST', ['lead', 'ui', 'live']) when lead != null:
+        final reply = leadUiLive?.call(body) ?? {
+          'id': 'live-${body['source'] ?? 'spend_trends'}',
+          'type': 'live',
+          'source': body['source'] ?? 'spend_trends',
+          'title': '近期 Token 与花费趋势',
+          'resolvedAt': _now(),
+          'blocks': <Map<String, dynamic>>[],
+        };
+        return _json(reply);
       // 停止 for a run the view named: the one on the user's words (`run`), or one going on for an event (`going`). It ends;
       // an event's hands its conversation to the user.
       case ('POST', ['lead', 'stop']) when lead != null:

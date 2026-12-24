@@ -855,6 +855,7 @@ class LeadTask {
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
         budget = data['budget'] is int ? data['budget'] as int : 0, rounds = data['rounds'] is int ? data['rounds'] as int : 0,
         spent = data['spent'] == true, cost = _text(data['cost']),
+        usage = _leadUsage(data['usage']),
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
   /// [status]: the list's group (wait 等你, held 停着, run 正在做, suggested, later, done); [phase]: where an active task stands
   /// (ask, accept 待验收, work, check 领航在核对, held), [stands] in words, and [guide] whose move it is, in a sentence.
@@ -889,6 +890,8 @@ class LeadTask {
   final int budget, rounds;
   final bool spent;
   final String cost;
+  /// Cumulative token usage for this task's runs of 领航's model, preserving unknown/partial status (null from older backends or when no runs happened).
+  final LeadUsageSummary? usage;
   bool get awaitingAcceptance => phase == 'accept';
   String get label => stands.isNotEmpty ? stands : const {
     'wait':'等你','held':'停着','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
@@ -973,6 +976,61 @@ class TaskCommitPrompt {
 
 Map<String, dynamic>? _richUi(Object? raw) => raw is Map && _map(raw)['blocks'] is List ? _map(raw) : null;
 
+int? _nullableInt(Object? raw) => raw is num ? raw.toInt() : null;
+
+typedef LeadUsageSummary = ({
+  String status,
+  int? total,
+  int? input,
+  int? output,
+  int? cacheRead,
+  int? cacheWrite,
+  int runs,
+  int requests,
+  int missingRuns,
+  int partialRuns,
+  String text,
+  String detail,
+});
+
+typedef LeadSpend = ({
+  double cap,
+  String said,
+  String note,
+  String tokenSaid,
+  String tokenDetail,
+  String usageStatus,
+  int? tokens,
+  int? input,
+  int? output,
+  int? cacheRead,
+  int? cacheWrite,
+  int runs,
+  int usageMissing,
+  int usagePartial,
+});
+
+LeadUsageSummary? _leadUsage(Object? raw) {
+  if (raw is! Map) return null;
+  final map = _map(raw);
+  final status = _text(map['status']);
+  if (status.isEmpty) return null;
+  return (
+    status: status,
+    total: _nullableInt(map['total']),
+    input: _nullableInt(map['input']),
+    output: _nullableInt(map['output']),
+    cacheRead: _nullableInt(map['cacheRead']),
+    cacheWrite: _nullableInt(map['cacheWrite']),
+    runs: _nullableInt(map['runs']) ?? 0,
+    requests: _nullableInt(map['requests']) ?? 0,
+    missingRuns: _nullableInt(map['missingRuns']) ?? 0,
+    partialRuns: _nullableInt(map['partialRuns']) ?? 0,
+    text: _text(map['text']),
+    detail: _text(map['detail']),
+  );
+}
+
 typedef LeadRequest = ({LeadItem? owner, String id, String phase, String run, String liveRun, String channel, String draft, Map<String, dynamic>? draftUi, String step});
 
 /// 领航's state as GET lead and GET lead/changes return it.
@@ -993,7 +1051,22 @@ class LeadView {
         busyEnter: json['busyEnter'] is String ? json['busyEnter'] as String : '',
         thinkingLevels: _maps(json['thinkingLevels']).map((item) => (id: _text(item['id']), label: _text(item['label']))).where((item) => item.id.isNotEmpty).toList(),
         spend: switch (json['spend']) {
-          final Map<dynamic, dynamic> spend => (cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0, said: _text(spend['said']), note: _text(spend['note'])),
+          final Map<dynamic, dynamic> spend => (
+            cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0,
+            said: _text(spend['said']),
+            note: _text(spend['note']),
+            tokenSaid: _text(spend['tokenSaid']),
+            tokenDetail: _text(spend['tokenDetail']),
+            usageStatus: _text(spend['usageStatus']),
+            tokens: _nullableInt(spend['tokens']),
+            input: _nullableInt(spend['input']),
+            output: _nullableInt(spend['output']),
+            cacheRead: _nullableInt(spend['cacheRead']),
+            cacheWrite: _nullableInt(spend['cacheWrite']),
+            runs: _nullableInt(spend['runs']) ?? 0,
+            usageMissing: _nullableInt(spend['usageMissing']) ?? 0,
+            usagePartial: _nullableInt(spend['usagePartial']) ?? 0,
+          ),
           _ => null,
         },
         patrol: json['patrol'] is bool ? json['patrol'] as bool : null, briefAt: json['briefAt'] is String ? json['briefAt'] as String : null,
@@ -1039,8 +1112,9 @@ class LeadView {
   final String busyEnter;
   final List<({String id, String label})> thinkingLevels;
   /// What its model cost today, in the backend's words ([said]; [note]: what to know about the cap just now, '' when nothing),
-  /// and the daily cap in USD (0: none; [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.
-  final ({double cap, String said, String note})? spend;
+  /// plus today's token total/breakdown ([tokenSaid], [tokenDetail], [usageStatus]) and the daily cap in USD (0: none;
+  /// [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.
+  final LeadSpend? spend;
   /// What it does unasked: 巡查 (it looks over the tasks every few minutes) on or off, and 简报时间 (`HH:MM` on the workspace's clock,
   /// '' = no daily brief). Both null from a backend too old to have them: nothing to set.
   final bool? patrol;

@@ -610,6 +610,7 @@
     const finished = steps.filter(s=>s.state==='done').length;
     const meta = [steps.length ? '第 '+Math.min(finished+1,steps.length)+' / '+steps.length+' 步' : '',
       active || done ? '推进了 '+t.rounds+' 轮' : '', t.cost ? '花费 '+t.cost : '',
+      t.usage?.text ? (t.usage.text.startsWith('用量') ? t.usage.text : '用量 '+t.usage.text) : '',
       workers.length ? workers.length+' 个对话' : active || done ? '领航自己做的' : ''].filter(Boolean).join(' · ');
     const history = () => {
       const occurrences = new Map();
@@ -696,9 +697,12 @@
         active ? h('div.lb-dock',h('div.lb-quick.lb-reply',reply,send)) : null,
       ];
     }
+    const usageDetail = t.usage?.detail
+      ? h('div.lb-usage-detail' + (t.usage.status === 'missing' || t.usage.status === 'partial' ? '.warn' : ''), t.usage.detail)
+      : null;
     const content = section==='进展' ? progress() : section==='交付与验收' ? evidence()
       : section==='执行对话' ? h('div.lb-items',[...t.workers].sort((a,b)=>Number(a.previous)-Number(b.previous)).map(w=>worker(t,w,act)))
-      : [h('div.lb-usage',meta),!t.waitOnly && (active || later) ? h('div.pn-meta',budgetEdit(t,act)) : null,followUp(t,act)];
+      : [h('div.lb-usage',meta),usageDetail,!t.waitOnly && (active || later) ? h('div.pn-meta',budgetEdit(t,act)) : null,followUp(t,act)];
     return h('section.lb-detail.pn-detail',
       row(h('button.lb-back',{'aria-label':'返回任务列表',on:{click:()=>CF.app.go({name:'lead',section:'任务',channel})}},'‹ 返回任务列表'),h('span.lb-location',c?'# '+c.name:'未分类'),h('div.spacer'),
         (() => { const b = iconButton('pin',t.pinned?'取消置顶':'置顶',e=>CF.busy(e.currentTarget,()=>act('pin'))); b.setAttribute('aria-pressed', String(Boolean(t.pinned))); return b; })(),

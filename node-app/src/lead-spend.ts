@@ -13,19 +13,49 @@ export const SPEND_DAYS = 60;
 /** The most the daily cap may be set to, in USD. */
 export const SPEND_CAP_MAX = 10_000;
 
-/** Runs added up. `usd` is what the priced ones cost; `unpriced` counts those whose cost is not known (their tokens are in). */
-export interface Tally { runs: number; requests: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number; unpriced: number }
+/** Runs added up. `usd` is what the priced ones cost; `unpriced` counts those whose cost is not known (their tokens are in); `usageMissing`/`usagePartial` count runs with missing or incomplete token reporting. */
+export interface Tally { runs: number; requests: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number; unpriced: number; usageMissing: number; usagePartial: number }
 /** A day's runs; `told`: the user was told that day that the cap was reached. */
 interface Day extends Tally { told?: true }
 /** A task's runs, all of them; `day`: the day of the last one (it is dropped with that day). */
 interface TaskTally extends Tally { day: string }
 interface Data { days: Record<string, Day>; tasks: Record<string, TaskTally> }
 
-const empty = (): Tally => ({ runs: 0, requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 0 });
+export type UsageInput = Pick<Usage, 'requests' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cost'> &
+  Partial<Pick<Usage, 'completeness' | 'missingRequests' | 'partialRequests'>>;
+
+/** Aggregate token reporting completeness: 'none' (no runs), 'complete', 'partial' (some runs missing/incomplete), or 'missing' (unknown — never 0). */
+export type TallyUsageStatus = 'none' | 'complete' | 'partial' | 'missing';
+
+/** Authoritative token summary shared by GET /v1/lead (`spend`, `board.tasks[].usage`) and Rich UI `spend_trends`. */
+export interface UsageSummary {
+  readonly status: TallyUsageStatus;
+  /** Total reported tokens; null when status is 'missing' so unknown usage is never disguised as 0. */
+  readonly total: number | null;
+  readonly input: number | null;
+  readonly output: number | null;
+  readonly cacheRead: number | null;
+  readonly cacheWrite: number | null;
+  readonly runs: number;
+  readonly requests: number;
+  readonly missingRuns: number;
+  readonly partialRuns: number;
+  /** Short authoritative summary (e.g. '1.2 万 token', '已记录 1.2 万 token（1 次缺失）', '用量未知', or '' when none). */
+  readonly text: string;
+  /** Authoritative input/output/cache breakdown line (or missing-usage note, or '' when none). */
+  readonly detail: string;
+}
+
+const empty = (): Tally => ({ runs: 0, requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 0, usageMissing: 0, usagePartial: 0 });
 const count = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 const tally = (value: unknown): Tally => {
   const raw = record(value);
-  return { runs: count(raw.runs), requests: count(raw.requests), input: count(raw.input), output: count(raw.output), cacheRead: count(raw.cacheRead), cacheWrite: count(raw.cacheWrite), usd: count(raw.usd), unpriced: count(raw.unpriced) };
+  return {
+    runs: count(raw.runs), requests: count(raw.requests),
+    input: count(raw.input), output: count(raw.output), cacheRead: count(raw.cacheRead), cacheWrite: count(raw.cacheWrite),
+    usd: count(raw.usd), unpriced: count(raw.unpriced),
+    usageMissing: count(raw.usageMissing), usagePartial: count(raw.usagePartial),
+  };
 };
 const DAY = /^\d{4}-\d\d-\d\d$/;
 
@@ -37,6 +67,74 @@ export function localDay(at: Date, zone: string): string {
 
 /** Every token a tally counts, whatever kind. */
 export const tokens = (of: Pick<Tally, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>): number => of.input + of.output + of.cacheRead + of.cacheWrite;
+
+/** Sums multiple tallies (e.g. a multi-day window) into one aggregate tally. */
+export function sumTallies(items: readonly Tally[]): Tally {
+  const out = empty();
+  for (const item of items) {
+    out.runs += item.runs; out.requests += item.requests;
+    out.input += item.input; out.output += item.output; out.cacheRead += item.cacheRead; out.cacheWrite += item.cacheWrite;
+    out.usd += item.usd; out.unpriced += item.unpriced;
+    out.usageMissing += item.usageMissing; out.usagePartial += item.usagePartial;
+  }
+  return out;
+}
+
+/** Completeness status of a tally; runs with zero recorded tokens are always tagged 'missing', never 'complete'. */
+export function usageStatusOf(sum: Pick<Tally, 'runs' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'usageMissing' | 'usagePartial'>): TallyUsageStatus {
+  if (sum.runs <= 0) return 'none';
+  if (tokens(sum) <= 0) return 'missing';
+  return sum.usageMissing > 0 || sum.usagePartial > 0 ? 'partial' : 'complete';
+}
+
+/** Human-readable count of missing/partial runs ('' when all runs were complete). */
+export function usageGapText(sum: Pick<Tally, 'usageMissing' | 'usagePartial'>): string {
+  const parts: string[] = [];
+  if (sum.usageMissing > 0) parts.push(`${sum.usageMissing} 次缺失`);
+  if (sum.usagePartial > 0) parts.push(`${sum.usagePartial} 次不完整`);
+  return parts.join('、');
+}
+
+/** Input / output / cache breakdown line shared by desktop, mobile, and Rich UI. */
+export function tokenBreakdownText(sum: Pick<Tally, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>): string {
+  const cache = sum.cacheRead + sum.cacheWrite;
+  const cachePart = cache > 0
+    ? `缓存读 ${tokenText(sum.cacheRead)} · 缓存写 ${tokenText(sum.cacheWrite)}`
+    : '缓存 0';
+  return `输入 ${tokenText(sum.input)} · 输出 ${tokenText(sum.output)} · ${cachePart}`;
+}
+
+/** Builds the canonical token summary for a day, window, or task. */
+export function usageSummary(sum: Tally): UsageSummary {
+  const status = usageStatusOf(sum);
+  if (status === 'none') {
+    return { status, total: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, runs: 0, requests: 0, missingRuns: 0, partialRuns: 0, text: '', detail: '' };
+  }
+  if (status === 'missing') {
+    const missingRuns = sum.usageMissing > 0 ? sum.usageMissing : sum.runs;
+    return {
+      status, total: null, input: null, output: null, cacheRead: null, cacheWrite: null,
+      runs: sum.runs, requests: sum.requests, missingRuns, partialRuns: sum.usagePartial,
+      text: '用量未知', detail: '上游未返回 token 用量',
+    };
+  }
+  const total = tokens(sum);
+  if (status === 'partial') {
+    const gap = usageGapText(sum);
+    return {
+      status, total, input: sum.input, output: sum.output, cacheRead: sum.cacheRead, cacheWrite: sum.cacheWrite,
+      runs: sum.runs, requests: sum.requests, missingRuns: sum.usageMissing, partialRuns: sum.usagePartial,
+      text: `已记录 ${tokenText(total)} token（${gap}）`,
+      detail: `${tokenBreakdownText(sum)}（部分上报缺失）`,
+    };
+  }
+  return {
+    status, total, input: sum.input, output: sum.output, cacheRead: sum.cacheRead, cacheWrite: sum.cacheWrite,
+    runs: sum.runs, requests: sum.requests, missingRuns: 0, partialRuns: 0,
+    text: `${tokenText(total)} token`,
+    detail: tokenBreakdownText(sum),
+  };
+}
 
 /** An amount as both Apps show it: `$0.42`, and below a cent what is left of it (`$0.0031`), never a rounded-away `$0.00`. */
 export function usdText(amount: number): string {
@@ -108,11 +206,14 @@ export class LeadSpend {
   private today(at: Date): string { return localDay(at, this.zone()); }
 
   /** Adds a run that just ended (`at`) to its day, and to its task when it was for one. */
-  public add(usage: Usage, taskId = '', at = new Date()): void {
+  public add(usage: UsageInput, taskId = '', at = new Date()): void {
     const day = this.today(at);
+    const runStatus = usage.completeness ?? (tokens(usage) <= 0 ? 'missing' : 'complete');
     const into = (sum: Tally): void => {
       sum.runs += 1; sum.requests += usage.requests;
       sum.input += usage.input; sum.output += usage.output; sum.cacheRead += usage.cacheRead; sum.cacheWrite += usage.cacheWrite;
+      if (runStatus === 'missing') sum.usageMissing += 1;
+      else if (runStatus === 'partial') sum.usagePartial += 1;
       if (usage.cost === null) sum.unpriced += 1; else sum.usd += usage.cost;
     };
     this.update(data => {

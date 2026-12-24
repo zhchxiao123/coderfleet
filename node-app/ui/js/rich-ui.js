@@ -363,7 +363,8 @@
       // SVG geometry
       const W = 560, H = 176, padL = 44, padR = 16, padT = 14, padB = 28;
       const plotW = W - padL - padR, plotH = H - padT - padB;
-      const peak = Math.max(Number(block.max) || 0, ...visible.flatMap(v => v.s.values || []), 1e-6);
+      const isValidNum = val => typeof val === 'number' && Number.isFinite(val);
+      const peak = Math.max(Number(block.max) || 0, ...visible.flatMap(v => (v.s.values || []).filter(isValidNum)), 1e-6);
       const xOf = i => categories.length <= 1 ? padL + plotW / 2 : padL + (plotW * i) / (categories.length - 1);
       const yOf = val => padT + plotH - (Math.max(0, Number(val) || 0) / peak) * plotH;
 
@@ -377,25 +378,54 @@
         svgChildren.push(lbl);
       }
 
+      // Dashed vertical gap indicators for dates where all visible series are unknown (`null`)
+      categories.forEach((_, i) => {
+        if (visible.length && visible.every(({ s }) => !isValidNum(s.values?.[i]))) {
+          const gx = xOf(i);
+          svgChildren.push(svgEl('line', { x1: gx.toFixed(1), y1: padT, x2: gx.toFixed(1), y2: padT + plotH, class: 'rui-svg-gap', 'data-chart-gap': String(i) }));
+        }
+      });
+
       // Active vertical guide
       const ax = xOf(chartState.activeIdx);
       svgChildren.push(svgEl('line', { x1: ax.toFixed(1), y1: padT, x2: ax.toFixed(1), y2: padT + plotH, class: 'rui-svg-guide' }));
 
-      // Lines + area fills + points
+      // Lines + area fills + points (splitting cleanly at `null` gaps so unknown points never plot as 0)
       for (const { s, tone } of visible) {
         const color = SERIES_COLORS[tone] || SERIES_COLORS.info;
-        const pts = (s.values || []).map((val, i) => [xOf(i), yOf(val)]);
-        const lineD = pts.map(([x, y], i) => (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1)).join(' ');
-        const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
-        svgChildren.push(svgEl('path', { d: areaD, fill: color, 'fill-opacity': '0.09', stroke: 'none' }));
-        svgChildren.push(svgEl('path', { d: lineD, fill: 'none', stroke: color, 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-        pts.forEach(([x, y], i) => {
-          const active = i === chartState.activeIdx;
-          svgChildren.push(svgEl('circle', {
-            cx: x.toFixed(1), cy: y.toFixed(1), r: active ? '4.5' : '2.8',
-            fill: active ? color : 'var(--soft-raised, #fff)', stroke: color, 'stroke-width': active ? '2' : '1.6',
-          }));
+        const segments = [];
+        let current = [];
+        (s.values || []).forEach((val, i) => {
+          if (isValidNum(val)) {
+            current.push({ i, x: xOf(i), y: yOf(val) });
+          } else if (current.length) {
+            segments.push(current);
+            current = [];
+          }
         });
+        if (current.length) segments.push(current);
+
+        const lineParts = [];
+        const areaParts = [];
+        for (const seg of segments) {
+          if (seg.length >= 2) {
+            const d = seg.map((pt, idx) => (idx === 0 ? 'M' : 'L') + pt.x.toFixed(1) + ',' + pt.y.toFixed(1)).join(' ');
+            lineParts.push(d);
+            areaParts.push(`${d} L${seg[seg.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${seg[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`);
+          }
+        }
+        if (areaParts.length) svgChildren.push(svgEl('path', { d: areaParts.join(' '), fill: color, 'fill-opacity': '0.09', stroke: 'none' }));
+        if (lineParts.length) svgChildren.push(svgEl('path', { d: lineParts.join(' '), fill: 'none', stroke: color, 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        for (const seg of segments) {
+          for (const pt of seg) {
+            const active = pt.i === chartState.activeIdx;
+            svgChildren.push(svgEl('circle', {
+              cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: active ? '4.5' : '2.8',
+              fill: active ? color : 'var(--soft-raised, #fff)', stroke: color, 'stroke-width': active ? '2' : '1.6',
+              'data-point-idx': String(pt.i),
+            }));
+          }
+        }
       }
 
       // X axis labels (thin out when > 10 points)
@@ -427,11 +457,14 @@
       const catLabel = categories[chartState.activeIdx] ?? '';
       readout.replaceChildren(
         h('span.rui-readout-cat', catLabel),
-        ...visible.map(({ s, tone }) =>
-          h('span.rui-readout-item',
+        ...visible.map(({ s, tone }) => {
+          const rawVal = s.values?.[chartState.activeIdx];
+          const unknown = !isValidNum(rawVal);
+          return h('span.rui-readout-item',
             h('i', { className: 'rui-legend-dot tone-' + tone }),
             h('span.rui-readout-name', s.name),
-            h('strong.rui-readout-val', formatChartNum(s.values?.[chartState.activeIdx] ?? 0, block.unit)))));
+            h('strong.rui-readout-val' + (unknown ? '.unknown' : ''), unknown ? '未知' : formatChartNum(rawVal, block.unit)));
+        }));
     };
 
     draw();

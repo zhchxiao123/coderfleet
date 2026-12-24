@@ -895,17 +895,17 @@ class _RichUiPanelState extends State<RichUiPanel> {
         ? stored.activeIdx
         : categories.length - 1;
 
-    final parsedSeries = <({int idx, String name, Color color, List<double> values})>[];
+    final parsedSeries = <({int idx, String name, Color color, List<double?> values})>[];
     var peak = (block['max'] is num ? (block['max'] as num).toDouble() : 0.0);
     for (var i = 0; i < series.length; i++) {
       final s = series[i];
       final tone = _str(s['tone']).isNotEmpty ? _str(s['tone']) : _fallbackTones[i % _fallbackTones.length];
       final vals = s['values'] is List
-          ? [for (final v in s['values'] as List) v is num ? v.toDouble() : 0.0]
-          : <double>[];
+          ? [for (final v in s['values'] as List) v is num ? v.toDouble() : null]
+          : <double?>[];
       if (!hidden.contains(i)) {
         for (final v in vals) {
-          if (v > peak) peak = v;
+          if (v != null && v > peak) peak = v;
         }
       }
       parsedSeries.add((idx: i, name: _str(s['name']), color: _barColor(tone, palette, soft), values: vals));
@@ -945,10 +945,13 @@ class _RichUiPanelState extends State<RichUiPanel> {
                           Container(width: 7, height: 7, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
                           const SizedBox(width: 4),
                           Text('${s.name} ', style: TextStyle(fontSize: 11.5, color: palette.text2)),
-                          Text(
-                            _formatChartNum(activeIdx < s.values.length ? s.values[activeIdx] : 0, unit),
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: palette.text),
-                          ),
+                          Builder(builder: (_) {
+                            final rawVal = activeIdx < s.values.length ? s.values[activeIdx] : null;
+                            return Text(
+                              rawVal == null ? '未知' : _formatChartNum(rawVal, unit),
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: rawVal == null ? palette.amber : palette.text),
+                            );
+                          }),
                         ]),
                     ],
                   ),
@@ -1020,6 +1023,7 @@ class _RichUiPanelState extends State<RichUiPanel> {
                         gridColor: palette.line,
                         axisColor: palette.text3,
                         guideColor: palette.accent,
+                        gapColor: palette.amber,
                         surfaceColor: soft.raised,
                         formatVal: (v) => _formatChartNum(v, unit),
                       ),
@@ -2491,17 +2495,19 @@ class _LineChartPainter extends CustomPainter {
     required this.gridColor,
     required this.axisColor,
     required this.guideColor,
+    required this.gapColor,
     required this.surfaceColor,
     required this.formatVal,
   });
 
   final List<String> categories;
-  final List<({int idx, String name, Color color, List<double> values})> series;
+  final List<({int idx, String name, Color color, List<double?> values})> series;
   final double peak;
   final int activeIdx;
   final Color gridColor;
   final Color axisColor;
   final Color guideColor;
+  final Color gapColor;
   final Color surfaceColor;
   final String Function(num) formatVal;
 
@@ -2534,6 +2540,21 @@ class _LineChartPainter extends CustomPainter {
       tp.paint(canvas, Offset(padL - tp.width - 6, y - tp.height / 2));
     }
 
+    // Dashed vertical gap markers for dates where all visible series are unknown (`null`)
+    if (series.isNotEmpty) {
+      final gapPaint = Paint()
+        ..color = gapColor.withValues(alpha: 0.45)
+        ..strokeWidth = 1.2;
+      for (var i = 0; i < count; i++) {
+        final allNull = series.every((s) => i >= s.values.length || s.values[i] == null);
+        if (!allNull) continue;
+        final gx = xAt(i);
+        for (var y = padT; y < padT + plotH; y += 6) {
+          canvas.drawLine(Offset(gx, y), Offset(gx, math.min(y + 3, padT + plotH)), gapPaint);
+        }
+      }
+    }
+
     // Active vertical guide line
     final guideX = xAt(activeIdx.clamp(0, math.max(0, count - 1)));
     canvas.drawLine(
@@ -2544,53 +2565,57 @@ class _LineChartPainter extends CustomPainter {
         ..strokeWidth = 1.2,
     );
 
-    // Draw series fills and strokes
+    // Draw series fills and strokes (splitting cleanly across `null` gaps so unknown points never plot as 0)
     for (final s in series) {
       if (s.values.isEmpty) continue;
-      final linePath = Path();
-      final fillPath = Path();
+      final segments = <List<({int idx, Offset pt})>>[];
+      var current = <({int idx, Offset pt})>[];
       for (var i = 0; i < count; i++) {
-        final v = i < s.values.length ? s.values[i] : 0.0;
-        final x = xAt(i);
-        final y = yAt(v);
-        if (i == 0) {
-          linePath.moveTo(x, y);
-          fillPath.moveTo(x, padT + plotH);
-          fillPath.lineTo(x, y);
-        } else {
-          linePath.lineTo(x, y);
-          fillPath.lineTo(x, y);
+        final v = i < s.values.length ? s.values[i] : null;
+        if (v != null) {
+          current.add((idx: i, pt: Offset(xAt(i), yAt(v))));
+        } else if (current.isNotEmpty) {
+          segments.add(current);
+          current = <({int idx, Offset pt})>[];
         }
       }
-      fillPath.lineTo(xAt(count - 1), padT + plotH);
-      fillPath.close();
+      if (current.isNotEmpty) segments.add(current);
 
-      canvas.drawPath(
-        fillPath,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [s.color.withValues(alpha: 0.16), s.color.withValues(alpha: 0.0)],
-          ).createShader(Rect.fromLTWH(padL, padT, plotW, plotH)),
-      );
-      canvas.drawPath(
-        linePath,
-        Paint()
-          ..color = s.color
-          ..strokeWidth = 2.1
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+      final fillPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [s.color.withValues(alpha: 0.16), s.color.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromLTWH(padL, padT, plotW, plotH));
+      final strokePaint = Paint()
+        ..color = s.color
+        ..strokeWidth = 2.1
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
 
-      for (var i = 0; i < count; i++) {
-        final v = i < s.values.length ? s.values[i] : 0.0;
-        final isActive = i == activeIdx;
-        final pt = Offset(xAt(i), yAt(v));
-        if (isActive || count <= 10) {
-          canvas.drawCircle(pt, isActive ? 4.5 : 2.6, Paint()..color = surfaceColor);
-          canvas.drawCircle(pt, isActive ? 3.2 : 2.0, Paint()..color = s.color);
+      for (final seg in segments) {
+        if (seg.length >= 2) {
+          final linePath = Path()..moveTo(seg.first.pt.dx, seg.first.pt.dy);
+          final fillPath = Path()
+            ..moveTo(seg.first.pt.dx, padT + plotH)
+            ..lineTo(seg.first.pt.dx, seg.first.pt.dy);
+          for (var j = 1; j < seg.length; j++) {
+            linePath.lineTo(seg[j].pt.dx, seg[j].pt.dy);
+            fillPath.lineTo(seg[j].pt.dx, seg[j].pt.dy);
+          }
+          fillPath
+            ..lineTo(seg.last.pt.dx, padT + plotH)
+            ..close();
+          canvas.drawPath(fillPath, fillPaint);
+          canvas.drawPath(linePath, strokePaint);
+        }
+        for (final item in seg) {
+          final isActive = item.idx == activeIdx;
+          if (isActive || count <= 10 || seg.length == 1) {
+            canvas.drawCircle(item.pt, isActive ? 4.5 : 2.6, Paint()..color = surfaceColor);
+            canvas.drawCircle(item.pt, isActive ? 3.2 : 2.0, Paint()..color = s.color);
+          }
         }
       }
     }

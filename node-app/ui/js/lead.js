@@ -2169,13 +2169,57 @@
    * place when the cap is reached or cannot hold this model: the backend's words, as on the phone) and the cap. null for a
    * backend from before it. It opens the sheet the cap is set in, which says both.
    */
-  const spendItem = state => state.spend ? { label: (state.spend.note || state.spend.said) + ' · ' + (state.spend.cap ? '每天上限 $' + state.spend.cap : '不设上限'),
-    run: () => spendSheet(state.spend) } : null;
+  const spendItem = state => state.spend ? {
+    label: (state.spend.note || state.spend.said) + ' · ' + (state.spend.cap ? '每天上限 $' + state.spend.cap : '不设上限'),
+    ...(state.spend.tokenSaid ? { hint: state.spend.tokenSaid } : {}),
+    run: () => spendSheet(state.spend),
+  } : null;
+
+  /** Opens the live Rich UI `spend_trends` view (7d / 30d) without spending an extra model turn. */
+  function spendTrendsSheet(initialDays = 7) {
+    let days = initialDays;
+    const host = h('div.lead-spend-trends-body', h('p.lead-spend-said', '正在加载近期 Token 与花费趋势…'));
+    let token = 0;
+    const load = async nextDays => {
+      days = nextDays;
+      const req = ++token;
+      bar.replaceChildren(...[7, 30].map(n => h('button.lead-pill' + (days === n ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(days === n),
+        on: { click: () => { if (days !== n) void load(n); } },
+      }, '近 ' + n + ' 天')));
+      host.replaceChildren(h('p.lead-spend-said', '正在加载近 ' + days + ' 天趋势…'));
+      try {
+        const live = await CF.api('POST', 'lead/ui/live', { source: 'spend_trends', days });
+        if (req !== token) return;
+        if (CF.richUi) {
+          host.replaceChildren(CF.richUi.render({ version: 1, blocks: [live] }, { ...uiCallbacks(), key: 'lead-spend-trends:' + days }));
+        } else {
+          host.replaceChildren(h('p.lead-spend-said', '当前视图不支持趋势渲染。'));
+        }
+      } catch (error) {
+        if (req !== token) return;
+        host.replaceChildren(h('p.lead-spend-said', '加载失败：' + (error?.message || String(error))));
+      }
+    };
+    const bar = h('div.lead-spend-trends-bar');
+    const sheet = CF.sheet({ title: '近期 Token 与花费趋势', subtitle: '仅统计领航自身模型消耗，不含执行账号额度。' }, () => [bar, host]);
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
+    void load(days);
+  }
+
   /** The cap in USD (empty or 0: none); the backend checks the number and says what is wrong with it. */
   function spendSheet(spend) {
     const cap = h('input', { type: 'number', min: '0', step: '0.5', placeholder: '不限', value: spend.cap ? String(spend.cap) : '', 'aria-label': '每天的花费上限（美元）' });
-    const sheet = CF.sheet({ title: '每天的花费上限', subtitle: '到了上限，领航只回你对它说的话，别的先放着，第二天接着办。填美元数，留空或 0 是不设上限。' },
-      () => [h('p.lead-spend-said', [spend.said, spend.note].filter(Boolean).join('；')), cap]);
+    const hasTokenInfo = Boolean(spend.tokenSaid || spend.tokenDetail);
+    const warnUsage = spend.usageStatus === 'missing' || spend.usageStatus === 'partial';
+    let sheet;
+    const tokenBox = hasTokenInfo ? h('div.lead-spend-tokens' + (warnUsage ? '.warn' : ''),
+      h('div.lead-spend-tokens-head',
+        h('strong', spend.tokenSaid || '今日 Token'),
+        CF.richUi ? h('button.btn.ghost.small', { type: 'button', on: { click: () => { sheet.close(); spendTrendsSheet(7); } } }, '查看近 7 天趋势') : null),
+      spend.tokenDetail ? h('p.lead-spend-breakdown', spend.tokenDetail) : null) : null;
+    sheet = CF.sheet({ title: '每天的花费上限', subtitle: '到了上限，领航只回你对它说的话，别的先放着，第二天接着办。填美元数，留空或 0 是不设上限。' },
+      () => [h('p.lead-spend-said', [spend.said, spend.note].filter(Boolean).join('；')), ...(tokenBox ? [tokenBox] : []), cap]);
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), h('button.btn.primary', { on: { click: event => CF.busy(event.currentTarget, async () => {
       try { accept(await CF.api('PUT', 'lead/model', { spendCap: Number(cap.value || 0) })); sheet.close(); render(true); } catch (error) { sheet.error(error); }
     }) } }, '保存'));

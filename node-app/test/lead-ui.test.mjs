@@ -2972,3 +2972,65 @@ test('memory opens from prior chat with no markdown, previews a sourced suggesti
   assert.match(pane().one('lm-entry').textContent,/摘要先给结论/);
   assert.match(pane().one('lm-kinds').textContent,/项目记忆 1/);
 });
+
+test('desktop spendItem and spendSheet display today token total/breakdown, unknown warning state, and open spend_trends Rich UI', async () => {
+  const { sheets, sent, CF, state } = rulesPage();
+  const complete = CF.lead.spendItem({
+    spend: {
+      cap: 5,
+      said: '今天花了 $0.42（3 次）',
+      tokenSaid: '今日 Token：7 万',
+      tokenDetail: '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000',
+      usageStatus: 'complete',
+      note: '',
+    },
+  });
+  assert.equal(complete.label, '今天花了 $0.42（3 次） · 每天上限 $5');
+  assert.equal(complete.hint, '今日 Token：7 万');
+
+  const missing = CF.lead.spendItem({
+    spend: {
+      cap: 0,
+      said: '今天用量未知（2 次），金额未知',
+      tokenSaid: '今日 Token：用量未知（2 次）',
+      tokenDetail: '上游未返回 token 用量',
+      usageStatus: 'missing',
+      note: '',
+    },
+  });
+  assert.equal(missing.hint, '今日 Token：用量未知（2 次）');
+
+  const made = CF.sheet;
+  CF.sheet = (head, build) => { const sheet = made(head, build); sheet.foot = () => {}; sheet.error = () => {}; return sheet; };
+  CF.richUi = { render: spec => h('div.mock-rui', spec.blocks[0].title || spec.blocks[0].source) };
+  CF.api = async (method, path, body) => {
+    sent.push([method, path, JSON.parse(JSON.stringify(body))]);
+    if (path === 'lead/ui/live') return { id: 'live-1', type: 'live', source: body.source, title: '近期 Token 与花费趋势（' + body.days + ' 天）', resolvedAt: '2026-12-23T12:00:00Z', blocks: [] };
+    return state;
+  };
+
+  missing.run();
+  const missSheet = sheets.at(-1);
+  const missBox = mount(h('div', missSheet.body)).one('lead-spend-tokens');
+  assert.ok(missBox && missBox.classList.contains('warn'));
+  assert.match(missBox.textContent, /今日 Token：用量未知（2 次）/);
+  assert.match(missBox.textContent, /上游未返回 token 用量/);
+
+  complete.run();
+  const okSheet = sheets.at(-1);
+  const okBox = mount(h('div', okSheet.body)).one('lead-spend-tokens');
+  assert.ok(okBox && !okBox.classList.contains('warn'));
+  assert.match(okBox.textContent, /今日 Token：7 万/);
+  assert.match(okBox.textContent, /输入 1\.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000/);
+
+  buttonOf(okBox, '查看近 7 天趋势').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/ui/live', { source: 'spend_trends', days: 7 }]);
+  const trendSheet = sheets.at(-1);
+  const trendNode = mount(h('div', trendSheet.body));
+  assert.equal(trendSheet.head.title, '近期 Token 与花费趋势');
+  assert.match(trendNode.textContent, /近期 Token 与花费趋势（7 天）/);
+  trendNode.all('lead-pill').find(node => node.textContent === '近 30 天').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/ui/live', { source: 'spend_trends', days: 30 }]);
+});

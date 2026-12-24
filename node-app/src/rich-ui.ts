@@ -59,7 +59,8 @@ export interface RichUiChartItem {
 export interface RichUiChartSeries {
   readonly name: string;
   readonly tone?: RichUiTone;
-  readonly values: readonly number[];
+  /** Non-negative values aligned with `categories`; `null` marks an unknown/missing point (rendered as a gap, never 0). */
+  readonly values: readonly (number | null)[];
 }
 
 export interface RichUiChartStackSegment {
@@ -263,7 +264,7 @@ export const LIVE_DEFAULT_TITLES: Readonly<Record<RichUiLiveSource, string>> = {
   project_tasks: '任务实况',
   branch_changes: '开放分支变更审查',
   schedules_status: '定时任务实况',
-  spend_trends: '近期花费趋势',
+  spend_trends: '近期 Token 与花费趋势',
   dataset: '数据明细',
 };
 
@@ -699,13 +700,20 @@ function parseChartBlock(raw: Record<string, unknown>, id: string, title: string
       if (!Array.isArray(entry.values) || entry.values.length !== categories.length) {
         return `${path}.series[${index}].values 长度必须与 categories 一致（${categories.length}）`;
       }
-      const values: number[] = [];
+      const values: (number | null)[] = [];
+      let nonNullCount = 0;
       for (const [vi, rawV] of entry.values.entries()) {
+        if (rawV === null) {
+          values.push(null);
+          continue;
+        }
         const v = parseNonNegativeNumber(rawV);
-        if (Number.isNaN(v)) return `${path}.series[${index}].values[${vi}] 必须是非负数字`;
+        if (Number.isNaN(v)) return `${path}.series[${index}].values[${vi}] 必须是非负数字或 null`;
         if (v > highest) highest = v;
+        nonNullCount += 1;
         values.push(v);
       }
+      if (!nonNullCount) return `${path}.series[${index}].values 至少需要 1 个有效数值`;
       const tone = entry.tone !== undefined ? toneOf(entry.tone) : undefined;
       series.push({ name, ...(tone ? { tone } : {}), values });
     }
@@ -1167,7 +1175,7 @@ function summarizeAtomicLeaf(block: RichUiAtomicLeafBlock): string {
     case 'chart': {
       if (block.variant === 'line' && block.series?.length) {
         return (head ? `${head}\n` : '') + block.series.map(s =>
-          `- ${s.name}: ${s.values.map((v, i) => `${block.categories?.[i] ?? i}=${v}${block.unit ?? ''}`).join(', ')}`
+          `- ${s.name}: ${s.values.map((v, i) => `${block.categories?.[i] ?? i}=${v === null ? '未知' : `${v}${block.unit ?? ''}`}`).join(', ')}`
         ).join('\n');
       }
       if (block.variant === 'stacked' && block.stacks?.length) {

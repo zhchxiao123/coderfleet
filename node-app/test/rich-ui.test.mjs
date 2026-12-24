@@ -1513,3 +1513,142 @@ test('desktop Chromium v3: master_detail, line chart legend toggle, table chips+
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('spend_trends live source emits token trends, input/output/cache mix, and honest missing/partial callouts that re-compile cleanly', { timeout: 60_000 }, async () => {
+  const { rig } = await import('./lead-world.mjs');
+  const { localDay } = await import('../dist/lead-spend.js');
+  const now = new Date('2026-12-23T12:00:00Z');
+  const r = await rig({ clock: () => now.getTime() });
+  try {
+    const dayOffset = n => localDay(new Date(now.getTime() - n * 86_400_000), 'UTC');
+    r.seed(null, { enabled: true, since: now.toISOString(), handled: [], rules: [], manual: [], dismissed: {}, pending: [], spendCap: 5 });
+    const spendPath = join(r.directory, 'lead', 'spend.json');
+
+    // 1. Complete multi-day data with cache breakdown
+    writeFileSync(spendPath, JSON.stringify({
+      days: {
+        [dayOffset(2)]: { runs: 2, requests: 4, input: 8_000, output: 2_000, cacheRead: 10_000, cacheWrite: 2_000, usd: 0.15, unpriced: 0, usageMissing: 0, usagePartial: 0 },
+        [dayOffset(0)]: { runs: 3, requests: 6, input: 12_000, output: 3_000, cacheRead: 50_000, cacheWrite: 5_000, usd: 0.42, unpriced: 0, usageMissing: 0, usagePartial: 0 },
+      },
+      tasks: {},
+    }));
+    const leadComplete = r.lead();
+    const liveComplete = await leadComplete.resolveLiveUi({ source: 'spend_trends', days: 7 });
+    assert.equal(compileRichUi({ blocks: liveComplete.blocks }).ok, true);
+    const metricsComplete = liveComplete.blocks.find(b => b.id === 'spend-metrics');
+    assert.equal(metricsComplete.items[0].label, '今日 Token');
+    assert.equal(metricsComplete.items[0].value, '7 万');
+    assert.equal(metricsComplete.items[0].note, '输入 1.2 万 · 输出 3000 · 缓存读 5 万 · 缓存写 5000');
+    const tokenLine = liveComplete.blocks.find(b => b.id === 'spend-tokens');
+    assert.ok(tokenLine && tokenLine.variant === 'line' && tokenLine.unit === '万');
+    assert.deepEqual(tokenLine.series.map(s => s.name), ['总 Token', '输入', '输出', '缓存']);
+    assert.equal(tokenLine.categories.length, 7);
+    const tokenMix = liveComplete.blocks.find(b => b.id === 'spend-token-mix');
+    assert.ok(tokenMix && tokenMix.variant === 'stacked');
+    assert.deepEqual(tokenMix.stacks.map(st => st.label), ['今日', '近 7 天']);
+    assert.equal(liveComplete.blocks.find(b => b.id === 'spend-usage-gap'), undefined);
+
+    // 2. Partial data: some runs reported usage, one day completely missing, one day partial
+    writeFileSync(spendPath, JSON.stringify({
+      days: {
+        [dayOffset(3)]: { runs: 2, requests: 4, input: 3_000, output: 1_000, cacheRead: 0, cacheWrite: 0, usd: 0.05, unpriced: 0, usageMissing: 0, usagePartial: 0 },
+        [dayOffset(1)]: { runs: 1, requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 1, usageMissing: 1, usagePartial: 0 },
+        [dayOffset(0)]: { runs: 2, requests: 3, input: 1_500, output: 500, cacheRead: 0, cacheWrite: 0, usd: 0.02, unpriced: 1, usageMissing: 0, usagePartial: 1 },
+      },
+      tasks: {},
+    }));
+    const leadPartial = r.lead();
+    const livePartial = await leadPartial.resolveLiveUi({ source: 'spend_trends', days: 7 });
+    const compiledPartial = compileRichUi({ blocks: livePartial.blocks });
+    assert.equal(compiledPartial.ok, true);
+    const gapPartial = livePartial.blocks.find(b => b.id === 'spend-usage-gap');
+    assert.ok(gapPartial && gapPartial.type === 'callout' && gapPartial.tone === 'warn');
+    assert.match(gapPartial.text, /1 次缺失、1 次不完整/);
+    assert.match(gapPartial.text, /留空显示为「未知」/);
+    assert.match(gapPartial.text, /部分上报日期/);
+    const partialTokens = livePartial.blocks.find(b => b.id === 'spend-tokens');
+    const missingIdx = 5; // dayOffset(1) in 7-day window [6..0]
+    const partialIdx = 6; // dayOffset(0)
+    assert.equal(partialTokens.categories[missingIdx], dayOffset(1).slice(5) + '*');
+    assert.equal(partialTokens.categories[partialIdx], dayOffset(0).slice(5) + '*');
+    // Completely-missing day MUST be `null` across every token series (never 0!)
+    for (const s of partialTokens.series) {
+      assert.equal(s.values[missingIdx], null, `${s.name} must emit null gap on missing day, not 0`);
+    }
+    // Partial day MUST retain its known reported values + '*' marker
+    assert.equal(partialTokens.series[0].values[partialIdx], 2000);
+    assert.equal(partialTokens.series[1].values[partialIdx], 1500);
+    assert.equal(partialTokens.series[2].values[partialIdx], 500);
+    assert.equal(partialTokens.series[3].values[partialIdx], 0);
+    // Daily USD line chart also emits `null` (not 0) on the completely-missing / unknown-cost day
+    const partialUsd = livePartial.blocks.find(b => b.id === 'spend-line');
+    assert.ok(partialUsd);
+    assert.equal(partialUsd.series[0].values[missingIdx], null);
+    assert.equal(partialUsd.series[0].values[partialIdx], 0.02);
+    // Plain-text summary formats `null` points as '未知' instead of '0'
+    assert.match(compiledPartial.fallbackText, new RegExp(dayOffset(1).slice(5) + '\\*=未知'));
+    // Compiler rejects an all-null series
+    const allNull = compileRichUi({
+      blocks: [{ type: 'chart', variant: 'line', categories: ['12-22', '12-23'], series: [{ name: '总 Token', values: [null, null] }] }],
+    });
+    assert.equal(allNull.ok, false);
+
+    // Desktop SVG renderer breaks paths at null gaps, draws zero circles at the missing day, and shows '未知' in readout
+    if (chromeBinary) {
+      const dir = mkdtempSync(join(tmpdir(), 'cf-spend-gap-'));
+      try {
+        const url = pathToFileURL(uiDir).href;
+        const scripts = ['js/core.js', 'js/rich-ui.js'].map(file => `<script src="${url}${file}"></script>`).join('\n');
+        const checkGap = (spec, missIdx, partIdx) => {
+          const out = document.getElementById('out');
+          out.append(window.CF.richUi.render(spec, { key: 'gap-check' }));
+          const chart = out.querySelector('[data-block-id="spend-tokens"]');
+          const missCircles = chart.querySelectorAll(`circle[data-point-idx="${missIdx}"]`).length;
+          const partCircles = chart.querySelectorAll(`circle[data-point-idx="${partIdx}"]`).length;
+          const gapLines = chart.querySelectorAll(`line[data-chart-gap="${missIdx}"]`).length;
+          const strokePaths = [...chart.querySelectorAll('path[fill="none"]')].map(p => p.getAttribute('d'));
+          const partReadout = chart.querySelector('.rui-line-readout').textContent;
+          chart.querySelector(`rect[data-chart-point="${missIdx}"]`).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          const missReadout = chart.querySelector('.rui-line-readout').textContent;
+          const unknownVals = chart.querySelectorAll('.rui-readout-val.unknown').length;
+          document.getElementById('result').textContent = JSON.stringify({ missCircles, partCircles, gapLines, strokePaths, partReadout, missReadout, unknownVals });
+        };
+        const html = join(dir, 'gap.html');
+        writeFileSync(html, `<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="${url}theme.css"><body><div id="out" style="width:620px"></div><pre id="result"></pre>${scripts}<script>(${checkGap})(${JSON.stringify(compiledPartial.ui)}, ${missingIdx}, ${partialIdx});</script></body></html>`);
+        const dump = execFileSync(chromeBinary, ['--headless', '--no-sandbox', '--disable-gpu', '--window-size=700,600', '--virtual-time-budget=5000', '--dump-dom', pathToFileURL(html).href], { encoding: 'utf8' });
+        const match = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dump);
+        const res = JSON.parse(match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"'));
+        assert.equal(res.missCircles, 0, 'missing day must render zero data circles');
+        assert.equal(res.partCircles, 4, 'partial day keeps circles for all 4 series');
+        assert.equal(res.gapLines, 1, 'missing day renders a dashed gap indicator');
+        assert.match(res.partReadout, /2000/, 'partial day readout keeps reported value');
+        assert.match(res.missReadout, /未知/, 'missing day readout shows 未知');
+        assert.equal(res.unknownVals, 4);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // 3. All missing data: never shows 0 token or fake all-zero token/USD chart
+    writeFileSync(spendPath, JSON.stringify({
+      days: {
+        [dayOffset(0)]: { runs: 2, requests: 2, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, unpriced: 2, usageMissing: 2, usagePartial: 0 },
+      },
+      tasks: {},
+    }));
+    const leadMissing = r.lead();
+    const liveMissing = await leadMissing.resolveLiveUi({ source: 'spend_trends', days: 7 });
+    assert.equal(compileRichUi({ blocks: liveMissing.blocks }).ok, true);
+    const metricsMissing = liveMissing.blocks.find(b => b.id === 'spend-metrics');
+    assert.equal(metricsMissing.items[0].value, '用量未知');
+    assert.equal(metricsMissing.items[1].value, '未知');
+    assert.equal(metricsMissing.items[2].value, '用量未知');
+    assert.equal(metricsMissing.items[3].value, '未知');
+    assert.equal(liveMissing.blocks.find(b => b.id === 'spend-tokens'), undefined, 'must not draw fake all-zero token chart when all usage is missing');
+    assert.equal(liveMissing.blocks.find(b => b.id === 'spend-line'), undefined, 'must not draw fake all-zero USD chart when all spend is unknown');
+    assert.ok(liveMissing.blocks.find(b => b.id === 'spend-usage-gap'));
+    assert.ok(liveMissing.blocks.find(b => b.id === 'spend-runs'));
+  } finally {
+    await r.close();
+  }
+});
