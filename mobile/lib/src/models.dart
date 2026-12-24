@@ -184,17 +184,86 @@ enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unkn
 
 ToolStatus _toolStatus(String value) => ToolStatus.values.firstWhere((item) => item.name == value, orElse: () => ToolStatus.running);
 
+enum ToolKind { read, search, edit, command, web, agent, other }
+
+ToolKind _toolKind(String value, String title, String detail) {
+  for (final item in ToolKind.values) {
+    if (item.name == value) return item;
+  }
+  return inferToolKind(title, detail);
+}
+
+final _agentKindRe = RegExp(r'^(agent|task|subagent|invoke_subagent)\b', caseSensitive: false);
+final _editKindRe = RegExp(r'^(edit|write|create|patch|update|replace|multiedit|notebookedit|apply_patch|edit_file|write_file|edit files|replace_file_content)\b', caseSensitive: false);
+final _webKindRe = RegExp(r'^(web|websearch|webfetch|search_web|fetch_url|read_url_content|browse)\b|"\s+on\s+Web$', caseSensitive: false);
+final _searchKindRe = RegExp(r'^(grep|glob|search|find|list|ls|ripgrep|rg|find_by_name|list_dir|grep_search|codebase_search)\b', caseSensitive: false);
+final _readKindRe = RegExp(r'^(read|file|view|cat|open|read_file|view_file)\b', caseSensitive: false);
+final _cmdKindRe = RegExp(r'^(bash|shell|terminal|run|exec|run_command|command)\b', caseSensitive: false);
+final _readOnlyCmdRe = RegExp(r'^(?:rtk\s+)?(?:ls|find|rg|grep|egrep|fgrep|fd|tree|sort|head|tail|wc|uniq|cut|tr)\b', caseSensitive: false);
+final _mutatingCmdRe = RegExp(r'[<>]|-i\b|-delete\b|-exec\b|\brm\b|\bmv\b|\bcp\b|\btee\b');
+
+/// Fallback classification when talking to an older backend that omits `tool.kind`.
+ToolKind inferToolKind(String title, String detail) {
+  final t = title.trim();
+  if (_agentKindRe.hasMatch(t)) return ToolKind.agent;
+  if (_editKindRe.hasMatch(t)) return ToolKind.edit;
+  if (_webKindRe.hasMatch(t)) return ToolKind.web;
+  if (_searchKindRe.hasMatch(t)) return ToolKind.search;
+  if (_readKindRe.hasMatch(t)) return ToolKind.read;
+  final cmd = detail.trim().isNotEmpty ? detail.trim() : t;
+  if (_cmdKindRe.hasMatch(t) || _readOnlyCmdRe.hasMatch(t)) {
+    if (!_mutatingCmdRe.hasMatch(cmd)) {
+      final parts = cmd.split(RegExp(r'\s*(?:&&|\|\||;|\|)\s*')).where((p) => p.isNotEmpty).toList();
+      if (parts.isNotEmpty && parts.every(_readOnlyCmdRe.hasMatch)) return ToolKind.search;
+    }
+    return ToolKind.command;
+  }
+  return ToolKind.other;
+}
+
+String _inferToolTarget(String target, String title, String detail, ToolKind kind) {
+  String clean(String value) => value.trim().replaceFirst(RegExp(r'^/workspace/'), '').replaceFirst(RegExp(r'^\./'), '');
+  if (target.trim().isNotEmpty) return clean(target);
+  if (detail.trim().isNotEmpty) return clean(detail);
+  final t = title.trim();
+  if (kind == ToolKind.read || kind == ToolKind.edit) {
+    final stripped = clean(t.replaceFirst(RegExp(r'^(?:file|read|edit|write|view|open|create|patch|update)\s+', caseSensitive: false), ''));
+    if (stripped.isNotEmpty && stripped != t) return stripped;
+  }
+  if (kind == ToolKind.web) {
+    return t.replaceFirst(RegExp(r'\s+on\s+Web$', caseSensitive: false), '').replaceAll(RegExp(r'^"|"$'), '').trim();
+  }
+  return clean(t);
+}
+
 class Tool {
-  Tool({required this.id, required this.title, required this.status, required this.detail, required this.hasDetail, this.parent = '', this.outputUnreported = false});
-  factory Tool.fromJson(Map<String, dynamic> json) => Tool(
-        id: _text(json['id']), title: _text(json['title']), status: _toolStatus(_text(json['status'])), detail: _text(json['detail']), hasDetail: json['hasDetail'] == true,
-        parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true);
+  Tool({
+    required this.id, required this.title, required this.status, required this.detail, required this.hasDetail,
+    this.parent = '', this.outputUnreported = false, ToolKind? kind, String target = '', this.added, this.removed,
+  })  : kind = kind ?? inferToolKind(title, detail),
+        target = _inferToolTarget(target, title, detail, kind ?? inferToolKind(title, detail));
+  factory Tool.fromJson(Map<String, dynamic> json) {
+    final title = _text(json['title']);
+    final detail = _text(json['detail']);
+    final kind = _toolKind(_text(json['kind']), title, detail);
+    final diff = json['diff'] is Map ? _map(json['diff']) : null;
+    final added = diff != null && diff['added'] is num ? (diff['added'] as num).toInt() : null;
+    final removed = diff != null && diff['removed'] is num ? (diff['removed'] as num).toInt() : null;
+    return Tool(
+      id: _text(json['id']), title: title, status: _toolStatus(_text(json['status'])), detail: detail, hasDetail: json['hasDetail'] == true,
+      parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true,
+      kind: kind, target: _text(json['target']), added: added, removed: removed,
+    );
+  }
   /// `parent`: the Agent call this step ran inside (empty for the turn's own steps).
-  final String id, title, detail, parent;
+  final String id, title, detail, parent, target;
   final ToolStatus status;
+  final ToolKind kind;
+  final int? added, removed;
   /// `outputUnreported`: the CLI finished this step without passing its result on.
   final bool hasDetail, outputUnreported;
   bool get settled => status != ToolStatus.running && status != ToolStatus.waiting;
+  bool get hasDiffStat => (added ?? 0) > 0 || (removed ?? 0) > 0;
 }
 
 class ToolDetail {

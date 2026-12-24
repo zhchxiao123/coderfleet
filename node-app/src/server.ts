@@ -23,6 +23,7 @@ import { catalog, harnessModels, harnessSelection, removeProvider, saveProvider,
 import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { MessageRefused } from './tasks.js';
+import { describeTool } from './tool-display.js';
 import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript, checkpoint } from './fork.js';
@@ -2962,11 +2963,16 @@ function previewLine(markdown: string): string {
 function publicTurn(turn: Turn): Record<string, unknown> {
   const { logInstance:_instance, launchPending:_pending, resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
     heldMessages, instruction: _instruction, messageStarted: _started, ...visible } = turn;
+  const parents = new Set(turn.tools.map(tool => tool.parent).filter((parent): parent is string => Boolean(parent)));
   return {
     ...visible,
     // A message sent mid-turn shows at the end until the agent's next message starts.
     blocks: [...(turn.blocks ?? []), ...(heldMessages ?? [])],
     ...(turn.cancelRequested && active(turn) ? { stopping: true } : {}),
-    tools: turn.tools.map(({ input, output, ...tool }) => ({ ...tool, hasDetail: Boolean(output) || Object.keys(record(input)).length > 0 })),
+    tools: turn.tools.map(({ input, output, ...tool }) => ({
+      ...tool,
+      ...describeTool({ ...tool, input }, parents.has(tool.id)),
+      hasDetail: Boolean(output) || Object.keys(record(input)).length > 0,
+    })),
   };
 }

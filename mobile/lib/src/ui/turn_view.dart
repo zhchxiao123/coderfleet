@@ -463,7 +463,64 @@ const _toolLabels = {
   ToolStatus.denied: '已拒绝', ToolStatus.interrupted: '已中断', ToolStatus.unknown: '没有返回结果',
 };
 
-/// Tool calls as one-line rows; a finished group of more than three folds into a summary row.
+const _toolVerbs = {
+  ToolKind.read: '读取',
+  ToolKind.search: '搜索',
+  ToolKind.edit: '修改',
+  ToolKind.command: '运行',
+  ToolKind.web: '联网',
+  ToolKind.agent: '子任务',
+  ToolKind.other: '工具',
+};
+
+/// Human-readable semantic summary for a group of process tools (Cursor-style).
+String summarizeProcessTools(List<Tool> tools) {
+  var reads = 0, searches = 0, commands = 0, webs = 0, agents = 0, edits = 0, others = 0;
+  for (final tool in tools) {
+    switch (tool.kind) {
+      case ToolKind.read: reads += 1;
+      case ToolKind.search: searches += 1;
+      case ToolKind.command: commands += 1;
+      case ToolKind.web: webs += 1;
+      case ToolKind.agent: agents += 1;
+      case ToolKind.edit: edits += 1;
+      case ToolKind.other: others += 1;
+    }
+  }
+  final parts = <String>[
+    if (reads > 0) '查阅 $reads 个文件',
+    if (searches > 0) '$searches 次搜索',
+    if (commands > 0) '运行 $commands 条命令',
+    if (webs > 0) '$webs 次联网',
+    if (agents > 0) '$agents 个子任务',
+    if (edits > 0) '修改 $edits 个文件',
+    if (others > 0) '$others 个工具',
+  ];
+  return parts.isEmpty ? '执行了 ${tools.length} 步' : parts.join(' · ');
+}
+
+({String name, String dir}) _splitPath(String path) {
+  final clean = path.trim().replaceFirst(RegExp(r'^/workspace/'), '').replaceFirst(RegExp(r'^\./'), '');
+  final slash = clean.lastIndexOf('/');
+  if (slash <= 0 || slash == clean.length - 1) return (name: clean, dir: '');
+  final name = clean.substring(slash + 1);
+  final rawDir = clean.substring(0, slash);
+  if (rawDir.length <= 16) return (name: name, dir: rawDir);
+  final segments = rawDir.split('/');
+  final shortDir = segments.length >= 2 ? '…/${segments[segments.length - 2]}/${segments.last}' : '…/$rawDir';
+  return (name: name, dir: shortDir);
+}
+
+class _EditedFile {
+  _EditedFile({required this.path, required this.tool, required this.added, required this.removed, required this.running});
+  final String path;
+  final Tool tool;
+  final int added, removed;
+  final bool running;
+}
+
+/// Cursor-style grouped process card (bounded live window while running, compact scrollable card when expanded)
+/// paired with an independent edited-files Diff summary card below it.
 class ToolGroup extends StatefulWidget {
   const ToolGroup({super.key, required this.tools, required this.turn, required this.client});
   final List<Tool> tools;
@@ -475,47 +532,259 @@ class ToolGroup extends StatefulWidget {
 
 class _ToolGroupState extends State<ToolGroup> {
   bool open = false;
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final tools = widget.tools;
-    final settled = tools.every((tool) => tool.settled);
-    if (!settled || tools.length <= 3 || open) {
-      return Padding(padding: const EdgeInsets.only(bottom: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (settled && tools.length > 3) _summary(palette),
-        for (final tool in tools) ToolRow(tool: tool, turn: widget.turn, client: widget.client),
-      ]));
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final processTools = <Tool>[];
+    final editsByPath = <String, _EditedFile>{};
+
+    for (final tool in widget.tools) {
+      final hasChildren = widget.turn.children(tool.id).isNotEmpty;
+      final isFileEdit = tool.kind == ToolKind.edit && tool.target.isNotEmpty && !hasChildren &&
+          tool.status != ToolStatus.failed && tool.status != ToolStatus.waiting && tool.status != ToolStatus.denied;
+      if (isFileEdit) {
+        final path = tool.target;
+        final prev = editsByPath[path];
+        if (prev == null) {
+          editsByPath[path] = _EditedFile(
+            path: path, tool: tool, added: tool.added ?? 0, removed: tool.removed ?? 0, running: !tool.settled,
+          );
+        } else {
+          editsByPath[path] = _EditedFile(
+            path: path,
+            // Prefer the edit with more diff lines when tapping to inspect.
+            tool: ((tool.added ?? 0) + (tool.removed ?? 0)) > ((prev.tool.added ?? 0) + (prev.tool.removed ?? 0)) ? tool : prev.tool,
+            added: prev.added + (tool.added ?? 0),
+            removed: prev.removed + (tool.removed ?? 0),
+            running: prev.running || !tool.settled,
+          );
+        }
+      } else {
+        processTools.add(tool);
+      }
     }
-    return Padding(padding: const EdgeInsets.only(bottom: 8), child: _summary(palette));
+
+    final edits = editsByPath.values.toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (processTools.isNotEmpty) _processCard(context, palette, dark, processTools),
+        if (processTools.isNotEmpty && edits.isNotEmpty) const SizedBox(height: 7),
+        if (edits.isNotEmpty) _diffCard(context, palette, edits),
+      ]),
+    );
   }
 
-  Widget _summary(Palette palette) {
-    final failed = widget.tools.where((tool) => tool.status == ToolStatus.failed).length;
+  Widget _processCard(BuildContext context, Palette palette, bool dark, List<Tool> tools) {
+    final running = tools.any((t) => t.status == ToolStatus.running);
+    final waiting = tools.any((t) => t.status == ToolStatus.waiting);
+    final settled = !running && !waiting;
+    final failed = tools.where((t) => t.status == ToolStatus.failed).length;
+    final done = tools.where((t) => t.settled).length;
+    final cardBg = dark ? const Color(0xFF181B22) : const Color(0xFFF5F6F9);
+    final headText = settled
+        ? summarizeProcessTools(tools)
+        : done > 0 ? '执行中 · 已完成 $done 步' : '正在执行…';
+
+    final liveTools = <Tool>[];
+    if (!settled && !open) {
+      // Show any waiting approval + up to the 3 most recent steps so running turns never flood the screen.
+      for (final tool in tools) {
+        if (tool.status == ToolStatus.waiting && !liveTools.contains(tool)) liveTools.add(tool);
+      }
+      final tail = tools.length > 3 ? tools.sublist(tools.length - 3) : tools;
+      for (final tool in tail) {
+        if (!liveTools.contains(tool)) liveTools.add(tool);
+      }
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.line, width: 0.6),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          onTap: () => setState(() => open = !open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(children: [
+              _headerIcon(palette, running: running, waiting: waiting, failed: failed > 0),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                headText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: settled ? palette.text2 : palette.text, fontSize: 13, fontWeight: FontWeight.w500),
+              )),
+              if (waiting) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '等你确认', color: palette.amber))
+              else if (failed > 0) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '$failed 个失败', color: palette.red)),
+              if (!settled)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Text('${tools.length} 步', style: TextStyle(color: palette.text3, fontSize: 11.5, fontFeatures: const [FontFeature.tabularFigures()])),
+                ),
+              const SizedBox(width: 4),
+              Icon(open ? Icons.expand_less : Icons.expand_more, size: 17, color: palette.text3),
+            ]),
+          ),
+        ),
+        if (!settled && !open && liveTools.isNotEmpty) ...[
+          Divider(height: 0.5, thickness: 0.5, color: palette.line),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final tool in liveTools)
+                ToolRow(key: ValueKey('live-${tool.id}'), tool: tool, turn: widget.turn, client: widget.client, highlight: tool.status == ToolStatus.running),
+            ]),
+          ),
+        ],
+        if (open) ...[
+          Divider(height: 0.5, thickness: 0.5, color: palette.line),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 264),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(6, 5, 6, 6),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final tool in tools)
+                  ToolRow(key: ValueKey(tool.id), tool: tool, turn: widget.turn, client: widget.client),
+              ]),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _headerIcon(Palette palette, {required bool running, required bool waiting, required bool failed}) {
+    if (running) return SizedBox(width: 15, height: 15, child: Padding(padding: const EdgeInsets.all(1.5), child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)));
+    if (waiting) return SizedBox(width: 15, height: 15, child: Center(child: Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.amber, shape: BoxShape.circle))));
+    if (failed) return Icon(Icons.error_outline_rounded, size: 15, color: palette.red);
+    return Icon(Icons.layers_outlined, size: 15, color: palette.text3);
+  }
+
+  Widget _diffCard(BuildContext context, Palette palette, List<_EditedFile> edits) {
+    final totalAdded = edits.fold(0, (sum, item) => sum + item.added);
+    final totalRemoved = edits.fold(0, (sum, item) => sum + item.removed);
+    final baseCounts = <String, int>{};
+    for (final item in edits) {
+      final base = _splitPath(item.path).name;
+      baseCounts[base] = (baseCounts[base] ?? 0) + 1;
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: palette.line, width: 0.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(11, 8, 11, 4),
+          child: Row(children: [
+            Icon(Icons.edit_outlined, size: 14, color: palette.accent),
+            const SizedBox(width: 6),
+            Expanded(child: Text('修改了 ${edits.length} 个文件', style: TextStyle(color: palette.text2, fontSize: 12, fontWeight: FontWeight.w600))),
+            if (totalAdded > 0 || totalRemoved > 0) _DiffStat(added: totalAdded, removed: totalRemoved),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final item in edits) _diffFileRow(context, palette, item, showDir: (baseCounts[_splitPath(item.path).name] ?? 0) > 1),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _diffFileRow(BuildContext context, Palette palette, _EditedFile item, {required bool showDir}) {
+    final split = _splitPath(item.path);
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() => open = !open),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
-        ToolGlyph(status: failed > 0 ? ToolStatus.failed : ToolStatus.completed),
-        const SizedBox(width: 8),
-        Text('使用了 ${widget.tools.length} 个工具', style: TextStyle(color: palette.text2, fontWeight: FontWeight.w500)),
-        if (failed > 0) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: '$failed 个失败', color: palette.red)),
-        Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: palette.text3),
-      ])),
+      onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: item.tool, turn: widget.turn, client: widget.client)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        child: Row(children: [
+          Expanded(
+            child: Row(children: [
+              Flexible(
+                child: Text(
+                  split.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono.copyWith(color: palette.text, fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+              ),
+              if (showDir && split.dir.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    split.dir,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono.copyWith(color: palette.text3, fontSize: 11),
+                  ),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(width: 8),
+          if (item.running)
+            SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: palette.accent))
+          else if (item.added > 0 || item.removed > 0)
+            _DiffStat(added: item.added, removed: item.removed),
+          const SizedBox(width: 4),
+          Icon(Icons.chevron_right_rounded, size: 15, color: palette.text3.withValues(alpha: 0.7)),
+        ]),
+      ),
     );
   }
 }
 
-class ToolGlyph extends StatelessWidget {
-  const ToolGlyph({super.key, required this.status});
-  final ToolStatus status;
+class _DiffStat extends StatelessWidget {
+  const _DiffStat({required this.added, required this.removed});
+  final int added, removed;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return SizedBox(width: 16, height: 16, child: switch (status) {
-      ToolStatus.running => Padding(padding: const EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)),
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (added > 0) Text('+$added', style: mono.copyWith(color: palette.green, fontSize: 11, fontWeight: FontWeight.w600)),
+      if (added > 0 && removed > 0) const SizedBox(width: 4),
+      if (removed > 0) Text('-$removed', style: mono.copyWith(color: palette.red, fontSize: 11, fontWeight: FontWeight.w600)),
+    ]);
+  }
+}
+
+class ToolGlyph extends StatelessWidget {
+  const ToolGlyph({super.key, required this.status, this.kind});
+  final ToolStatus status;
+  /// When provided, completed steps show a low-saturation semantic action icon instead of a loud green checkmark.
+  final ToolKind? kind;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    if (status == ToolStatus.completed && kind != null) {
+      final icon = switch (kind!) {
+        ToolKind.read => Icons.description_outlined,
+        ToolKind.search => Icons.search_rounded,
+        ToolKind.edit => Icons.edit_outlined,
+        ToolKind.command => Icons.terminal_rounded,
+        ToolKind.web => Icons.language_rounded,
+        ToolKind.agent => Icons.account_tree_outlined,
+        ToolKind.other => Icons.build_outlined,
+      };
+      return SizedBox(width: 15, height: 15, child: Icon(icon, size: 14, color: kind == ToolKind.edit ? palette.accent : palette.text3));
+    }
+    return SizedBox(width: 15, height: 15, child: switch (status) {
+      ToolStatus.running => Padding(padding: const EdgeInsets.all(1.5), child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)),
       ToolStatus.waiting => Center(child: Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.amber, shape: BoxShape.circle))),
       ToolStatus.completed => Icon(Icons.check, size: 15, color: palette.green),
-      ToolStatus.failed => Container(decoration: BoxDecoration(color: palette.red, shape: BoxShape.circle), child: const Icon(Icons.close, size: 11, color: Colors.white)),
+      ToolStatus.failed => Container(decoration: BoxDecoration(color: palette.red, shape: BoxShape.circle), child: const Icon(Icons.close, size: 10.5, color: Colors.white)),
       ToolStatus.denied => Icon(Icons.block, size: 14, color: palette.text3),
       ToolStatus.interrupted => Icon(Icons.stop, size: 14, color: palette.text3),
       ToolStatus.unknown => Icon(Icons.remove, size: 14, color: palette.text3),
@@ -529,9 +798,9 @@ class _Pill extends StatelessWidget {
   final Color color;
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
-        child: Text(text, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600)),
+        padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(5.5)),
+        child: Text(text, style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.w600)),
       );
 }
 
@@ -567,10 +836,11 @@ class ProgressToolRow extends StatelessWidget {
 }
 
 class ToolRow extends StatefulWidget {
-  const ToolRow({super.key, required this.tool, required this.turn, required this.client});
+  const ToolRow({super.key, required this.tool, required this.turn, required this.client, this.highlight = false});
   final Tool tool;
   final Turn turn;
   final BackendClient client;
+  final bool highlight;
   @override
   State<ToolRow> createState() => _ToolRowState();
 }
@@ -582,49 +852,97 @@ class _ToolRowState extends State<ToolRow> {
     final palette = context.palette;
     final tool = widget.tool;
     final struck = tool.status == ToolStatus.denied || tool.status == ToolStatus.interrupted;
+    final failed = tool.status == ToolStatus.failed;
     final pillColor = switch (tool.status) {
       ToolStatus.running => palette.accent,
       ToolStatus.waiting => palette.amber,
       ToolStatus.failed => palette.red,
       _ => palette.text3,
     };
-    final title = Text(tool.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: struck ? palette.text3 : palette.text2, fontWeight: FontWeight.w500, decoration: struck ? TextDecoration.lineThrough : null));
-    final row = InkWell(
+    final isFile = tool.kind == ToolKind.read || tool.kind == ToolKind.edit;
+    final isMono = tool.kind == ToolKind.command || tool.kind == ToolKind.search;
+    final split = isFile ? _splitPath(tool.target) : (name: tool.target.isNotEmpty ? tool.target : tool.title, dir: '');
+    final verb = _toolVerbs[tool.kind] ?? '工具';
+
+    final rowBg = failed
+        ? palette.red.withValues(alpha: 0.08)
+        : widget.highlight
+            ? palette.accent.withValues(alpha: 0.08)
+            : Colors.transparent;
+
+    final row = Material(
+      color: rowBg,
       borderRadius: BorderRadius.circular(8),
-      onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: tool, turn: widget.turn, client: widget.client)),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: LayoutBuilder(builder: (_, box) => Row(children: [
-        ToolGlyph(status: tool.status),
-        const SizedBox(width: 8),
-        // Some agents put the whole command in the title: it is cut to the row, and next to a detail it keeps most of the row.
-        if (tool.detail.isEmpty) Expanded(child: title) else ...[
-          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * .5), child: title),
-          const SizedBox(width: 8),
-          Expanded(child: Text(tool.detail.replaceFirst(RegExp(r'^/workspace/'), ''), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(color: palette.text3, fontSize: 12))),
-        ],
-        if (tool.status != ToolStatus.completed) Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: _toolLabels[tool.status]!, color: pillColor)),
-      ]))),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ToolSheet(tool: tool, turn: widget.turn, client: widget.client)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5.5),
+          child: Row(children: [
+            ToolGlyph(status: tool.status, kind: tool.kind),
+            const SizedBox(width: 7),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+              decoration: BoxDecoration(
+                color: failed ? palette.red.withValues(alpha: 0.14) : palette.fill,
+                borderRadius: BorderRadius.circular(4.5),
+              ),
+              child: Text(verb, style: TextStyle(color: failed ? palette.red : palette.text3, fontSize: 10.5, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                split.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: (isMono ? mono.copyWith(fontSize: 11.8) : const TextStyle(fontSize: 12.5)).copyWith(
+                  color: failed ? palette.red : struck ? palette.text3 : palette.text2,
+                  fontWeight: FontWeight.w500,
+                  decoration: struck ? TextDecoration.lineThrough : null,
+                ),
+              ),
+            ),
+            if (split.dir.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 92),
+                child: Text(
+                  split.dir,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono.copyWith(color: palette.text3.withValues(alpha: 0.78), fontSize: 11),
+                ),
+              ),
+            ],
+            if (tool.status != ToolStatus.completed)
+              Padding(padding: const EdgeInsets.only(left: 6), child: _Pill(text: _toolLabels[tool.status]!, color: pillColor))
+            else
+              Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right_rounded, size: 15, color: palette.text3.withValues(alpha: 0.65))),
+          ]),
+        ),
+      ),
     );
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
     final children = widget.turn.children(tool.id);
     if (children.isEmpty) return row;
     final running = !tool.settled;
-    final failed = children.where((item) => item.status == ToolStatus.failed).length;
+    final childFailed = children.where((item) => item.status == ToolStatus.failed).length;
     final shown = unfolded ? children : running ? children.sublist(children.length > 5 ? children.length - 5 : 0) : <Tool>[];
     final label = unfolded ? '收起子步骤'
         : running ? (children.length > shown.length ? '前面还有 ${children.length - shown.length} 步' : '')
-            : '${children.length} 个子步骤${failed > 0 ? ' · $failed 个失败' : ''}';
+            : '${children.length} 个子步骤${childFailed > 0 ? ' · $childFailed 个失败' : ''}';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       row,
       Container(
-        margin: const EdgeInsets.only(left: 7), padding: const EdgeInsets.only(left: 12),
+        margin: const EdgeInsets.only(left: 13), padding: const EdgeInsets.only(left: 10),
         decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 1.5))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (label.isNotEmpty) InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: () => setState(() => unfolded = !unfolded),
-            child: Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
-              Text(label, style: TextStyle(color: palette.text3, fontSize: 13)),
-              Icon(unfolded ? Icons.expand_less : Icons.expand_more, size: 16, color: palette.text3),
+            child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+              Text(label, style: TextStyle(color: palette.text3, fontSize: 12)),
+              Icon(unfolded ? Icons.expand_less : Icons.expand_more, size: 15, color: palette.text3),
             ])),
           ),
           for (final item in shown) ToolRow(key: ValueKey(item.id), tool: item, turn: widget.turn, client: widget.client),
@@ -705,7 +1023,17 @@ class _ToolSheetState extends State<ToolSheet> {
             _ => tool.outputUnreported ? '这一步的结果 CLI 没有传出来，只有它自己看得到。' : '没有输出。',
           };
           return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 32), children: [
-            Row(children: [ToolGlyph(status: tool.status), const SizedBox(width: 8), Expanded(child: Text(tool.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium))]),
+            Row(children: [
+              ToolGlyph(status: tool.status, kind: tool.kind),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                tool.target.isNotEmpty && (tool.kind == ToolKind.read || tool.kind == ToolKind.edit)
+                    ? '${_toolVerbs[tool.kind]} · ${_splitPath(tool.target).name}'
+                    : tool.title,
+                maxLines: 3, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium,
+              )),
+              if (tool.hasDiffStat) Padding(padding: const EdgeInsets.only(left: 8), child: _DiffStat(added: tool.added ?? 0, removed: tool.removed ?? 0)),
+            ]),
             const SizedBox(height: 16),
             if (snapshot.hasError) Text('读取失败：${snapshot.error}', style: TextStyle(color: palette.red)),
             if (detail == null && !snapshot.hasError) const Center(child: CircularProgressIndicator.adaptive()),
@@ -771,8 +1099,9 @@ class InputView extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final raw = input['rawInput'] is Map ? (input['rawInput'] as Map).cast<String, dynamic>() : input;
-    final file = [raw['file_path'], raw['filePath'], raw['path'], raw['notebook_path']].whereType<String>().firstOrNull;
-    final command = raw['command'] is List ? (raw['command'] as List).join(' ') : (raw['command'] ?? raw['cmd']);
+    final file = [raw['file_path'], raw['filePath'], raw['path'], raw['Path'], raw['notebook_path'], raw['TargetFile'], raw['AbsolutePath']].whereType<String>().firstOrNull;
+    final rawCommand = raw['command'] ?? raw['cmd'] ?? raw['CommandLine'];
+    final command = rawCommand is List ? rawCommand.join(' ') : rawCommand;
     final children = <Widget>[];
     if (file != null) {
       children.add(Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
@@ -784,10 +1113,12 @@ class InputView extends StatelessWidget {
       children.add(_Box(dark: true, child: SelectableText('\$ $command', style: mono.copyWith(color: const Color(0xFFE3E7EF)))));
     } else if (raw['old_string'] is String || raw['new_string'] is String) {
       children.add(Diff(removed: raw['old_string'] as String? ?? '', added: raw['new_string'] as String? ?? ''));
-    } else if (raw['content'] is String && file != null) {
-      children.add(Diff(removed: '', added: raw['content'] as String));
+    } else if (raw['Target'] is String || raw['Replacement'] is String) {
+      children.add(Diff(removed: raw['Target'] as String? ?? '', added: raw['Replacement'] as String? ?? ''));
+    } else if ((raw['content'] is String || raw['Content'] is String) && file != null) {
+      children.add(Diff(removed: '', added: (raw['content'] ?? raw['Content']) as String));
     } else {
-      final rest = Map.of(raw)..removeWhere((key, _) => file != null && ['file_path', 'filePath', 'path', 'notebook_path'].contains(key));
+      final rest = Map.of(raw)..removeWhere((key, _) => file != null && ['file_path', 'filePath', 'path', 'Path', 'notebook_path', 'TargetFile', 'AbsolutePath'].contains(key));
       if (rest.isNotEmpty) children.add(_Box(child: SelectableText(const JsonEncoder.withIndent('  ').convert(rest), style: mono.copyWith(color: palette.text2))));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);

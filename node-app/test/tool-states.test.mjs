@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyEvent, toolDetail } from '../dist/tasks.js';
+import { countTextDiff, describeTool } from '../dist/tool-display.js';
 import { toolOutput } from '../dist/acp-worker.js';
 
 const turn = () => ({ id: 't', status: 'running', answer: '', tools: [] });
@@ -119,4 +120,53 @@ test('a wait (approval or question) carries when this service took it up: the Ap
     const after = new Date().toISOString();
     assert.ok(value.permission.askedAt >= before && value.permission.askedAt <= after, subtype);
   }
+});
+
+test('describeTool normalizes kinds, clean targets and diff stats across CLIs', () => {
+  // Antigravity ACP file read and read-only search command
+  assert.deepEqual(describeTool({ title: 'File mobile/lib/src/ui/theme.dart', detail: '' }), {
+    kind: 'read', target: 'mobile/lib/src/ui/theme.dart',
+  });
+  assert.deepEqual(describeTool({ title: "ls -la && find . -maxdepth 4 -not -path '*/.*'", detail: '' }), {
+    kind: 'search', target: "ls -la && find . -maxdepth 4 -not -path '*/.*'",
+  });
+  // Claude Edit with context lines trimmed from diff count
+  assert.deepEqual(describeTool({
+    title: 'Edit',
+    detail: '/workspace/src/app.ts',
+    input: { file_path: '/workspace/src/app.ts', old_string: 'a\nold1\nold2\nz', new_string: 'a\nnew1\nz' },
+  }), {
+    kind: 'edit', target: 'src/app.ts', diff: { added: 1, removed: 2 },
+  });
+  // Antigravity edit_file (Target/Replacement) and Write
+  assert.deepEqual(describeTool({
+    title: 'edit_file',
+    input: { Path: '/workspace/mobile/lib/a.dart', Target: 'x\ny', Replacement: 'x\ny\nz' },
+  }), {
+    kind: 'edit', target: 'mobile/lib/a.dart', diff: { added: 1, removed: 0 },
+  });
+  assert.deepEqual(describeTool({
+    title: 'Write',
+    input: { file_path: '/workspace/new.ts', content: 'line1\nline2\nline3\n' },
+  }), {
+    kind: 'edit', target: 'new.ts', diff: { added: 3, removed: 0 },
+  });
+  // Codex Edit files with unified diff
+  assert.deepEqual(describeTool({
+    title: 'Edit files',
+    input: { changes: [{ path: '/workspace/a.ts', diff: '--- a/a.ts\n+++ b/a.ts\n-old\n+new1\n+new2' }] },
+  }), {
+    kind: 'edit', target: 'a.ts', diff: { added: 2, removed: 1 },
+  });
+  // Mutating shell command stays command, web search becomes web, sub-agent becomes agent
+  assert.deepEqual(describeTool({ title: 'Bash', detail: 'npm test', input: { command: 'npm test' } }), {
+    kind: 'command', target: 'npm test',
+  });
+  assert.deepEqual(describeTool({ title: '"flutter" on Web', input: { query: 'flutter' } }), {
+    kind: 'web', target: 'flutter',
+  });
+  assert.deepEqual(describeTool({ title: 'Agent', detail: 'Review the diff' }, true), {
+    kind: 'agent', target: 'Review the diff',
+  });
+  assert.deepEqual(countTextDiff('a\nb\nc', 'a\nb\nc'), { added: 0, removed: 0 });
 });

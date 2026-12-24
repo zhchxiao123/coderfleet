@@ -105,6 +105,8 @@ void main() {
     await pumpApp(tester, backend);
     await tester.tap(find.text('请运行检查并修复'));
     await settle(tester);
+    await tester.tap(find.text('运行 2 条命令'));
+    await settle(tester, 2);
     await tester.tap(find.text('npm test'));
     await settle(tester, 4);
     expect(find.text('\$ npm test'), findsOneWidget);

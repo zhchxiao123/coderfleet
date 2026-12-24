@@ -91,16 +91,21 @@ void main() {
     await openChat(tester, '请帮我梳理一下服务启动流程');
     await tester.drag(find.byType(ListView).last, const Offset(0, 900));
     await settle(tester, 2);
+    // Cursor-style process card folds settled exploration steps into a semantic summary header.
+    expect(find.text('查阅 1 个文件 · 1 次搜索 · 1 个子任务'), findsOneWidget);
+    expect(find.text('2 个子步骤'), findsNothing);
+    await tester.tap(find.text('查阅 1 个文件 · 1 次搜索 · 1 个子任务'));
+    await settle(tester, 2);
     expect(find.text('2 个子步骤'), findsOneWidget);
-    expect(find.text('src/conf.ts'), findsNothing);
+    expect(find.text('conf.ts'), findsNothing);
     await tester.tap(find.text('2 个子步骤'));
     await settle(tester, 2);
-    expect(find.text('src/conf.ts'), findsOneWidget);
+    expect(find.text('conf.ts'), findsOneWidget);
     expect(find.text('收起子步骤'), findsOneWidget);
     // The user's attachment is a file chip.
     expect(find.text('启动日志.txt'), findsOneWidget);
 
-    await tester.tap(find.text('docs/arch.png'));
+    await tester.tap(find.text('arch.png'));
     await settle(tester, 4);
     expect(find.byType(Image), findsWidgets);
     expect(find.text('没有输出。'), findsNothing);
@@ -159,7 +164,7 @@ void main() {
     }
     await openChat(tester, '调研报告复审');
     await check();
-    expect(find.text('使用了 4 个工具'), findsOneWidget);
+    expect(find.text('2 次搜索 · 2 个子任务'), findsOneWidget);
     // Back out and in again: the same lines, once each.
     await workspacePage(tester, '对话');
     await openChat(tester, '调研报告复审');

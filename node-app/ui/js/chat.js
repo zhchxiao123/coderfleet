@@ -36,11 +36,53 @@
   // Turns being translated: turnId → { done, total } or { error }.
   const translating = new Map();
 
-  function toolGlyph(status) {
+  const TOOL_VERBS = {
+    read: '读取', search: '搜索', edit: '修改', command: '运行', web: '联网', agent: '子任务', other: '工具',
+  };
+  const TOOL_KIND_ICONS = {
+    read: 'file', search: 'search', edit: 'edit', command: 'terminal', web: 'globe', agent: 'fork', other: 'tool',
+  };
+
+  function toolGlyph(status, kind) {
     if (status === 'running') return h('span.spinner.tool-spinner');
     if (status === 'waiting') return h('span.tool-glyph.waiting', h('span.dot.waiting'));
+    if (status === 'completed' && kind) {
+      return h('span.tool-glyph.kind-' + kind, CF.icon(TOOL_KIND_ICONS[kind] || 'tool', 13));
+    }
     const icon = { completed: 'check', failed: 'x', denied: 'block', interrupted: 'square', unknown: 'dash' }[status] || 'tool';
     return h('span.tool-glyph.' + (TOOL_STATES[status]?.className || 'completed'), CF.icon(icon, 12));
+  }
+
+  function splitToolPath(path) {
+    const clean = CF.projectPath(path || '').replace(/^\.\//, '');
+    const slash = clean.lastIndexOf('/');
+    if (slash <= 0 || slash === clean.length - 1) return { name: clean, dir: '' };
+    const name = clean.slice(slash + 1);
+    const rawDir = clean.slice(0, slash);
+    if (rawDir.length <= 20) return { name, dir: rawDir };
+    const parts = rawDir.split('/');
+    return { name, dir: parts.length >= 2 ? '…/' + parts.slice(-2).join('/') : '…/' + rawDir };
+  }
+
+  function summarizeProcessTools(tools) {
+    const c = { read: 0, search: 0, command: 0, web: 0, agent: 0, edit: 0, other: 0 };
+    for (const tool of tools) c[tool.kind || 'other'] = (c[tool.kind || 'other'] || 0) + 1;
+    const parts = [];
+    if (c.read) parts.push('查阅 ' + c.read + ' 个文件');
+    if (c.search) parts.push(c.search + ' 次搜索');
+    if (c.command) parts.push('运行 ' + c.command + ' 条命令');
+    if (c.web) parts.push(c.web + ' 次联网');
+    if (c.agent) parts.push(c.agent + ' 个子任务');
+    if (c.edit) parts.push('修改 ' + c.edit + ' 个文件');
+    if (c.other) parts.push(c.other + ' 个工具');
+    return parts.length ? parts.join(' · ') : '执行了 ' + tools.length + ' 步';
+  }
+
+  function diffStatEl(added, removed) {
+    if (!added && !removed) return null;
+    return h('span.diff-stat',
+      added ? h('span.add', '+' + added) : null,
+      removed ? h('span.del', '-' + removed) : null);
   }
 
   const openTools = new Set();
@@ -51,17 +93,26 @@
   /** The input of a tool call, shown the way a person checks it. */
   function toolInput(input) {
     const raw = input && typeof input.rawInput === 'object' && input.rawInput ? input.rawInput : input || {};
-    const file = raw.file_path || raw.filePath || raw.path || raw.notebook_path;
+    const file = raw.file_path || raw.filePath || raw.path || raw.Path || raw.notebook_path || raw.TargetFile || raw.AbsolutePath;
     const fileLine = typeof file === 'string' ? h('div.file', CF.icon('folder', 12), CF.projectPath(file)) : null;
-    const command = Array.isArray(raw.command) ? raw.command.join(' ') : raw.command || raw.cmd;
+    const rawCmd = raw.command || raw.cmd || raw.CommandLine;
+    const command = Array.isArray(rawCmd) ? rawCmd.join(' ') : rawCmd;
     if (typeof command === 'string' && command) return h('pre.command', command);
     if (typeof raw.old_string === 'string' || typeof raw.new_string === 'string') {
       const lines = (value, kind) => String(value || '').split('\n').map(line => h('div.' + kind, line || ' '));
       return [fileLine, h('div.diff', lines(raw.old_string, 'del'), lines(raw.new_string, 'add'))];
     }
-    if (typeof raw.content === 'string' && fileLine) return [fileLine, h('div.diff', raw.content.split('\n').map(line => h('div.add', line || ' ')))];
+    if (typeof raw.Target === 'string' || typeof raw.Replacement === 'string') {
+      const lines = (value, kind) => String(value || '').split('\n').map(line => h('div.' + kind, line || ' '));
+      return [fileLine, h('div.diff', lines(raw.Target, 'del'), lines(raw.Replacement, 'add'))];
+    }
+    if ((typeof raw.content === 'string' || typeof raw.Content === 'string') && fileLine) {
+      const body = typeof raw.content === 'string' ? raw.content : raw.Content;
+      return [fileLine, h('div.diff', body.split('\n').map(line => h('div.add', line || ' ')))];
+    }
     // The path is already shown above; the rest of the input as JSON.
-    const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => !(fileLine && ['file_path', 'filePath', 'path', 'notebook_path'].includes(key))));
+    const pathKeys = ['file_path', 'filePath', 'path', 'Path', 'notebook_path', 'TargetFile', 'AbsolutePath'];
+    const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => !(fileLine && pathKeys.includes(key))));
     if (!Object.keys(rest).length) return fileLine;
     return [fileLine, h('pre', JSON.stringify(rest, null, 2))];
   }
@@ -104,21 +155,30 @@
     return data;
   }
 
-  function toolRow(turn, tool) {
+  function toolRow(turn, tool, { highlight = false } = {}) {
     const state = TOOL_STATES[tool.status] || TOOL_STATES.running;
-    const detail = CF.projectPath(tool.detail);
+    const kind = tool.kind || 'other';
+    const rawTarget = tool.target || CF.projectPath(tool.detail) || tool.title;
+    const isFile = kind === 'read' || kind === 'edit';
+    const isMono = kind === 'command' || kind === 'search';
+    const split = isFile ? splitToolPath(rawTarget) : { name: rawTarget, dir: '' };
     const key = turn.id + ':' + tool.id;
     const open = openTools.has(key);
     const node = h('div.tool' + (open ? '.open' : ''));
-    const row = h('button.flow-row.tool-toggle.tool-' + state.className, {
-      title: tool.detail ? tool.title + ' · ' + tool.detail : tool.title, 'aria-expanded': String(open),
+    const row = h('button.tool-item.tool-toggle.tool-' + state.className + (highlight ? '.active' : ''), {
+      type: 'button',
+      title: rawTarget !== tool.title ? tool.title + ' · ' + rawTarget : tool.title,
+      'aria-expanded': String(open),
       on: { click: () => {
         open ? openTools.delete(key) : openTools.add(key);
-        node.replaceWith(toolRow(turn, tool));
+        node.replaceWith(toolRow(turn, tool, { highlight }));
       } },
-    }, toolGlyph(tool.status), h('span.label', tool.title),
-      detail ? h('span.detail', detail) : null,
-      tool.status === 'completed' ? null : h('span.tool-state', state.label),
+    },
+      toolGlyph(tool.status, kind),
+      h('span.tool-verb', TOOL_VERBS[kind] || '工具'),
+      h('span.tool-main' + (isMono ? '.mono' : ''), split.name),
+      split.dir ? h('span.tool-dir', split.dir) : null,
+      tool.status === 'completed' ? null : h('span.tool-state.tool-' + state.className, state.label),
       turn.lead?.tools?.includes(tool.id) ? h('span.by-lead', '领航批准') : null,
       h('span.chev', CF.icon('chevron', 11)));
     node.append(row);
@@ -132,7 +192,7 @@
       const shown = unfolded ? children : running ? children.slice(-5) : [];
       const toggle = h('button.flow-row.children-toggle', { 'aria-expanded': String(unfolded), on: { click: () => {
         unfolded ? openChildren.delete(key) : openChildren.add(key);
-        node.replaceWith(toolRow(turn, tool));
+        node.replaceWith(toolRow(turn, tool, { highlight }));
       } } }, h('span.label', unfolded ? '收起子步骤'
         : running ? (children.length > shown.length ? '前面还有 ' + (children.length - shown.length) + ' 步' : '')
           : children.length + ' 个子步骤' + (failed ? ' · ' + failed + ' 个失败' : '')), CF.icon('chevron', 11));
@@ -142,25 +202,122 @@
     return node;
   }
 
-  /** Tool calls as one-line flow rows; a settled group of more than three folds into a summary row. */
+  function diffFileRow(turn, item, showDir) {
+    const split = splitToolPath(item.path);
+    const key = turn.id + ':diff:' + item.tool.id;
+    const open = openTools.has(key);
+    const node = h('div.tool.diff-file-wrap' + (open ? '.open' : ''));
+    const row = h('button.diff-file-row.tool-toggle', {
+      type: 'button',
+      title: item.path,
+      'aria-expanded': String(open),
+      on: { click: () => {
+        open ? openTools.delete(key) : openTools.add(key);
+        node.replaceWith(diffFileRow(turn, item, showDir));
+      } },
+    },
+      h('span.diff-fname', split.name),
+      showDir && split.dir ? h('span.tool-dir', split.dir) : null,
+      item.running ? h('span.spinner.tool-spinner') : diffStatEl(item.added, item.removed),
+      h('span.chev', CF.icon('chevron', 11)));
+    node.append(row);
+    if (open) node.append(toolPanel(turn, item.tool));
+    return node;
+  }
+
+  /** Cursor-style grouped process card (bounded live window while running) + independent Diff summary card. */
   function toolFlow(turn, tools = turn.tools, key = turn.id) {
     if (!tools.length) return null;
-    const settled = tools.every(tool => SETTLED.has(tool.status));
-    if (!settled || tools.length <= 3) return h('div.flow', tools.map(tool => toolRow(turn, tool)));
-    const counts = {};
-    for (const tool of tools) counts[tool.status] = (counts[tool.status] || 0) + 1;
-    const extra = ['failed', 'denied', 'interrupted', 'unknown'].filter(status => counts[status])
-      .map(status => h('span.tool-state.tool-' + TOOL_STATES[status].className, counts[status] + ' 个' + TOOL_STATES[status].label));
-    const open = openFlows.has(key);
-    const flow = h('div.flow' + (open ? '.open' : ''));
-    const summary = h('button.flow-row', { 'aria-expanded': String(open), on: { click: () => {
-      open ? openFlows.delete(key) : openFlows.add(key);
-      flow.replaceWith(toolFlow(turn, tools, key));
-    } } }, toolGlyph(counts.failed ? 'failed' : 'completed'), h('span.label', '使用了 ' + tools.length + ' 个工具'), extra,
-      h('span.chev', CF.icon('chevron', 11)));
-    flow.append(summary);
-    if (open) flow.append(h('div.flow-children', tools.map(tool => toolRow(turn, tool))));
-    return flow;
+    const processTools = [];
+    const editsByPath = new Map();
+    for (const tool of tools) {
+      const hasChildren = turn.tools.some(item => item.parent === tool.id);
+      const isFileEdit = tool.kind === 'edit' && tool.target && !hasChildren &&
+        tool.status !== 'failed' && tool.status !== 'waiting' && tool.status !== 'denied';
+      if (isFileEdit) {
+        const added = Number(tool.diff?.added || 0);
+        const removed = Number(tool.diff?.removed || 0);
+        const prev = editsByPath.get(tool.target);
+        if (!prev) {
+          editsByPath.set(tool.target, { path: tool.target, tool, added, removed, running: !SETTLED.has(tool.status) });
+        } else {
+          const prevWeight = Number(prev.tool.diff?.added || 0) + Number(prev.tool.diff?.removed || 0);
+          editsByPath.set(tool.target, {
+            path: tool.target,
+            tool: (added + removed) > prevWeight ? tool : prev.tool,
+            added: prev.added + added,
+            removed: prev.removed + removed,
+            running: prev.running || !SETTLED.has(tool.status),
+          });
+        }
+      } else {
+        processTools.push(tool);
+      }
+    }
+
+    const edits = [...editsByPath.values()];
+    const group = h('div.tool-group');
+
+    if (processTools.length) {
+      const running = processTools.some(t => t.status === 'running');
+      const waiting = processTools.some(t => t.status === 'waiting');
+      const settled = !running && !waiting;
+      const failed = processTools.filter(t => t.status === 'failed').length;
+      const done = processTools.filter(t => SETTLED.has(t.status)).length;
+      const open = openFlows.has(key);
+      const headText = settled
+        ? summarizeProcessTools(processTools)
+        : (done ? '执行中 · 已完成 ' + done + ' 步' : '正在执行…');
+
+      const headGlyph = running ? h('span.spinner.tool-spinner')
+        : waiting ? h('span.tool-glyph.waiting', h('span.dot.waiting'))
+          : failed ? toolGlyph('failed')
+            : h('span.tool-glyph.kind-process', CF.icon('layers', 13));
+
+      const card = h('div.tool-card' + (open ? '.open' : ''));
+      const head = h('button.tool-card-head', {
+        type: 'button',
+        'aria-expanded': String(open),
+        on: { click: () => {
+          open ? openFlows.delete(key) : openFlows.add(key);
+          group.replaceWith(toolFlow(turn, tools, key));
+        } },
+      },
+        headGlyph,
+        h('span.tool-card-title' + (settled ? '' : '.live'), headText),
+        waiting ? h('span.tool-state.tool-waiting', '等你确认')
+          : failed ? h('span.tool-state.tool-failed', failed + ' 个失败') : null,
+        !settled ? h('span.tool-card-count', processTools.length + ' 步') : null,
+        h('span.chev', CF.icon('down', 12)));
+      card.append(head);
+
+      if (!settled && !open) {
+        const liveTools = [];
+        for (const t of processTools) if (t.status === 'waiting' && !liveTools.includes(t)) liveTools.push(t);
+        for (const t of processTools.slice(-3)) if (!liveTools.includes(t)) liveTools.push(t);
+        card.append(h('div.tool-card-live', liveTools.map(t => toolRow(turn, t, { highlight: t.status === 'running' }))));
+      } else if (open) {
+        card.append(h('div.tool-card-body', processTools.map(t => toolRow(turn, t))));
+      }
+      group.append(card);
+    }
+
+    if (edits.length) {
+      const totalAdded = edits.reduce((sum, item) => sum + item.added, 0);
+      const totalRemoved = edits.reduce((sum, item) => sum + item.removed, 0);
+      const baseCounts = new Map();
+      for (const item of edits) {
+        const base = splitToolPath(item.path).name;
+        baseCounts.set(base, (baseCounts.get(base) || 0) + 1);
+      }
+      group.append(h('div.diff-card',
+        h('div.diff-card-head',
+          h('span.diff-card-title', h('span.tool-glyph.kind-edit', CF.icon('edit', 13)), '修改了 ' + edits.length + ' 个文件'),
+          diffStatEl(totalAdded, totalRemoved)),
+        h('div.diff-card-files', edits.map(item => diffFileRow(turn, item, (baseCounts.get(splitToolPath(item.path).name) || 0) > 1)))));
+    }
+
+    return group;
   }
 
   /** Reads a tool input the way a person checks it: the command, the edit as a diff, or the file written. */
