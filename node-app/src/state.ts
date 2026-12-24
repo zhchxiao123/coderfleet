@@ -89,6 +89,8 @@ export interface Conversation {
   readonly fork?: ConversationFork;
   /** Python ConversationStatus.archived: hidden from the list, kept on disk. */
   readonly archived?: boolean;
+  /** Pinned to the top of the conversation list, synced across desktop and mobile. */
+  readonly pinned?: boolean;
 }
 
 /**

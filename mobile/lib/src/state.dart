@@ -333,6 +333,25 @@ class ConversationFeed extends Feed {
   /// Asks for the whole list on the next step, even when it has not changed.
   void resync() => _etag = '';
 
+  /// Nudges an active poll to fetch now; when stopped, clears the etag so the next start fetches fresh data.
+  void syncNow() {
+    resync();
+    if (_running) _ask();
+  }
+
+  /// Updates one conversation's pinned flag in memory for instant UI feedback and syncs with the backend.
+  void applyPinned(String id, bool pinned) {
+    final index = conversations.indexWhere((item) => item.id == id);
+    if (index >= 0 && conversations[index].pinned != pinned) {
+      conversations = [
+        for (var i = 0; i < conversations.length; i++)
+          i == index ? conversations[i].withPinned(pinned) : conversations[i],
+      ];
+      notifyListeners();
+    }
+    syncNow();
+  }
+
   /// Fetches the list and the projects again now (pull to refresh); done when the answer or an error is in.
   Future<void> refresh() {
     resync();

@@ -653,6 +653,109 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     await current.refresh();
   }
 
+  Future<void> _conversationActions(ConversationFeed current, Conversation item) async {
+    final ios = iosGlass(context);
+    final action = await showAdaptiveSheet<String>(
+      context: context,
+      builder: (sheet) {
+        final p = sheet.palette;
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: p.text2),
+                ),
+              ),
+              ListTile(
+                leading: Icon(
+                  item.pinned
+                      ? (ios ? CupertinoIcons.pin_slash : Icons.push_pin)
+                      : (ios ? CupertinoIcons.pin : Icons.push_pin_outlined),
+                ),
+                title: Text(item.pinned ? '取消置顶' : '置顶对话'),
+                onTap: () => Navigator.pop(sheet, 'pin'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('重命名'),
+                onTap: () => Navigator.pop(sheet, 'rename'),
+              ),
+              if (current.client.canManage) ...[
+                ListTile(
+                  leading: const Icon(Icons.archive_outlined),
+                  title: const Text('归档对话'),
+                  onTap: () => Navigator.pop(sheet, 'archive'),
+                ),
+                ListTile(
+                  leading: Icon(Icons.delete_outline_rounded, color: p.red),
+                  title: Text('删除对话', style: TextStyle(color: p.red)),
+                  onTap: () => Navigator.pop(sheet, 'delete'),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+    if (action == null || !mounted || feed != current) return;
+    if (action == 'pin') {
+      final next = !item.pinned;
+      try {
+        await current.client.setPinned(item.id, next);
+        current.applyPinned(item.id, next);
+        if (mounted) showMessage(context, next ? '已置顶' : '已取消置顶');
+      } on BackendError catch (error) {
+        if (mounted) showMessage(context, error.message);
+      }
+      return;
+    }
+    if (action == 'rename') {
+      final controller = TextEditingController(text: item.name);
+      final name = await showDialog<String>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('重命名对话'),
+          content: TextField(controller: controller, autofocus: true, maxLength: 100),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, controller.text.trim()), child: const Text('保存')),
+          ],
+        ),
+      );
+      if (name == null || name.isEmpty || !mounted || feed != current) return;
+      try {
+        await current.client.rename(item.id, name);
+        current.syncNow();
+      } on BackendError catch (error) {
+        if (mounted) showMessage(context, error.message);
+      }
+      return;
+    }
+    final remove = action == 'delete';
+    if (remove && !await confirmAction(context, '删除对话', '将永久删除此对话记录，无法恢复。', action: '删除')) return;
+    if (!mounted || feed != current) return;
+    try {
+      await current.client.manage(remove ? 'DELETE' : 'PUT', 'conversations/${item.id}', body: remove ? null : {'archived': true});
+      if (!mounted || feed != current) return;
+      if (_activeId == item.id) {
+        widget.state.rememberChat(current.client.profile.id, null);
+        setState(() {
+          _active = null;
+          _activeId = null;
+        });
+      }
+      current.syncNow();
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
+  }
+
   /// 定时, as on the desktop; a run's conversation opens from there as from the list.
   void _schedules() {
     final client = widget.state.client, current = feed;
@@ -1091,16 +1194,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             child: ListenableBuilder(
               listenable: current,
               builder: (ctx, _) {
-                final scoped = _projectScope.isEmpty
+                final filtered = _projectScope.isEmpty
                     ? current.conversations
-                    : current.conversations.where((c) => c.projectId == _projectScope).toList();
+                    : current.conversations.where((c) => c.projectId == _projectScope);
                 final scopeName = _projectScope.isEmpty ? '全部项目' : (current.project(_projectScope)?.name ?? _projectScope);
                 final now = currentTime();
-                final sectionCounts = <String, int>{};
-                for (final item in scoped) {
-                  final sec = conversationDateSection(item, now);
-                  sectionCounts[sec] = (sectionCounts[sec] ?? 0) + 1;
-                }
+                final sections = groupConversations(filtered, now);
+                final scoped = sections.values.expand((items) => items).toList();
                 final listWidget = ListView.builder(
                   // Docked (landscape) and slid over (portrait) are two lists in turn: one saved place per
                   // workspace (another backend starts at its own).
@@ -1114,6 +1214,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                     final sec = conversationDateSection(item, now);
                     final first = index == 0 || conversationDateSection(scoped[index - 1], now) != sec;
                     final selected = _active != null && _activeId == item.id;
+                    final secColor = conversationSectionColor(sec, p);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1122,20 +1223,24 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             padding: EdgeInsets.fromLTRB(8, index == 0 ? 4 : 12, 8, 4),
                             child: Row(
                                           children: [
+                                            if (sec == '置顶') ...[
+                                              Icon(iosGlass(ctx) ? CupertinoIcons.pin_fill : Icons.push_pin_outlined, size: 11.5, color: secColor),
+                                              const SizedBox(width: 4),
+                                            ],
                                             Text(
                                               sec,
                                               style: TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w700,
-                                                color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                                color: secColor,
                                               ),
                                             ),
                                             const SizedBox(width: 5),
                                             Text(
-                                              '${sectionCounts[sec] ?? 0}',
+                                              '${sections[sec]?.length ?? 0}',
                                               style: TextStyle(
                                                 fontSize: 11,
-                                                color: (item.waits ? p.amber : item.working ? p.accent : p.text3).withValues(alpha: .72),
+                                                color: secColor.withValues(alpha: .72),
                                               ),
                                             ),
                                           ],
@@ -1149,6 +1254,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                       onTap: () {
                                         if (!WorkspaceLayout.chosenIn(ctx)) return;
                                         _open(conversation: item);
+                                      },
+                                      onLongPress: () {
+                                        if (!WorkspaceLayout.actsNow(ctx)) return;
+                                        unawaited(_conversationActions(current, item));
                                       },
                                       onDismiss: item.waits && item.reminder.isNotEmpty
                                           ? () {
@@ -1338,6 +1447,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         _returnToChat();
         _open(conversation: conv);
       },
+      onLongPressConversation: (conv) => unawaited(_conversationActions(current, conv)),
       onCompose: () {
         _returnToChat();
         unawaited(_newChat());
@@ -1597,9 +1707,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           ? const SizedBox()
           : ListenableBuilder(listenable: Listenable.merge([current, search]), builder: (context, _) {
               if (current.unauthorized || !current.loaded) return _status(current);
-              final list = searching || _projectScope.isEmpty
+              final filtered = searching || _projectScope.isEmpty
                   ? current.conversations
-                  : current.conversations.where((c) => c.projectId == _projectScope).toList();
+                  : current.conversations.where((c) => c.projectId == _projectScope);
+              final now = currentTime();
+              final list = groupConversations(filtered, now).values.expand((items) => items).toList();
               final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
                 if (notice != null && !current.closedNotices.contains(notice.key))
@@ -1621,15 +1733,23 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             itemBuilder: (context, index) {
                               // The row after the last conversation: reaching it asks for the next page.
                               if (index == list.length) return LoadMoreSpinner(onShown: current.loadMore);
-                              final item = list[index], now = currentTime();
+                              final item = list[index];
                               final section = conversationDateSection(item, now), first = index == 0 || conversationDateSection(list[index - 1], now) != section;
+                              final secColor = conversationSectionColor(section, palette);
                               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 if (first)
                                   Padding(padding: EdgeInsets.fromLTRB(16, index == 0 ? 8 : 20, 16, 4),
-                                      child: Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: item.waits ? palette.amber : palette.text3)))
+                                      child: Row(children: [
+                                        if (section == '置顶') ...[
+                                          Icon(iosGlass(context) ? CupertinoIcons.pin_fill : Icons.push_pin_outlined, size: 12, color: secColor),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: secColor)),
+                                      ]))
                                 else
                                   Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
                                 _Row(conversation: item, project: conversationPlace(current.project(item.projectId), item), onTap: () => _open(conversation: item),
+                                    onLongPress: () => unawaited(_conversationActions(current, item)),
                                     onDismiss: item.waits && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
                               ]);
                             })))),
@@ -1641,10 +1761,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
 /// One conversation: its name and time, the line its latest answer ended on, then its state (in words) and project.
 class _Row extends StatelessWidget {
-  const _Row({required this.conversation, required this.project, required this.onTap, this.onDismiss});
+  const _Row({required this.conversation, required this.project, required this.onTap, this.onLongPress, this.onDismiss});
   final Conversation conversation;
   final String project;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   /// 我知道了, on what only tells the user something.
   final VoidCallback? onDismiss;
   @override
@@ -1655,7 +1776,7 @@ class _Row extends StatelessWidget {
         ? (palette.amber, conversation.standing)
         : conversation.working ? (palette.accent, conversation.standing) : (null, '');
     final small = TextStyle(color: palette.text3, fontSize: 12.5);
-    return InkWell(onTap: onTap, child: Padding(
+    return InkWell(onTap: onTap, onLongPress: onLongPress, child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [

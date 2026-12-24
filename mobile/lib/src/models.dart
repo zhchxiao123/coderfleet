@@ -67,13 +67,20 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false, this.turnId = '', this.endedAt, this.waitingSince, this.waitingId = ''});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false, this.pinned = false, this.turnId = '', this.endedAt, this.waitingSince, this.waitingId = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
-        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true,
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true, pinned: json['pinned'] == true,
         turnId: _text(json['turnId']), endedAt: DateTime.tryParse(_text(json['endedAt'])), waitingSince: DateTime.tryParse(_text(json['waitingSince'])), waitingId: _text(json['waitingId']));
+  /// Pinned to the top of the conversation list, synced across desktop and mobile.
+  final bool pinned;
+  Conversation withPinned(bool pinned) => Conversation(
+        id: id, projectId: projectId, name: name, status: status, attention: attention, updatedAt: updatedAt, turns: turns,
+        preview: preview, account: account, reminder: reminder, turn: turn, says: says, schedule: schedule, job: job,
+        taskTitle: taskTitle, taskId: taskId, dispatched: dispatched, pinned: pinned, turnId: turnId, endedAt: endedAt,
+        waitingSince: waitingSince, waitingId: waitingId);
   /// For notifications, on the backend's clock (see [ConversationFeed.backendNow]): the newest turn, when it ended
   /// (null while it runs, or from a backend that does not say), since when the conversation waits for the user (null
   /// when it does not, or unknown).

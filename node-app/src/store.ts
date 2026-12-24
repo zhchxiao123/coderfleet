@@ -119,6 +119,7 @@ export class WorkspaceStore {
       nativeSessionId: text(raw.native_session_id), account: text(raw.account), type: text(raw.type), project: text(raw.project),
       ...(raw.fork && typeof raw.fork === 'object' ? { fork: forkOf(record(raw.fork)) } : {}),
       ...(raw.status === 'archived' ? { archived: true } : {}),
+      ...(raw.pinned === true ? { pinned: true } : {}),
     };
   }
 
@@ -133,8 +134,21 @@ export class WorkspaceStore {
   public setArchived(id: string, archived: boolean): void {
     this.changeConversation(id, raw => {
       const status = archived ? 'archived' : 'active';
-      if (raw.status === status) return false;
+      const unpin = archived && raw.pinned === true;
+      if (raw.status === status && !unpin) return false;
       raw.status = status;
+      if (archived) delete raw.pinned;
+      return true;
+    });
+  }
+
+  /** Pins or unpins a conversation; its time does not move. */
+  public setPinned(id: string, pinned: boolean): void {
+    this.changeConversation(id, raw => {
+      const currently = raw.pinned === true;
+      if (currently === pinned) return false;
+      if (pinned) raw.pinned = true;
+      else delete raw.pinned;
       return true;
     });
   }

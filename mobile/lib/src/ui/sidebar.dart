@@ -1771,14 +1771,33 @@ class _WorkspaceRailState extends State<WorkspaceRail> {
   }
 }
 
-/// The section a conversation is listed under, by 轮到谁 as on the desktop: what waits for the user, what is at work, the rest by day.
+/// The section a conversation is listed under: pinned first, then 轮到谁 as on the desktop, then by day.
 String conversationDateSection(Conversation conversation, DateTime now) {
+  if (conversation.pinned) return '置顶';
   if (conversation.waits) return '等你回';
   if (conversation.working) return '在跑';
   final local = wallTime(conversation.updatedAt), today = wallDay(wallTime(now));
   if (!local.isBefore(today)) return '今天';
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
   return '更早';
+}
+
+/// Groups conversations into timeline sections (`置顶 → 等你回 → 在跑 → 今天 → 昨天 → 更早`),
+/// preserving server order inside each section.
+Map<String, List<Conversation>> groupConversations(Iterable<Conversation> conversations, DateTime now) {
+  final sections = <String, List<Conversation>>{'置顶': [], '等你回': [], '在跑': []};
+  for (final item in conversations) {
+    (sections[conversationDateSection(item, now)] ??= []).add(item);
+  }
+  sections.removeWhere((_, items) => items.isEmpty);
+  return sections;
+}
+
+/// Header colour for a conversation timeline section.
+Color conversationSectionColor(String section, Palette palette, {Color? running}) {
+  if (section == '等你回') return palette.amber;
+  if (section == '在跑') return running ?? palette.accent;
+  return palette.text3;
 }
 
 /// Where a conversation runs: its project, and which account when the project holds several.
@@ -1820,6 +1839,7 @@ class ConversationTimelineTile extends StatelessWidget {
     required this.place,
     required this.selected,
     required this.onTap,
+    this.onLongPress,
     this.onDismiss,
     this.surfaceSelection = false,
   });
@@ -1828,6 +1848,7 @@ class ConversationTimelineTile extends StatelessWidget {
   final String place;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onDismiss;
   /// True on tablets (white card over the tinted list pane); false in the phone drawer (soft accent fill).
   final bool surfaceSelection;
@@ -1848,6 +1869,7 @@ class ConversationTimelineTile extends StatelessWidget {
       child: InkWell(
         borderRadius: radius,
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Column(
@@ -1935,6 +1957,7 @@ class WorkspaceDrawer extends StatefulWidget {
     this.active = Destination.history,
     this.activeConversationId,
     this.onOpenConversation,
+    this.onLongPressConversation,
     this.onCompose,
     this.projectScope = '',
     this.onProjectScopeChanged,
@@ -1949,6 +1972,7 @@ class WorkspaceDrawer extends StatefulWidget {
   final LeadBoard? board;
   final String? activeConversationId;
   final ValueChanged<Conversation>? onOpenConversation;
+  final ValueChanged<Conversation>? onLongPressConversation;
   final VoidCallback? onCompose;
   final String projectScope;
   final ValueChanged<String>? onProjectScopeChanged;
@@ -2069,11 +2093,10 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
           final now = currentTime();
           // A running thread can be interleaved with today's completed threads.
           // Group once per heading, preserving server order inside each group.
-          final sections = <String, List<Conversation>>{'等你回': [], '在跑': []};
-          for (final item in feed.conversations) {
-            if (_projectScope.isNotEmpty && item.projectId != _projectScope) continue;
-            (sections[conversationDateSection(item, now)] ??= []).add(item);
-          }
+          final sections = groupConversations(
+            _projectScope.isEmpty ? feed.conversations : feed.conversations.where((item) => item.projectId == _projectScope),
+            now,
+          );
           final scoped = sections.values.expand((items) => items).toList();
           final running = ios ? p.accent : tones.active;
 
@@ -2294,12 +2317,16 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                               padding: EdgeInsets.fromLTRB(8, convIndex == 0 ? 4 : 11, 8, 4),
                               child: Row(
                                 children: [
+                                  if (sec == '置顶') ...[
+                                    Icon(ios ? CupertinoIcons.pin_fill : Icons.push_pin_outlined, size: 11.5, color: p.text3),
+                                    const SizedBox(width: 4),
+                                  ],
                                   Text(
                                     sec,
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
-                                      color: item.waits ? p.amber : item.working ? running : p.text3,
+                                      color: conversationSectionColor(sec, p, running: running),
                                     ),
                                   ),
                                   const SizedBox(width: 5),
@@ -2307,7 +2334,7 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                                     '${sections[sec]!.length}',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: (item.waits ? p.amber : item.working ? running : p.text3)
+                                      color: conversationSectionColor(sec, p, running: running)
                                           .withValues(alpha: .72),
                                     ),
                                   ),
@@ -2322,6 +2349,9 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                               Navigator.pop(context);
                               widget.onOpenConversation?.call(item);
                             },
+                            onLongPress: widget.onLongPressConversation == null
+                                ? null
+                                : () => widget.onLongPressConversation!(item),
                             onDismiss: widget.onDismiss != null && item.waits && item.reminder.isNotEmpty
                                 ? () => widget.onDismiss!(item)
                                 : null,

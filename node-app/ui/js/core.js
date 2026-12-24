@@ -649,10 +649,15 @@
   /** A conversation from the list or, when archived, from the archived ones. */
   CF.findConversation = id => CF.state.conversations.find(item => item.id === id) || CF.state.archived.find(item => item.id === id);
 
-  /** Rename / archive or restore / delete one conversation (sidebar and chat menus). */
+  /** Pin / rename / archive or restore / delete one conversation (sidebar and chat menus). */
   CF.conversationMenu = item => {
     const viewing = () => CF.state.view.name === 'chat' && CF.state.view.conversationId === item.id;
     const leave = () => { if (viewing()) CF.app.go({ name: 'chat', projectId: item.projectId }); };
+    const togglePin = async pinned => {
+      try { await CF.api('PUT', 'conversations/' + item.id, { pinned }); } catch (error) { CF.fail(error); return; }
+      await CF.app.refreshConversations();
+      CF.toast(pinned ? '已置顶「' + item.name + '」' : '已取消置顶');
+    };
     const rename = () => {
       const input = h('input', { value: item.name, maxLength: 100 });
       const sheet = CF.sheet({ title: '重命名对话' }, () => input);
@@ -679,6 +684,7 @@
       CF.toast('已删除对话');
     };
     return [
+      ...(!item.archived ? [{ label: item.pinned ? '取消置顶' : '置顶对话', icon: 'pin', run: () => void togglePin(!item.pinned) }] : []),
       { label: '重命名', icon: 'edit', run: rename },
       item.archived ? { label: '取消归档', icon: 'restart', run: () => void archive(false) } : { label: '归档', icon: 'box', run: () => void archive(true) },
       '-',

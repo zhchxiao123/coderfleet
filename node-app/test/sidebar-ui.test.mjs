@@ -129,12 +129,35 @@ test('等你回 holds everything whose next move is the user\'s, followed by 领
 
 test('sections() puts each conversation in the first section that takes it', () => {
   const { sidebar } = load();
-  const parts = sidebar.sections([conv('q', 'x', 9, { status: 'queued', turn: 'ai' }), conv('w', 'x', 9, { attention: true, turn: 'you' }), conv('n', 'x', 9),
+  const parts = sidebar.sections([conv('p', 'x', 9, { pinned: true, attention: true, turn: 'you' }), conv('q', 'x', 9, { status: 'queued', turn: 'ai' }), conv('w', 'x', 9, { attention: true, turn: 'you' }), conv('n', 'x', 9),
     // What the backend does not call anyone's move rests by its date, whatever its raw fields say.
     conv('f', 'x', 9, { status: 'failed' }), conv('j', 'x', 9, { job: 'review' })]);
   assert.deepEqual(plain(parts.map(part => [part.key, part.items.map(item => item.id)])), [
-    ['waiting', ['w']], ['running', ['q']], ['today', []], ['yesterday', []], ['week', []], ['older', ['n', 'f', 'j']],
+    ['pinned', ['p']], ['waiting', ['w']], ['running', ['q']], ['today', []], ['yesterday', []], ['week', []], ['older', ['n', 'f', 'j']],
   ]);
+});
+
+test('pinned conversations stay fixed in the top 置顶 section while keeping their status dots', () => {
+  const { sidebar } = load({
+    conversations: [
+      conv('pin-wait', 'aiw', 5, { pinned: true, attention: true, turn: 'you', says: '要你批准或回答' }),
+      conv('pin-run', 'aiw', 3, { pinned: true, status: 'running', turn: 'ai', says: '在做' }),
+      conv('pin-idle', 'dsh', 20, { pinned: true }),
+      conv('wait', 'aiw', 0, { attention: true, turn: 'you', says: '要你批准或回答' }),
+      conv('today', 'dsh', 0),
+    ],
+  });
+  const list = sidebar.list();
+  assert.deepEqual(list.all('conv-section').map(item => item.dataset.section), ['pinned', 'waiting', 'today', 'archived']);
+  assert.deepEqual(list.all('conv-section-head').map(item => item.one('name').textContent), ['置顶', '等你回', '今天', '已归档']);
+  assert.deepEqual(sectionIds(list, 'pinned'), ['pin-wait', 'pin-run', 'pin-idle']);
+  assert.deepEqual(sectionIds(list, 'waiting'), ['wait']);
+  assert.ok(section(list, 'pinned').one('conv-section-head').one('pin-icon'), 'pinned section shows pin icon');
+  assert.deepEqual(list.all('conv-section-head').filter(item => item.one('pip')).map(item => item.one('name').textContent), ['等你回']);
+  const rows = Object.fromEntries(list.all('conv-row').map(item => [item.dataset.id, item]));
+  assert.ok(rows['pin-wait'].one('conv-line').one('dot').classList.contains('waiting'));
+  assert.ok(rows['pin-run'].one('conv-line').one('dot').classList.contains('busy'));
+  assert.equal(rows['pin-idle'].one('conv-line').one('meta').textContent, 'd20');
 });
 
 test('a row has its title and time on one line, then the project and account it runs on', () => {

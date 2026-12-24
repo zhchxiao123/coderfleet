@@ -867,7 +867,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
         // 定时: the rule of the schedule that started this conversation ('' when the user did).
         schedule: origins[item.id] ?? '',
         // 领航在跟: what stops here goes to 领航 first, not to the user.
-        lead: followed(item.id), ...links?.get(item.id) };
+        lead: followed(item.id), ...(item.pinned ? { pinned: true } : {}), ...links?.get(item.id) };
     }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   };
   /** What a finished turn ended on, as one plain line for the phone's list ('' while it runs). Kept per turn: a finished turn's log is read once. */
@@ -2326,8 +2326,13 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
           const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
           return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices, now: new Date().toISOString() };
         }
-        // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
-        const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
+        // 置顶 first, then 轮到谁, as the Apps section the list: pinned, what waits for the user, what is at work, then the rest by time.
+        const ordered = [
+          ...found.filter(item => item.pinned),
+          ...found.filter(item => !item.pinned && item.turn === 'you'),
+          ...found.filter(item => !item.pinned && item.turn === 'ai'),
+          ...found.filter(item => !item.pinned && !item.turn),
+        ];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
         // `now`: this service's clock as it answers (not in the etag): what the Apps place `endedAt` / `waitingSince` against.
@@ -2385,9 +2390,14 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
-      // { archived }: archive or restore (Python PATCH status archived/active); otherwise { name }.
+      // { archived }: archive or restore (Python PATCH status archived/active); { pinned }: pin or unpin; otherwise { name }.
       if (typeof input.archived === 'boolean') {
         store.setArchived(conversation.id, input.archived);
+        return store.conversation(conversation.id);
+      }
+      if (typeof input.pinned === 'boolean') {
+        if (input.pinned && conversation.archived) throw new HttpError(409, '已归档的对话不能置顶，请先取消归档');
+        store.setPinned(conversation.id, input.pinned);
         return store.conversation(conversation.id);
       }
       const name = text(input.name).trim().slice(0, 100);

@@ -106,7 +106,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// This conversation's job is open: its messages go to it, so the switch is not offered. As on the desktop, read when
   /// the conversation opens and set once a message starts one (the conversation list is not polled while a chat is open).
   late bool jobOpen = widget.conversation?.jobOpen ?? false;
+  late bool _pinned = widget.conversation?.pinned ?? false;
   bool starting = false;
+
+  bool get _isPinned {
+    final id = conversationId;
+    if (id == null) return false;
+    final live = widget.feed.conversations.where((item) => item.id == id).firstOrNull;
+    return live?.pinned ?? _pinned;
+  }
 
   Json? quota;
   bool _requestedQuota = false;
@@ -209,6 +217,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ]),
           if (conversationId != null) ...[
             _SheetGroup(children: [
+              item('pin', _isPinned ? '取消置顶' : '置顶对话', _isPinned ? Icons.push_pin : Icons.push_pin_outlined),
               item('task', linked ? '查看任务' : '交给领航', Icons.checklist_rounded),
               item('rename', '重命名', Icons.edit_outlined),
             ]),
@@ -224,6 +233,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     switch (action) {
       case 'settings': _showSettings();
       case 'details': await _details();
+      case 'pin': await _togglePin();
       case 'task': await connectLeadTask(context, widget.client, conversationId!, widget.onTask);
       case 'rename': await _rename();
       default: await _manageChat(action);
@@ -552,8 +562,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (widget.onFork != null) return widget.onFork!(created);
     widget.onCreated?.call(created.id);
     // The new conversation has no job of its own yet.
-    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; jobOpen = false; jobWanted = false; });
+    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; _pinned = created.pinned; jobOpen = false; jobWanted = false; });
     _follow(created.id);
+  }
+
+  Future<void> _togglePin() async {
+    final id = conversationId;
+    if (id == null) return;
+    final next = !_isPinned;
+    try {
+      await widget.client.setPinned(id, next);
+      widget.feed.applyPinned(id, next);
+      if (mounted) {
+        setState(() => _pinned = next);
+        showMessage(context, next ? '已置顶' : '已取消置顶');
+      }
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
   }
 
   Future<void> _rename() async {
@@ -602,6 +628,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onSelected: (choice) {
             switch (choice) {
               case 'settings': return _showSettings();
+              case 'pin': return unawaited(_togglePin());
               case 'task': return unawaited(connectLeadTask(context, widget.client, conversationId!, widget.onTask));
               case 'rename': return unawaited(_rename());
               default: return unawaited(_manageChat(choice));
@@ -611,6 +638,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             if (ios && (models.isNotEmpty || !manualOnly || accountType != 'droid'))
               const PopupMenuItem(value: 'settings', child: Text('发送设置')),
             if (conversationId != null) ...[
+              PopupMenuItem(value: 'pin', child: Text(_isPinned ? '取消置顶' : '置顶对话')),
               PopupMenuItem(value: 'task', child: Text(task != null || widget.conversation?.taskTitle.isNotEmpty == true ? '查看任务' : '交给领航')),
               const PopupMenuItem(value: 'rename', child: Text('重命名')),
               if (widget.client.canManage) ...const [

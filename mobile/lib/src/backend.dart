@@ -357,6 +357,8 @@ class BackendClient {
 
   Future<void> rename(String conversationId, String name) => _call('PUT', 'conversations/$conversationId', body: {'name': name});
 
+  Future<void> setPinned(String conversationId, bool pinned) => _call('PUT', 'conversations/$conversationId', body: {'pinned': pinned});
+
   /// 在独立分支上做: whether the project (as [account]) can work in a branch of its own, and why not when it cannot.
   Future<({bool supported, String reason})> jobSupport(String projectId, {String? account}) async {
     final data = asMap(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/job-support${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'));

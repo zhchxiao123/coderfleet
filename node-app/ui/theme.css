@@ -1977,6 +1977,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .conv-section-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; margin-top: 12px; padding: 0 10px; border: 0; background: var(--sidebar); color: var(--text-3); font-size: 11px; font-weight: 500; letter-spacing: 0.02em; text-align: left; }
 .conv-section:first-child .conv-section-head { margin-top: 2px; }
 .conv-section-head .pip { flex: none; width: 5px; height: 5px; border-radius: 50%; }
+.conv-section-head.pinned .pin-icon { display: grid; flex: none; color: var(--text-3); }
 .conv-section-head.waiting .pip { background: var(--amber); }
 .conv-section-head.running .pip { background: var(--accent); }
 .conv-section-head .chev { display: grid; opacity: 0; margin-left: auto; transition: transform 0.15s, opacity 0.12s; }
@@ -1994,7 +1995,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 /* The title takes one line and is cut when it does not fit, with the time or state at its end; project and account sit under it. */
 .conv-line { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 18px; }
 .conv-line .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
-.conv-section[data-section="waiting"] .title, .conv-section[data-section="running"] .title { font-weight: 560; }
+.conv-section[data-section="waiting"] .title, .conv-section[data-section="running"] .title, .conv-section[data-section="pinned"] .conv-row:has(.dot) .title { font-weight: 560; }
 .conv-section .conv-row.selected .title { font-weight: 600; }
 .conv-line .clock-mark { display: grid; flex: none; height: 18px; align-content: center; color: var(--text-3); margin-right: -3px; }
 .conv-row .meta { flex: none; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }

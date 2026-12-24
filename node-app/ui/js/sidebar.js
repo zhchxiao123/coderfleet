@@ -1,6 +1,6 @@
 'use strict';
 // The sidebar's conversation list: one timeline where every conversation appears once
-// (等你回 → 在跑 → 今天 → 昨天 → 这周 → 更早 → 已归档), narrowed by the project line above it.
+// (置顶 → 等你回 → 在跑 → 今天 → 昨天 → 这周 → 更早 → 已归档), narrowed by the project line above it.
 (() => {
   const CF = window.CF;
   const { h } = CF;
@@ -16,6 +16,7 @@
 
   // 轮到谁, as the backend says it for every place (`turn`): `you` waits for the user, `ai` is at work (or 领航 is
   // dealing with what it stopped on). The sections and the dot both go by it, so they cannot disagree.
+  const isPinned = item => Boolean(item.pinned);
   const isWaiting = item => item.turn === 'you';
   const isRunning = item => item.turn === 'ai';
 
@@ -25,6 +26,7 @@
    */
   const sections = conversations => {
     const rules = [
+      ['pinned', '置顶', isPinned],
       ['waiting', '等你回', isWaiting],
       ['running', '在跑', isRunning],
       ['today', '今天', item => CF.daysAgo(item.updatedAt) <= 0],
@@ -191,7 +193,7 @@
         if (key === 'archived' && closed) void CF.app.refreshArchived();
         if (closed) { CF.app.rerender(); unfold(key); } else fold(head, () => CF.app.rerender());
       } },
-    }, key === 'waiting' || key === 'running' ? h('span.pip') : null, h('span.name', label),
+    }, key === 'pinned' ? h('span.pin-icon', CF.icon('pin', 11)) : key === 'waiting' || key === 'running' ? h('span.pip') : null, h('span.name', label),
       items ? h('span.count', String(items.length)) : null, h('span.chev', CF.icon('down', 11)));
     return h('section.conv-section', { dataset: { section: key } }, head, closed ? null : render());
   }

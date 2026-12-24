@@ -386,12 +386,14 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final found = conversations.where((item) => item['archived'] != true && '${item['name']} ${item['projectId']}'.toLowerCase().contains(q)).toList();
         final etag = 'v$_version-$limit-$q';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
-        // Like the backend: 轮到谁 first (what waits for the user, what is at work, the rest) when the conversations say it;
+        // Like the backend: 置顶 first, then 轮到谁 (what waits for the user, what is at work, the rest) when the conversations say it;
         // else, as an older backend did, the ones flagged as waiting first.
         final says = found.any((item) => item.containsKey('turn'));
+        final pinned = found.where((item) => item['pinned'] == true);
+        final unpinned = found.where((item) => item['pinned'] != true);
         final ordered = says
-            ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
-            : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
+            ? [...pinned, for (final turn in ['you', 'ai', '']) ...unpinned.where((item) => (item['turn'] ?? '') == turn)]
+            : [...pinned, ...unpinned.where((item) => item['attention'] == true), ...unpinned.where((item) => item['attention'] != true)];
         // As the backend tells the Apps for their notifications, on its clock (`now`): the newest turn, when it ended,
         // since when the conversation waits ([placed] off: an older backend, which says none of it).
         _stamp();
@@ -460,9 +462,22 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
       case ('POST', ['conversations']):
         return _json(conversation(body['projectId'] as String, '新对话', status: '')..addAll({'account': ?body['account']}), 201);
       case ('PUT', ['conversations', final id]):
-        conversations.firstWhere((item) => item['id'] == id)['name'] = body['name'];
+        final target = conversations.firstWhere((item) => item['id'] == id);
+        if (body['archived'] is bool) {
+          target['archived'] = body['archived'];
+          if (body['archived'] == true) target.remove('pinned');
+        } else if (body['pinned'] is bool) {
+          if (body['pinned'] == true && target['archived'] == true) return _json({'error': '已归档的对话不能置顶，请先取消归档'}, 409);
+          if (body['pinned'] == true) {
+            target['pinned'] = true;
+          } else {
+            target.remove('pinned');
+          }
+        } else if (body['name'] is String) {
+          target['name'] = body['name'];
+        }
         _touch();
-        return _json({'id': id});
+        return _json({'id': id, if (target['pinned'] == true) 'pinned': true});
       case ('GET', ['conversations', final id, 'changes']):
         _advance();
         final etag = 'v$_version';
