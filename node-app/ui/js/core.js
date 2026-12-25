@@ -1234,6 +1234,31 @@
   });
 
   /**
+   * The name this App shows for a saved connection (通用 → 后端连接 → 修改名称). Not the machine's hostname.
+   * Resolves to true once saved.
+   */
+  CF.editBackendName = profile => new Promise(resolve => {
+    const input = h('input', { value: profile.name || '', maxLength: 100, 'aria-label': '机器名称', spellcheck: false });
+    let saved = false;
+    const sheet = CF.sheet({
+      title: '修改名称',
+      subtitle: '只改这台 App 里显示的名称，不会改那台机器自己的主机名。',
+      onClose: () => resolve(saved),
+    }, () => h('label.field', h('span', '机器名称'), input));
+    const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
+      sheet.error('');
+      try {
+        await CF.transport.rename(profile.id, input.value);
+        saved = true;
+        sheet.close();
+      } catch (error) { sheet.error(error); }
+    }) } }, '保存');
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); save.click(); } });
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), save);
+    input.select();
+  });
+
+  /**
    * The addresses tried for another computer's CoderFleet, in order (通用 → 后端连接 → 连接地址): the link's own, plus
    * any added here (a tunnel, a mesh address) so the same connection works on another network. Resolves to true once saved.
    */

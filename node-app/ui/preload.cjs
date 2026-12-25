@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('coderFleet', {
   addLink: link => ipcRenderer.invoke('backends:addLink', link),
   /** Replaces the addresses tried for another computer's CoderFleet (in order); resolves to the profiles. */
   setUrls: (id, urls) => ipcRenderer.invoke('backends:setUrls', id, urls),
+  /** Changes the name this App shows for a saved connection; resolves to the profiles. */
+  rename: (id, name) => ipcRenderer.invoke('backends:rename', id, name),
   remove: id => ipcRenderer.invoke('backends:remove', id),
   connect: id => ipcRenderer.invoke('backends:connect', id),
   restartLocal: id => ipcRenderer.invoke('backends:restartLocal', id),

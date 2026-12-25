@@ -151,12 +151,19 @@ if (lead) {
 const token = 'synthetic-node-test-token-0000000';
 const backendPort = JSON.parse(await readFile(join(env.root, 'config.json'), 'utf8')).port;
 const transport = `
+window.__cfProfiles = [
+  { id: 'local', name: '本机', kind: 'local', url: 'http://127.0.0.1:${backendPort}' },
+  { id: 'build', name: '构建服务器', kind: 'ssh', url: 'ssh://dev@10.0.8.21', host: 'dev@10.0.8.21', version: '0.0.9' },
+];
 window.coderFleet = {
   platform: 'darwin',
-  list: async () => [
-    { id: 'local', name: '本机', kind: 'local', url: 'http://127.0.0.1:${backendPort}' },
-    { id: 'build', name: '构建服务器', kind: 'ssh', url: 'ssh://dev@10.0.8.21', host: 'dev@10.0.8.21', version: '0.0.9' },
-  ],
+  list: async () => window.__cfProfiles,
+  rename: async (id, name) => {
+    const next = String(name || '').trim().slice(0, 100);
+    if (!next) throw new Error('请填写机器名称');
+    window.__cfProfiles = window.__cfProfiles.map(item => item.id === id ? { ...item, name: next } : item);
+    return window.__cfProfiles;
+  },
   connect: async () => ({}), setLan: async () => ({}), restartLocal: async () => ({}),
   setupLocal: async () => 'local', addRemote: async () => 'local', remove: async () => [],
   pickDirectory: null, pickFile: null,

@@ -127,7 +127,22 @@ class AppState extends ChangeNotifier {
 
   Future<void> update(Profile profile) async {
     profiles = [for (final item in profiles) item.id == profile.id ? profile : item];
-    if (current?.id == profile.id) _select(profile);
+    if (current?.id == profile.id) {
+      final live = client;
+      // A new display name keeps the live connection; addresses, token or SSH still reconnect.
+      final sameLink = live != null &&
+          live.profile.token == profile.token &&
+          live.profile.secureOnly == profile.secureOnly &&
+          live.profile.ssh == profile.ssh &&
+          live.profile.addresses.length == profile.addresses.length &&
+          live.profile.addresses.indexed.every((item) => item.$2 == profile.addresses[item.$1]);
+      if (sameLink) {
+        current = profile;
+        live.profile = profile;
+      } else {
+        _select(profile);
+      }
+    }
     await store.save(profiles, current?.id ?? '');
     notifyListeners();
   }
