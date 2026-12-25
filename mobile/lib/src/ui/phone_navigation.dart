@@ -42,9 +42,24 @@ class PhoneTabs extends StatelessWidget {
       _ => 2,
     };
     final tabs = [
-      (Destination.history, '对话', ios ? CupertinoIcons.chat_bubble : Icons.chat_outlined),
-      (Destination.tasks, '任务', ios ? CupertinoIcons.list_bullet : Icons.checklist_rounded),
-      (Destination.workbench, '工作台', ios ? CupertinoIcons.square_grid_2x2 : Icons.grid_view_rounded),
+      (
+        Destination.history,
+        '对话',
+        ios ? CupertinoIcons.chat_bubble : Icons.chat_outlined,
+        ios ? CupertinoIcons.chat_bubble_fill : Icons.chat_outlined,
+      ),
+      (
+        Destination.tasks,
+        '任务',
+        ios ? CupertinoIcons.list_bullet : Icons.checklist_rounded,
+        ios ? CupertinoIcons.list_bullet : Icons.checklist_rounded,
+      ),
+      (
+        Destination.workbench,
+        '工作台',
+        ios ? CupertinoIcons.square_grid_2x2 : Icons.grid_view_rounded,
+        ios ? CupertinoIcons.square_grid_2x2_fill : Icons.grid_view_rounded,
+      ),
     ];
     final covered = PhoneDrawerHost.coversPage(context) || ModalRoute.isCurrentOf(context) == false;
     final duration = MediaQuery.disableAnimationsOf(context)
@@ -54,39 +69,33 @@ class PhoneTabs extends StatelessWidget {
         ? LiquidGlassTrack(
             count: tabs.length,
             selectedIndex: page,
-            height: 40,
+            height: 44,
+            swellScaleY: 0.22,
             covered: covered,
-            restingColor: tones.dark ? Colors.white.withValues(alpha: .13) : Colors.black.withValues(alpha: .06),
+            restingColor: tones.dark
+                ? Colors.white.withValues(alpha: .14)
+                : const Color(0xFF161821).withValues(alpha: .075),
             onSelected: (index) => navigation.select(tabs[index].$1),
             itemKeys: [for (final tab in tabs) ValueKey('phone-tab-${tab.$1.name}')],
+            itemLabels: [for (final tab in tabs) tab.$2],
             itemBuilder: (context, index, highlight) {
               final tab = tabs[index];
-              final iconColor = Color.lerp(p.text3, p.text, highlight)!;
-              final labelColor = Color.lerp(p.text2, p.text, highlight)!;
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Badge(
+              final iconColor = Color.lerp(p.text2, p.text, highlight)!;
+              return Center(
+                child: Transform.scale(
+                  scale: 1.0 + 0.04 * highlight,
+                  child: Badge(
                     isLabelVisible: index == 1 && navigation.pending,
                     backgroundColor: const Color(0xffff761f),
-                    smallSize: 7,
-                    offset: const Offset(3, -2),
-                    child: Icon(tab.$3, size: 20, color: iconColor),
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      tab.$2,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: highlight > 0.5 ? FontWeight.w600 : FontWeight.w500,
-                        color: labelColor,
-                      ),
+                    smallSize: 8,
+                    offset: const Offset(3, -3),
+                    child: Icon(
+                      highlight > 0.5 ? tab.$4 : tab.$3,
+                      size: 22,
+                      color: iconColor,
                     ),
                   ),
-                ],
+                ),
               );
             },
           )
@@ -171,12 +180,12 @@ class PhoneTabs extends StatelessWidget {
     final tabsArea = SafeArea(
       top: false,
       bottom: !ios,
-      minimum: ios ? const EdgeInsets.fromLTRB(14, 2, 14, 0) : const EdgeInsets.only(top: 12, bottom: 10),
+      minimum: ios ? const EdgeInsets.fromLTRB(14, 4, 14, 0) : const EdgeInsets.only(top: 12, bottom: 10),
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: ios ? (tabletPortraitGlass(context) ? 304 : 272) : 480,
+            maxWidth: ios ? (tabletPortraitGlass(context) ? 252 : 228) : 480,
           ),
           child: ios
               ? IosTabGlass(
@@ -188,15 +197,14 @@ class PhoneTabs extends StatelessWidget {
       ),
     );
     if (!ios) return ColoredBox(color: tones.nav, child: tabsArea);
-    // Sit compactly just above the home indicator bar on iPhone/iPad.
-    final labelGrowth = MediaQuery.textScalerOf(context).scale(14).clamp(14.0, 18.9) - 14;
-    final floating = Padding(
-      padding: EdgeInsets.only(
-        bottom: max(6.0, MediaQuery.paddingOf(context).bottom - 22 + labelGrowth * .5),
-      ),
+    // Floating 52pt frosted glass capsule sitting cleanly above the home indicator
+    // (safe area 34pt on iPhone portrait -> 22pt; 20-21pt on iPad/landscape -> 20pt).
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final baseBottom = safeBottom > 0 ? max(20.0, safeBottom - 12.0) : 8.0;
+    return Padding(
+      padding: EdgeInsets.only(bottom: baseBottom),
       child: tabsArea,
     );
-    return PhoneBottomVeil(strong: true, child: floating);
   }
 }
 

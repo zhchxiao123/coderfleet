@@ -59,6 +59,7 @@ class LiquidGlassTrack extends StatefulWidget {
     required this.itemBuilder,
     required this.restingColor,
     this.height = 44,
+    this.swellScaleY = 0.14,
     this.restingShadow,
     this.covered = false,
     this.itemKeys,
@@ -71,6 +72,7 @@ class LiquidGlassTrack extends StatefulWidget {
   final Widget Function(BuildContext context, int index, double highlight) itemBuilder;
   final Color restingColor;
   final double height;
+  final double swellScaleY;
   final List<BoxShadow>? restingShadow;
   final bool covered;
   final List<Key?>? itemKeys;
@@ -270,7 +272,7 @@ class _LiquidGlassTrackState extends State<LiquidGlassTrack> with SingleTickerPr
         final liquid = !still && p > 0.03;
 
         final pillW = slotWidth * (1 + 0.07 * sx);
-        final pillH = widget.height * (1 + 0.14 * sy);
+        final pillH = widget.height * (1 + widget.swellScaleY * sy);
         final centerX = (pos + 0.5) * slotWidth;
         final left = centerX - pillW / 2;
         final top = (widget.height - pillH) / 2;

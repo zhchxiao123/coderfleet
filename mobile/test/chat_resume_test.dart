@@ -188,7 +188,7 @@ void main() {
       expect(tester.getBottomLeft(find.byTooltip('发送')).dy, lessThanOrEqualTo(852 - 34));
       final field = tester.element(find.byType(ChatScreen));
       expect(composerPadding(field, chat: true).bottom, 4);
-      expect(tester.getBottomLeft(find.text('工作台')).dy, lessThanOrEqualTo(852 - 14));
+      expect(tester.getBottomLeft(find.byKey(const ValueKey('phone-tab-workbench'))).dy, lessThanOrEqualTo(852 - 22));
       expect(find.textContaining('已用'), used == 4 ? findsNothing : findsOneWidget);
       await tester.tap(find.text('确认标题'));
       await settle(tester, 2);

@@ -1387,6 +1387,7 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTicker
               return IgnorePointer(
                 ignoring: !showTabs,
                 child: ClipRect(
+                  clipBehavior: t < 1.0 ? Clip.hardEdge : Clip.none,
                   child: Align(
                     alignment: Alignment.topCenter,
                     heightFactor: t,

@@ -41,22 +41,29 @@ Future<void> tap(WidgetTester tester, Finder target) async {
   await settle(tester, 3);
 }
 
-Finder tab(String name) => find.descendant(of: find.byType(PhoneTabs), matching: find.text(name));
+Finder tab(String name) => switch (name) {
+  '对话' => find.byKey(const ValueKey('phone-tab-history')),
+  '任务' => find.byKey(const ValueKey('phone-tab-tasks')),
+  '工作台' => find.byKey(const ValueKey('phone-tab-workbench')),
+  _ => find.descendant(of: find.byType(PhoneTabs), matching: find.text(name)),
+};
 
 void main() {
   const phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
-  testWidgets('iPhone tabs sit lower, keep full targets and yield to overlays', (tester) async {
+  testWidgets('iPhone tabs float in a 52pt glass capsule above home indicator and yield to overlays', (tester) async {
     final fake = FakeBackend()..seedDemo();
     seedLeadScenario(fake);
     await boot(tester, fake);
     final glass = find.byType(IosTabGlass);
     final bounds = tester.getRect(glass);
-    expect(bounds.bottom, 844 - 12);
-    expect(bounds.height, 44);
-    for (final name in ['history', 'tasks', 'workbench']) {
+    expect(bounds.bottom, 844 - 22);
+    expect(bounds.height, 52);
+    expect(bounds.width, 228);
+    for (final (name, label) in [('history', '对话'), ('tasks', '任务'), ('workbench', '工作台')]) {
       final target = tester.getRect(find.byKey(ValueKey('phone-tab-$name')));
-      expect(target.height, greaterThanOrEqualTo(40));
-      expect(target.center.dy, 844 - 34);
+      expect(target.height, greaterThanOrEqualTo(44));
+      expect(target.center.dy, 844 - 48);
+      expect(find.descendant(of: glass, matching: find.bySemanticsLabel(label)), findsOneWidget);
     }
     expect(tester.widget<IosTabGlass>(glass).covered, isFalse);
     await tap(tester, find.byTooltip('打开侧栏'));
@@ -70,11 +77,17 @@ void main() {
     reduceTransparency.value = true;
     await settle(tester, 2);
     expect(tester.getRect(glass), bounds);
-    expect(find.descendant(of: glass, matching: find.byType(BackdropFilter)).evaluate()
-        .every((element) => !(element.widget as BackdropFilter).enabled), isTrue);
+    final blurs = find.descendant(of: glass, matching: find.byType(BackdropFilter)).evaluate();
+    expect(blurs, isNotEmpty);
+    expect(blurs.every((element) => !(element.widget as BackdropFilter).enabled), isTrue);
+    // iPad / landscape home-indicator inset (20pt) still keeps the tabs clear of the bar.
+    tester.view.padding = const FakeViewPadding(top: 40, bottom: 40);
+    await settle(tester, 2);
+    expect(tester.getRect(glass).bottom, 844 - 20);
+    // Home-button iPhone (no bottom safe area) sits cleanly near the bottom edge.
     tester.view.padding = const FakeViewPadding(top: 40);
     await settle(tester, 2);
-    expect(tester.getRect(glass).bottom, 844 - 6);
+    expect(tester.getRect(glass).bottom, 844 - 8);
     // Horizontal scrub from 对话 -> 任务 -> 工作台 switches pages cleanly.
     final chatTab = tester.getCenter(find.byKey(const ValueKey('phone-tab-history')));
     final tasksTab = tester.getCenter(find.byKey(const ValueKey('phone-tab-tasks')));
