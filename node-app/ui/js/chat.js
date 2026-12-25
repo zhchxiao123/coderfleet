@@ -16,6 +16,10 @@
   /** While an answer runs: how long one request waits at the backend for a change, and how often the job card is asked. */
   const BUSY_WAIT = 2000;
   const JOB_EVERY = 600;
+  /** Latest turns the change feed follows, and the size of a page of earlier ones. */
+  const WINDOW = 10;
+  /** Turns fetched around a search hit further back than the latest ones. */
+  const AROUND = 20;
 
   // Tool call states and how each one reads in a flow row.
   const TOOL_STATES = {
@@ -771,7 +775,9 @@
       const listAccount = () => (several() ? accountName() : '');
       const allowedModel = id => {
         if (account()?.type !== 'dsh' || !current.turns.length) return true;
-        const pinned = current.turns[0].requestedModel || 'official';
+        // The provider is pinned for the conversation; the latest own turn is always held.
+        const own = current.turns.filter(turn => !turn.inherited);
+        const pinned = (own.at(-1) || current.turns.at(-1)).requestedModel || 'official';
         return id.split(':')[0] === pinned.split(':')[0];
       };
       const pickAccount = async () => {
@@ -942,6 +948,9 @@
       const welcome = h('div.welcome-chat', h('div.hero', CF.brandMark(), h('h2'), h('p', '对话在项目容器里运行，可以读写这个项目的文件。')));
       session = { key, conversationId: conversation?.id || '', projectId, turns: [], followUps: [], timer: 0, textarea, sending: false,
         etag: '', round: 0, jobAt: 0, streams: new Map(), written: new Set(),
+        // Latest turns the feed follows; earlier ones stay once fetched and no longer change.
+        followed: [], followedTurns: new Map(), older: [], aroundHit: [], gap: 0, earlier: 0,
+        loadingEarlier: false, fillingGap: false,
         // Opened from a search hit: that turn is shown (and marked a moment) once it is loaded, instead of the end.
         reveal: conversation ? view.turnId || '' : '' };
       if (projectId) { try { localStorage.setItem(lastKey(), projectId); } catch { /* storage unavailable */ } }
@@ -1058,6 +1067,8 @@
       let bannerNode = null;
       let scheduleNode = null;
       let dividerNode = null;
+      let earlierNode = null;
+      let gapNode = null;
       // The conversation map at the left edge (like Codex): one dash per turn, the one in view
       // darker; hover shows the question and the start of the reply; click jumps there.
       const rail = h('nav.turn-rail', { 'aria-label': '对话导航' });
@@ -1147,6 +1158,7 @@
       let following = true;
       let lastTop = 0;
       let gliding = 0;
+      let maybeLoadEarlier = () => {};
       const still = matchMedia('(prefers-reduced-motion: reduce)');
       const gapBelow = () => transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop;
       const toEnd = h('button.to-end', { title: '回到底部', hidden: true }, CF.icon('send', 15));
@@ -1168,6 +1180,7 @@
         else if (top < lastTop - 1) letGo();
         lastTop = top;
         markEnd();
+        maybeLoadEarlier();
       }, { passive: true });
       const glide = () => {
         gliding = 0;
@@ -1179,18 +1192,56 @@
         gliding = requestAnimationFrame(glide);
       };
       current.keepUp = () => { if (following && !gliding) glide(); markEnd(); };
-      const revealHit = () => {
-        const id = current.reveal;
-        if (!id) return;
+      const heldTurns = () => [...current.aroundHit, ...current.older, ...current.followed.flatMap(id => current.followedTurns.get(id) ?? [])];
+      const oldestId = () => current.aroundHit[0]?.id || current.older[0]?.id || current.followed[0];
+      const afterGapId = () => current.older[0]?.id || current.followed[0];
+      const showTurn = id => {
         const target = nodes.get(id)?.node;
-        // The whole conversation is here once its first answer came: a turn not among it is said so, not passed over.
-        if (!target) { if (current.etag) { current.reveal = ''; CF.toast('没找到搜到的那一轮，可能已经不在这个对话里'); } return; }
+        if (!target) return false;
         current.reveal = '';
         letGo();
         jumpTo(id);
         target.classList.add('found');
         setTimeout(() => target.classList.remove('found'), 2400);
         markEnd();
+        return true;
+      };
+      let revealBusy = false;
+      const revealHit = async () => {
+        const id = current.reveal;
+        if (!id || revealBusy) return;
+        if (showTurn(id)) return;
+        // The first answer has not come yet: wait for it.
+        if (!current.etag) return;
+        const before = afterGapId();
+        if (!before || current.earlier === 0) {
+          current.reveal = '';
+          CF.toast('没找到搜到的那一轮，可能已经不在这个对话里');
+          return;
+        }
+        revealBusy = true;
+        try {
+          const found = await CF.get('conversations/' + current.conversationId + '/turns?before=' + encodeURIComponent(before)
+            + '&around=' + encodeURIComponent(id) + '&limit=' + AROUND);
+          if (session !== current || current.reveal !== id) return;
+          if (afterGapId() !== before) return;
+          if ((found.gap ?? 0) === 0) {
+            current.older = [...(found.turns ?? []), ...current.older];
+            current.aroundHit = [];
+          } else current.aroundHit = found.turns ?? [];
+          current.gap = found.gap ?? 0;
+          current.earlier = found.earlier ?? 0;
+          current.turns = heldTurns();
+          renderTurns();
+          if (!showTurn(id)) {
+            current.reveal = '';
+            CF.toast('没找到搜到的那一轮，可能已经不在这个对话里');
+          }
+        } catch (error) {
+          if (session !== current) return;
+          current.reveal = '';
+          CF.fail(error);
+        } finally { revealBusy = false; }
       };
       toEnd.addEventListener('click', () => { following = true; markEnd(); glide(); });
 
@@ -1221,32 +1272,142 @@
           } else if (inner.lastChild !== lines.end) inner.append(lines.end);
         }
       };
+      const place = (node, after) => {
+        if (!node) return after;
+        if (after) { if (node.previousSibling !== after) after.after(node); }
+        else if (inner.firstChild !== node) inner.prepend(node);
+        return node;
+      };
+      const resetJobLines = () => {
+        for (const lines of jobLines.values()) { lines.start?.remove(); lines.end?.remove(); }
+        jobLines.clear();
+      };
+      const clearHeld = () => {
+        for (const entry of nodes.values()) entry.node.remove();
+        nodes.clear();
+        dividerNode?.remove();
+        dividerNode = null;
+        resetJobLines();
+      };
+      const ensureTurn = turn => {
+        const existing = nodes.get(turn.id);
+        const form = shape(turn);
+        const sig = signature(turn);
+        if (existing && existing.sig === sig) return existing.node;
+        // Only more text for a running turn: its streams take it, nothing is rebuilt.
+        if (existing && existing.form === form && isActive(turn) && feed(turn)) { existing.sig = sig; return existing.node; }
+        const node = turnNode(turn);
+        if (existing) existing.node.replaceWith(node);
+        nodes.set(turn.id, { node, sig, form });
+        return node;
+      };
       const renderTurns = () => {
         if (!current.turns.length) { if (!welcome.isConnected) transcript.replaceWith(welcome); return; }
         if (welcome.isConnected) welcome.replaceWith(transcript);
-        if (!bannerNode) { bannerNode = forkBanner(); if (bannerNode) inner.prepend(bannerNode); }
+        if (!bannerNode) bannerNode = forkBanner();
         // A conversation the clock opened says so at its top.
         const schedule = CF.findConversation(current.conversationId)?.schedule;
-        if (schedule && !scheduleNode) { scheduleNode = h('div.job-divider', h('span', h('b', '定时'), schedule + ' · 到点自动开始')); inner.prepend(scheduleNode); }
-        for (const turn of current.turns) {
-          const existing = nodes.get(turn.id);
-          const form = shape(turn);
-          const sig = signature(turn);
-          if (existing && existing.sig === sig) continue;
-          // Only more text for a running turn: its streams take it, nothing is rebuilt.
-          if (existing && existing.form === form && isActive(turn) && feed(turn)) { existing.sig = sig; continue; }
-          const node = turnNode(turn);
-          if (existing) existing.node.replaceWith(node); else inner.append(node);
-          nodes.set(turn.id, { node, sig, form });
-          // Where the inherited history ends and the fork's own turns begin.
-          if (!existing && turn.inherited && !dividerNode) { dividerNode = h('div.fork-divider', h('span', '以上是分叉前的历史')); }
-          if (dividerNode && turn.inherited) node.after(dividerNode);
-        }
+        if (schedule && !scheduleNode) scheduleNode = h('div.job-divider', h('span', h('b', '定时'), schedule + ' · 到点自动开始'));
+        if (current.earlier > 0) {
+          if (!earlierNode) earlierNode = h('div.chat-earlier', h('span.spinner'));
+        } else if (earlierNode) { earlierNode.remove(); earlierNode = null; }
+        if (current.gap > 0) {
+          if (!gapNode) gapNode = h('div.chat-gap');
+          gapNode.replaceChildren(current.fillingGap ? h('span.spinner')
+            : h('button.btn.ghost.small', { on: { click: () => void fillGap() } }, '中间还有 ' + current.gap + ' 轮，点按载入'));
+        } else if (gapNode) { gapNode.remove(); gapNode = null; }
+        const keep = new Set(current.turns.map(turn => turn.id));
+        for (const [id, entry] of nodes) if (!keep.has(id)) { entry.node.remove(); nodes.delete(id); }
+        resetJobLines();
+        let after = null;
+        after = place(bannerNode, after);
+        after = place(scheduleNode, after);
+        after = place(earlierNode, after);
+        const beforeGap = current.aroundHit.length;
+        current.turns.forEach((turn, index) => {
+          if (current.gap > 0 && index === beforeGap) after = place(gapNode, after);
+          after = place(ensureTurn(turn), after);
+        });
+        // Where the inherited history ends and the fork's own turns begin.
+        const lastInherited = current.turns.findLast(turn => turn.inherited);
+        if (lastInherited) {
+          if (!dividerNode) dividerNode = h('div.fork-divider', h('span', '以上是分叉前的历史'));
+          nodes.get(lastInherited.id)?.node.after(dividerNode);
+        } else if (dividerNode) { dividerNode.remove(); dividerNode = null; }
         renderJobLines();
         current.keepUp();
         updateComposer();
         renderRail();
         trackCurrent();
+        requestAnimationFrame(() => maybeLoadEarlier());
+      };
+      const preserveScroll = async work => {
+        const fromEnd = transcript.scrollHeight - transcript.scrollTop;
+        await work();
+        if (session !== current) return;
+        renderTurns();
+        if (!following) transcript.scrollTop = transcript.scrollHeight - fromEnd;
+      };
+      const loadEarlier = async () => {
+        const oldest = oldestId();
+        if (current.loadingEarlier || current.earlier === 0 || !oldest) return false;
+        current.loadingEarlier = true;
+        renderTurns();
+        try {
+          const more = await CF.get('conversations/' + current.conversationId + '/turns?before=' + encodeURIComponent(oldest) + '&limit=' + WINDOW);
+          if (session !== current || oldestId() !== oldest) return false;
+          await preserveScroll(async () => {
+            if (current.aroundHit.length) current.aroundHit = [...(more.turns ?? []), ...current.aroundHit];
+            else current.older = [...(more.turns ?? []), ...current.older];
+            current.earlier = more.earlier ?? 0;
+            current.turns = heldTurns();
+          });
+          return true;
+        } catch (error) {
+          if (session === current) CF.fail(error);
+          return false;
+        } finally {
+          if (session === current) {
+            current.loadingEarlier = false;
+            const fromEnd = transcript.scrollHeight - transcript.scrollTop;
+            renderTurns();
+            if (!following) transcript.scrollTop = transcript.scrollHeight - fromEnd;
+          }
+        }
+      };
+      const fillGap = async () => {
+        const after = current.aroundHit.at(-1)?.id, before = afterGapId();
+        if (current.fillingGap || current.gap === 0 || !after || !before) return;
+        current.fillingGap = true;
+        renderTurns();
+        try {
+          const more = await CF.get('conversations/' + current.conversationId + '/turns?before=' + encodeURIComponent(before)
+            + '&after=' + encodeURIComponent(after) + '&limit=' + WINDOW);
+          if (session !== current || current.aroundHit.at(-1)?.id !== after || afterGapId() !== before) return;
+          await preserveScroll(async () => {
+            current.aroundHit = [...current.aroundHit, ...(more.turns ?? [])];
+            current.gap = more.gap ?? 0;
+            if (current.gap === 0) { current.older = [...current.aroundHit, ...current.older]; current.aroundHit = []; }
+            current.turns = heldTurns();
+          });
+        } catch (error) { if (session === current) CF.fail(error); }
+        finally {
+          if (session === current) {
+            current.fillingGap = false;
+            const fromEnd = transcript.scrollHeight - transcript.scrollTop;
+            renderTurns();
+            if (!following) transcript.scrollTop = transcript.scrollHeight - fromEnd;
+          }
+        }
+      };
+      // While the view is following the latest answer it sits at the end; a first paint still at scrollTop 0 is not a request for earlier turns.
+      const nearTop = () => {
+        if (!transcript.clientHeight) return false;
+        return transcript.scrollHeight <= transcript.clientHeight + 8 || (!following && transcript.scrollTop < 120);
+      };
+      maybeLoadEarlier = () => {
+        if (session !== current || current.loadingEarlier || current.earlier === 0 || !nearTop()) return;
+        void loadEarlier().then(ok => { if (ok) maybeLoadEarlier(); });
       };
       textarea.addEventListener('paste', attach.paste);
       const renderFollowUps = () => {
@@ -1279,12 +1440,27 @@
         const round = current.round += 1;
         const latest = () => session === current && round === current.round;
         try {
-          const changes = await CF.get('conversations/' + current.conversationId + '/changes?since=' + encodeURIComponent(current.etag) + '&wait=' + wait);
+          const changes = await CF.get('conversations/' + current.conversationId + '/changes?since=' + encodeURIComponent(current.etag) + '&wait=' + wait + '&last=' + WINDOW);
           if (!latest()) return;
           if (!changes.unchanged) {
-            const byId = new Map((changes.full ? [] : current.turns).map(turn => [turn.id, turn]));
-            for (const turn of changes.turns) byId.set(turn.id, turn);
-            current.turns = changes.order.flatMap(id => byId.get(id) ?? []);
+            const first = changes.order[0];
+            if (first && current.followed.includes(first)) {
+              // New turns pushed the oldest followed ones out: they stay, as earlier turns.
+              const left = current.followed.slice(0, current.followed.indexOf(first)).flatMap(id => current.followedTurns.get(id) ?? []);
+              current.older = [...current.older, ...left];
+            } else {
+              // Nothing in common with what is held (first answer, or a long time away): start from the latest again.
+              current.older = [];
+              current.aroundHit = [];
+              current.gap = 0;
+              current.earlier = changes.earlier ?? 0;
+              clearHeld();
+            }
+            if (changes.full) current.followedTurns.clear();
+            for (const turn of changes.turns) current.followedTurns.set(turn.id, turn);
+            current.followed = changes.order;
+            for (const id of [...current.followedTurns.keys()]) if (!current.followed.includes(id)) current.followedTurns.delete(id);
+            current.turns = heldTurns();
             current.followUps = changes.followUps;
             current.etag = changes.etag;
           }
@@ -1295,7 +1471,7 @@
           renderEffort();
           renderTurns();
           renderFollowUps();
-          revealHit();
+          void revealHit();
           const running = activeTurn();
           if (!running && current.wasRunning) { void CF.app.refreshConversations(); void CF.app.refreshProjects(); }
           current.wasRunning = Boolean(running);

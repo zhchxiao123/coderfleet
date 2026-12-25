@@ -50,10 +50,22 @@ function bridge() {
   };
   window.cfStream = () => lines;
   const changes = path => {
-    const since = new URL('x:/?' + (path.split('?')[1] || '')).searchParams.get('since') || '';
+    const params = new URL('x:/?' + (path.split('?')[1] || '')).searchParams;
+    const since = params.get('since') || '';
+    const last = Number(params.get('last')) || 0;
     lines += 1;
-    const turns = since ? [running()] : [...history, running()];
-    return { etag: 'e' + lines, full: !since, order: [...history.map(turn => turn.id), 'live'], followUps: [], turns };
+    const all = [...history, running()];
+    const shown = last ? all.slice(-last) : all;
+    const turns = since ? [running()] : shown;
+    return { etag: 'e' + lines, full: !since, order: shown.map(turn => turn.id), followUps: [], turns, ...(last ? { earlier: Math.max(0, all.length - shown.length) } : {}) };
+  };
+  const earlierTurns = path => {
+    const params = new URL('x:/?' + (path.split('?')[1] || '')).searchParams;
+    const all = [...history, running()];
+    const end = all.findIndex(turn => turn.id === params.get('before'));
+    const limit = Number(params.get('limit')) || 10;
+    const start = Math.max(0, end - limit);
+    return { turns: all.slice(start, Math.max(0, end)), earlier: start };
   };
   const answers = {
     overview: { initialized: true, docker: '27.0', workspace: '/w', image: { name: 'cf', exists: true } },
@@ -74,6 +86,7 @@ function bridge() {
     const route = path.replace(/^\/v1\//, '').split('?')[0];
     // The running answer: the next line after a short wait, as the backend's long poll gives it.
     if (route === 'conversations/c1/changes') return setTimeout(() => resolve(changes(path)), 120);
+    if (route === 'conversations/c1/turns') return setTimeout(() => resolve(earlierTurns(path)), 5);
     if (/[?&]wait=[1-9]/.test(path)) return;
     setTimeout(() => resolve(route in answers ? answers[route] : []), 5);
   });
@@ -166,7 +179,7 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await page('Page.navigate', { url: pathToFileURL(index).href });
       await until(`!!(window.CF?.state?.connected && ${DRAFT} && document.querySelector('.app.work-chat'))`, 'the conversation did not open');
       // The history is drawn and the running answer keeps coming.
-      await until(`document.querySelectorAll('.transcript .turn').length >= 13 && document.querySelector('.transcript').textContent.includes('正在写第 3 行')`, 'history and the running answer were not drawn');
+      await until(`document.querySelectorAll('.transcript .turn').length >= 10 && document.querySelector('.transcript').textContent.includes('正在写第 3 行')`, 'history and the running answer were not drawn');
       await clean('loaded');
       await evaluate(`(() => { const box = ${DRAFT}; box.focus(); box.value = '折叠时别丢'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       // Read back in the middle, away from the end, so the stream does not pull it down.

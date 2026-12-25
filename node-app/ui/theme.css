@@ -493,6 +493,7 @@ body.term-resizing-x { cursor: col-resize; }
 .chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .transcript { flex: 1; overflow-y: auto; }
 .transcript-inner { max-width: 780px; margin: 0 auto; padding: 18px 32px 28px; }
+.chat-earlier, .chat-gap { display: flex; justify-content: center; padding: 8px 0 16px; }
 .turn { margin-bottom: 30px; display: grid; gap: 10px; }
 .user-msg { display: flex; justify-content: flex-end; }
 .user-msg .bubble {
