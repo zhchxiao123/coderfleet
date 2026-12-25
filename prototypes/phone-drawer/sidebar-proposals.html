@@ -1,0 +1,1152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CoderFleet · 手机侧边栏优化原型（3 套方案对比）</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", system-ui, sans-serif;
+    background: #090b0f;
+    background-image: radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: #e8ebf2;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  body.studio-light {
+    background: #ebedf3;
+    background-image: radial-gradient(rgba(21,26,36,0.1) 0.9px, transparent 0.9px);
+    color: #151a24;
+  }
+  button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  svg { flex: none; display: block; }
+  h1, h2, h3, p { margin: 0; }
+
+  /* ── Studio Top Bar ───────────────────────────────────── */
+  .studio-bar {
+    position: sticky; top: 0; z-index: 40;
+    padding: 12px 20px;
+    background: rgba(13, 15, 21, 0.86);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  body.studio-light .studio-bar {
+    background: rgba(255, 255, 255, 0.88);
+    border-bottom-color: rgba(21, 26, 36, 0.08);
+  }
+  .studio-title {
+    display: flex; align-items: center; gap: 9px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.2px;
+  }
+  .studio-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px;
+    background: rgba(129, 151, 255, 0.16); color: #95a8ff;
+  }
+  body.studio-light .studio-badge { background: rgba(62, 86, 219, 0.11); color: #3e56db; }
+  .bar-spacer { flex: 1; min-width: 12px; }
+  .seg {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 3px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  body.studio-light .seg { background: #e4e7ef; border-color: transparent; }
+  .seg button {
+    height: 29px; padding: 0 11px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 500; color: #9aa1ae;
+    transition: all 0.16s ease;
+  }
+  .seg button:hover { color: #e8ebf2; }
+  body.studio-light .seg button { color: #545c6e; }
+  body.studio-light .seg button:hover { color: #151a24; }
+  .seg button.active {
+    background: #232733; color: #fff; font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  }
+  body.studio-light .seg button.active {
+    background: #fff; color: #151a24;
+    box-shadow: 0 1px 3px rgba(15, 20, 32, 0.12);
+  }
+
+  /* ── Stage Grid ───────────────────────────────────────── */
+  .stage {
+    flex: 1;
+    padding: 24px 20px 44px;
+    max-width: 1580px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .intro-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    margin-bottom: 22px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    font-size: 13px; color: #a7adba;
+  }
+  body.studio-light .intro-strip {
+    background: rgba(255, 255, 255, 0.78);
+    border-color: rgba(21, 26, 36, 0.08);
+    color: #4a5263;
+  }
+  .intro-strip strong { color: #e8ebf2; font-weight: 600; }
+  body.studio-light .intro-strip strong { color: #151a24; }
+  .hint-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .hint-pill {
+    font-size: 11.5px; padding: 3px 9px; border-radius: 99px;
+    background: rgba(255, 255, 255, 0.055); color: #b4bac6;
+  }
+  body.studio-light .hint-pill { background: rgba(21, 26, 36, 0.06); color: #4a5263; }
+
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 26px;
+    align-items: start;
+    justify-items: center;
+  }
+
+  .proposal-col {
+    width: 100%;
+    max-width: 392px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .proposal-col.hidden { display: none; }
+
+  .proposal-meta {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 0 4px;
+  }
+  .proposal-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .proposal-tag {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.3px;
+    padding: 2.5px 8px; border-radius: 6px;
+  }
+  .tag-current { background: rgba(240, 112, 112, 0.16); color: #f48c8c; }
+  .tag-a { background: rgba(129, 151, 255, 0.18); color: #95a8ff; }
+  .tag-b { background: rgba(76, 195, 138, 0.16); color: #67d49f; }
+  .tag-c { background: rgba(230, 162, 60, 0.17); color: #f0b65a; }
+  body.studio-light .tag-current { background: rgba(201, 42, 47, 0.11); color: #c92a2f; }
+  body.studio-light .tag-a { background: rgba(62, 86, 219, 0.11); color: #3e56db; }
+  body.studio-light .tag-b { background: rgba(21, 128, 61, 0.11); color: #15803d; }
+  body.studio-light .tag-c { background: rgba(180, 83, 9, 0.11); color: #b45309; }
+
+  .proposal-name { font-size: 16px; font-weight: 700; letter-spacing: -0.2px; }
+  .proposal-desc { font-size: 12.5px; color: #939bae; line-height: 1.5; }
+  body.studio-light .proposal-desc { color: #545c6e; }
+
+  .proposal-points {
+    margin-top: 2px;
+    padding: 11px 13px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex; flex-direction: column; gap: 6px;
+    font-size: 12px; color: #b4bac6;
+  }
+  body.studio-light .proposal-points {
+    background: rgba(255, 255, 255, 0.72);
+    border-color: rgba(21, 26, 36, 0.07);
+    color: #4a5263;
+  }
+  .proposal-points div { display: flex; gap: 7px; align-items: flex-start; line-height: 1.45; }
+  .proposal-points .pt-dot {
+    width: 5px; height: 5px; border-radius: 99px; margin-top: 6px; flex: none;
+    background: rgba(149, 168, 255, 0.8);
+  }
+  .proposal-points.pts-current .pt-dot { background: #f07070; }
+  .proposal-points.pts-b .pt-dot { background: #4cc38a; }
+  .proposal-points.pts-c .pt-dot { background: #e6a23c; }
+
+  /* ── iPhone Shell ─────────────────────────────────────── */
+  .phone-shell {
+    position: relative;
+    width: 100%;
+    padding: 11px;
+    border-radius: 50px;
+    background: linear-gradient(155deg, #2b303c, #12151d 55%, #1d212b);
+    box-shadow:
+      0 26px 60px rgba(0, 0, 0, 0.5),
+      0 4px 14px rgba(0, 0, 0, 0.3),
+      inset 0 0 0 1.2px rgba(255, 255, 255, 0.14);
+  }
+  body.studio-light .phone-shell {
+    box-shadow:
+      0 24px 54px rgba(15, 20, 32, 0.22),
+      0 4px 12px rgba(15, 20, 32, 0.1),
+      inset 0 0 0 1.2px rgba(255, 255, 255, 0.18);
+  }
+
+  /* ── Phone Screen Theme Tokens (from theme.dart) ──────── */
+  .phone-screen {
+    --canvas: #111318;
+    --surface: #1b1e25;
+    --surface-soft: rgba(255, 255, 255, 0.042);
+    --surface-soft-border: rgba(255, 255, 255, 0.07);
+    --fill: rgba(220, 228, 245, 0.085);
+    --line: rgba(220, 228, 245, 0.10);
+    --line-subtle: rgba(220, 228, 245, 0.065);
+    --text: #e8ebf2;
+    --text2: #b4bac6;
+    --text3: #8a92a5;
+    --accent: #8197ff;
+    --accent-soft: rgba(129, 151, 255, 0.15);
+    --amber: #e6a23c;
+    --amber-soft: rgba(230, 162, 60, 0.15);
+    --selection: #2a2c34;
+    --glass-bg: rgba(38, 40, 48, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-hi: rgba(255, 255, 255, 0.08);
+    --blue-pill: linear-gradient(180deg, #1b8dff, #0a74e6);
+    --blue-pill-border: rgba(145, 206, 255, 0.42);
+    --fade-bg: #111318;
+
+    position: relative;
+    width: 100%;
+    height: 752px;
+    border-radius: 40px;
+    background: var(--canvas);
+    color: var(--text);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .phone-screen.light {
+    --canvas: #f7f8fa;
+    --surface: #ffffff;
+    --surface-soft: rgba(255, 255, 255, 0.88);
+    --surface-soft-border: rgba(21, 26, 36, 0.07);
+    --fill: rgba(38, 49, 72, 0.065);
+    --line: rgba(38, 49, 72, 0.09);
+    --line-subtle: rgba(38, 49, 72, 0.065);
+    --text: #151a24;
+    --text2: #4a5263;
+    --text3: #6c7384;
+    --accent: #3e56db;
+    --accent-soft: rgba(62, 86, 219, 0.11);
+    --amber: #b45309;
+    --amber-soft: rgba(180, 83, 9, 0.11);
+    --selection: #e8eaef;
+    --glass-bg: rgba(255, 255, 255, 0.78);
+    --glass-border: rgba(21, 26, 36, 0.09);
+    --glass-hi: rgba(255, 255, 255, 0.65);
+    --blue-pill: linear-gradient(180deg, #1a86f5, #0870de);
+    --blue-pill-border: rgba(255, 255, 255, 0.45);
+    --fade-bg: #f7f8fa;
+  }
+
+  /* ── iOS Status Bar ───────────────────────────────────── */
+  .ios-status {
+    flex: none;
+    height: 46px;
+    padding: 14px 24px 0 26px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 600; letter-spacing: -0.2px;
+    z-index: 12;
+  }
+  .ios-status-right { display: flex; align-items: center; gap: 6px; }
+  .battery {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 13px; padding: 0 5px; border-radius: 3.5px;
+    background: var(--text); color: var(--canvas);
+    font-size: 9.5px; font-weight: 800; line-height: 1;
+  }
+
+  /* ── Drawer Layout inside Phone ───────────────────────── */
+  .drawer-wrap {
+    position: relative;
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    padding: 0 24px 0 14px; /* matches PhoneDrawerHost right dismiss margin */
+  }
+  .drawer-header {
+    position: relative; z-index: 10;
+    padding: 6px 8px 8px;
+    font-size: 20px; font-weight: 700; letter-spacing: -0.35px;
+    color: var(--text);
+  }
+  .drawer-scroll {
+    flex: 1; min-height: 0;
+    overflow-y: auto;
+    padding: 2px 0 92px;
+    scrollbar-width: none;
+  }
+  .drawer-scroll::-webkit-scrollbar { display: none; }
+
+  /* Bottom soft fade behind glass bar */
+  .bottom-fade {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 96px; z-index: 14;
+    pointer-events: none;
+    background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--fade-bg) 82%, transparent) 52%, var(--fade-bg) 100%);
+  }
+
+  /* ── Floating iOS Liquid Glass Footer ─────────────────── */
+  .drawer-footer {
+    position: absolute; left: 16px; right: 20px; bottom: 18px; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .new-chat-pill {
+    height: 46px; padding: 0 18px; border-radius: 99px;
+    background: var(--blue-pill);
+    border: 0.75px solid var(--blue-pill-border);
+    color: #fff; font-size: 15.5px; font-weight: 600;
+    box-shadow: 0 8px 22px rgba(8, 124, 241, 0.34), inset 0 1px 0 rgba(255,255,255,0.32);
+    gap: 7px;
+  }
+  .glass-tools {
+    height: 46px; padding: 0 6px; border-radius: 99px;
+    background: var(--glass-bg);
+    border: 0.75px solid var(--glass-border);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--glass-hi);
+    display: inline-flex; align-items: center; gap: 2px;
+  }
+  .glass-tools button {
+    width: 38px; height: 38px; border-radius: 99px; color: var(--text);
+  }
+  .glass-tools button:hover { background: var(--fill); }
+
+  /* ── Shared Nav & Interactive Helpers ─────────────────── */
+  .nav-list { display: flex; flex-direction: column; }
+  .nav-item {
+    display: flex; align-items: center; gap: 12px;
+    border-radius: 12px; color: var(--text);
+    transition: background 0.14s;
+    text-align: left;
+  }
+  .nav-item:hover { background: var(--fill); }
+  .nav-item .nav-badge {
+    margin-left: auto; font-size: 11px; font-weight: 700;
+    padding: 1px 6.5px; border-radius: 99px;
+    background: var(--amber-soft); color: var(--amber);
+  }
+
+  .conv-item {
+    width: 100%; display: flex; flex-direction: column;
+    text-align: left; border-radius: 12px;
+    transition: background 0.14s ease;
+    cursor: pointer;
+  }
+  .conv-item:hover:not(.selected) { background: rgba(255, 255, 255, 0.03); }
+  .phone-screen.light .conv-item:hover:not(.selected) { background: rgba(21, 26, 36, 0.035); }
+  .conv-item.selected { background: var(--selection); }
+
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.48; transform: scale(0.84); }
+  }
+  .pulse { animation: pulse-dot 1.9s ease-in-out infinite; }
+
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgba(129, 151, 255, 0.55); }
+    70% { box-shadow: 0 0 0 5px rgba(129, 151, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(129, 151, 255, 0); }
+  }
+  .ring-pulse { animation: pulse-ring 2s ease-out infinite; }
+
+  /* ═══════════════════════════════════════════════════════
+     BASELINE: Current Design (exact replica of screenshot)
+     ═══════════════════════════════════════════════════════ */
+  .v-current .nav-item { height: 54px; padding: 0 10px; font-size: 20px; font-weight: 600; }
+  .v-current .conv-bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 18px 2px 4px 8px;
+  }
+  .v-current .conv-bar-title { font-size: 15px; font-weight: 600; color: var(--text); }
+  .v-current .conv-count-pill {
+    font-size: 11px; font-weight: 600; padding: 1px 6.5px; border-radius: 99px;
+    background: var(--fill); color: var(--text3);
+  }
+  .v-current .scope-btn {
+    margin-left: auto; padding: 8px 8px; border-radius: 8px;
+    font-size: 14px; font-weight: 500; color: var(--text2); gap: 4px;
+  }
+  .v-current .sec-head {
+    display: flex; align-items: center; gap: 5px;
+    padding: 11px 8px 4px;
+    font-size: 12.5px; font-weight: 600; color: var(--text3);
+  }
+  .v-current .sec-head.first { padding-top: 4px; }
+  .v-current .sec-head.running { color: var(--accent); }
+  .v-current .sec-head.waits { color: var(--amber); }
+  .v-current .sec-head .sec-n { font-size: 11px; font-weight: 500; opacity: 0.72; }
+  .v-current .conv-item { padding: 8px 10px; border-radius: 11px; }
+  .v-current .row-top { display: flex; align-items: center; gap: 6px; }
+  .v-current .row-dot { width: 6.5px; height: 6.5px; border-radius: 99px; flex: none; margin-right: 1px; }
+  .v-current .row-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 500; color: var(--text); }
+  .v-current .conv-item.selected .row-title { font-weight: 600; }
+  .v-current .row-time { flex: none; font-size: 11px; color: var(--text3); }
+  .v-current .row-sub {
+    margin-top: 2.5px; display: flex; align-items: center; gap: 4px;
+    font-size: 12px; color: var(--text3);
+  }
+  .v-current .row-status { font-weight: 600; }
+
+  /* ═══════════════════════════════════════════════════════
+     PROPOSAL A: 极简克制流 (Single Alignment · Zero Redundancy)
+     ═══════════════════════════════════════════════════════ */
+  .v-a .nav-list { gap: 2px; }
+  .v-a .nav-item { height: 42px; padding: 0 10px; font-size: 16.5px; font-weight: 600; gap: 11px; }
+  .v-a .nav-item svg { opacity: 0.88; }
+  .v-a .nav-divider { height: 1px; background: var(--line-subtle); margin: 12px 10px 10px; }
+  .v-a .conv-bar {
+    display: flex; align-items: center;
+    padding: 0 4px 2px 10px;
+  }
+  .v-a .conv-bar-title { font-size: 13.5px; font-weight: 600; color: var(--text2); letter-spacing: 0.1px; }
+  .v-a .scope-btn {
+    margin-left: auto; padding: 5px 8px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 500; color: var(--text3); gap: 4px;
+    transition: background 0.14s, color 0.14s;
+  }
+  .v-a .scope-btn:hover { background: var(--fill); color: var(--text2); }
+  .v-a .scope-btn.filtered { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .v-a .sec-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 16px 10px 4px;
+    font-size: 11.5px; font-weight: 600; color: var(--text3); letter-spacing: 0.2px;
+  }
+  .v-a .sec-head.first { padding-top: 8px; }
+  .v-a .sec-head.running { color: var(--accent); }
+  .v-a .sec-head.waits { color: var(--amber); }
+  .v-a .sec-dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
+  .v-a .sec-count {
+    font-size: 10.5px; font-weight: 700; padding: 0.5px 5.5px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .v-a .sec-head.waits .sec-count { background: var(--amber-soft); color: var(--amber); }
+
+  .v-a .conv-item { padding: 8.5px 10px; border-radius: 11px; margin-bottom: 1px; }
+  .v-a .row-top { display: flex; align-items: baseline; gap: 10px; }
+  .v-a .row-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 500; color: var(--text); letter-spacing: -0.1px; }
+  .v-a .conv-item.selected .row-title { font-weight: 600; }
+  .v-a .row-time { flex: none; font-size: 11px; color: var(--text3); font-variant-numeric: tabular-nums; }
+  .v-a .row-sub {
+    margin-top: 3px; font-size: 12px; color: var(--text3);
+    display: flex; align-items: center; gap: 5px;
+  }
+
+  /* ═══════════════════════════════════════════════════════
+     PROPOSAL B: 去碎片扁平流 (No Micro-Sections · Right Meta)
+     ═══════════════════════════════════════════════════════ */
+  .v-b .nav-list { gap: 1px; }
+  .v-b .nav-item { height: 40px; padding: 0 10px; font-size: 16px; font-weight: 600; gap: 11px; }
+  .v-b .nav-divider { height: 1px; background: var(--line-subtle); margin: 11px 10px 10px; }
+  .v-b .conv-bar {
+    display: flex; align-items: center;
+    padding: 0 4px 6px 10px;
+  }
+  .v-b .conv-bar-title { font-size: 13.5px; font-weight: 600; color: var(--text2); }
+  .v-b .scope-btn {
+    margin-left: auto; padding: 4px 8px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 500; color: var(--text3); gap: 4px;
+  }
+  .v-b .scope-btn:hover { background: var(--fill); color: var(--text2); }
+  .v-b .scope-btn.filtered { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .v-b .sec-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 15px 10px 5px;
+    font-size: 11.5px; font-weight: 600; color: var(--text3);
+  }
+  .v-b .sec-head::after {
+    content: ""; flex: 1; height: 1px; background: var(--line-subtle);
+  }
+  .v-b .conv-item { padding: 9px 10px; border-radius: 12px; margin-bottom: 2px; }
+  .v-b .row-top { display: flex; align-items: center; gap: 8px; }
+  .v-b .row-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 500; color: var(--text); letter-spacing: -0.1px; }
+  .v-b .conv-item.selected .row-title { font-weight: 600; }
+  .v-b .row-right { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+  .v-b .row-time { font-size: 11px; color: var(--text3); font-variant-numeric: tabular-nums; }
+  .v-b .pin-mark { color: var(--text3); opacity: 0.8; }
+  .v-b .status-pill {
+    display: inline-flex; align-items: center; gap: 4.5px;
+    height: 19px; padding: 0 7px; border-radius: 99px;
+    font-size: 10.5px; font-weight: 600;
+  }
+  .v-b .status-pill.running { background: var(--accent-soft); color: var(--accent); }
+  .v-b .status-pill.waits { background: var(--amber-soft); color: var(--amber); }
+  .v-b .status-pill .pill-dot { width: 5px; height: 5px; border-radius: 99px; background: currentColor; }
+  .v-b .row-sub { margin-top: 3px; font-size: 12px; color: var(--text3); }
+
+  /* ═══════════════════════════════════════════════════════
+     PROPOSAL C: 横排导航 + 柔卡动态区 (Max Space · Tactile)
+     ═══════════════════════════════════════════════════════ */
+  .v-c .dock-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    padding: 4px 2px 14px;
+  }
+  .v-c .dock-card {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    height: 60px; border-radius: 15px;
+    background: var(--surface-soft);
+    border: 0.75px solid var(--surface-soft-border);
+    color: var(--text);
+    transition: background 0.14s, transform 0.12s;
+  }
+  .v-c .dock-card:hover { background: var(--fill); }
+  .v-c .dock-card span { font-size: 12.5px; font-weight: 600; }
+  .v-c .dock-badge {
+    position: absolute; top: 6px; right: 8px;
+    min-width: 16px; height: 16px; padding: 0 4.5px; border-radius: 99px;
+    background: var(--amber-soft); color: var(--amber);
+    font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  .v-c .conv-bar {
+    display: flex; align-items: center;
+    padding: 2px 2px 8px 6px;
+  }
+  .v-c .conv-bar-title { font-size: 13.5px; font-weight: 600; color: var(--text2); }
+  .v-c .scope-btn {
+    margin-left: auto; padding: 4px 8px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 500; color: var(--text3); gap: 4px;
+  }
+  .v-c .scope-btn:hover { background: var(--fill); color: var(--text2); }
+  .v-c .scope-btn.filtered { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .v-c .spotlight-card {
+    border-radius: 16px;
+    background: var(--surface-soft);
+    border: 0.75px solid var(--surface-soft-border);
+    padding: 4px;
+    margin-bottom: 14px;
+    display: flex; flex-direction: column;
+  }
+  .v-c .spotlight-sep { height: 1px; background: var(--line-subtle); margin: 2px 10px; }
+  .v-c .spot-row {
+    width: 100%; display: flex; align-items: flex-start; gap: 9px;
+    padding: 9px 10px; border-radius: 12px; text-align: left;
+    transition: background 0.14s;
+    cursor: pointer;
+  }
+  .v-c .spot-row:hover:not(.selected) { background: rgba(255,255,255,0.035); }
+  .phone-screen.light .v-c .spot-row:hover:not(.selected) { background: rgba(21,26,36,0.035); }
+  .v-c .spot-row.selected { background: var(--selection); }
+  .v-c .spot-ico {
+    width: 18px; height: 20px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    margin-top: 1px;
+  }
+  .v-c .spot-dot { width: 7px; height: 7px; border-radius: 99px; }
+  .v-c .spot-body { flex: 1; min-width: 0; }
+  .v-c .spot-top { display: flex; align-items: baseline; gap: 8px; }
+  .v-c .spot-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 500; color: var(--text); }
+  .v-c .spot-row.selected .spot-title { font-weight: 600; }
+  .v-c .spot-meta-right { flex: none; font-size: 11px; color: var(--text3); font-weight: 500; }
+  .v-c .spot-meta-right.running { color: var(--accent); font-weight: 600; }
+  .v-c .spot-meta-right.waits { color: var(--amber); font-weight: 600; }
+  .v-c .spot-sub { margin-top: 3px; font-size: 12px; color: var(--text3); }
+
+  .v-c .sec-head {
+    padding: 4px 10px 5px;
+    font-size: 11.5px; font-weight: 600; color: var(--text3);
+  }
+  .v-c .sec-head.not-first { padding-top: 14px; }
+  .v-c .conv-item { padding: 8.5px 10px; border-radius: 12px; margin-bottom: 1px; }
+  .v-c .row-top { display: flex; align-items: baseline; gap: 10px; }
+  .v-c .row-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 500; color: var(--text); }
+  .v-c .conv-item.selected .row-title { font-weight: 600; }
+  .v-c .row-time { flex: none; font-size: 11px; color: var(--text3); }
+  .v-c .row-sub { margin-top: 3px; font-size: 12px; color: var(--text3); }
+
+  /* ── Project Picker Sheet (Interactive) ───────────────── */
+  .sheet-backdrop {
+    position: absolute; inset: 0; z-index: 30;
+    background: rgba(0, 0, 0, 0.48);
+    display: flex; align-items: flex-end;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.18s ease;
+  }
+  .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+  .sheet-panel {
+    width: 100%; border-radius: 24px 24px 0 0;
+    background: var(--surface);
+    padding: 10px 14px 24px;
+    border-top: 1px solid var(--line);
+    transform: translateY(20px);
+    transition: transform 0.2s ease;
+  }
+  .sheet-backdrop.open .sheet-panel { transform: translateY(0); }
+  .sheet-handle {
+    width: 36px; height: 4px; border-radius: 99px;
+    background: var(--line); margin: 0 auto 12px;
+  }
+  .sheet-opt {
+    width: 100%; justify-content: flex-start;
+    height: 42px; padding: 0 12px; border-radius: 11px;
+    font-size: 14px; color: var(--text);
+  }
+  .sheet-opt:hover { background: var(--fill); }
+  .sheet-opt.active { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
+
+  @media (max-width: 820px) {
+    .studio-bar { padding: 10px 14px; }
+    .stage { padding: 16px 12px 36px; }
+    .cards-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <header class="studio-bar">
+    <div class="studio-title">
+      <span>CoderFleet · 侧边栏优化原型</span>
+      <span class="studio-badge">3 套对比方案</span>
+    </div>
+    <div class="bar-spacer"></div>
+    <div class="seg" role="tablist" aria-label="视图模式">
+      <button class="active" data-view="three">3 套方案并排</button>
+      <button data-view="all">含现状共 4 屏</button>
+    </div>
+    <div class="seg" role="tablist" aria-label="数据场景">
+      <button class="active" data-scenario="shot">截图同款数据</button>
+      <button data-scenario="busy">含「等你回」多状态</button>
+    </div>
+    <div class="seg" role="tablist" aria-label="主题">
+      <button class="active" data-theme="dark">深色</button>
+      <button data-theme="light">浅色</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="intro-strip">
+      <div>
+        <strong>可交互预览：</strong>任意点击列表项可切换选中态，点击右上角「全部项目 ∨」可筛选项目，顶部可切换深浅色与多状态场景。
+      </div>
+      <div class="hint-pills">
+        <span class="hint-pill">A · 最小改动克制版</span>
+        <span class="hint-pill">B · 去碎片扁平版</span>
+        <span class="hint-pill">C · 横排导航 + 柔卡分层版</span>
+      </div>
+    </div>
+
+    <div class="cards-grid" id="grid">
+      <!-- Current baseline (toggled by "含现状共 4 屏") -->
+      <section class="proposal-col hidden" data-col="current">
+        <div class="proposal-meta">
+          <div class="proposal-head">
+            <span class="proposal-tag tag-current">现状基准</span>
+            <h2 class="proposal-name">当前线上样式</h2>
+          </div>
+          <p class="proposal-desc">1:1 复原截图中的问题，方便与 A / B / C 直接对照。</p>
+        </div>
+        <div class="phone-shell"><div class="phone-screen" id="screen-current"></div></div>
+        <div class="proposal-points pts-current">
+          <div><span class="pt-dot"></span><span>「在跑」在组头、标题蓝点、副标题「在做 ·」重复表达 3 次</span></div>
+          <div><span class="pt-dot"></span><span>蓝点把标题顶偏 13.5px，打断整列左对齐线；对话标题 16px 比父标题 15px 还大</span></div>
+          <div><span class="pt-dot"></span><span>对话 [30] / 置顶 1 / 在跑 1 / 昨天 18 连续堆砌 4 层标题与数字，碎片感重</span></div>
+        </div>
+      </section>
+
+      <!-- Proposal A -->
+      <section class="proposal-col" data-col="a">
+        <div class="proposal-meta">
+          <div class="proposal-head">
+            <span class="proposal-tag tag-a">方案 A · 推荐稳妥</span>
+            <h2 class="proposal-name">极简克制流</h2>
+          </div>
+          <p class="proposal-desc">保留现有导航与时间线分组心智，彻底消除重复信号、拉直对齐线、理顺字号层级。</p>
+        </div>
+        <div class="phone-shell"><div class="phone-screen" id="screen-a"></div></div>
+        <div class="proposal-points">
+          <div><span class="pt-dot"></span><span>状态点移到组头（● 在跑），条目内去掉蓝点与「在做 ·」，所有标题一条直线左对齐</span></div>
+          <div><span class="pt-dot"></span><span>去掉「对话 [30]」胶囊与时间分组数字，仅在「在跑 / 等你回」保留动态小计数</span></div>
+          <div><span class="pt-dot"></span><span>对话标题收敛到 14.5px、组间距拉大到 16px，顶部导航加淡分割线过渡</span></div>
+        </div>
+      </section>
+
+      <!-- Proposal B -->
+      <section class="proposal-col" data-col="b">
+        <div class="proposal-meta">
+          <div class="proposal-head">
+            <span class="proposal-tag tag-b">方案 B · 最高屏效</span>
+            <h2 class="proposal-name">去碎片扁平流</h2>
+          </div>
+          <p class="proposal-desc">取消「置顶 1」「在跑 1」这种 1 条占 1 组的碎标题，把状态收拢到右侧元信息位。</p>
+        </div>
+        <div class="phone-shell"><div class="phone-screen" id="screen-b"></div></div>
+        <div class="proposal-points pts-b">
+          <div><span class="pt-dot"></span><span>整屏分组头从 4 个减到 1 个（仅保留时间线分割），告别列表被切碎的感觉</span></div>
+          <div><span class="pt-dot"></span><span>左侧只放标题与项目/模型，右侧统一放「图钉 / 运行中胶囊 / 时间」，左右职责清晰</span></div>
+          <div><span class="pt-dot"></span><span>置顶与活跃对话自然浮在最上方，一屏能多看 2～3 条完整对话</span></div>
+        </div>
+      </section>
+
+      <!-- Proposal C -->
+      <section class="proposal-col" data-col="c">
+        <div class="proposal-meta">
+          <div class="proposal-head">
+            <span class="proposal-tag tag-c">方案 C · 视觉层次最佳</span>
+            <h2 class="proposal-name">横排导航 + 柔卡动态区</h2>
+          </div>
+          <p class="proposal-desc">顶部 3 入口改横排释放 100px+ 空间，置顶与进行中收入同一块柔和卡片，与历史自然分层。</p>
+        </div>
+        <div class="phone-shell"><div class="phone-screen" id="screen-c"></div></div>
+        <div class="proposal-points pts-c">
+          <div><span class="pt-dot"></span><span>领航 / 任务 / 工作台改为 3 格紧凑横排，彻底解决「上半截巨宽、下半截拥挤」失调</span></div>
+          <div><span class="pt-dot"></span><span>置顶 / 等你回 / 在跑合进一块柔卡容器，用左侧语义图标区分，扫一眼就能分清当前与历史</span></div>
+          <div><span class="pt-dot"></span><span>延续 CoderFleet 领航页的柔卡美学，暗色与浅色下都更有原生 iOS 精致感</span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+const SCENARIOS = {
+  shot: {
+    pendingTasks: 0,
+    items: [
+      { id: 'c1', name: '检查生产环境百应数字员工用户', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '20 分钟前', pinned: true, waits: false, working: false, day: '今天' },
+      { id: 'c2', name: 'iPad记录的手写笔支持方案', project: 'Reminis', account: 'Grok', time: '刚刚', pinned: false, waits: false, working: true, standing: '在做', day: '今天' },
+      { id: 'c3', name: '新增会话置顶功能', project: 'ai-workspace', account: 'Antigravity', time: '37 分钟前', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c4', name: '排查百应数字员工会话偶发启动失败', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '38 分钟前', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c5', name: '研究 harness 从用户绑定改为按会话隔离', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '昨天', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c6', name: '排查 CoderFleet 应用下载超过 50M 失败', project: 'ai-workspace', account: 'Antigravity', time: '昨天', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c7', name: '修复终端输出复制丢失换行问题', project: 'ai-workspace', account: 'Codex', time: '昨天', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c8', name: '整理手机端侧边栏视觉优化方案', project: 'Reminis', account: 'Claude', time: '12月22日', pinned: false, waits: false, working: false, day: '更早' }
+    ]
+  },
+  busy: {
+    pendingTasks: 2,
+    items: [
+      { id: 'c1', name: '检查生产环境百应数字员工用户', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '20 分钟前', pinned: true, waits: false, working: false, day: '今天' },
+      { id: 'w1', name: '确认生产库索引迁移窗口', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '5 分钟前', pinned: false, waits: true, working: false, standing: '等你回', day: '今天' },
+      { id: 'c2', name: 'iPad记录的手写笔支持方案', project: 'Reminis', account: 'Grok', time: '刚刚', pinned: false, waits: false, working: true, standing: '在做', day: '今天' },
+      { id: 'c2b', name: '重构移动端文件下载断点续传', project: 'ai-workspace', account: 'Antigravity', time: '2 分钟前', pinned: false, waits: false, working: true, standing: '在做', day: '今天' },
+      { id: 'c3', name: '新增会话置顶功能', project: 'ai-workspace', account: 'Antigravity', time: '37 分钟前', pinned: false, waits: false, working: false, day: '今天' },
+      { id: 'c4', name: '排查百应数字员工会话偶发启动失败', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '38 分钟前', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c5', name: '研究 harness 从用户绑定改为按会话隔离', project: 'dsh-cubesandbox-verify', account: 'Codex', time: '昨天', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c6', name: '排查 CoderFleet 应用下载超过 50M 失败', project: 'ai-workspace', account: 'Antigravity', time: '昨天', pinned: false, waits: false, working: false, day: '昨天' },
+      { id: 'c8', name: '整理手机端侧边栏视觉优化方案', project: 'Reminis', account: 'Claude', time: '12月22日', pinned: false, waits: false, working: false, day: '更早' }
+    ]
+  }
+};
+
+const state = {
+  view: 'three',
+  scenario: 'shot',
+  theme: 'dark',
+  selectedId: 'c2',
+  projectScope: '',
+  openSheetFor: null
+};
+
+const ICONS = {
+  sparkles: (s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M9.8 2.6c.2-.8 1.2-.8 1.4 0l1.1 4.1c.3 1.2 1.2 2.1 2.4 2.4l4.1 1.1c.8.2.8 1.2 0 1.4l-4.1 1.1c-1.2.3-2.1 1.2-2.4 2.4l-1.1 4.1c-.2.8-1.2.8-1.4 0l-1.1-4.1c-.3-1.2-1.2-2.1-2.4-2.4l-4.1-1.1c-.8-.2-.8-1.2 0-1.4l4.1-1.1c1.2-.3 2.1-1.2 2.4-2.4l1.1-4.1z"/><path d="M18.3 15.2c.1-.4.7-.4.8 0l.5 1.7c.1.5.5.9 1 1l1.7.5c.4.1.4.7 0 .8l-1.7.5c-.5.1-.9.5-1 1l-.5 1.7c-.1.4-.7.4-.8 0l-.5-1.7c-.1-.5-.5-.9-1-1l-1.7-.5c-.4-.1-.4-.7 0-.8l1.7-.5c.5-.1.9-.5 1-1l.5-1.7z" opacity=".82"/></svg>`,
+  list: (s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="4.5" cy="6.5" r="1.1" fill="currentColor" stroke="none"/><line x1="9" y1="6.5" x2="20" y2="6.5"/><circle cx="4.5" cy="12" r="1.1" fill="currentColor" stroke="none"/><line x1="9" y1="12" x2="20" y2="12"/><circle cx="4.5" cy="17.5" r="1.1" fill="currentColor" stroke="none"/><line x1="9" y1="17.5" x2="20" y2="17.5"/></svg>`,
+  grid: (s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>`,
+  pin: (s = 12) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-1.1 1.6l-1.5-.5-3.4 3.4.6 3.5a1 1 0 0 1-1.7.9l-3.2-3.2-4.8 4.8a1 1 0 1 1-1.4-1.4l4.8-4.8-3.2-3.2a1 1 0 0 1 .9-1.7l3.5.6 3.4-3.4-.5-1.5A1 1 0 0 1 16 3z"/></svg>`,
+  chevDown: (s = 11) => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`,
+  compose: (s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4 9.5-9.5z"/></svg>`,
+  sun: (s = 19) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>`,
+  moon: (s = 19) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>`,
+  search: (s = 19) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>`,
+  gear: (s = 19) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+  signal: () => `<svg width="15" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="2.6" height="4" rx="0.8"/><rect x="4" y="5" width="2.6" height="6" rx="0.8"/><rect x="8" y="2.8" width="2.6" height="8.2" rx="0.8"/><rect x="12" y="0.5" width="2.6" height="10.5" rx="0.8"/></svg>`,
+  wifi: () => `<svg width="14" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0"/><path d="M4.2 7a5.6 5.6 0 0 1 7.6 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>`
+};
+
+function getFiltered() {
+  const sc = SCENARIOS[state.scenario];
+  const items = state.projectScope
+    ? sc.items.filter(x => x.project === state.projectScope)
+    : sc.items;
+  return { items, pendingTasks: sc.pendingTasks };
+}
+
+function groupSections(items) {
+  const order = ['置顶', '等你回', '在跑', '今天', '昨天', '更早'];
+  const map = {};
+  for (const k of order) map[k] = [];
+  for (const item of items) {
+    const key = item.pinned ? '置顶' : item.waits ? '等你回' : item.working ? '在跑' : item.day;
+    map[key].push(item);
+  }
+  return order.filter(k => map[k].length > 0).map(k => ({ key: k, items: map[k] }));
+}
+
+function statusBarHtml() {
+  return `
+    <div class="ios-status">
+      <span>12:16</span>
+      <div class="ios-status-right">
+        ${ICONS.signal()}
+        ${ICONS.wifi()}
+        <span class="battery">87</span>
+      </div>
+    </div>`;
+}
+
+function footerHtml() {
+  const themeIco = state.theme === 'dark' ? ICONS.sun(18) : ICONS.moon(18);
+  return `
+    <div class="bottom-fade"></div>
+    <div class="drawer-footer">
+      <button class="new-chat-pill" type="button">${ICONS.compose(18)}<span>新对话</span></button>
+      <div class="glass-tools">
+        <button type="button" data-action="toggle-theme" title="切换深浅色">${themeIco}</button>
+        <button type="button" title="搜索">${ICONS.search(18)}</button>
+        <button type="button" title="设置">${ICONS.gear(18)}</button>
+      </div>
+    </div>`;
+}
+
+function sheetHtml(variant) {
+  const projects = ['', 'dsh-cubesandbox-verify', 'Reminis', 'ai-workspace'];
+  const open = state.openSheetFor === variant;
+  return `
+    <div class="sheet-backdrop ${open ? 'open' : ''}" data-action="close-sheet">
+      <div class="sheet-panel" onclick="event.stopPropagation()">
+        <div class="sheet-handle"></div>
+        ${projects.map(p => `
+          <button type="button" class="sheet-opt ${state.projectScope === p ? 'active' : ''}" data-action="pick-project" data-project="${p}">
+            <span>${p || '全部项目'}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>`;
+}
+
+function renderCurrent() {
+  const { items, pendingTasks } = getFiltered();
+  const sections = groupSections(items);
+  const scopeLabel = state.projectScope || '全部项目';
+  const totalCount = state.projectScope ? items.length : 30;
+
+  let listHtml = '';
+  sections.forEach((sec, si) => {
+    const cls = sec.key === '在跑' ? 'running' : sec.key === '等你回' ? 'waits' : '';
+    const displayCount = sec.key === '昨天' && !state.projectScope ? 18 : sec.items.length;
+    listHtml += `
+      <div class="sec-head ${si === 0 ? 'first' : ''} ${cls}">
+        ${sec.key === '置顶' ? ICONS.pin(11.5) : ''}
+        <span>${sec.key}</span>
+        <span class="sec-n">${displayCount}</span>
+      </div>`;
+    for (const item of sec.items) {
+      const sel = item.id === state.selectedId ? 'selected' : '';
+      const dotColor = item.waits ? 'var(--amber)' : item.working ? 'var(--accent)' : '';
+      const statusText = (item.waits || item.working) ? (item.standing || '') : '';
+      listHtml += `
+        <button type="button" class="conv-item ${sel}" data-action="select-conv" data-id="${item.id}">
+          <div class="row-top">
+            ${dotColor ? `<span class="row-dot" style="background:${dotColor}"></span>` : ''}
+            <span class="row-title ellipsis">${item.name}</span>
+            <span class="row-time">${item.time}</span>
+          </div>
+          <div class="row-sub">
+            ${statusText ? `<span class="row-status" style="color:${dotColor}">${statusText}</span><span>·</span>` : ''}
+            <span class="ellipsis">${item.project} · ${item.account}</span>
+          </div>
+        </button>`;
+    }
+  });
+
+  return `
+    ${statusBarHtml()}
+    <div class="drawer-wrap v-current">
+      <div class="drawer-header">CoderFleet</div>
+      <div class="drawer-scroll">
+        <div class="nav-list">
+          <button type="button" class="nav-item">${ICONS.sparkles(22)}<span>领航</span></button>
+          <button type="button" class="nav-item">${ICONS.list(22)}<span>任务</span>${pendingTasks ? `<span class="nav-badge">${pendingTasks}</span>` : ''}</button>
+          <button type="button" class="nav-item">${ICONS.grid(22)}<span>工作台</span></button>
+        </div>
+        <div class="conv-bar">
+          <span class="conv-bar-title">对话</span>
+          <span class="conv-count-pill">${totalCount}</span>
+          <button type="button" class="scope-btn" data-action="open-sheet" data-variant="current">
+            <span class="ellipsis" style="max-width:110px">${scopeLabel}</span>${ICONS.chevDown(11)}
+          </button>
+        </div>
+        ${listHtml}
+      </div>
+      ${footerHtml()}
+    </div>
+    ${sheetHtml('current')}`;
+}
+
+function renderProposalA() {
+  const { items, pendingTasks } = getFiltered();
+  const sections = groupSections(items);
+  const scopeLabel = state.projectScope || '全部项目';
+
+  let listHtml = '';
+  sections.forEach((sec, si) => {
+    const isRun = sec.key === '在跑';
+    const isWait = sec.key === '等你回';
+    const cls = isRun ? 'running' : isWait ? 'waits' : '';
+    const dot = isRun
+      ? `<span class="sec-dot pulse" style="background:var(--accent)"></span>`
+      : isWait
+        ? `<span class="sec-dot" style="background:var(--amber)"></span>`
+        : sec.key === '置顶'
+          ? ICONS.pin(11)
+          : '';
+    const badge = (isRun || isWait) ? `<span class="sec-count">${sec.items.length}</span>` : '';
+
+    listHtml += `
+      <div class="sec-head ${si === 0 ? 'first' : ''} ${cls}">
+        ${dot}<span>${sec.key}</span>${badge}
+      </div>`;
+
+    for (const item of sec.items) {
+      const sel = item.id === state.selectedId ? 'selected' : '';
+      listHtml += `
+        <button type="button" class="conv-item ${sel}" data-action="select-conv" data-id="${item.id}">
+          <div class="row-top">
+            <span class="row-title ellipsis">${item.name}</span>
+            <span class="row-time">${item.time}</span>
+          </div>
+          <div class="row-sub">
+            <span class="ellipsis">${item.project} · ${item.account}</span>
+          </div>
+        </button>`;
+    }
+  });
+
+  return `
+    ${statusBarHtml()}
+    <div class="drawer-wrap v-a">
+      <div class="drawer-header">CoderFleet</div>
+      <div class="drawer-scroll">
+        <div class="nav-list">
+          <button type="button" class="nav-item">${ICONS.sparkles(19)}<span>领航</span></button>
+          <button type="button" class="nav-item">${ICONS.list(19)}<span>任务</span>${pendingTasks ? `<span class="nav-badge">${pendingTasks}</span>` : ''}</button>
+          <button type="button" class="nav-item">${ICONS.grid(19)}<span>工作台</span></button>
+        </div>
+        <div class="nav-divider"></div>
+        <div class="conv-bar">
+          <span class="conv-bar-title">对话</span>
+          <button type="button" class="scope-btn ${state.projectScope ? 'filtered' : ''}" data-action="open-sheet" data-variant="a">
+            <span class="ellipsis" style="max-width:118px">${scopeLabel}</span>${ICONS.chevDown(11)}
+          </button>
+        </div>
+        ${listHtml}
+      </div>
+      ${footerHtml()}
+    </div>
+    ${sheetHtml('a')}`;
+}
+
+function renderProposalB() {
+  const { items, pendingTasks } = getFiltered();
+  const scopeLabel = state.projectScope || '全部项目';
+  const topItems = [
+    ...items.filter(x => x.pinned),
+    ...items.filter(x => !x.pinned && x.waits),
+    ...items.filter(x => !x.pinned && !x.waits && x.working)
+  ];
+  const restItems = items.filter(x => !x.pinned && !x.waits && !x.working);
+
+  const renderRow = (item) => {
+    const sel = item.id === state.selectedId ? 'selected' : '';
+    let rightHtml = '';
+    if (item.waits) {
+      rightHtml = `<span class="status-pill waits"><span class="pill-dot"></span>等你回</span>`;
+    } else if (item.working) {
+      rightHtml = `<span class="status-pill running"><span class="pill-dot pulse"></span>运行中</span>`;
+    } else {
+      rightHtml = `${item.pinned ? `<span class="pin-mark">${ICONS.pin(11)}</span>` : ''}<span class="row-time">${item.time}</span>`;
+    }
+    return `
+      <button type="button" class="conv-item ${sel}" data-action="select-conv" data-id="${item.id}">
+        <div class="row-top">
+          <span class="row-title ellipsis">${item.name}</span>
+          <span class="row-right">${rightHtml}</span>
+        </div>
+        <div class="row-sub ellipsis">${item.project} · ${item.account}</div>
+      </button>`;
+  };
+
+  let listHtml = topItems.map(renderRow).join('');
+  let lastDay = '';
+  for (const item of restItems) {
+    if (item.day !== lastDay) {
+      lastDay = item.day;
+      listHtml += `<div class="sec-head"><span>${item.day}</span></div>`;
+    }
+    listHtml += renderRow(item);
+  }
+
+  return `
+    ${statusBarHtml()}
+    <div class="drawer-wrap v-b">
+      <div class="drawer-header">CoderFleet</div>
+      <div class="drawer-scroll">
+        <div class="nav-list">
+          <button type="button" class="nav-item">${ICONS.sparkles(18)}<span>领航</span></button>
+          <button type="button" class="nav-item">${ICONS.list(18)}<span>任务</span>${pendingTasks ? `<span class="nav-badge">${pendingTasks}</span>` : ''}</button>
+          <button type="button" class="nav-item">${ICONS.grid(18)}<span>工作台</span></button>
+        </div>
+        <div class="nav-divider"></div>
+        <div class="conv-bar">
+          <span class="conv-bar-title">对话</span>
+          <button type="button" class="scope-btn ${state.projectScope ? 'filtered' : ''}" data-action="open-sheet" data-variant="b">
+            <span class="ellipsis" style="max-width:118px">${scopeLabel}</span>${ICONS.chevDown(11)}
+          </button>
+        </div>
+        ${listHtml}
+      </div>
+      ${footerHtml()}
+    </div>
+    ${sheetHtml('b')}`;
+}
+
+function renderProposalC() {
+  const { items, pendingTasks } = getFiltered();
+  const scopeLabel = state.projectScope || '全部项目';
+  const spotlight = [
+    ...items.filter(x => x.pinned),
+    ...items.filter(x => !x.pinned && x.waits),
+    ...items.filter(x => !x.pinned && !x.waits && x.working)
+  ];
+  const history = items.filter(x => !x.pinned && !x.waits && !x.working);
+
+  let spotlightHtml = '';
+  if (spotlight.length > 0) {
+    spotlightHtml = `<div class="spotlight-card">${spotlight.map((item, idx) => {
+      const sel = item.id === state.selectedId ? 'selected' : '';
+      const ico = item.waits
+        ? `<span class="spot-dot" style="background:var(--amber)"></span>`
+        : item.working
+          ? `<span class="spot-dot ring-pulse" style="background:var(--accent)"></span>`
+          : `<span style="color:var(--text3);opacity:.85">${ICONS.pin(12)}</span>`;
+      const rightCls = item.waits ? 'waits' : item.working ? 'running' : '';
+      const rightTxt = item.waits ? '等你回' : item.working ? '运行中' : item.time;
+      return `
+        ${idx > 0 ? '<div class="spotlight-sep"></div>' : ''}
+        <button type="button" class="spot-row ${sel}" data-action="select-conv" data-id="${item.id}">
+          <div class="spot-ico">${ico}</div>
+          <div class="spot-body">
+            <div class="spot-top">
+              <span class="spot-title ellipsis">${item.name}</span>
+              <span class="spot-meta-right ${rightCls}">${rightTxt}</span>
+            </div>
+            <div class="spot-sub ellipsis">${item.project} · ${item.account}</div>
+          </div>
+        </button>`;
+    }).join('')}</div>`;
+  }
+
+  let historyHtml = '';
+  let lastDay = '';
+  let seenHead = 0;
+  for (const item of history) {
+    if (item.day !== lastDay) {
+      lastDay = item.day;
+      historyHtml += `<div class="sec-head ${seenHead > 0 ? 'not-first' : ''}">${item.day}</div>`;
+      seenHead++;
+    }
+    const sel = item.id === state.selectedId ? 'selected' : '';
+    historyHtml += `
+      <button type="button" class="conv-item ${sel}" data-action="select-conv" data-id="${item.id}">
+        <div class="row-top">
+          <span class="row-title ellipsis">${item.name}</span>
+          <span class="row-time">${item.time}</span>
+        </div>
+        <div class="row-sub ellipsis">${item.project} · ${item.account}</div>
+      </button>`;
+  }
+
+  return `
+    ${statusBarHtml()}
+    <div class="drawer-wrap v-c">
+      <div class="drawer-header">CoderFleet</div>
+      <div class="drawer-scroll">
+        <div class="dock-grid">
+          <button type="button" class="dock-card">${ICONS.sparkles(19)}<span>领航</span></button>
+          <button type="button" class="dock-card">
+            ${pendingTasks ? `<span class="dock-badge">${pendingTasks}</span>` : ''}
+            ${ICONS.list(19)}<span>任务</span>
+          </button>
+          <button type="button" class="dock-card">${ICONS.grid(19)}<span>工作台</span></button>
+        </div>
+        <div class="conv-bar">
+          <span class="conv-bar-title">对话</span>
+          <button type="button" class="scope-btn ${state.projectScope ? 'filtered' : ''}" data-action="open-sheet" data-variant="c">
+            <span class="ellipsis" style="max-width:118px">${scopeLabel}</span>${ICONS.chevDown(11)}
+          </button>
+        </div>
+        ${spotlightHtml}
+        ${historyHtml}
+      </div>
+      ${footerHtml()}
+    </div>
+    ${sheetHtml('c')}`;
+}
+
+function renderAll() {
+  document.body.classList.toggle('studio-light', state.theme === 'light');
+  document.querySelector('[data-col="current"]').classList.toggle('hidden', state.view !== 'all');
+
+  const screens = {
+    current: renderCurrent(),
+    a: renderProposalA(),
+    b: renderProposalB(),
+    c: renderProposalC()
+  };
+  for (const [key, html] of Object.entries(screens)) {
+    const el = document.getElementById(`screen-${key}`);
+    el.classList.toggle('light', state.theme === 'light');
+    el.innerHTML = html;
+  }
+
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+  document.querySelectorAll('[data-scenario]').forEach(b => b.classList.toggle('active', b.dataset.scenario === state.scenario));
+  document.querySelectorAll('[data-theme]').forEach(b => b.classList.toggle('active', b.dataset.theme === state.theme));
+}
+
+document.addEventListener('click', (e) => {
+  const viewBtn = e.target.closest('[data-view]');
+  if (viewBtn) { state.view = viewBtn.dataset.view; renderAll(); return; }
+
+  const scenBtn = e.target.closest('[data-scenario]');
+  if (scenBtn) { state.scenario = scenBtn.dataset.scenario; renderAll(); return; }
+
+  const themeBtn = e.target.closest('[data-theme]');
+  if (themeBtn) { state.theme = themeBtn.dataset.theme; renderAll(); return; }
+
+  const act = e.target.closest('[data-action]');
+  if (!act) return;
+  const action = act.dataset.action;
+  if (action === 'select-conv') {
+    state.selectedId = act.dataset.id;
+    renderAll();
+  } else if (action === 'open-sheet') {
+    state.openSheetFor = act.dataset.variant;
+    renderAll();
+  } else if (action === 'close-sheet') {
+    state.openSheetFor = null;
+    renderAll();
+  } else if (action === 'pick-project') {
+    state.projectScope = act.dataset.project;
+    state.openSheetFor = null;
+    renderAll();
+  } else if (action === 'toggle-theme') {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    renderAll();
+  }
+});
+
+renderAll();
+</script>
+</body>
+</html>

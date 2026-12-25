@@ -9,12 +9,12 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [command] = process.argv.slice(2);
-if (command === '--version') { console.log('1.5.15'); process.exit(0); }
+if (command === '--version') { console.log('1.6.4'); process.exit(0); }
 if (command === 'models') { console.log('flash\\tGemini Flash'); process.exit(0); }
 if (command !== 'acp') process.exit(2);
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
-let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let forms = false; let slow = false;
-// ask_question as Antigravity 1.5.15 sends it (recorded): the tool call, then a form when the client takes forms, else the questions as text and the turn ends.
+let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let forked = ''; let forms = false; let slow = false; let lastPrompt = '';
+// ask_question as Antigravity sends it (recorded): the tool call, then a form when the client takes forms, else the questions as text and the turn ends.
 const QUESTIONS = [{ is_multi_select: false, options: ['红', '蓝'], question: '喜欢哪种颜色？' }, { is_multi_select: true, options: ['苹果', '香蕉', '梨'], question: '要哪些水果？' }];
 const FORM = { type: 'object', properties: {
   q1: { type: 'string', title: '喜欢哪种颜色？', oneOf: [{ const: '1', title: '红' }, { const: '2', title: '蓝' }] },
@@ -23,17 +23,24 @@ const FORM = { type: 'object', properties: {
   q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: 要哪些水果？' },
 } };
 const askTool = status => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: status === 'in_progress' ? 'tool_call' : 'tool_call_update', toolCallId: 'q1', name: 'ask_question', status, kind: 'other', title: 'Run ask_question', rawInput: { questions: QUESTIONS } } } });
-const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', ...(lastPrompt ? { messageId: 'agy-msg-' + lastPrompt.replace(/[^\\w-]/g, '_') } : {}), content: { type: 'text', text } } } });
 const options = { configOptions: [{ type: 'select', category: 'mode', id: 'mode', currentValue: 'auto' }, { type: 'select', category: 'model', id: 'model', currentValue: 'base' }] };
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') forms = Boolean(params.clientCapabilities?.elicitation?.form && params.clientCapabilities.elicitation.url);
-  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } } });
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {}, fork: {} } } } });
   else if (method === 'session/new') { sessionId = 'native-1'; send({ id, result: { sessionId, ...options } }); }
   else if (method === 'session/resume') { sessionId = resumed = params.sessionId; send({ id, result: options }); }
+  else if (method === 'session/fork') {
+    const point = params._meta?.jetbrains?.air?.fork?.messageId || '';
+    if (point && !point.startsWith('agy-msg-')) { send({ id, error: { code: -32602, message: 'fork point message ' + JSON.stringify(point) + ' is not a message of this agent' } }); continue; }
+    sessionId = params.sessionId + '-fork';
+    forked = params.sessionId + (point ? '@' + point : '');
+    send({ id, result: { sessionId, ...options } });
+  }
   else if (method === 'session/set_config_option') { if (params.configId === 'model') model = params.value; send({ id, result: {} }); }
   else if (method === 'session/prompt' && slow) {
-    // As Antigravity 1.5.15 does with a prompt sent while one runs: the running turn takes it, the earlier prompt ends at once.
+    // As Antigravity does with a prompt sent while one runs: the running turn takes it, the earlier prompt ends at once.
     slow = false;
     send({ id: promptId, result: { stopReason: 'end_turn' } });
     promptId = id;
@@ -42,6 +49,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/prompt') {
     promptId = id;
     const text = params.prompt[0].text;
+    lastPrompt = text.split('\\n')[0].slice(0, 24);
     if (text === 'offer report') { chunk(offer(params.prompt.at(-1).text)); send({ id, result: { stopReason: 'end_turn' } }); }
     else if (text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Write file', status: 'pending' } } });
@@ -65,7 +73,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         send({ id: promptId, result: { stopReason: 'end_turn' } });
       });
       hook.stdin.end(JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { id: 'call_1', name: 'run_command', args: { CommandLine: text.slice(6) } } }));
-    } else { chunk('echo:' + text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
+    } else { chunk('echo:' + text + ':' + model + (resumed ? ':resumed=' + resumed : '') + (forked ? ':forked=' + forked : '')); send({ id, result: { stopReason: 'end_turn' } }); }
   } else if (id === 'ask') {
     const allowed = result.outcome.optionId === 'yes';
     send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: allowed ? 'completed' : 'failed' } } });
@@ -370,7 +378,7 @@ async function handle(message) {
 const codexAppServer = `
 const argv = process.argv.slice(2);
 let args = argv;
-let instructions = ''; let prompt = ''; let cwd = ''; let sandbox = ''; let resumed = '';
+let instructions = ''; let prompt = ''; let cwd = ''; let sandbox = ''; let resumed = ''; let forked = ''; let forkedAt = '';
 let turnHandler = () => undefined;
 const onTurn = handler => { turnHandler = handler; };
 const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
@@ -409,16 +417,18 @@ if (args[0] === 'app-server') {
       if (method === 'initialize') out({ id, result: {} });
       else if (method === 'hooks/list') out({ id, result: { data: [{ cwd: params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } });
       else if (method === 'config/read') out({ id, result: { config: { developer_instructions: 'existing rules' } } });
-      else if (method === 'thread/start' || method === 'thread/resume') {
+      else if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
         resumed = method === 'thread/resume' ? params.threadId : '';
+        forked = method === 'thread/fork' ? params.threadId : '';
+        forkedAt = method === 'thread/fork' ? (params.lastTurnId || '') : '';
         instructions = params.developerInstructions || '';
         cwd = params.cwd; sandbox = params.sandbox;
         args = [...argv, '--sandbox', sandbox, '--cd', cwd, ...(params.model ? ['--model', params.model] : []), '--approval', params.approvalPolicy, ...(params.config ? flags('', params.config) : [])];
-        out({ id, result: { thread: { id: resumed || 'new-thread' } } });
+        out({ id, result: { thread: { id: forked ? forked + '-fork' : resumed || 'new-thread' } } });
       } else if (method === 'turn/start') {
-        turnId = 'turn-1';
         prompt = params.input.filter(item => item.type === 'text').map(item => item.text).join('\\n');
-        args = [...args, ...params.input.filter(item => item.type === 'localImage').flatMap(item => ['--image', item.path]), ...(resumed ? ['resume', resumed] : [])];
+        turnId = 'turn-' + (prompt.trim().split('\\n')[0].replace(/[^\\w-]/g, '_').slice(0, 20) || '1');
+        args = [...args, ...params.input.filter(item => item.type === 'localImage').flatMap(item => ['--image', item.path]), ...(resumed ? ['resume', resumed] : []), ...(forked ? ['fork', forked + (forkedAt ? '@' + forkedAt : '')] : [])];
         out({ id, result: { turn: { id: turnId, status: 'inProgress', items: [] } } });
         setImmediate(() => turnHandler());
       } else if (method === 'turn/steer') {
@@ -449,7 +459,7 @@ ${codexAppServer}
 onTurn(async () => {
   prompt = prompt.trim();
   const resume = resumed;
-  send({ type: 'thread.started', thread_id: resume || 'thread-1' });
+  send({ type: 'thread.started', thread_id: forked ? forked + '-fork' : resume || 'thread-1' });
   send({ type: 'turn.started' });
   if (prompt.split('\\n')[0] === 'slow') {
     send({ type: 'item.completed', item: { id: 'm0', type: 'agent_message', text: 'working' } });
@@ -573,7 +583,7 @@ if (name === 'grok' && process.argv.at(-1) === 'models') {
   console.log('You are logged in.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  - default\\n  * grok-4.7 (default)\\n  - grok-4.6\\n  - ' + (process.env.GROK_HOME ? 'home-set' : 'home-unset'));
   process.exit(0);
 }
-let sessionId = ''; let model = options ? 'b' : 'base'; let promptId; let resumed = ''; let running = '';
+let sessionId = ''; let model = options ? 'b' : 'base'; let promptId; let resumed = ''; let forked = ''; let running = '';
 const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 const queue = runningPromptId => send({ method: '_x.ai/queue/changed', params: { sessionId, entries: [], ...(runningPromptId ? { runningPromptId, runningKind: 'prompt' } : {}) } });
 const end = () => { queue(''); send({ id: promptId, result: { stopReason: 'end_turn', _meta: { promptId: 'p' + promptId } } }); running = ''; };
@@ -582,6 +592,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
   else if (method === 'session/new') { sessionId = name + '-session'; if (options) send({ id, result: { sessionId, configOptions: options } }); else send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } }); }
   else if (method === 'session/resume') { sessionId = resumed = params.sessionId; if (options) send({ id, result: { configOptions: options } }); else send({ id, result: { models: { currentModelId: 'base' } } }); }
+  else if (method === '_x.ai/session/fork' && name === 'grok') {
+    if (!params.sourceSessionId || !params.sourceCwd || !params.newCwd) { send({ id, error: { code: -32602, message: 'Invalid params' } }); continue; }
+    forked = params.sourceSessionId;
+    send({ id, result: { newSessionId: params.sourceSessionId + '-fork', parentSessionId: params.sourceSessionId, newCwd: params.newCwd } });
+  }
   else if (method === 'session/set_config_option') { model = params.value.slice(7); send({ id, result: {} }); }
   else if (method === 'session/set_model') { model = params.modelId; send({ id, result: {} }); }
   else if (method === '_x.ai/interject' && name === 'grok') {
@@ -605,7 +620,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     else if (params.prompt[0].text === 'approve' || (name === 'dsh' && first === 'unmatched')) {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' }, status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: name === 'dsh' ? { toolCallId: first === 'unmatched' ? 'unknown' : 'k1' } : { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
-    } else { chunk(name + ':' + params.prompt[0].text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
+    } else { chunk(name + ':' + params.prompt[0].text + ':' + model + (resumed ? ':resumed=' + resumed : '')); if (forked) chunk(':forked=' + forked); send({ id, result: { stopReason: 'end_turn' } }); }
   } else if (id === 'ask') {
     send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: result.outcome.optionId === 'y' ? 'completed' : 'failed' } } });
     chunk(result.outcome.optionId === 'y' ? 'built' : 'skipped');

@@ -252,6 +252,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
     switch (event.subtype) {
       case 'coderfleet_session':
       case 'coderfleet_acp_session': turn.sessionId = text(event.session_id) || turn.sessionId; return true;
+      case 'coderfleet_fork_point': turn.forkPoint = text(event.point) || turn.forkPoint; return true;
       case 'coderfleet_question_pending': {
         // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
@@ -419,7 +420,11 @@ export class LocalExecution implements Execution {
       turn.logOffset = 0;
       writeShared(paths.spec, JSON.stringify({
         task_id: turn.id, cwd: run.cwd || containerPath('').replace(/\/$/, ''), prompt: (run.preamble ?? '') + turn.prompt, images: turn.images ?? [], auto: turn.auto === true, session_id: turn.resumeId, ...(run.readOnly ? { read_only: true } : {}),
-        ...(turn.forkAt ? { fork_session_id: turn.forkAt.sessionId, resume_session_at: turn.forkAt.messageId } : {}),
+        ...(turn.forkAt ? {
+          fork_session: true,
+          ...(turn.forkAt.sessionId ? { fork_session_id: turn.forkAt.sessionId } : {}),
+          ...(turn.forkAt.messageId ? { resume_session_at: turn.forkAt.messageId } : {}),
+        } : {}),
         model: project.account.type === 'dsh' ? '' : turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), ...(run.closeBranch && !run.readOnly ? { close_branch: true } : {}), env_auth: project.account.auth === 'env',
         state_path: inside(turn.id + '.sdk-state.json'), control_module: inside(bundleName + '/control.js'),
         control_directory: inside(turn.id + '.control'), control_token: turn.controlToken,

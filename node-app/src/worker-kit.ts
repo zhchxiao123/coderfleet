@@ -16,6 +16,8 @@ export interface BaseSpec {
   read_only?: boolean;
   /** The turn works in a branch the user opened: its CoderFleet tools include close_branch. */
   close_branch?: boolean;
+  /** A fork's first turn: branch from `session_id` (optionally at `resume_session_at` and/or under `fork_session_id`). */
+  fork_session?: boolean; fork_session_id?: string; resume_session_at?: string;
   state_path: string; control_module: string; control_directory: string; control_token: string; permission_timeout: number;
 }
 

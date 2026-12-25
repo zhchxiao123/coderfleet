@@ -259,6 +259,14 @@ test('remote files, settings, durable send receipts and offline schedules', { ti
   const uploaded = await env.upload('api', 'example.txt', bytes);
   assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
   assert.deepEqual(readFileSync(join(project, uploaded.body.path.slice('/workspace/'.length))), bytes);
+  // Streamed download from a remote execution host works without the 50 MB JSON cap.
+  const remoteDownload = await fetch('http://127.0.0.1:' + env.port + '/v1/projects/api/files/raw?path=' + encodeURIComponent(uploaded.body.path.slice('/workspace/'.length)) + '&download=1', {
+    headers: { Authorization: 'Bearer synthetic-node-test-token-0000000' },
+  });
+  assert.equal(remoteDownload.status, 200);
+  assert.equal(remoteDownload.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(remoteDownload.headers.get('content-length'), String(bytes.length));
+  assert.deepEqual(Buffer.from(await remoteDownload.arrayBuffer()), bytes);
   assert.equal((await env.post('conversations', { projectId: 'api', projectUid: 'old' })).status, 409);
   const create = { projectId: 'api', projectUid: remote.projectUid, sendId: 'create-0001' };
   const chat = (await env.post('conversations', create)).body.id;

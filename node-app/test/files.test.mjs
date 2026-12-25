@@ -1,11 +1,13 @@
 import { inflateSync } from 'node:zlib';
 import { twoPagePdf } from './pdf-fixture.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { environment } from './helpers.mjs';
 import { previewFile } from '../dist/files.js';
+import { downloadPath } from '../dist/backend-call.js';
+import { DownloadCanceledError, streamToFile } from '../dist/file-download.js';
 import { attachments } from '../dist/worker-kit.js';
 
 test('the App browses and previews a project\'s files, never outside it', async () => {
@@ -215,6 +217,148 @@ test('PDF previews are bounded PNG pages on the existing project, upload, lead a
     assert.equal(large.status, 413);
     assert.match(large.body.error, /20 MB/);
     truncateSync(join(env.project, 'report.PDF'), 50 * 1024 * 1024 + 1);
-    assert.match((await env.get(preview)).body.error, /无法预览或下载/);
+    assert.match((await env.get(preview)).body.error, /无法预览，可下载后查看/);
+  } finally { await env.close(); }
+});
+
+test('streamed downloads (?download=1) bypass the 50 MB JSON cap across all file routes with Content-Length and safe headers', async () => {
+  const env = await environment({ accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n` });
+  try {
+    const token = 'synthetic-node-test-token-0000000';
+    const rawFetch = (route, auth = token) => fetch('http://127.0.0.1:' + env.port + '/v1/' + route, {
+      headers: { Authorization: 'Bearer ' + auth },
+    });
+
+    // Create a 60 MB file (larger than the 50 MB base64 JSON cap) in the project directory.
+    const bigSize = 60 * 1024 * 1024;
+    const bigPath = join(env.project, 'huge 报告.bin');
+    writeFileSync(bigPath, Buffer.from('HEAD'));
+    truncateSync(bigPath, bigSize);
+
+    // Legacy JSON raw endpoint still enforces 50 MB cap.
+    assert.equal((await env.get('projects/web/files/raw?path=' + encodeURIComponent('huge 报告.bin'))).status, 413);
+
+    // Streamed download succeeds with exact Content-Length and attachment header.
+    const bigRes = await rawFetch('projects/web/files/raw?path=' + encodeURIComponent('huge 报告.bin') + '&download=1');
+    assert.equal(bigRes.status, 200);
+    assert.equal(bigRes.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(bigRes.headers.get('content-length'), String(bigSize));
+    assert.match(bigRes.headers.get('content-disposition') ?? '', /attachment;.*filename\*=UTF-8''huge%20/);
+    const outBig = join(env.root, 'downloaded-huge.bin');
+    const progress = [];
+    const saved = await streamToFile({
+      open: async () => bigRes,
+      targetPath: outBig,
+      reportIntervalMs: 0,
+      onProgress: item => progress.push(item),
+    });
+    assert.equal(saved.size, bigSize);
+    assert.equal(statSync(outBig).size, bigSize);
+    assert.ok(progress.length >= 2);
+    assert.equal(progress.at(-1).received, bigSize);
+    assert.equal(progress.at(-1).total, bigSize);
+
+    // Upload, lead upload, lead file, and archive routes all support ?download=1 without 50 MB limit.
+    const uploadDir = join(env.project, '.coderfleet-uploads');
+    mkdirSync(uploadDir, { recursive: true });
+    writeFileSync(join(uploadDir, '0123456789abcdef-large.dat'), Buffer.from('UP'));
+    truncateSync(join(uploadDir, '0123456789abcdef-large.dat'), 52 * 1024 * 1024);
+    const upRes = await rawFetch('projects/web/uploads/0123456789abcdef-large.dat?download=1');
+    assert.equal(upRes.status, 200);
+    assert.equal(upRes.headers.get('content-length'), String(52 * 1024 * 1024));
+    assert.match(upRes.headers.get('content-disposition') ?? '', /filename="large\.dat"/);
+    await upRes.body?.cancel();
+
+    const lead = join(env.root, 'state', 'lead');
+    const leadHome = join(lead, 'home');
+    const archiveDir = join(lead, 'archive', 't1');
+    mkdirSync(leadHome, { recursive: true });
+    mkdirSync(join(archiveDir, 'j1'), { recursive: true });
+    writeFileSync(join(leadHome, 'deliver.bin'), Buffer.from('LEAD-DATA'));
+    writeFileSync(join(archiveDir, 'j1', 'pack.bin'), Buffer.from('ARCH-DATA'));
+    writeFileSync(join(archiveDir, 'manifest.json'), JSON.stringify([{ file: 't1/j1/pack.bin', source: 'pack.bin' }]));
+
+    const leadRes = await rawFetch('lead/files?path=deliver.bin&download=1');
+    assert.equal(leadRes.status, 200);
+    assert.equal(await leadRes.text(), 'LEAD-DATA');
+
+    const archRes = await rawFetch('lead/archive?path=t1/j1/pack.bin&download=1');
+    assert.equal(archRes.status, 200);
+    assert.equal(await archRes.text(), 'ARCH-DATA');
+
+    // Security gates still apply on ?download=1.
+    writeFileSync(join(env.root, 'outside.txt'), 'secret');
+    symlinkSync(join(env.root, 'outside.txt'), join(env.project, 'escape.txt'));
+    assert.equal((await rawFetch('projects/web/files/raw?path=escape.txt&download=1')).status, 403);
+    assert.equal((await rawFetch('projects/web/files/raw?path=' + encodeURIComponent('../outside.txt') + '&download=1')).status, 403);
+    assert.equal((await rawFetch('projects/web/files/raw?path=' + encodeURIComponent('huge 报告.bin') + '&download=1', 'wrong')).status, 401);
+  } finally { await env.close(); }
+});
+
+test('downloadPath validates allowed download routes and appends download=1', () => {
+  assert.equal(downloadPath('projects/web/files/raw?path=a%2Fb.bin'), '/v1/projects/web/files/raw?path=a%2Fb.bin&download=1');
+  assert.equal(downloadPath('turns/t-1/files?path=out.zip'), '/v1/turns/t-1/files?path=out.zip&download=1');
+  assert.equal(downloadPath('projects/web/uploads/0123456789abcdef-a.bin'), '/v1/projects/web/uploads/0123456789abcdef-a.bin?download=1');
+  assert.equal(downloadPath('lead/uploads/0123456789abcdef-a.bin'), '/v1/lead/uploads/0123456789abcdef-a.bin?download=1');
+  assert.equal(downloadPath('lead/files?path=deliverables%2Ft%2Fa.bin&raw=1'), '/v1/lead/files?path=deliverables%2Ft%2Fa.bin&raw=1&download=1');
+  assert.equal(downloadPath('lead/archive?path=t%2Fj%2Fa.bin&raw=1'), '/v1/lead/archive?path=t%2Fj%2Fa.bin&raw=1&download=1');
+  // Disallowed routes and traversal attempts are rejected.
+  assert.equal(downloadPath('projects/web/env'), undefined);
+  assert.equal(downloadPath('projects/web/files/raw?path=../secret'), undefined);
+  assert.equal(downloadPath('conversations'), undefined);
+});
+
+test('streamToFile handles cancellation, legacy JSON fallback, and cleans up partial files', async () => {
+  const env = await environment();
+  try {
+    // 1. Cancellation cleans up .cfpart file.
+    const cancelTarget = join(env.root, 'canceled.bin');
+    const controller = new AbortController();
+    const slowStream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(new Uint8Array(1024));
+      },
+    });
+    const pending = streamToFile({
+      targetPath: cancelTarget,
+      signal: controller.signal,
+      open: async () => new Response(slowStream, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': '10000' },
+      }),
+    });
+    setTimeout(() => controller.abort(), 30);
+    await assert.rejects(pending, DownloadCanceledError);
+    assert.equal(readdirSync(env.root).some(name => name.startsWith('canceled.bin')), false);
+
+    // 2. Legacy backend returning JSON base64 works seamlessly.
+    const legacyTarget = join(env.root, 'legacy.txt');
+    const legacyContent = Buffer.from('hello from old backend');
+    const legacyProgress = [];
+    const legacy = await streamToFile({
+      targetPath: legacyTarget,
+      open: async () => new Response(JSON.stringify({ name: 'legacy.txt', size: legacyContent.length, data: legacyContent.toString('base64') }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+      onProgress: item => legacyProgress.push(item),
+    });
+    assert.equal(legacy.size, legacyContent.length);
+    assert.equal(readFileSync(legacyTarget, 'utf8'), 'hello from old backend');
+    assert.equal(legacyProgress.at(-1)?.received, legacyContent.length);
+
+    // 3. HTTP error preserves backend message and leaves no temp file.
+    const errTarget = join(env.root, 'failed.bin');
+    await assert.rejects(
+      streamToFile({
+        targetPath: errTarget,
+        open: async () => new Response(JSON.stringify({ error: '文件超过 50 MB，请在项目目录里直接打开' }), {
+          status: 413,
+          headers: { 'content-type': 'application/json' },
+        }),
+      }),
+      /超过 50 MB/,
+    );
+    assert.equal(readdirSync(env.root).some(name => name.startsWith('failed.bin')), false);
   } finally { await env.close(); }
 });

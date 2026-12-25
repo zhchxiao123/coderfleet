@@ -203,8 +203,30 @@ void main() {
     await openChat(tester, '修一下登录页的样式');
     expect(find.byTooltip('复制'), findsOneWidget);
     expect(find.byTooltip('翻译成中文'), findsNothing);
-    // Codex: no fork.
+    // No session / not marked forkable: no fork button.
     expect(find.byTooltip('从这里分叉'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('the fork button follows the backend forkable flag for Codex, Antigravity and Grok', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final conv = backend.conversation('reminis-app', 'Codex 分叉测试');
+    backend.addTurn(conv['id'] as String, {
+      'prompt': '第一轮', 'type': 'codex', 'sessionId': 'thread-1', 'conversationId': conv['id'], 'forkable': false,
+      'answer': '第一轮回答', 'blocks': [{'kind': 'text', 'text': '第一轮回答'}],
+    });
+    final second = backend.addTurn(conv['id'] as String, {
+      'prompt': '第二轮', 'type': 'codex', 'sessionId': 'thread-1', 'conversationId': conv['id'], 'forkable': true,
+      'answer': '第二轮回答', 'blocks': [{'kind': 'text', 'text': '第二轮回答'}],
+    });
+    await pumpApp(tester, backend);
+    await openChat(tester, 'Codex 分叉测试');
+    await tester.ensureVisible(find.byTooltip('从这里分叉'));
+    await tester.pump();
+    expect(find.byTooltip('从这里分叉'), findsOneWidget);
+    await tester.tap(find.byTooltip('从这里分叉'));
+    await settle(tester, 4);
+    expect(backend.requests.where((item) => item['path'].toString().endsWith('/fork')).single['body'], {'turnId': second['id']});
     await teardown(tester);
   });
 

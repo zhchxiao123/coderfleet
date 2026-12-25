@@ -393,9 +393,12 @@ export class WorkspaceStore {
   public setNativeSession(conversationId: string, sessionId: string, taskId: string): void {
     this.touchConversation(conversationId, raw => {
       if (raw.native_session_id === sessionId) return;
-      // A fork only ever continues its own session, never the source's (Python guard).
-      const target = text(record(raw.fork).target_session_id);
+      // A fork only ever continues its own session, never the source's.
+      const fork = record(raw.fork);
+      const target = text(fork.target_session_id);
+      const source = text(fork.source_session_id);
       if (target && sessionId !== target) { console.error('Fork reported a session other than its target; not recorded:', conversationId); return; }
+      if (!target && source && sessionId === source) { console.error('Fork reported its source session; not recorded:', conversationId); return; }
       raw.native_session_id = sessionId;
       raw.last_task_id = taskId;
     });

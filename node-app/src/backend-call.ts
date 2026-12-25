@@ -59,3 +59,17 @@ export function videoPath(preview: string): string | undefined {
   if (/^(?:lead|projects\/[\w.-]+)\/uploads\/[a-f0-9]{16}[-.][\w.%-]*\?preview=1$/.test(preview)) return path.slice(0, -1) + 'video';
   return undefined;
 }
+
+/** A file download may request only the streaming form of the six file-read routes. */
+export function downloadPath(route: string): string | undefined {
+  const clean = route.replace(/^\/v1\//, '');
+  const path = '/v1/' + clean;
+  if (!apiPathAllowed('GET', path)) return undefined;
+  const allowed = /^projects\/[\w.-]+\/files\/raw\?path=[^&]+(?:&download=1)?$/.test(clean)
+    || /^turns\/[\w-]+\/files\?path=[^&]+(?:&download=1)?$/.test(clean)
+    || /^(?:lead|projects\/[\w.-]+)\/uploads\/[a-f0-9]{16}(?:[-.%][\w.%-]*)?(?:\?download=1)?$/i.test(clean)
+    || /^lead\/(?:files|archive)\?path=[^&]+(?:&(?:raw|download)=1)*$/.test(clean);
+  if (!allowed) return undefined;
+  if (/(?:[?&])download=1(?:&|$)/.test(path)) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'download=1';
+}

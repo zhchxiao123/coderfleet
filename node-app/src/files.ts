@@ -99,9 +99,33 @@ export class VideoStream {
   }
 }
 
+/** Safe RFC 5987 + ASCII fallback Content-Disposition header value for a file download. */
+export function contentDisposition(name: string): string {
+  const clean = basename(name).replace(/[\r\n\0]/g, '') || 'download';
+  const ascii = clean.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download';
+  const encoded = encodeURIComponent(clean).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+/** A streamed binary file download (no 50 MB cap), constructed only after path and access checks. */
+export class FileStream {
+  constructor(readonly target: string, readonly size: number, readonly name: string) {}
+
+  send(response: ServerResponse): void {
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Disposition', contentDisposition(this.name));
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': this.size });
+    if (!this.size) { response.end(); return; }
+    const stream = createReadStream(this.target);
+    response.once('close', () => stream.destroy());
+    stream.on('error', () => response.destroy());
+    stream.pipe(response);
+  }
+}
+
 // Read no more than the checked length, even if the file grows after stat.
 function pdfFile(target: string, name: string, size: number): PdfFile {
-  if (size > RAW_LIMIT) throw new FileAccessError(413, 'PDF 超过 50 MB，无法预览或下载，请在后端直接打开');
   if (size > PDF_LIMIT) throw new FileAccessError(413, 'PDF 超过 20 MB，无法预览，可下载后查看');
   const bytes = new Uint8Array(size);
   const fd = openSync(target, 'r');
@@ -140,7 +164,15 @@ export function previewFile(root: string, rel: string, stream = false): Preview 
   return { kind: 'text', name, size: stat.size, content: head.toString('utf8'), truncated: stat.size > limit };
 }
 
-/** The whole file (up to 50 MB), for saving a copy on this computer. */
+/** The whole file as a binary stream (no 50 MB limit), for downloading with progress. */
+export function downloadFile(root: string, rel: string, displayName?: string): FileStream {
+  const { target } = resolveInside(root, rel);
+  const stat = statSync(target);
+  if (!stat.isFile()) throw new FileAccessError(400, '不是文件');
+  return new FileStream(target, stat.size, displayName || basename(target));
+}
+
+/** The whole file (up to 50 MB), as base64 JSON for legacy callers and thumbnails. */
 export function rawFile(root: string, rel: string): { name: string; size: number; data: string } {
   const { target } = resolveInside(root, rel);
   const stat = statSync(target);
@@ -163,9 +195,10 @@ export function sentFiles(answer: string): string[] {
     .map(match => sentPath(match[1] as string));
 }
 
-/** A file an answer offered, for the phone to save whole or (`preview`) to show as the file panel does: only what `sentFiles` names. */
-export function sentFile(root: string, answer: string, raw: string, preview: boolean | 'video' = false): Preview | VideoStream | { name: string; size: number; data: string } {
+/** A file an answer offered, for the phone or desktop to save whole, stream (`download`), or (`preview`) show as the file panel does: only what `sentFiles` names. */
+export function sentFile(root: string, answer: string, raw: string, mode: boolean | 'video' | 'download' = false): Preview | VideoStream | FileStream | { name: string; size: number; data: string } {
   const path = sentPath(raw);
   if (!path || !sentFiles(answer).includes(path)) throw new FileAccessError(404, '这轮回答没有发送这个文件');
-  return preview ? previewFile(root, path, preview === 'video') : rawFile(root, path);
+  if (mode === 'download') return downloadFile(root, path);
+  return mode ? previewFile(root, path, mode === 'video') : rawFile(root, path);
 }

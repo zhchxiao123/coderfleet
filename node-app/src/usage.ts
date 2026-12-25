@@ -100,7 +100,7 @@ try:
     ver = subprocess.check_output(["agy", "--version"], text=True, timeout=5).strip().splitlines()[0].strip()
 except Exception:
     ver = ""
-ua = "antigravity/cli/" + (ver or "1.5.15")
+ua = "antigravity/cli/" + (ver or "1.6.4")
 def request(method, body=b"{}"):
     return urllib.request.Request("https://daily-cloudcode-pa.googleapis.com/v1internal:" + method, data=body, headers={
         "Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": ua})

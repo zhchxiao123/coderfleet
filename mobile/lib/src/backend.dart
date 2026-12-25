@@ -25,6 +25,45 @@ class BackendError implements Exception {
   String toString() => message;
 }
 
+/// Progress snapshot reported during a streamed file download.
+class DownloadProgress {
+  const DownloadProgress({required this.received, this.total, this.bytesPerSecond = 0});
+  final int received;
+  final int? total;
+  final double bytesPerSecond;
+  double? get fraction => total != null && total! > 0 ? (received / total!).clamp(0.0, 1.0) : null;
+}
+
+/// Cancellation handle for an in-flight streamed download.
+class DownloadCancelToken {
+  bool _canceled = false;
+  bool get isCanceled => _canceled;
+  final List<void Function()> _listeners = [];
+
+  void cancel() {
+    if (_canceled) return;
+    _canceled = true;
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+    _listeners.clear();
+  }
+
+  void onCancel(void Function() listener) {
+    if (_canceled) {
+      listener();
+    } else {
+      _listeners.add(listener);
+    }
+  }
+}
+
+class DownloadCanceledException implements Exception {
+  const DownloadCanceledException();
+  @override
+  String toString() => '已取消下载';
+}
+
 /// Private, link-local, CGNAT (Tailscale), ULA, `.local` and `.ts.net` hosts.
 bool privateHost(String host) {
   final name = host.toLowerCase().replaceAll(RegExp(r'^\[|\]$'), '');
@@ -466,6 +505,211 @@ class BackendClient {
   Future<({String name, Uint8List bytes})> leadFile(String path) async {
     final data = asMap(await _call('GET', 'lead/files?path=${Uri.encodeQueryComponent(path)}&raw=1', timeout: const Duration(seconds: 300)));
     return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
+  }
+
+  static String _safeTempName(String raw) {
+    final base = raw.split('/').last.replaceAll(RegExp(r'[\r\n\x00/\\]'), '_').trim();
+    return base.isEmpty ? 'download' : base;
+  }
+
+  static String _withDownloadQuery(String route) {
+    if (RegExp(r'(?:[?&])download=1(?:&|$)').hasMatch(route)) return route;
+    return '$route${route.contains('?') ? '&' : '?'}download=1';
+  }
+
+  /// Streams a file directly to a temporary file on disk (no 50 MB cap, no full-file memory buffer),
+  /// reporting throttled byte progress and speed, supporting cancellation and legacy JSON backends.
+  /// Caller is responsible for deleting `file.parent` once saved or discarded.
+  Future<({String name, File file})> downloadToTemp(
+    String route, {
+    required String fallbackName,
+    void Function(DownloadProgress progress)? onProgress,
+    DownloadCancelToken? cancel,
+    Duration idleTimeout = const Duration(seconds: 60),
+  }) async {
+    if (cancel?.isCanceled == true) throw const DownloadCanceledException();
+    final downloadRoute = _withDownloadQuery(route);
+    final base = _base ?? await connect();
+    final headers = {'Authorization': 'Bearer ${profile.token}'};
+
+    Future<http.StreamedResponse> openStream(String origin) {
+      final request = http.Request('GET', Uri.parse('$origin/v1/$downloadRoute'))
+        ..followRedirects = false
+        ..headers.addAll(headers);
+      return _http.send(request).timeout(const Duration(seconds: 30));
+    }
+
+    http.StreamedResponse response;
+    try {
+      response = await openStream(base);
+    } catch (error) {
+      if (cancel?.isCanceled == true) throw const DownloadCanceledException();
+      final failure = BackendError(error is TimeoutException ? '后端没有响应' : '网络断开了，正在重连');
+      _base = null;
+      _failed = base;
+      String next;
+      try {
+        next = await connect();
+      } on BackendError catch (unreachable) {
+        if (unreachable.unauthorized) rethrow;
+        throw failure;
+      }
+      if (next == base) throw failure;
+      try {
+        response = await openStream(next);
+      } catch (again) {
+        if (again is BackendError) rethrow;
+        _base = null;
+        throw failure;
+      }
+    }
+
+    final safeName = _safeTempName(fallbackName);
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+
+    // Error responses or legacy JSON backends that ignore `?download=1`.
+    if (response.statusCode >= 300 || contentType.contains('application/json')) {
+      final full = await http.Response.fromStream(response).timeout(idleTimeout);
+      final data = asMap(_decoded(full));
+      if (cancel?.isCanceled == true) throw const DownloadCanceledException();
+      final bytes = base64Decode(data['data'] as String? ?? '');
+      final name = _safeTempName(data['name'] as String? ?? safeName);
+      final dir = await Directory.systemTemp.createTemp('cf-dl-');
+      final file = File('${dir.path}/$name');
+      await file.writeAsBytes(bytes, flush: true);
+      onProgress?.call(DownloadProgress(received: bytes.length, total: bytes.length));
+      return (name: name, file: file);
+    }
+
+    final rawLength = response.contentLength;
+    final total = rawLength != null && rawLength >= 0 ? rawLength : null;
+    final dir = await Directory.systemTemp.createTemp('cf-dl-');
+    final file = File('${dir.path}/$safeName');
+    IOSink? sink;
+    StreamSubscription<List<int>>? subscription;
+    Timer? idleTimer;
+    var finished = false;
+    var received = 0;
+
+    try {
+      sink = file.openWrite();
+      final completer = Completer<void>();
+      final watch = Stopwatch()..start();
+      var lastReportMs = 0;
+      var sampleMs = 0;
+      var sampleBytes = 0;
+      var speed = 0.0;
+
+      void fail(Object error, [StackTrace? stack]) {
+        if (!completer.isCompleted) completer.completeError(error, stack);
+      }
+
+      void armIdle() {
+        idleTimer?.cancel();
+        idleTimer = Timer(idleTimeout, () => fail(BackendError('下载超时，连接长时间没有数据传输')));
+      }
+
+      onProgress?.call(DownloadProgress(received: 0, total: total));
+      armIdle();
+
+      var streamDone = false;
+      subscription = response.stream.listen(
+        (chunk) {
+          if (cancel?.isCanceled == true) {
+            fail(const DownloadCanceledException());
+            return;
+          }
+          armIdle();
+          if (chunk.isNotEmpty) {
+            sink!.add(chunk);
+            received += chunk.length;
+            final nowMs = watch.elapsedMilliseconds;
+            final elapsed = nowMs - sampleMs;
+            if (elapsed >= 350) {
+              final instant = (received - sampleBytes) * 1000.0 / elapsed;
+              speed = speed > 0 ? speed * 0.65 + instant * 0.35 : instant;
+              sampleMs = nowMs;
+              sampleBytes = received;
+            }
+            if (nowMs - lastReportMs >= 100) {
+              lastReportMs = nowMs;
+              onProgress?.call(DownloadProgress(received: received, total: total, bytesPerSecond: speed));
+            }
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          streamDone = true;
+          fail(error is BackendError ? error : BackendError('网络断开了，下载中断'), stack);
+        },
+        onDone: () {
+          streamDone = true;
+          if (!completer.isCompleted) completer.complete();
+        },
+        cancelOnError: true,
+      );
+
+      cancel?.onCancel(() {
+        fail(const DownloadCanceledException());
+      });
+
+      await completer.future;
+      idleTimer?.cancel();
+      if (!streamDone) await subscription.cancel();
+      subscription = null;
+
+      if (cancel?.isCanceled == true) throw const DownloadCanceledException();
+      if (total != null && received != total) {
+        throw BackendError('下载不完整，请重试');
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      finished = true;
+      onProgress?.call(DownloadProgress(received: received, total: total ?? received, bytesPerSecond: speed));
+      return (name: safeName, file: file);
+    } finally {
+      idleTimer?.cancel();
+      await subscription?.cancel();
+      if (sink != null) {
+        try { await sink.close(); } catch (_) {}
+      }
+      if (!finished) {
+        try { await dir.delete(recursive: true); } catch (_) {}
+      }
+    }
+  }
+
+  /// Streams a CF_SEND file offered by [turnId] directly to a temporary file (no 50 MB cap).
+  Future<({String name, File file})> downloadSentFile(String turnId, String path,
+      {void Function(DownloadProgress)? onProgress, DownloadCancelToken? cancel}) =>
+      downloadToTemp('turns/$turnId/files?path=${Uri.encodeQueryComponent(path)}',
+          fallbackName: path.split('/').last, onProgress: onProgress, cancel: cancel);
+
+  /// Streams an uploaded attachment directly to a temporary file (no 50 MB cap).
+  Future<({String name, File file})> downloadUploadFile(String? projectId, String path,
+      {void Function(DownloadProgress)? onProgress, DownloadCancelToken? cancel}) =>
+      downloadToTemp(_uploadOf(projectId, path),
+          fallbackName: uploadName(path), onProgress: onProgress, cancel: cancel);
+
+  /// Streams a 领航 deliverable file directly to a temporary file (no 50 MB cap).
+  Future<({String name, File file})> downloadLeadFile(String path,
+      {void Function(DownloadProgress)? onProgress, DownloadCancelToken? cancel}) =>
+      downloadToTemp('lead/files?path=${Uri.encodeQueryComponent(path)}&raw=1',
+          fallbackName: path.split('/').last, onProgress: onProgress, cancel: cancel);
+
+  /// Streams a task's archived deliverable file directly to a temporary file (no 50 MB cap).
+  Future<({String name, File file})> downloadArchivedFile(String path,
+      {void Function(DownloadProgress)? onProgress, DownloadCancelToken? cancel}) =>
+      downloadToTemp('lead/archive?path=${Uri.encodeQueryComponent(path)}&raw=1',
+          fallbackName: path.split('/').last, onProgress: onProgress, cancel: cancel);
+
+  /// Streams a project file directly to a temporary file (requires management access; no 50 MB cap).
+  Future<({String name, File file})> downloadProjectFile(String projectId, String path,
+      {void Function(DownloadProgress)? onProgress, DownloadCancelToken? cancel}) {
+    if (!canManage) throw BackendError('此连接未授权管理', status: 403);
+    return downloadToTemp('projects/${Uri.encodeComponent(projectId)}/files/raw?path=${Uri.encodeQueryComponent(path)}',
+        fallbackName: path.split('/').last, onProgress: onProgress, cancel: cancel);
   }
 
   /// Branches a new conversation off a finished Claude answer.

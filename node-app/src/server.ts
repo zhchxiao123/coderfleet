@@ -1,4 +1,4 @@
-import { receive,transfer,type Download } from './host-files.js';
+import { receive, streamRemote, transfer, type Download } from './host-files.js';
 import { lockService } from './fleet-migration.js';
 import { SendLedger } from './send-ledger.js';
 import { Fleet,hostOf } from './hosts.js';
@@ -26,7 +26,7 @@ import { MessageRefused } from './tasks.js';
 import { describeTool } from './tool-display.js';
 import { FollowUps, publicFollowUp, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
-import { ForkError, forkOf, transcript, checkpoint } from './fork.js';
+import { ForkError, forkOf, hasLaterTurns, isTurnForkable, transcript, checkpoint } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { appleProvider } from './apple-provider.js';
 import { Apns, type ApplePush } from './apns.js';
@@ -50,7 +50,7 @@ import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { retireBundledSkills } from './skills.js';
 import { PdfFile } from './pdf.js';
-import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type FileEntry, type Preview } from './files.js';
+import { downloadFile, FileAccessError, FileStream, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type FileEntry, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, atomicJSON, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
@@ -161,16 +161,21 @@ function previewMode(url: URL): boolean | 'video' {
   return mode === 'video' ? mode : mode === '1';
 }
 
+function isDownload(url: URL): boolean {
+  return url.searchParams.get('download') === '1';
+}
+
 /**
- * An uploaded file of `directory`, by its URL-encoded name: the whole file (up to 50 MB, as the file panel's raw read) with its
+ * An uploaded file of `directory`, by its URL-encoded name: the whole file (up to 50 MB as JSON, or streamed uncapped with `?download=1`) with its
  * image type when it is one, or with `?preview=1` what the file panel shows of it (text, image, video, PDF or binary). Any type: a PDF or an
  * HTML file given with a message is opened again from the message, on the desktop and on a phone.
  */
-function readUpload(directory: string, encoded: string, url: URL): Preview | VideoStream | { name: string; size: number; mime: string; data: string } {
+function readUpload(directory: string, encoded: string, url: URL): Preview | VideoStream | FileStream | { name: string; size: number; mime: string; data: string } {
   let file = '';
   try { file = decodeURIComponent(encoded); } catch { throw new HttpError(400, '无效的文件名'); }
   if (!/^[a-f0-9]{16}[-.][\p{L}\p{N}_.-]*$/u.test(file)) throw new HttpError(400, '无效的文件名');
   if (!existsSync(join(directory, file))) throw new HttpError(404, '文件不存在');
+  if (isDownload(url)) return fileCall(() => downloadFile(directory, file, file.replace(/^[a-f0-9]{16}-/, '') || file));
   const mode = previewMode(url);
   if (mode) return fileCall(() => previewFile(directory, file, mode === 'video'));
   return { ...fileCall(() => rawFile(directory, file)), mime: UPLOAD_TYPES[file.split('.').pop()?.toLowerCase() as string] ?? '' };
@@ -546,7 +551,7 @@ export function siteRoutes(workspace:string, lifecycle:Lifecycle, terminals:Term
         return previewFile(root, path);
       })],
     ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
-      fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
+      fileCall(() => (isDownload(url) ? downloadFile : rawFile)(project(name as string).path, url.searchParams.get('path') ?? ''))],
     ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
       const vars = readProjectEnv(workspace, project(name as string).name);
       return { vars, revision: digest(vars) };
@@ -894,13 +899,22 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       ...store.turnIds(id).map(item => ({ id: item.id, inherited: false })),
     ];
   };
-  const publicTurns = (sequence: { id: string; inherited: boolean }[]): Record<string, unknown>[] => sequence.flatMap(item => {
-    const turn = store.turn(item.id);
-    if (!turn) return [];
-    // What 领航 did in the turn (started it, approved a tool, said something) is shown as its own.
-    const marks = lead.marks(turn.id);
-    return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), ...(marks ? { lead: marks } : {}) }];
-  });
+  const publicTurns = (sequence: { id: string; inherited: boolean }[]): Record<string, unknown>[] => {
+    const byConversation = new Map<string, Turn[]>();
+    const ownOf = (conversationId: string): Turn[] => {
+      let list = byConversation.get(conversationId);
+      if (!list) { list = turnsOf(conversationId); byConversation.set(conversationId, list); }
+      return list;
+    };
+    return sequence.flatMap(item => {
+      const turn = store.turn(item.id);
+      if (!turn) return [];
+      // What 领航 did in the turn (started it, approved a tool, said something) is shown as its own.
+      const marks = lead.marks(turn.id);
+      const forkable = isTurnForkable(turn, item.inherited ? [] : ownOf(turn.conversationId), item.inherited);
+      return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), forkable, ...(marks ? { lead: marks } : {}) }];
+    });
+  };
   const conversationTurns = (id: string): Record<string, unknown>[] => publicTurns(turnSequence(id));
   const inboxFeed = new ChangeFeed(), leadFeed = new ChangeFeed(), turnFeed = new ChangeFeed();
   /** Polls `check` until it returns a value, `wait` ms pass (at most 30 s), or the client goes away. */
@@ -1098,7 +1112,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     const remote=hostOf(target)!=='local';
     const remoteModel=remote && target.account.type==='dsh'?await fleet.call<string>(target,'selectModel',{
       model:input.model,previous:turnsOf(conversation.id).at(-1)?.requestedModel}):undefined;
-    const resumedFork=remote && conversation.fork && await fleet.call<boolean>(target,'transcript',{session:conversation.fork.target_session_id});
+    const resumedFork=remote && conversation.fork?.target_session_id && await fleet.call<boolean>(target,'transcript',{session:conversation.fork.target_session_id});
     // A look at whether its branch closed finishes first (`settleJob`).
     await settled(conversation.id);
     // Re-read after the await: the check and the save below run without yielding.
@@ -1119,13 +1133,25 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     if (turns.some(active)) throw new HttpError(409, 'A turn in this conversation is still active');
     if (turns.some(turn => turn.status === 'queued')) throw new HttpError(409, '这个对话还有原服务排队中的任务');
     let resume = authorSession(conversation, turns);
-    // A fork's first turn resumes the source at the fork point under the chosen session ID;
-    // if that session already exists (the service stopped before recording it), resume it instead.
+    // A fork's first turn branches from the source session; for Claude, if the pre-chosen target
+    // session already exists on disk (the service stopped before recording it), resume it instead.
     const fork = conversation.fork;
     let forkAt: Turn['forkAt'];
     if (fork && !resume) {
-      if (remote?resumedFork:transcript(workspace, target.account.name, fork.target_session_id)) resume = fork.target_session_id;
-      else { resume = fork.source_session_id; forkAt = { sessionId: fork.target_session_id, messageId: fork.message_uuid }; }
+      if (fork.target_session_id && (remote ? resumedFork : transcript(workspace, target.account.name, fork.target_session_id))) {
+        resume = fork.target_session_id;
+      } else {
+        // Without a per-turn checkpoint (Grok, or legacy Codex/Antigravity turns), the agent forks from the source's latest state:
+        // refuse if the source conversation moved on after the fork was created instead of silently leaking newer turns.
+        if (!fork.message_uuid && target.account.type !== 'claude' && hasLaterTurns(turnsOf(fork.source_conversation_id), fork.source_task_id)) {
+          throw new HttpError(409, '原对话在分叉后又有了新消息，当前无法按原分叉点继续；请回到原对话重新分叉');
+        }
+        resume = fork.source_session_id;
+        forkAt = {
+          ...(fork.target_session_id ? { sessionId: fork.target_session_id } : {}),
+          ...(fork.message_uuid ? { messageId: fork.message_uuid } : {}),
+        };
+      }
     }
     const queueId = input.instruction?.queueId;
     if (queueId && (followUps.list(conversation.id)[0]?.id !== queueId || turns.some(t => t.instruction?.queueId === queueId)))
@@ -2482,7 +2508,7 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       titles.tick();
       return { queued: true };
     }],
-    // Forks a Claude conversation at a finished turn into a new conversation.
+    // Forks a conversation (Claude, Codex, Antigravity, Grok) at a finished turn into a new conversation.
     ['POST', /^conversations\/([\w-]+)\/fork$/, async (request, [id]) => {
       const source = store.conversation(identifier(id));
       if (!source) throw new HttpError(404, 'Conversation not found');
@@ -2494,8 +2520,8 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       try {
         const site=conversationProject(source);
         const remote=hostOf(site)!=='local';
-        if(remote) await fleet.call(site,'checkTranscript',{session:turn.sessionId,uuid:checkpoint(turn,log)});
-        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name),remote);
+        if (remote && source.type === 'claude') await fleet.call(site,'checkTranscript',{session:turn.sessionId,uuid:checkpoint(turn,log)});
+        const child = forkOf(workspace, source, turnsOf(source.id), turn, log, randomUUID().replaceAll('-', '').slice(0, 12), text(input.name), remote);
         store.saveConversation(child);
         return child;
       } catch (error) {
@@ -2592,8 +2618,9 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
       if (!turn) throw new HttpError(404, '找不到这一轮');
       const answer = [turn.answer, ...(turn.blocks ?? []).map(block => block.kind === 'text' ? block.text : '')].join('\n');
       const p=requireSite(project(turn.projectId),turn);
-      if(hostOf(p)!=='local') return fleet.call(p,'sent',{answer,path:url.searchParams.get('path'),preview:previewMode(url),page:url.searchParams.get('page')});
-      return fileCall(() => sentFile(p.path, answer, url.searchParams.get('path') ?? '', previewMode(url)));
+      const dl = isDownload(url);
+      if(hostOf(p)!=='local') return fleet.call(p,'sent',{answer,path:url.searchParams.get('path'),download:dl,preview:dl?false:previewMode(url),page:url.searchParams.get('page')});
+      return fileCall(() => sentFile(p.path, answer, url.searchParams.get('path') ?? '', dl ? 'download' : previewMode(url)));
     }],
     ['POST', /^turns\/([\w-]+)\/(permission|cancel)$/, async (request, [id, action]) => {
       const turn = store.turn(identifier(id));
@@ -2669,14 +2696,14 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
     // What 领航 wrote in its own directory (its 工作间's /lead): a directory's entries, or a text file. Read only, and nothing outside it.
     // (`preview`, `raw`: a file as the Apps' file views take one, to show an image too or to save a copy: what a task's 成果 opens with.)
     ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? '',
-      url.searchParams.has('raw') ? 'raw' : url.searchParams.has('preview') ? 'preview' : undefined))],
+      isDownload(url) ? 'download' : url.searchParams.has('raw') ? 'raw' : url.searchParams.has('preview') ? 'preview' : undefined))],
     // A task's archive (统一交付): the screenshots and verification records a delivery job sent, kept after its worktree is gone.
-    // Only files its manifest lists (lead-archive.ts), as the Apps' file views take one (`preview`, else `raw`).
+    // Only files its manifest lists (lead-archive.ts), as the Apps' file views take one (`preview`, else `raw` / `download`).
     ['GET', /^lead\/archive$/, async (_request, _params, url) => {
       const root = archiveRoot(join(config.stateDirectory, 'lead'));
       let name: string;
       try { name = archivedName(root, url.searchParams.get('path') ?? ''); } catch (error) { throw new HttpError(404, message(error)); }
-      return fileCall(() => homeFile(root, name, url.searchParams.has('raw') ? 'raw' : 'preview'));
+      return fileCall(() => homeFile(root, name, isDownload(url) ? 'download' : url.searchParams.has('raw') ? 'raw' : 'preview'));
     }],
     ['POST', /^lead\/ui\/live$/, async request => leadCall(async () => lead.resolveLiveUi(await body(request)))],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
@@ -2870,14 +2897,19 @@ async function startService(config: ReturnType<typeof readConfig>, options: Serv
         }
         if((host!=='local' || path.startsWith('turns/')) && record(result).streamKey){
           const source=path.startsWith('turns/')?hostOf(project(store.turn(identifier(match[1]))!.projectId)):host;
+          const download=result as Download;
+          if (download.download) {
+            await streamRemote(fleet, source, download, response);
+            return;
+          }
           const dir=mkdtempSync(join(config.stateDirectory,'preview-'));
           response.once('close',()=>rmSync(dir,{recursive:true,force:true}));
-          const download=result as Download;
           await receive(fleet,source,download,join(dir,'content'),MAX_UPLOAD);
           result=new VideoStream(join(dir,'content'),download.size,download.mime||'application/octet-stream');
         }
         if (result instanceof PdfFile) result = await result.render(url.searchParams.get('page'));
         if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
+        if (result instanceof FileStream) { result.send(response); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|accounts\/[\w-]+\/providers|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
       }
@@ -2962,7 +2994,7 @@ function previewLine(markdown: string): string {
 
 function publicTurn(turn: Turn): Record<string, unknown> {
   const { logInstance:_instance, launchPending:_pending, resumeId: _resume, controlToken: _token, logOffset: _offset, launchedAt: _launched, cancelRequested: _cancel,
-    heldMessages, instruction: _instruction, messageStarted: _started, ...visible } = turn;
+    heldMessages, instruction: _instruction, messageStarted: _started, forkAt: _forkAt, forkPoint: _forkPoint, ...visible } = turn;
   const parents = new Set(turn.tools.map(tool => tool.parent).filter((parent): parent is string => Boolean(parent)));
   return {
     ...visible,

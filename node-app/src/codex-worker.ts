@@ -367,17 +367,28 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
       options.developerInstructions = [str(object(config).developer_instructions), hint].filter(Boolean).join('\n\n');
     }
     const input = inputs(spec.cwd, spec.prompt, spec.images);
-    const thread = object((await app.request(spec.session_id ? 'thread/resume' : 'thread/start', spec.session_id ? { threadId: spec.session_id, ...options } : options)).thread);
-    threadId = str(thread.id) || spec.session_id;
-    if (!threadId) throw new Error('Codex returned no thread ID');
-    // A resumed thread keeps its saved ID.
-    if (spec.session_id) system(spec, 'coderfleet_session', { session_id: spec.session_id });
+    const fork = Boolean(spec.fork_session && spec.session_id);
+    const thread = object((await app.request(
+      fork ? 'thread/fork' : spec.session_id ? 'thread/resume' : 'thread/start',
+      fork
+        ? { threadId: spec.session_id, ...(spec.resume_session_at ? { lastTurnId: spec.resume_session_at } : {}), excludeTurns: true, ...options }
+        : spec.session_id ? { threadId: spec.session_id, ...options } : options,
+    )).thread);
+    threadId = str(thread.id) || (fork ? '' : spec.session_id);
+    if (!threadId || (fork && threadId === spec.session_id)) throw new Error(fork ? 'Codex returned no new thread ID on fork' : 'Codex returned no thread ID');
+    // Announce the thread immediately: a resumed thread keeps its saved ID, and a forked thread
+    // records its new ID before turn/start so an early failure or cancel never forks twice.
+    if (fork || spec.session_id) {
+      sessionSeen = true;
+      system(spec, 'coderfleet_session', { session_id: threadId });
+    }
     mailbox.publish('accepting');
     system(spec, 'coderfleet_backend', { execution_backend: 'app-server' });
     system(spec, 'coderfleet_control_ready', { capabilities: ['approval', 'answer', 'interrupt', 'message'], permission_mode: sandboxMode });
     pump = pumpCommands(spec, mailbox, handle);
     turnId = str(object((await app.request('turn/start', { threadId, input })).turn).id);
     if (!turnId) throw new Error('Codex returned no turn ID');
+    system(spec, 'coderfleet_fork_point', { point: turnId });
     for (const [method, params] of early.splice(0)) take(method, params);
     if (interrupted) interrupt();
     const turn = await Promise.race([end, app.exited.then(() => { throw app.failure; })]);

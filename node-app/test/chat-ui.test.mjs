@@ -120,6 +120,20 @@ test('a message with files says its time under them: under the bubble when it ha
   assert.doesNotMatch(css, /\n\.turn-actions \{[^}]*justify-content/);
 });
 
+test('the fork button follows the backend forkable flag across Codex, Antigravity, Grok and Claude', () => {
+  const CF = load();
+  const forkButton = fields => CF.chat.turnNode(turn({ blocks: [{ kind: 'text', text: 'done' }], ...fields }))
+    .all('turn-action').find(btn => btn.title === '从这里分叉');
+  assert.ok(forkButton({ type: 'codex', sessionId: 'thread-1', forkable: true }), 'Codex forkable turn shows button');
+  assert.ok(forkButton({ type: 'antigravity', sessionId: 'native-1', forkable: true }), 'Antigravity forkable turn shows button');
+  assert.ok(forkButton({ type: 'grok', sessionId: 'grok-1', forkable: true }), 'Grok forkable turn shows button');
+  assert.equal(forkButton({ type: 'grok', sessionId: 'grok-1', forkable: false }), undefined, 'non-latest Grok turn hides button');
+  assert.equal(forkButton({ type: 'codex', sessionId: 'thread-1', inherited: true, forkable: false }), undefined, 'inherited turn hides button');
+  // Backwards compatibility when talking to an older backend that does not send `forkable`.
+  assert.ok(forkButton({ type: 'claude', sessionId: 's-1' }), 'older backend fallback keeps Claude forkable');
+  assert.equal(forkButton({ type: 'codex', sessionId: 't-1' }), undefined, 'older backend fallback does not guess Codex');
+});
+
 test('every message can be copied whole from a button: the user\'s beside their bubble, the answer under it; a file given with a message opens', async () => {
   const copied = [];
   const CF = load(undefined, undefined, { clipboard: { writeText: async text => { copied.push(text); } } });

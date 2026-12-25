@@ -246,3 +246,65 @@ test('Codex offers files during a turn, on both a new and a resumed thread', { t
     }
   } finally { await env.close(); }
 });
+
+test('Codex conversations fork at any finished turn via thread/fork (lastTurnId), never fork twice, and support chained forks', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  try {
+    const source = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + source + '/turns', { prompt: 'first' });
+    const turn1 = await until(() => lastTurn(env, source), t => t.status === 'done', 'turn 1');
+    await env.post('conversations/' + source + '/turns', { prompt: 'second' });
+    const turn2 = await until(() => lastTurn(env, source), t => t.prompt === 'second' && t.status === 'done', 'turn 2');
+
+    // Both finished turns are forkable and carry no internal forkPoint in the public payload.
+    const sourceTurns = (await env.get('conversations/' + source + '/turns')).body;
+    assert.deepEqual(sourceTurns.map(t => [t.id, t.forkable, t.forkPoint]), [[turn1.id, true, undefined], [turn2.id, true, undefined]]);
+
+    // Fork at the earlier turn (turn 1) after turn 2 has already finished.
+    const fork = (await env.post('conversations/' + source + '/fork', { turnId: turn1.id })).body;
+    assert.equal(fork.name, 'first · 分叉');
+    assert.deepEqual([fork.fork.source_session_id, fork.fork.message_uuid, fork.fork.target_session_id, fork.fork.inherited_task_ids],
+      ['thread-1', 'turn-first', '', [turn1.id]]);
+    const listed = (await env.get('conversations')).body.find(item => item.id === fork.id);
+    assert.deepEqual(listed.forkedFrom, { conversationId: source, turnId: turn1.id });
+    const inheritedTurns = (await env.get('conversations/' + fork.id + '/turns')).body;
+    assert.deepEqual(inheritedTurns.map(t => [t.id, t.inherited, t.forkable]), [[turn1.id, true, false]]);
+
+    // First turn of the fork calls thread/fork with lastTurnId=turn-first and records the new thread ID.
+    await env.post('conversations/' + fork.id + '/turns', { prompt: 'branch' });
+    let turn = await until(() => lastTurn(env, fork.id), t => t.prompt === 'branch' && t.status === 'done', 'fork turn');
+    assert.equal(turn.sessionId, 'thread-1-fork');
+    assert.match(turn.answer, /fork thread-1@turn-first$/);
+
+    // Second turn resumes the forked thread instead of forking again.
+    await env.post('conversations/' + fork.id + '/turns', { prompt: 'more' });
+    turn = await until(() => lastTurn(env, fork.id), t => t.prompt === 'more' && t.status === 'done', 'second fork turn');
+    assert.equal(turn.sessionId, 'thread-1-fork');
+    assert.match(turn.answer, /resume thread-1-fork$/);
+    assert.doesNotMatch(turn.answer, / fork /);
+    // Source conversation stays untouched.
+    assert.equal((await lastTurn(env, source)).id, turn2.id);
+
+    // Chained fork (fork of a fork): inherits source + fork turns up to `branch`.
+    const branchTurn = (await env.get('conversations/' + fork.id + '/turns')).body.find(t => t.prompt === 'branch');
+    const grandFork = (await env.post('conversations/' + fork.id + '/fork', { turnId: branchTurn.id })).body;
+    assert.deepEqual(grandFork.fork.inherited_task_ids, [turn1.id, branchTurn.id]);
+    await env.post('conversations/' + grandFork.id + '/turns', { prompt: 'leaf' });
+    const leaf = await until(() => lastTurn(env, grandFork.id), t => t.prompt === 'leaf' && t.status === 'done', 'chained fork turn');
+    assert.equal(leaf.sessionId, 'thread-1-fork-fork');
+    assert.match(leaf.answer, /fork thread-1-fork@turn-branch$/);
+
+    // If the first turn of a fork fails AFTER thread/fork returned a new thread ID, the next turn resumes it instead of forking twice.
+    const fragile = (await env.post('conversations/' + source + '/fork', { turnId: turn2.id })).body;
+    await env.post('conversations/' + fragile.id + '/turns', { prompt: 'fail' });
+    const failed = await until(() => lastTurn(env, fragile.id), t => t.prompt === 'fail' && t.status === 'failed', 'failed first fork turn');
+    assert.equal(failed.sessionId, 'thread-1-fork');
+    await env.post('conversations/' + fragile.id + '/turns', { prompt: 'recover' });
+    const recovered = await until(() => lastTurn(env, fragile.id), t => t.prompt === 'recover' && t.status === 'done', 'recovered fork turn');
+    assert.match(recovered.answer, /resume thread-1-fork$/);
+    assert.doesNotMatch(recovered.answer, / fork /);
+  } finally { await env.close(); }
+});

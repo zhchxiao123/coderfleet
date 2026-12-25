@@ -140,10 +140,17 @@ class FakeBackend {
     return {'kind': 'text', 'name': name, 'size': bytes.length, 'content': utf8.decode(bytes, allowMalformed: true), 'truncated': false};
   }
 
+  http.Response _downloadBytes(List<int> bytes, String name) => http.Response.bytes(bytes, 200, headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': '${bytes.length}',
+        'content-disposition': 'attachment; filename="$name"',
+      });
+
   /// An upload read back, whole or (`preview`) as previewed; a missing one as the backend refuses it.
   http.Response _upload(String file, String? data, Uri uri) {
     if (data == null) return _json({'error': '文件不存在'}, 404);
     final bytes = base64Decode(data);
+    if (uri.queryParameters['download'] == '1') return _downloadBytes(bytes, file.replaceFirst(RegExp(r'^[a-f0-9]{16}-'), ''));
     if (uri.queryParameters['preview'] == '1') return _json(_preview(file, bytes, uri));
     return _json({'name': file, 'size': bytes.length, 'mime': RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(file) ? 'image/png' : '', 'data': data});
   }
@@ -549,18 +556,21 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
       case ('GET', ['turns', _, 'files']):
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');
+        if (request.url.queryParameters['download'] == '1') return _downloadBytes(bytes, path.split('/').last);
         if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['lead', 'archive']) when lead != null:
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = archivedFiles[path];
         if (bytes == null) return _json({'error': '归档里没有这个文件'}, 404);
+        if (request.url.queryParameters['download'] == '1') return _downloadBytes(bytes, path.split('/').last);
         if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['lead', 'files']) when lead != null:
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = leadFiles[path];
         if (bytes == null) return _json({'error': '没有这个文件'}, 404);
+        if (request.url.queryParameters['download'] == '1') return _downloadBytes(bytes, path.split('/').last);
         if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes, request.url));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['system-llm']):

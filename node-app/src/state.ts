@@ -59,14 +59,20 @@ export function readConfig(path: string): Config {
   };
 }
 
-/** Where a forked Claude conversation branched off (Python ConversationFork). */
+/** Where a forked conversation branched off (Python ConversationFork + Codex / Antigravity / Grok). */
 export interface ConversationFork {
   readonly source_conversation_id: string;
   readonly source_task_id: string;
   readonly source_session_id: string;
-  /** The last assistant message of the source turn; the fork resumes there. */
+  /**
+   * Checkpoint in the source session where the fork branches off:
+   * - Claude: last assistant message UUID (`resumeSessionAt`)
+   * - Codex: Codex `turnId` from `turn/start` (`lastTurnId`)
+   * - Antigravity: last step-keyed `messageId` from `session/update` (`_meta.jetbrains.air.fork.messageId`)
+   * - Grok (and legacy Codex/Antigravity turns without a checkpoint): empty (latest turn only)
+   */
   readonly message_uuid: string;
-  /** Chosen up front so a fork interrupted before its first reply is resumed, not forked twice. */
+  /** Claude only: chosen up front so a fork interrupted before its first reply is resumed, not forked twice. Empty when the agent mints the new session ID. */
   readonly target_session_id: string;
   /** Source turns shown read-only above the fork's own turns. */
   readonly inherited_task_ids: readonly string[];
@@ -187,8 +193,10 @@ export interface Turn {
   readonly images?: readonly string[];
   /** Tools run without asking (Python `auto`: bypass permissions / --yolo / always approve). */
   readonly auto?: boolean;
-  /** The first turn of a fork: resume `resumeId` at this message under this new session ID. */
-  readonly forkAt?: { readonly sessionId: string; readonly messageId: string };
+  /** The first turn of a fork: branch from `resumeId` at `messageId` (under `sessionId` when client-chosen). */
+  readonly forkAt?: { readonly sessionId?: string; readonly messageId?: string };
+  /** Native per-turn fork point reported in the log (Codex `turnId`, Antigravity `messageId`); never returned directly by the API. */
+  forkPoint?: string;
   /** Only in turns of older versions: the service sent the job's agent back, its criteria unmet, for the n-th time. Still read, never written. */
   readonly checkRound?: number;
   /**

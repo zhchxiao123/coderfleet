@@ -2,6 +2,7 @@
 // as Markdown interleaved with tool calls (an Agent's own steps under it),
 // approvals and questions, status, and time/copy/translate/fork once finished.
 import 'dart:convert';
+import 'dart:io';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
@@ -16,7 +17,7 @@ import 'sidebar.dart' show hasRail;
 import 'theme.dart';
 import '../clock.dart';
 
-export 'file_view.dart' show Answer, saveSentFile, shareFile;
+export 'file_view.dart' show Answer, saveDownloadedFile, saveSentFile, shareFile;
 
 /// Fetches uploaded images once per path: a project's for the conversation view, 领航's when [projectId] is null.
 class UploadCache {
@@ -274,37 +275,98 @@ class SentFile extends StatefulWidget {
 
 class _SentFileState extends State<SentFile> {
   bool busy = false;
+  bool exporting = false;
+  DownloadProgress? progress;
+  DownloadCancelToken? _cancel;
+
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    super.dispose();
+  }
 
   Future<void> _save() async {
-    setState(() => busy = true);
+    final token = DownloadCancelToken();
+    setState(() {
+      busy = true;
+      exporting = false;
+      progress = null;
+      _cancel = token;
+    });
+    File? downloaded;
     try {
-      final file = await widget.client.sentFile(widget.turnId, widget.path);
-      final saved = await saveSentFile(file.name, file.bytes);
-      if (mounted && saved) showMessage(context, '已保存 ${file.name}');
+      if (useLegacyByteSaveForTest) {
+        final file = await widget.client.sentFile(widget.turnId, widget.path);
+        final saved = await saveSentFile(file.name, file.bytes);
+        if (mounted && saved) showMessage(context, '已保存 ${file.name}');
+      } else {
+        final result = await widget.client.downloadSentFile(
+          widget.turnId,
+          widget.path,
+          onProgress: (next) {
+            if (mounted && _cancel == token) setState(() => progress = next);
+          },
+          cancel: token,
+        );
+        downloaded = result.file;
+        if (!mounted || token.isCanceled) return;
+        setState(() => exporting = true);
+        final saved = await saveDownloadedFile(result.name, result.file);
+        if (mounted && saved) showMessage(context, '已保存 ${result.name}');
+      }
+    } on DownloadCanceledException {
+      if (mounted) showMessage(context, '已取消下载');
     } on BackendError catch (error) {
       if (mounted) showMessage(context, error.message);
     } catch (_) {
       if (mounted) showMessage(context, '保存失败');
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (downloaded != null) await cleanupDownloadedFile(downloaded);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          exporting = false;
+          progress = null;
+          if (_cancel == token) _cancel = null;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final detail = busy ? (exporting ? '正在保存…' : formatDownloadProgress(progress, compact: true)) : widget.path;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
         alignment: Alignment.centerLeft,
         child: FileChip(
-          name: widget.path.split('/').last, detail: widget.path, maxWidth: 320,
-          onTap: () => openFile(context, name: widget.path.split('/').last,
-              load: () => widget.client.sentFilePreview(widget.turnId, widget.path), read: () => widget.client.sentFile(widget.turnId, widget.path)),
+          name: widget.path.split('/').last, detail: detail, maxWidth: 320,
+          showProgress: busy, progress: exporting ? null : progress?.fraction,
+          onTap: () => openFile(
+            context,
+            name: widget.path.split('/').last,
+            load: () => widget.client.sentFilePreview(widget.turnId, widget.path),
+            read: () => widget.client.sentFile(widget.turnId, widget.path),
+            download: (onProgress, cancel) => widget.client.downloadSentFile(widget.turnId, widget.path, onProgress: onProgress, cancel: cancel),
+          ),
           trailing: IconButton(
-            tooltip: '下载', onPressed: busy ? null : _save, visualDensity: VisualDensity.compact,
+            tooltip: busy && !exporting ? '取消下载' : '下载',
+            onPressed: busy ? (exporting ? null : () => _cancel?.cancel()) : _save,
+            visualDensity: VisualDensity.compact,
             icon: busy
-                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3))
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        CircularProgressIndicator(value: exporting ? null : progress?.fraction, strokeWidth: 2, color: palette.accent),
+                        if (!exporting) Icon(Icons.close_rounded, size: 11, color: palette.text2),
+                      ],
+                    ),
+                  )
                 : Icon(Icons.download_rounded, size: 20, color: palette.accent),
           ),
         ),
@@ -315,7 +377,7 @@ class _SentFileState extends State<SentFile> {
 
 /// A non-image attachment: an icon with the extension, the name and the size (or [detail]); [trailing] is its action.
 class FileChip extends StatelessWidget {
-  const FileChip({super.key, required this.name, this.size, this.detail, this.trailing, this.onTap, this.height = 52, this.maxWidth = 240});
+  const FileChip({super.key, required this.name, this.size, this.detail, this.trailing, this.onTap, this.height = 52, this.maxWidth = 240, this.showProgress = false, this.progress});
   final String name;
   /// Opens the file (a preview to save it from); none on a file still being written.
   final VoidCallback? onTap;
@@ -323,13 +385,14 @@ class FileChip extends StatelessWidget {
   final String? detail;
   final Widget? trailing;
   final double height, maxWidth;
+  final bool showProgress;
+  final double? progress;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final extension = RegExp(r'\.([A-Za-z0-9]{1,6})$').firstMatch(name)?.group(1)?.toUpperCase() ?? '';
-    final chip = Container(
-      height: height, constraints: BoxConstraints(maxWidth: maxWidth), padding: EdgeInsets.only(left: 10, right: trailing == null ? 10 : 2),
-      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.line)),
+    final row = Padding(
+      padding: EdgeInsets.only(left: 10, right: trailing == null ? 10 : 2),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Container(width: 30, height: 34, alignment: Alignment.center,
             decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
@@ -343,11 +406,22 @@ class FileChip extends StatelessWidget {
         if (trailing != null) Padding(padding: const EdgeInsets.only(left: 4), child: trailing),
       ]),
     );
+    final chip = Container(
+      height: height, constraints: BoxConstraints(maxWidth: maxWidth),
+      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.line)),
+      clipBehavior: Clip.antiAlias,
+      child: showProgress
+          ? Stack(alignment: Alignment.centerLeft, children: [
+              row,
+              Positioned(left: 0, right: 0, bottom: 0, child: LinearProgressIndicator(value: progress, minHeight: 2.5, backgroundColor: Colors.transparent, color: palette.accent)),
+            ])
+          : row,
+    );
     return onTap == null ? chip : Semantics(button: true, label: '预览 $name', child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: chip));
   }
 }
 
-String humanSize(int size) => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(size < 10240 ? 1 : 0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
+String humanSize(int size) => formatByteSize(size);
 
 class UserMessage extends StatelessWidget {
   const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.time, this.footer, this.bubbleBorder});

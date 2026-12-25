@@ -871,11 +871,29 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final client = widget.feed.client;
     // Archived (统一交付): the task's own copy, which still opens once the branch's worktree is gone.
     if (file.archive.isNotEmpty) {
-      openFile(context, name: file.name, load: () => client.archivedPreview(file.archive), read: () => client.archivedFile(file.archive));
+      openFile(
+        context,
+        name: file.name,
+        load: () => client.archivedPreview(file.archive),
+        read: () => client.archivedFile(file.archive),
+        download: (onProgress, cancel) => client.downloadArchivedFile(file.archive, onProgress: onProgress, cancel: cancel),
+      );
     } else if (file.mine) {
-      openFile(context, name: file.name, load: () => client.leadFilePreview(file.path), read: () => client.leadFile(file.path));
+      openFile(
+        context,
+        name: file.name,
+        load: () => client.leadFilePreview(file.path),
+        read: () => client.leadFile(file.path),
+        download: (onProgress, cancel) => client.downloadLeadFile(file.path, onProgress: onProgress, cancel: cancel),
+      );
     } else if (file.turn.isNotEmpty) {
-      openFile(context, name: file.name, load: () => client.sentFilePreview(file.turn, file.path), read: () => client.sentFile(file.turn, file.path));
+      openFile(
+        context,
+        name: file.name,
+        load: () => client.sentFilePreview(file.turn, file.path),
+        read: () => client.sentFile(file.turn, file.path),
+        download: (onProgress, cancel) => client.downloadSentFile(file.turn, file.path, onProgress: onProgress, cancel: cancel),
+      );
     } else {
       showMessage(context, '找不到这个文件是哪一轮发的，请到执行对话里看');
     }

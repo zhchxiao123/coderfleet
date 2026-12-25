@@ -2,12 +2,13 @@ import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, shell, Tray, type IpcMainInvokeEvent } from 'electron';
-import { answerOf, apiPathAllowed, readAnswer, videoPath } from './backend-call.js';
+import { answerOf, apiPathAllowed, downloadPath, readAnswer, videoPath } from './backend-call.js';
+import { DownloadCanceledError, streamToFile } from './file-download.js';
 import { findBundle, freePort, install, installHost, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { LinkedAddresses } from './linked-backend.js';
 import { linkedUrls, parseConnectLink } from './mobile.js';
@@ -44,6 +45,8 @@ let profiles: Profile[] = [];
 const requests = new Set<string>();
 const tunnels = new Map<string, Tunnel>();
 const jobs = new Map<string, Job>();
+const activeDownloads = new Map<string, AbortController>();
+const completedDownloads = new Set<string>();
 const bundlesDirectory = fileURLToPath(new URL('../bundles/', import.meta.url));
 const SSH = process.platform === 'win32' ? 'ssh.exe' : 'ssh';
 /** Linked backends: the address in use and the search for another when it stops answering (a laptop moves between the LAN and a tunnel). */
@@ -505,6 +508,83 @@ function register(): void {
     const route = raw.lead === true ? 'lead/uploads' : 'projects/' + encodeURIComponent(text(raw.projectId)) + '/uploads';
     return upload(findProfile(raw.id), route, text(raw.name), source);
   });
+  // Streamed file download directly to disk with progress updates and cancellation.
+  ipcMain.handle('backends:download', async (event, input: unknown) => {
+    guard(event);
+    const current = mainWindow;
+    if (!current) throw new Error('Window unavailable');
+    const raw = record(input);
+    const profile = findProfile(raw.id);
+    const route = downloadPath(text(raw.path));
+    if (!route) throw new Error('Unsupported request');
+    const safeName = basename(text(raw.name) || 'download').replace(/[\r\n\0/\\]/g, '_') || 'download';
+    const picked = await dialog.showSaveDialog(current, {
+      title: '保存文件',
+      defaultPath: join(app.getPath('downloads'), safeName),
+    });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    const savePath = picked.filePath;
+    const fileName = basename(savePath) || safeName;
+    const downloadId = randomUUID();
+    const controller = new AbortController();
+    activeDownloads.set(downloadId, controller);
+
+    const emit = (payload: Record<string, unknown>) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('downloads:progress', { downloadId, name: fileName, savePath, ...payload });
+      }
+    };
+
+    void (async () => {
+      try {
+        const result = await streamToFile({
+          targetPath: savePath,
+          signal: controller.signal,
+          open: async signal => {
+            const send = async (base?: string) => {
+              const { url, token } = await credentials(profile);
+              return fetch((base ?? url) + route, {
+                method: 'GET',
+                redirect: 'error',
+                signal,
+                headers: { Authorization: 'Bearer ' + token },
+              });
+            };
+            return profile.urls ? linked.call(profile.id, profile.urls, 'GET', send) : send();
+          },
+          onProgress: ({ received, total, speed }) => emit({ status: 'downloading', received, total, speed }),
+        });
+        completedDownloads.add(savePath);
+        if (completedDownloads.size > 100) {
+          const oldest = completedDownloads.values().next().value;
+          if (oldest) completedDownloads.delete(oldest);
+        }
+        emit({ status: 'done', received: result.size, total: result.size, speed: 0 });
+      } catch (error) {
+        if (error instanceof DownloadCanceledError || controller.signal.aborted) {
+          emit({ status: 'canceled' });
+        } else {
+          emit({ status: 'error', error: message(error) || '下载失败' });
+        }
+      } finally {
+        activeDownloads.delete(downloadId);
+      }
+    })();
+
+    return { canceled: false, downloadId, name: fileName, savePath };
+  });
+  ipcMain.handle('backends:downloadCancel', (event, downloadId: unknown) => {
+    guard(event);
+    const controller = activeDownloads.get(text(downloadId));
+    if (controller) controller.abort();
+    return { canceled: Boolean(controller) };
+  });
+  ipcMain.handle('downloads:reveal', (event, filePath: unknown) => {
+    guard(event);
+    const target = text(filePath);
+    if (!target || !completedDownloads.has(target)) throw new Error('文件不可用');
+    shell.showItemInFolder(target);
+  });
   ipcMain.handle('remote:addSsh', (event, input: unknown) => {
     guard(event);
     const raw = record(input);
@@ -659,7 +739,12 @@ async function startDesktop(): Promise<void> {
   app.on('activate', () => { if (!mainWindow) void createWindow(); });
   app.on('second-instance', () => { mainWindow?.focus(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-  app.on('before-quit', () => { unwatch(); for (const tunnel of tunnels.values()) tunnel.stop(); });
+  app.on('before-quit', () => {
+    unwatch();
+    for (const controller of activeDownloads.values()) controller.abort();
+    activeDownloads.clear();
+    for (const tunnel of tunnels.values()) tunnel.stop();
+  });
   app.on('will-quit', () => trayOwner.destroy());
 }
 

@@ -9,10 +9,10 @@
     json: '#b59a00', md: '#4a90d9', sh: '#4caf50', yaml: '#cb171e', yml: '#cb171e', toml: '#9c4221', go: '#00acd7', rs: '#ce422b', java: '#b07219', dart: '#0175c2',
     png: '#9b59b6', jpg: '#9b59b6', jpeg: '#9b59b6', gif: '#9b59b6', webp: '#9b59b6', svg: '#e67e22',
   };
-  const size = value => value == null ? '' : value < 1024 ? value + ' B' : value < 1048576 ? (value / 1024).toFixed(value < 10240 ? 1 : 0) + ' KB' : (value / 1048576).toFixed(1) + ' MB';
+  const size = value => value == null ? '' : value < 1024 ? value + ' B' : value < 1048576 ? (value / 1024).toFixed(value < 10240 ? 1 : 0) + ' KB' : value < 1073741824 ? (value / 1048576).toFixed(1) + ' MB' : (value / 1073741824).toFixed(2) + ' GB';
   const query = (projectId, kind, path) => 'projects/' + encodeURIComponent(projectId) + '/files' + kind + '?path=' + encodeURIComponent(path);
 
-  /** Saves a file read whole ({ name, data: base64 }) on this computer. */
+  /** Saves a file read whole ({ name, data: base64 }) on this computer (browser/fallback path). */
   function saveFile(file) {
     const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes]));
@@ -22,7 +22,137 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
-  async function save(projectId, path) { saveFile(await CF.get(query(projectId, '/raw', path))); }
+
+  // ── Streamed download tray with live progress & cancellation (desktop App) ──
+  const downloads = new Map();
+  let trayNode = null;
+
+  function ensureTray() {
+    const layer = CF.layer ? CF.layer() : document.body;
+    if (!trayNode) trayNode = h('div.downloads-tray', { 'aria-live': 'polite', 'aria-label': '文件下载进度' });
+    if (trayNode.parentElement !== layer) layer.append(trayNode);
+    return trayNode;
+  }
+
+  function syncTrayLayer() {
+    if (!trayNode || !downloads.size) return;
+    const layer = CF.layer ? CF.layer() : document.body;
+    if (trayNode.parentElement !== layer) layer.append(trayNode);
+  }
+
+  // Keep the download tray visible when a modal sheet opens or closes.
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    new MutationObserver(() => syncTrayLayer()).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+  }
+
+  function removeDownloadItem(downloadId) {
+    const entry = downloads.get(downloadId);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.node.remove();
+    downloads.delete(downloadId);
+    if (!downloads.size && trayNode) trayNode.remove();
+  }
+
+  function scheduleDismiss(entry, ms) {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.dismissMs = ms;
+    if (!entry.hovered) entry.timer = setTimeout(() => removeDownloadItem(entry.id), ms);
+  }
+
+  function ensureDownloadItem(downloadId, name, savePath) {
+    let entry = downloads.get(downloadId);
+    if (entry) return entry;
+    const title = h('strong.dl-name', { title: name }, name);
+    const pct = h('span.dl-pct', '0%');
+    const barFill = h('div.dl-bar-fill');
+    const bar = h('div.dl-bar.indeterminate', barFill);
+    const meta = h('span.dl-meta', '准备下载…');
+    const actions = h('div.dl-actions');
+    const node = h('div.dl-item',
+      h('div.dl-head', title, pct, actions),
+      bar,
+      h('div.dl-foot', meta));
+    entry = { id: downloadId, name, savePath, node, title, pct, bar, barFill, meta, actions, timer: null, dismissMs: 0, hovered: false, status: 'downloading' };
+    node.addEventListener('mouseenter', () => {
+      entry.hovered = true;
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+    });
+    node.addEventListener('mouseleave', () => {
+      entry.hovered = false;
+      if (entry.dismissMs && !entry.timer && entry.node.isConnected) {
+        entry.timer = setTimeout(() => removeDownloadItem(entry.id), entry.dismissMs);
+      }
+    });
+    const cancelBtn = h('button.dl-btn', { type: 'button', title: '取消下载', 'aria-label': '取消下载', on: { click: () => { cancelBtn.disabled = true; void window.coderFleet?.cancelDownload?.(downloadId); } } }, '取消');
+    actions.replaceChildren(cancelBtn);
+    downloads.set(downloadId, entry);
+    ensureTray().append(node);
+    return entry;
+  }
+
+  function updateDownloadItem(event) {
+    const { downloadId, name, savePath, status, received = 0, total = null, speed = 0, error } = event || {};
+    if (!downloadId) return;
+    const entry = ensureDownloadItem(downloadId, name || '文件', savePath);
+    entry.status = status;
+    syncTrayLayer();
+    if (status === 'downloading') {
+      const known = typeof total === 'number' && total > 0;
+      const ratio = known ? Math.min(1, Math.max(0, received / total)) : 0;
+      entry.bar.classList.toggle('indeterminate', !known);
+      entry.barFill.style.width = known ? (ratio * 100).toFixed(1) + '%' : '';
+      entry.pct.textContent = known ? Math.round(ratio * 100) + '%' : size(received);
+      const parts = [known ? size(received) + ' / ' + size(total) : '已下载 ' + size(received)];
+      if (speed > 0) parts.push(size(speed) + '/s');
+      entry.meta.textContent = parts.join(' · ');
+    } else if (status === 'done') {
+      entry.node.classList.add('done');
+      entry.bar.classList.remove('indeterminate');
+      entry.barFill.style.width = '100%';
+      entry.pct.textContent = '完成';
+      entry.meta.textContent = '已保存 · ' + size(received);
+      const revealBtn = savePath && window.coderFleet?.revealDownload
+        ? h('button.dl-btn', { type: 'button', on: { click: () => { void window.coderFleet.revealDownload(savePath).catch(CF.fail); } } }, '显示文件')
+        : null;
+      const closeBtn = h('button.dl-close', { type: 'button', title: '关闭', 'aria-label': '关闭', on: { click: () => removeDownloadItem(downloadId) } }, CF.icon('x', 12));
+      entry.actions.replaceChildren(...(revealBtn ? [revealBtn] : []), closeBtn);
+      scheduleDismiss(entry, 8000);
+    } else if (status === 'canceled') {
+      removeDownloadItem(downloadId);
+      CF.toast('已取消下载 ' + entry.name);
+    } else if (status === 'error') {
+      entry.node.classList.add('error');
+      entry.bar.classList.remove('indeterminate');
+      entry.pct.textContent = '失败';
+      entry.meta.textContent = error || '下载失败';
+      const closeBtn = h('button.dl-close', { type: 'button', title: '关闭', 'aria-label': '关闭', on: { click: () => removeDownloadItem(downloadId) } }, CF.icon('x', 12));
+      entry.actions.replaceChildren(closeBtn);
+      scheduleDismiss(entry, 10000);
+    }
+  }
+
+  if (window.coderFleet?.onDownloadProgress) {
+    window.coderFleet.onDownloadProgress(updateDownloadItem);
+  }
+
+  /** Streams a backend file to disk via Electron when available, else falls back to base64 JSON download. */
+  async function downloadRoute(route, name) {
+    const fileName = name || route.split('/').pop()?.split('?')[0] || 'download';
+    if (window.coderFleet?.download && CF.state?.backendId) {
+      const started = await window.coderFleet.download(CF.state.backendId, route, fileName);
+      if (started && !started.canceled && started.downloadId) {
+        ensureDownloadItem(started.downloadId, started.name || fileName, started.savePath);
+      }
+      return started;
+    }
+    saveFile(await CF.get(route));
+  }
+
+  async function save(projectId, path) {
+    const name = String(path).split('/').pop() || 'download';
+    return downloadRoute(query(projectId, '/raw', path), name);
+  }
 
   const HTML = /\.html?$/i;
   // The fixed, sandboxed host has its own policy. Its opaque origin requires '*'. The
@@ -149,11 +279,12 @@
     CF.toast('已复制路径，可以粘贴到消息里');
   };
 
-  /** A file in a sheet over the page. `read()` answers the whole file to save; `path` (a project file) adds 复制路径. */
-  function show({ name, subtitle, preview, read, path }) {
+  /** A file in a sheet over the page. `download` streams directly to disk (preferred); `read()` is the fallback. */
+  function show({ name, subtitle, preview, read, download, path }) {
     const body = h('div.file-preview');
     const sheet = CF.sheet({ title: name, subtitle, wide: true }, () => body);
-    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, async () => saveFile(await read())) } }, CF.icon('download', 13), '下载');
+    const saveAction = download ? () => downloadRoute(download, name) : async () => saveFile(await read());
+    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, saveAction) } }, CF.icon('download', 13), '下载');
     const copyButton = path ? h('button.btn', { on: { click: () => copyPath(path) } }, '复制路径') : null;
     sheet.foot(copyButton, saveButton);
     fill(body, name, preview);
@@ -161,8 +292,9 @@
   }
 
   function preview(projectId, entry) {
+    const route = query(projectId, '/raw', entry.path);
     return show({ name: entry.name, subtitle: entry.path + (entry.size != null ? ' · ' + size(entry.size) : ''), path: entry.path,
-      preview: query(projectId, '/preview', entry.path), read: () => CF.get(query(projectId, '/raw', entry.path)) });
+      preview: query(projectId, '/preview', entry.path), download: route, read: () => CF.get(route) });
   }
 
   /** A file given with a message (to a conversation, or to 领航 when `projectId` is null). */
@@ -170,7 +302,7 @@
     const route = CF.uploadRoute(projectId, path);
     const known = CF.uploadSize(path);
     return show({ name: CF.uploadName(path), subtitle: '随消息发送的附件' + (known != null ? ' · ' + size(known) : ''),
-      preview: route + '?preview=1', read: () => CF.get(route) });
+      preview: route + '?preview=1', download: route, read: () => CF.get(route) });
   }
 
   const extensionOf = name => /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() || '';
@@ -293,20 +425,20 @@
 
   function sent(turn, path) {
     const route = 'turns/' + encodeURIComponent(turn) + '/files?path=' + encodeURIComponent(path);
-    return show({ name: path.split('/').pop(), subtitle: path, preview: route + '&preview=1', read: () => CF.get(route) });
+    return show({ name: path.split('/').pop(), subtitle: path, preview: route + '&preview=1', download: route, read: () => CF.get(route) });
   }
 
   /** A file 领航 wrote in its own directory (a task's 成果, deliverables/<task id>/…): read through GET lead/files. */
   function leadFile(path) {
     const route = 'lead/files?path=' + encodeURIComponent(path);
-    return show({ name: path.split('/').pop(), subtitle: '领航写的 · ' + path.replace(/^deliverables\/[^/]+\//, ''), preview: route + '&preview=1', read: () => CF.get(route + '&raw=1') });
+    return show({ name: path.split('/').pop(), subtitle: '领航写的 · ' + path.replace(/^deliverables\/[^/]+\//, ''), preview: route + '&preview=1', download: route + '&raw=1', read: () => CF.get(route + '&raw=1') });
   }
 
   /** A file kept in a task's archive (统一交付): what a branch sent, opened after its worktree is gone; where it came from in the subtitle. */
   function archived(file) {
     const route = 'lead/archive?path=' + encodeURIComponent(file.archive);
-    return show({ name: file.name, subtitle: '已归档 · ' + [file.branch, file.version && '版本 ' + file.version].filter(Boolean).join(' · '), preview: route + '&preview=1', read: () => CF.get(route + '&raw=1') });
+    return show({ name: file.name, subtitle: '已归档 · ' + [file.branch, file.version && '版本 ' + file.version].filter(Boolean).join(' · '), preview: route + '&preview=1', download: route + '&raw=1', read: () => CF.get(route + '&raw=1') });
   }
 
-  CF.files = { sent, leadFile, archived, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
+  CF.files = { sent, leadFile, archived, tree, tab, glyph, preview, previewUpload, save, downloadRoute, card, htmlFrame };
 })();

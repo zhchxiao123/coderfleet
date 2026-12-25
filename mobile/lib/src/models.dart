@@ -344,7 +344,7 @@ class Turn {
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
     required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.requestedEffort = '', this.suggestion = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
-    this.checkRound = 0, this.role = '', this.account = '',
+    this.checkRound = 0, this.role = '', this.account = '', this.serverForkable,
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
     final tools = _maps(json['tools']).map(Tool.fromJson).toList();
@@ -365,6 +365,7 @@ class Turn {
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
       conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), requestedEffort: _text(json['requestedEffort']), suggestion: _text(json['suggestion']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
       checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
+      serverForkable: json['forkable'] is bool ? json['forkable'] as bool : null,
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
@@ -378,6 +379,7 @@ class Turn {
   final List<Block> blocks;
   final Permission? permission;
   final bool controlReady, inherited, auto;
+  final bool? serverForkable;
   /// Cancel was asked for and the agent has not stopped yet.
   final bool stopping;
   /// A turn the service started itself for a job (在独立分支上做): `role` is `review` (the independent review) or `accept`.
@@ -390,8 +392,8 @@ class Turn {
   bool get takesMessages => controlReady && capabilities.contains('message');
   Tool? tool(String id) => tools.where((tool) => tool.id == id).firstOrNull;
   List<Tool> children(String id) => tools.where((tool) => tool.parent == id).toList();
-  /// A Claude answer that finished can be forked from (the session continues in a new conversation).
-  bool get forkable => type == 'claude' && status == 'done' && !inherited && sessionId.isNotEmpty;
+  /// Whether this finished answer can be forked into a new conversation (reported by backend; Claude fallback for older servers).
+  bool get forkable => serverForkable ?? (type == 'claude' && status == 'done' && !inherited && sessionId.isNotEmpty && role != 'review');
 }
 
 /// Project uploads: images get a preview, other files show as a chip.

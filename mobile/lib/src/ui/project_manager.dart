@@ -519,6 +519,7 @@ class _BrowserState extends State<_Browser> {
             final result = asMap(await widget.api.manage('GET', '$base/raw?path=$encoded'));
             return (name: result['name'] as String, bytes: base64Decode(result['data']));
           },
+          download: (onProgress, cancel) => widget.api.downloadProjectFile(widget.project!, e['path'] as String, onProgress: onProgress, cancel: cancel),
         ),
       ),
     );

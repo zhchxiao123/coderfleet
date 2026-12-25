@@ -17,8 +17,6 @@ export interface ClaudeSpec extends BaseSpec {
   sdk_directory: string; permission_mode?: string;
   /** 思考强度 for this turn; `suggestions`: Claude Code guesses the user's next message after the result. */
   effort?: string; suggestions?: boolean;
-  /** A fork's first turn: resume session_id at resume_session_at as the new session fork_session_id. */
-  fork_session_id?: string; resume_session_at?: string;
 }
 
 type Decision = { decision: 'allow' | 'deny'; answers?: Record<string, string>; message?: string };

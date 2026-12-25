@@ -553,7 +553,7 @@
     CF.toast('已从这里分叉：新对话接着这轮回答继续，项目文件是共享的');
   }
 
-  /** Time and actions under a finished answer: copy, translate, fork (Claude). */
+  /** Time and actions under a finished answer: copy, translate, fork. */
   function turnActions(turn) {
     if (isActive(turn) || turn.status === 'queued' || writing(turn)) return null;
     const text = shownText(turn);
@@ -563,6 +563,9 @@
       const button = h('button.turn-action' + extra, { title: label, 'aria-label': label, on: { click: event => void run(event.currentTarget) } }, CF.icon(icon, 13));
       return button;
     };
+    const forkable = typeof turn.forkable === 'boolean'
+      ? turn.forkable
+      : (turn.type === 'claude' && turn.status === 'done' && !turn.inherited && Boolean(turn.sessionId) && turn.role !== 'review');
     return h('div.turn-actions',
       h('span.turn-time', { title: CF.fullTime(time) }, CF.shortTime(time)),
       text ? CF.copyButton(text) : null,
@@ -571,7 +574,7 @@
           ? h('span.turn-action.busy', { title: '正在翻译' }, h('span.spinner'), '翻译中…')
           : action('translate', translated ? '显示原文' : '翻译成中文', button => toggleTranslation(turn, button), translated ? '.on' : ''))
         : null,
-      turn.type === 'claude' && turn.status === 'done' && !turn.inherited && turn.sessionId && turn.role !== 'review'
+      forkable
         ? action('fork', '从这里分叉', button => forkAt(turn, button)) : null);
   }
 

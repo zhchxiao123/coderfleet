@@ -12,11 +12,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import type { WorkspaceProject } from './conf.js';
 import { CHUNK } from './execution.js';
 import type { Fleet } from './hosts.js';
-import { resolveInside, VideoStream } from './files.js';
+import { contentDisposition, FileStream, resolveInside, VideoStream } from './files.js';
 import { identifier, text, type RecordValue } from './state.js';
 import { SiteError } from './host-protocol.js';
 
@@ -75,7 +76,7 @@ export class Transfers {
     state.hash.update(bytes);
     state.offset += bytes.length;
   }
-  offer(path: string, mime?: string) {
+  offer(path: string, options?: string | { mime?: string; name?: string; download?: boolean }) {
     if (this.downloads.size >= 32) throw new SiteError('正在传输的文件过多');
     const fd = openSync(path, 'r');
     const stat = fstatSync(fd);
@@ -85,10 +86,13 @@ export class Transfers {
     }
     const key = randomBytes(16).toString('hex');
     this.downloads.set(key, { fd, size: stat.size, stamp: stat.mtimeMs });
-    return { streamKey: key, size: stat.size, mime };
+    const meta = typeof options === 'string' ? { mime: options } : options ?? {};
+    return { streamKey: key, size: stat.size, ...(meta.mime ? { mime: meta.mime } : {}), ...(meta.name ? { name: meta.name } : {}), ...(meta.download ? { download: true } : {}) };
   }
   result(item: unknown) {
-    return item instanceof VideoStream ? this.offer(item.target, item.mime) : item;
+    if (item instanceof VideoStream) return this.offer(item.target, { mime: item.mime });
+    if (item instanceof FileStream) return this.offer(item.target, { name: item.name, download: true });
+    return item;
   }
   read(input: RecordValue) {
     const key = identifier(input.key);
@@ -121,7 +125,50 @@ export interface Download {
   streamKey: string;
   size: number;
   mime?: string;
+  name?: string;
+  download?: boolean;
 }
+
+/** Streams a remote execution host's offered file directly to the HTTP response (no local temp copy or size cap). */
+export async function streamRemote(fleet: Fleet, id: string, download: Download, response: ServerResponse): Promise<void> {
+  const { streamKey: key, size } = download;
+  let closed = false;
+  const onClose = () => { closed = true; };
+  response.once('close', onClose);
+  try {
+    if (!Number.isSafeInteger(size) || size < 0) throw new SiteError('文件大小异常');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Disposition', contentDisposition(download.name || 'download'));
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size });
+    if (!size) { response.end(); return; }
+    for (let offset = 0; offset < size && !closed && !response.destroyed; ) {
+      const chunk = await fleet.read(id, { key, offset });
+      if (closed || response.destroyed) break;
+      const bytes = Buffer.from(chunk.data, 'base64');
+      if (chunk.offset !== offset || createHash('sha256').update(bytes).digest('hex') !== chunk.digest)
+        throw new SiteError('文件块校验失败');
+      if (!bytes.length || offset + bytes.length > size) throw new SiteError('文件传输中断');
+      if (!response.write(bytes)) {
+        await new Promise<void>(resolve => {
+          const done = () => { response.off('drain', done); response.off('close', done); response.off('error', done); resolve(); };
+          response.once('drain', done);
+          response.once('close', done);
+          response.once('error', done);
+        });
+      }
+      offset += bytes.length;
+    }
+    if (!closed && !response.destroyed) response.end();
+  } catch (error) {
+    if (!response.headersSent) throw error;
+    response.destroy();
+  } finally {
+    response.off('close', onClose);
+    await fleet.read(id, { key, close: true }).catch(() => {});
+  }
+}
+
 export async function receive(fleet: Fleet, id: string, download: Download, file: string, max: number) {
   const { streamKey: key, size } = download;
   try {

@@ -16,7 +16,7 @@ import { GUARD_HOOK, GUARD_HOOK_ENV, GUARD_SOCKET_ENV, installAgentHook, startGu
 import { AGENT_SERVER, isAgentTool, startAgentTools, takeToolResult, type AgentTools } from './agent-tools.js';
 import { attachments, fileDeliveryHint, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
 
-export const AGY_VERSION = '1.5.15';
+export const AGY_VERSION = '1.6.4';
 
 /** How each ACP agent is started and configured. */
 interface HarnessRoute { id: string; api: string; baseURL: string; model: string; models: string[] }
@@ -53,6 +53,12 @@ export interface AcpAgent {
    * `_x.ai/interject`, text only; one that arrives after the turn ended runs as a turn of Grok's own (Grok 2.0.9).
    */
   readonly steer?: 'prompt' | 'interject';
+  /**
+   * How a forked conversation's first turn branches from its source session:
+   * - `acp`: standard ACP `session/fork` (advertised via `sessionCapabilities.fork`; Antigravity 1.6.4+ honors `_meta.jetbrains.air.fork.messageId`).
+   * - `grok`: Grok's `_x.ai/session/fork`, followed by `session/resume` on the new session ID (Grok 2.0.21).
+   */
+  readonly fork?: 'acp' | 'grok';
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
@@ -63,7 +69,7 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
     toolName: toolCall => str(toolCall.name),
     guardHome: env => join(env.HOME || homedir(), '.gemini'),
-    forms: true, steer: 'prompt',
+    forms: true, steer: 'prompt', fork: 'acp',
   },
   dsh: {
     label: 'DeepSeek Harness', command: ['dsh', '--profile', 'acp'], requireDefaultMode: false,
@@ -76,7 +82,7 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     // Grok calls every MCP tool through its own `use_tool`, which names the tool in its input.
     toolName: toolCall => str(toolCall.title) === 'use_tool' ? str(object(toolCall.rawInput).tool_name) : '',
     guardHome: env => env.GROK_HOME || join(env.HOME || homedir(), '.grok'),
-    steer: 'interject',
+    steer: 'interject', fork: 'grok',
   },
 };
 const RPC_TIMEOUT = 30_000;
@@ -246,6 +252,8 @@ export class Turn {
   private cancelDeadline = 0;
   private messageId = '';
   private messageKind = '';
+  /** Last step-keyed ACP `messageId` reported on assistant/thought chunks (Antigravity 1.6.4+ per-turn fork point). */
+  private lastMessageId = '';
   private readonly chunks: string[] = [];
   private readonly tools = new Map<string, Json>();
   /** What the person answered, by the tool call that asked: the call itself reports nothing back. */
@@ -288,6 +296,8 @@ export class Turn {
     const update = object(params.update);
     const kind = update.sessionUpdate;
     if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+      const msgId = str(update.messageId);
+      if (msgId) this.lastMessageId = msgId;
       const text = object(update.content).text;
       if (typeof text !== 'string' || !text) return;
       const block = kind === 'agent_message_chunk' ? 'text' : 'thinking';
@@ -681,21 +691,53 @@ export class Turn {
     }
     const supplied = this.spec.session_id.slice(prefix.length);
     const load = this.spec.agent === 'kiro' && !('resume' in capabilities) && object(initialized.agentCapabilities).loadSession === true;
-    if (supplied) {
-      if (!load && !('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the saved session');
-      params.sessionId = supplied;
-    }
     const envAuth = this.agent.envAuth;
     if (this.spec.env_auth && envAuth?.method) {
       if (!list(initialized.authMethods).some(method => method.id === envAuth.method)) throw new AcpError(this.agent.label + ' did not advertise ' + envAuth.method + ' authentication');
       await rpc.request('authenticate', { methodId: envAuth.method });
     }
-    const session = await rpc.request(supplied ? (load ? 'session/load' : 'session/resume') : 'session/new', params);
-    if (supplied && session.sessionId !== undefined && session.sessionId !== supplied) throw new AcpError(this.agent.label + ' returned a different session ID on resume');
-    this.sessionId = supplied || str(session.sessionId);
-    if (!this.sessionId) throw new AcpError(this.agent.label + ' returned no session ID');
-    this.system('coderfleet_acp_session', { session_id: prefix + this.sessionId });
-    this.system('coderfleet_session', { session_id: prefix + this.sessionId });
+    let session: Json;
+    if (supplied && this.spec.fork_session) {
+      if (this.agent.fork === 'grok') {
+        const forked = await rpc.request('_x.ai/session/fork', {
+          sourceSessionId: supplied, sourceCwd: this.spec.cwd, newCwd: this.spec.cwd,
+          ...(this.spec.model ? { newModelId: this.spec.model } : {}),
+        });
+        const forkedId = str(forked.newSessionId);
+        if (!forkedId || forkedId === supplied) throw new AcpError(this.agent.label + ' returned no new session ID on fork');
+        this.sessionId = forkedId;
+        // Announce immediately before resume/prompt so an early failure never forks twice.
+        this.system('coderfleet_acp_session', { session_id: prefix + this.sessionId });
+        this.system('coderfleet_session', { session_id: prefix + this.sessionId });
+        if (!('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the forked session');
+        session = await rpc.request('session/resume', { cwd: this.spec.cwd, mcpServers, sessionId: forkedId });
+      } else if (this.agent.fork === 'acp') {
+        if (!('fork' in capabilities)) throw new AcpError(this.agent.label + ' cannot fork the saved session');
+        const forkParams: Json = {
+          cwd: this.spec.cwd, mcpServers, sessionId: supplied,
+          ...(this.spec.resume_session_at ? { _meta: { jetbrains: { air: { fork: { messageId: this.spec.resume_session_at } } } } } : {}),
+        };
+        session = await rpc.request('session/fork', forkParams);
+        const forkedId = str(session.sessionId);
+        if (!forkedId || forkedId === supplied) throw new AcpError(this.agent.label + ' returned no new session ID on fork');
+        this.sessionId = forkedId;
+        this.system('coderfleet_acp_session', { session_id: prefix + this.sessionId });
+        this.system('coderfleet_session', { session_id: prefix + this.sessionId });
+      } else {
+        throw new AcpError(this.agent.label + ' does not support session forking');
+      }
+    } else {
+      if (supplied) {
+        if (!load && !('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the saved session');
+        params.sessionId = supplied;
+      }
+      session = await rpc.request(supplied ? (load ? 'session/load' : 'session/resume') : 'session/new', params);
+      if (supplied && session.sessionId !== undefined && session.sessionId !== supplied) throw new AcpError(this.agent.label + ' returned a different session ID on resume');
+      this.sessionId = supplied || str(session.sessionId);
+      if (!this.sessionId) throw new AcpError(this.agent.label + ' returned no session ID');
+      this.system('coderfleet_acp_session', { session_id: prefix + this.sessionId });
+      this.system('coderfleet_session', { session_id: prefix + this.sessionId });
+    }
     try {
       await this.configureMode(rpc, session);
       await this.configureModel(rpc, session);
@@ -730,6 +772,7 @@ export class Turn {
         return 143;
       }
       if (this.cancelled || reason !== 'end_turn') throw new AcpError(this.agent.label + ' stopped with ' + (str(reason) || 'an unknown reason'));
+      if (this.lastMessageId) this.system('coderfleet_fork_point', { point: this.lastMessageId });
       return 0;
     } finally {
       if ('close' in capabilities && !rpc.failure) {

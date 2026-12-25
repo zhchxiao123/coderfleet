@@ -372,7 +372,8 @@ export class HostAgent {
         platform: loadConfig(this.root).BUILD_PLATFORM || 'linux/amd64',
       });
     if (op === 'sent') {
-      const result = sentFile(p.path, text(input.answer), text(input.path), input.preview === 'video' ? 'video' : input.preview === true);
+      const mode = input.download === true ? 'download' : input.preview === 'video' ? 'video' : input.preview === true;
+      const result = sentFile(p.path, text(input.answer), text(input.path), mode);
       return result instanceof PdfFile ? result.render(typeof input.page === 'string' ? input.page : null) : this.files.result(result);
     }
     if (op === 'start') {

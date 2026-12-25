@@ -274,3 +274,50 @@ test('the control mailbox carries a command to the worker and its reply back', a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('Antigravity forks at any finished turn via ACP session/fork (_meta.jetbrains.air.fork.messageId)', async () => {
+  const env = await agyEnvironment();
+  try {
+    const source = (await env.post('conversations', { projectId: 'agy' })).body.id;
+    await env.post('conversations/' + source + '/turns', { prompt: 'first', model: '' });
+    const turn1 = await until(() => lastTurn(env, source), t => t.status === 'done', 'turn 1');
+    await env.post('conversations/' + source + '/turns', { prompt: 'second', model: '' });
+    const turn2 = await until(() => lastTurn(env, source), t => t.prompt === 'second' && t.status === 'done', 'turn 2');
+
+    const turns = (await env.get('conversations/' + source + '/turns')).body;
+    assert.deepEqual(turns.map(t => [t.id, t.forkable]), [[turn1.id, true], [turn2.id, true]]);
+
+    // Fork at turn 1 (earlier turn) after turn 2 has already finished.
+    const fork = (await env.post('conversations/' + source + '/fork', { turnId: turn1.id })).body;
+    assert.equal(fork.name, 'first · 分叉');
+    assert.deepEqual([fork.fork.source_session_id, fork.fork.message_uuid, fork.fork.target_session_id, fork.fork.inherited_task_ids],
+      ['native-1', 'agy-msg-first', '', [turn1.id]]);
+
+    // First turn calls session/fork with _meta.jetbrains.air.fork.messageId and receives a new session ID.
+    await env.post('conversations/' + fork.id + '/turns', { prompt: 'branch', model: '' });
+    let turn = await until(() => lastTurn(env, fork.id), t => t.prompt === 'branch' && t.status === 'done', 'fork turn');
+    assert.equal(turn.sessionId, 'native-1-fork');
+    assert.equal(turn.answer, 'echo:branch:base:forked=native-1@agy-msg-first');
+
+    // Second turn resumes the forked session instead of forking again.
+    await env.post('conversations/' + fork.id + '/turns', { prompt: 'more', model: '' });
+    turn = await until(() => lastTurn(env, fork.id), t => t.prompt === 'more' && t.status === 'done', 'second fork turn');
+    assert.equal(turn.sessionId, 'native-1-fork');
+    assert.equal(turn.answer, 'echo:more:base:resumed=native-1-fork');
+    assert.equal((await lastTurn(env, source)).id, turn2.id);
+  } finally { await env.close(); }
+});
+
+test('Antigravity refuses forking explicitly when the container CLI does not advertise sessionCapabilities.fork', async () => {
+  const noForkAgy = fakeAgy.replace('sessionCapabilities: { resume: {}, close: {}, fork: {} }', 'sessionCapabilities: { resume: {}, close: {} }');
+  const env = await agyEnvironment({ bins: { agy: noForkAgy } });
+  try {
+    const source = (await env.post('conversations', { projectId: 'agy' })).body.id;
+    await env.post('conversations/' + source + '/turns', { prompt: 'first', model: '' });
+    const turn1 = await until(() => lastTurn(env, source), t => t.status === 'done', 'turn 1');
+    const fork = (await env.post('conversations/' + source + '/fork', { turnId: turn1.id })).body;
+    await env.post('conversations/' + fork.id + '/turns', { prompt: 'branch', model: '' });
+    const failed = await until(() => lastTurn(env, fork.id), t => t.status === 'failed', 'failed fork');
+    assert.match(failed.error, /cannot fork/);
+  } finally { await env.close(); }
+});

@@ -4696,7 +4696,13 @@ class _TurnFiles extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final sent = ownOnly ? const <String>[] : _sentFiles(item), own = small ? const <String>[] : _ownFiles(item);
-    void open(String path) => openFile(context, name: path.split('/').last, load: () => client.sentFilePreview(item.turnId, path), read: () => client.sentFile(item.turnId, path));
+    void open(String path) => openFile(
+          context,
+          name: path.split('/').last,
+          load: () => client.sentFilePreview(item.turnId, path),
+          read: () => client.sentFile(item.turnId, path),
+          download: (onProgress, cancel) => client.downloadSentFile(item.turnId, path, onProgress: onProgress, cancel: cancel),
+        );
     Widget chip(String path) => Semantics(button: true, label: '预览 ${path.split('/').last}', excludeSemantics: true, child: InkWell(
           key: ValueKey('sentChip:$path'), borderRadius: BorderRadius.circular(7), onTap: () => open(path),
           child: Container(

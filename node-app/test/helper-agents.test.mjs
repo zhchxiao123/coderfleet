@@ -15,7 +15,7 @@ import { machineCodex, callMachine } from './machine-codex.mjs';
 // "perm <toolCall JSON>" asks for approval of exactly that toolCall and answers "built" or "skipped".
 const machineAcp = fakeAcpAgent
   .replace("const name = process.argv[1].split('/').pop();", `const name = process.argv[1].split('/').pop();
-if (process.argv.includes('--version')) { console.log('1.5.15'); process.exit(0); }`)
+if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(0); }`)
   .replace("send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } });",
     "send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] }, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] } } });")
   .replace("send({ id, result: { models: { currentModelId: 'base' } } });",

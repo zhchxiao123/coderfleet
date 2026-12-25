@@ -256,10 +256,10 @@ ENV PATH=/home/byclaw/.local/bin:$PATH
 
 # Google Antigravity CLI. URLs and digests come from the official per-arch updater manifest.
 RUN set -eu; \
-    release="https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.15-5514532022517760"; \
+    release="https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512"; \
     case "$(dpkg --print-architecture)" in \
-      amd64) asset=linux-x64/cli_linux_x64.tar.gz; sha=af3f0be58b8475940d79f9abea19e762ecc3d265ea9f56cff8dd805e27ba299b44a305a79504a7ffe6ebdfa29a294c56edc4caed1875990bfaf2fef1508ec8b0 ;; \
-      arm64) asset=linux-arm/cli_linux_arm64.tar.gz; sha=d64ad759781b50dfacfa7d9826c0ad469959d01bdf5a170acd4c83472eba31c677baf0052ac8ab48eef40f0d3f0e26057e752aabd24331c79f4c881d4b872125 ;; \
+      amd64) asset=linux-x64/cli_linux_x64.tar.gz; sha=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272 ;; \
+      arm64) asset=linux-arm/cli_linux_arm64.tar.gz; sha=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265 ;; \
       *) echo "Unsupported Antigravity architecture" >&2; exit 1 ;; \
     esac; \
     stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT; \
@@ -267,7 +267,7 @@ RUN set -eu; \
     printf '%s  %s\n' "$sha" "$stage/agy.tar.gz" | sha512sum --check --status; \
     tar -xzf "$stage/agy.tar.gz" -C "$stage" antigravity; \
     install -m 0755 "$stage/antigravity" /usr/local/bin/agy; \
-    test "$(agy --version)" = "1.5.15"
+    test "$(agy --version)" = "1.6.4"
 
 # DeepSeek Harness. Keep the ACP release in sync with acp-worker.ts.
 ARG DSH_VERSION=0.3.0-rc.2

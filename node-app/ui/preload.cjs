@@ -22,6 +22,11 @@ contextBridge.exposeInMainWorld('coderFleet', {
     const path = webUtils.getPathForFile(file);
     return ipcRenderer.invoke('backends:upload', { id, ...(projectId === null ? { lead: true } : { projectId }), name, ...(path ? { path } : { data: await file.arrayBuffer() }) });
   },
+  /** Streams a backend file directly to disk with progress updates and cancellation. */
+  download: (id, path, name) => ipcRenderer.invoke('backends:download', { id, path, name }),
+  cancelDownload: downloadId => ipcRenderer.invoke('backends:downloadCancel', downloadId),
+  revealDownload: filePath => ipcRenderer.invoke('downloads:reveal', filePath),
+  onDownloadProgress: callback => ipcRenderer.on('downloads:progress', (_event, event) => callback(event)),
   setupLocal: () => ipcRenderer.invoke('backends:setupLocal'),
   pickDirectory: () => ipcRenderer.invoke('dialog:directory'),
   pickFile: () => ipcRenderer.invoke('dialog:file'),

@@ -3,6 +3,8 @@
 // 预览/源码 switch) and saved, Markdown rendering shared with chat answers, and 复制整条 on the long-press menu of a message's text.
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
+import 'dart:io';
+
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 // ignore: deprecated_member_use
@@ -27,9 +29,89 @@ export 'html_view.dart' show HtmlPreview, allowHtmlNavigation, htmlFramePolicy, 
 
 part 'phone_code.dart';
 
-/// Saves a file where the user chooses; false when they cancelled. Tests replace it.
-Future<bool> Function(String name, Uint8List bytes) saveSentFile =
-    (name, bytes) async => await FilePicker.saveFile(fileName: name, bytes: bytes) != null;
+const _nativeFileChannel = MethodChannel('coderfleet/files');
+
+Future<bool> _defaultSaveSentFile(String name, Uint8List bytes) async =>
+    await FilePicker.saveFile(fileName: name, bytes: bytes) != null;
+
+/// Saves a small in-memory file where the user chooses; false when they cancelled. Tests replace it.
+Future<bool> Function(String name, Uint8List bytes) saveSentFile = _defaultSaveSentFile;
+
+Future<bool> _defaultSaveDownloadedFile(String name, File file) async {
+  // Keep widget tests that override `saveSentFile` working seamlessly.
+  if (!identical(saveSentFile, _defaultSaveSentFile)) {
+    return saveSentFile(name, await file.readAsBytes());
+  }
+  try {
+    final saved = await _nativeFileChannel.invokeMethod<bool>('saveFileFromPath', {'path': file.path, 'name': name});
+    return saved == true;
+  } on MissingPluginException {
+    // Non-mobile platforms or test environments without the native channel:
+    // use byte save for small files, or share-by-path for large files without loading them into memory.
+    final length = await file.length();
+    if (length <= 20 * 1024 * 1024) {
+      return saveSentFile(name, await file.readAsBytes());
+    }
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, name: name)],
+      fileNameOverrides: [name],
+      sharePositionOrigin: _shareOrigin,
+    ));
+    return true;
+  }
+}
+
+/// Saves a streamed temporary file on disk without loading it into memory; false when cancelled. Tests replace it.
+Future<bool> Function(String name, File file) saveDownloadedFile = _defaultSaveDownloadedFile;
+
+/// True only when a legacy widget test replaced [saveSentFile] without replacing [saveDownloadedFile].
+/// Those FakeAsync tests expect pure in-memory delivery with no real filesystem I/O.
+bool get useLegacyByteSaveForTest =>
+    identical(saveDownloadedFile, _defaultSaveDownloadedFile) && !identical(saveSentFile, _defaultSaveSentFile);
+
+/// Formats a byte count cleanly up through GB.
+String formatByteSize(int bytes) => bytes < 1024
+    ? '$bytes B'
+    : bytes < 1048576
+        ? '${(bytes / 1024).toStringAsFixed(bytes < 10240 ? 1 : 0)} KB'
+        : bytes < 1073741824
+            ? '${(bytes / 1048576).toStringAsFixed(1)} MB'
+            : '${(bytes / 1073741824).toStringAsFixed(2)} GB';
+
+/// Human-readable download progress line: e.g. `42% · 128.4 MB / 305.0 MB · 14.2 MB/s`.
+String formatDownloadProgress(DownloadProgress? progress, {bool compact = false}) {
+  if (progress == null) return '正在准备下载…';
+  final parts = <String>[];
+  final fraction = progress.fraction;
+  if (fraction != null) parts.add('${(fraction * 100).round()}%');
+  if (progress.total != null && progress.total! > 0) {
+    parts.add('${formatByteSize(progress.received)} / ${formatByteSize(progress.total!)}');
+  } else if (progress.received > 0) {
+    parts.add('已下载 ${formatByteSize(progress.received)}');
+  } else {
+    return '正在连接…';
+  }
+  if (!compact && progress.bytesPerSecond > 0) {
+    parts.add('${formatByteSize(progress.bytesPerSecond.round())}/s');
+  }
+  return parts.join(' · ');
+}
+
+/// Streamed download callback wired to [BackendClient.downloadToTemp] variants.
+typedef FileDownloader = Future<({String name, File file})> Function(
+    void Function(DownloadProgress progress) onProgress, DownloadCancelToken cancel);
+
+/// Deletes a temporary download directory created by [BackendClient.downloadToTemp].
+Future<void> cleanupDownloadedFile(File file) async {
+  try {
+    final parent = file.parent;
+    if (parent.path.contains('cf-dl-')) {
+      await parent.delete(recursive: true);
+    } else if (await file.exists()) {
+      await file.delete();
+    }
+  } catch (_) {}
+}
 
 Rect? _shareOrigin;
 
@@ -276,19 +358,20 @@ class _CodeBlock extends MarkdownElementBuilder {
 
 // ── Files ──
 
-/// Opens a file as the App's file panel shows it: [load] reads the preview, [read] the whole file to save.
+/// Opens a file as the App's file panel shows it: [load] reads the preview, [download] streams it to disk with progress (preferred), [read] is the legacy fallback.
 Future<void> openFile(BuildContext context, {required String name, required Future<FilePreview> Function() load,
-    required Future<({String name, Uint8List bytes})> Function() read}) =>
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileView(name: name, load: load, read: read)));
+    required Future<({String name, Uint8List bytes})> Function() read, FileDownloader? download}) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileView(name: name, load: load, read: read, download: download)));
 
 /// A file: an image (tap for full screen), read-only PDF pages, text, Markdown rendered, or HTML rendered in a sandbox with a 预览/源码 switch
 /// (nothing of its scripts or network loads run); a binary file only named. 复制 copies text as-is; 下载 saves it whole.
 /// A failure says so and still offers 下载.
 class FileView extends StatefulWidget {
-  const FileView({super.key, required this.name, required this.load, required this.read});
+  const FileView({super.key, required this.name, required this.load, required this.read, this.download});
   final String name;
   final Future<FilePreview> Function() load;
   final Future<({String name, Uint8List bytes})> Function() read;
+  final FileDownloader? download;
   @override
   State<FileView> createState() => _FileViewState();
 }
@@ -296,20 +379,63 @@ class FileView extends StatefulWidget {
 class _FileViewState extends State<FileView> {
   late final Future<FilePreview> preview = widget.load();
   bool saving = false;
+  bool exporting = false;
+  DownloadProgress? progress;
+  DownloadCancelToken? _cancel;
   bool htmlPreview = true;
   bool get _namedPdf => widget.name.toLowerCase().endsWith('.pdf');
 
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    super.dispose();
+  }
+
+  void _cancelDownload() {
+    _cancel?.cancel();
+  }
+
   Future<void> _save() async {
-    setState(() => saving = true);
+    final token = DownloadCancelToken();
+    setState(() {
+      saving = true;
+      exporting = false;
+      progress = null;
+      _cancel = token;
+    });
+    File? downloadedFile;
     try {
-      final file = await widget.read();
-      if (mounted) await saveBytes(context, file.name, file.bytes);
+      if (widget.download != null && !useLegacyByteSaveForTest) {
+        final result = await widget.download!((next) {
+          if (mounted && _cancel == token) setState(() => progress = next);
+        }, token);
+        downloadedFile = result.file;
+        if (!mounted || token.isCanceled) return;
+        setState(() => exporting = true);
+        final saved = await saveDownloadedFile(result.name, result.file);
+        if (mounted && saved) showMessage(context, '已保存 ${result.name}');
+      } else {
+        final file = await widget.read();
+        if (mounted) await saveBytes(context, file.name, file.bytes);
+      }
+    } on DownloadCanceledException {
+      if (mounted) showMessage(context, '已取消下载');
     } on BackendError catch (error) {
       if (mounted) showMessage(context, error.message);
     } catch (_) {
       if (mounted) showMessage(context, '下载失败');
     } finally {
-      if (mounted) setState(() => saving = false);
+      if (downloadedFile != null) {
+        await cleanupDownloadedFile(downloadedFile);
+      }
+      if (mounted) {
+        setState(() {
+          saving = false;
+          exporting = false;
+          progress = null;
+          if (_cancel == token) _cancel = null;
+        });
+      }
     }
   }
 
@@ -449,16 +575,71 @@ class _FileViewState extends State<FileView> {
                     icon: Icon(ios ? CupertinoIcons.doc_on_doc : Icons.copy_rounded),
                   ),
                 IconButton(
-                  tooltip: '下载',
-                  onPressed: saving ? null : _save,
+                  tooltip: saving && !exporting && widget.download != null ? '取消下载' : '下载',
+                  onPressed: saving ? (exporting || widget.download == null ? null : _cancelDownload) : _save,
                   icon: saving
-                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.text3))
+                      ? SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              CircularProgressIndicator(
+                                value: exporting ? null : progress?.fraction,
+                                strokeWidth: 2,
+                                color: palette.accent,
+                              ),
+                              if (!exporting && widget.download != null)
+                                Icon(Icons.close_rounded, size: 12, color: palette.text2),
+                            ],
+                          ),
+                        )
                       : Icon(ios ? CupertinoIcons.arrow_down_to_line : Icons.download_rounded),
                 ),
               ],
             ),
           ),
-          body: _body(context, snapshot, palette, note),
+          body: Column(
+            children: [
+              if (saving)
+                Material(
+                  color: palette.surface,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 8, 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                exporting ? '正在保存到设备…' : '正在下载 · ${formatDownloadProgress(progress)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: palette.text2, fontSize: 12.5, fontFeatures: const [FontFeature.tabularFigures()]),
+                              ),
+                            ),
+                            if (!exporting && widget.download != null)
+                              TextButton(
+                                onPressed: _cancelDownload,
+                                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10)),
+                                child: const Text('取消'),
+                              ),
+                          ],
+                        ),
+                      ),
+                      LinearProgressIndicator(
+                        value: exporting ? null : progress?.fraction,
+                        minHeight: 3,
+                        backgroundColor: palette.line,
+                        color: palette.accent,
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(child: _body(context, snapshot, palette, note)),
+            ],
+          ),
         );
       },
     );
@@ -466,8 +647,13 @@ class _FileViewState extends State<FileView> {
 }
 
 /// Opens a file given with a message (a project's upload, or 领航's when [projectId] is null).
-Future<void> openUpload(BuildContext context, BackendClient client, String? projectId, String path) => openFile(context, name: uploadName(path),
-    load: () => client.uploadPreview(projectId, path), read: () => client.uploadFile(projectId, path));
+Future<void> openUpload(BuildContext context, BackendClient client, String? projectId, String path) => openFile(
+      context,
+      name: uploadName(path),
+      load: () => client.uploadPreview(projectId, path),
+      read: () => client.uploadFile(projectId, path),
+      download: (onProgress, cancel) => client.downloadUploadFile(projectId, path, onProgress: onProgress, cancel: cancel),
+    );
 
 /// The backend sends just the selected page. Keep navigation usable if one page fails.
 class _PdfView extends StatefulWidget {

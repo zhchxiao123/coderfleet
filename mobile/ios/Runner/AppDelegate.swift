@@ -7,6 +7,7 @@ import flutter_local_notifications
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var pushChannel: FlutterMethodChannel?
+  private var fileSaver: NativeFileSaver?
   private var pendingTap: [String: String]?
   private var registering: FlutterResult?
 
@@ -112,12 +113,76 @@ import flutter_local_notifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     installPushChannel(engineBridge.applicationRegistrar.messenger())
+    let saver = NativeFileSaver()
+    fileSaver = saver
+    saver.install(messenger: engineBridge.applicationRegistrar.messenger())
     let glassFactory = NativeGlassFactory()
     engineBridge.applicationRegistrar.register(glassFactory, withId: "coderfleet/glass")
     engineBridge.applicationRegistrar.register(glassFactory, withId: "coderfleet/tab-glass")
     let channel = FlutterEventChannel(
       name: "coderfleet/transparency", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setStreamHandler(TransparencySettings())
+  }
+}
+
+/// Exports a downloaded temporary file directly via UIDocumentPickerViewController without loading it into memory.
+private final class NativeFileSaver: NSObject, UIDocumentPickerDelegate {
+  private var pendingResult: FlutterResult?
+
+  func install(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "coderfleet/files", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(false); return }
+      guard call.method == "saveFileFromPath",
+            let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String, !path.isEmpty else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      DispatchQueue.main.async {
+        self.exportFile(at: URL(fileURLWithPath: path), result: result)
+      }
+    }
+  }
+
+  private func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let root = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })?.rootViewController
+      ?? scenes.flatMap { $0.windows }.first?.rootViewController
+    var current = root
+    while let presented = current?.presentedViewController {
+      current = presented
+    }
+    return current
+  }
+
+  private func exportFile(at url: URL, result: @escaping FlutterResult) {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      result(FlutterError(code: "missing", message: "文件不存在", details: nil))
+      return
+    }
+    guard let presenter = topViewController() else {
+      result(FlutterError(code: "no_presenter", message: "无法打开保存界面", details: nil))
+      return
+    }
+    pendingResult?(false)
+    pendingResult = result
+    let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+    picker.delegate = self
+    picker.shouldShowFileExtensions = true
+    presenter.present(picker, animated: true)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let callback = pendingResult
+    pendingResult = nil
+    callback?(!urls.isEmpty)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    let callback = pendingResult
+    pendingResult = nil
+    callback?(false)
   }
 }
 
