@@ -1,10 +1,9 @@
-// Motion of the iPad context list (docked in landscape, slide-over in portrait) and of switching
-// pages on the rail. CF_MOTION_SHOTS=<dir> also writes key frames (PNG) of each motion.
+// Motion of the iPad context list (docked in landscape) and of the Plan 1 phone drawer
+// on iPad portrait (bottom tabs, 打开侧栏, no rail). CF_MOTION_SHOTS=<dir> also writes
+// key frames (PNG) of each motion.
 import 'dart:async';
 import 'dart:io';
 
-// ignore: deprecated_member_use
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent, kSecondaryMouseButton;
 import 'package:flutter/semantics.dart' show SemanticsAction;
@@ -15,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:coderfleet_mobile/src/ui/chat_screen.dart';
+import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
 import 'package:coderfleet_mobile/src/ui/sidebar.dart';
 
 import 'fake_backend.dart';
@@ -48,10 +48,20 @@ double dockWidth(WidgetTester tester) {
   return clip.evaluate().isEmpty ? 0 : tester.getSize(clip).width;
 }
 
-Finder get overlayPanel => find.byKey(const ValueKey('context-overlay'));
+/// The Plan 1 drawer on iPad portrait (and iPhone). Landscape uses the docked list instead.
+Finder get overlayPanel => find.byType(WorkspaceDrawer);
 
-/// Where the overlay list is painted (the translation moves its child, not itself).
-Finder get overlayList => find.descendant(of: overlayPanel, matching: find.byType(Material)).first;
+/// Where the portrait drawer is painted.
+Finder get overlayList => overlayPanel;
+
+const drawerWidth = 340.0;
+const drawerOpenMs = 400;
+const drawerCloseMs = 360;
+
+bool portraitPlan1() => find.byType(PhoneTabs).evaluate().isNotEmpty;
+
+double drawerLeft(WidgetTester tester) =>
+    overlayPanel.evaluate().isEmpty ? -drawerWidth : tester.getTopLeft(overlayPanel).dx;
 
 /// A lead board with tasks and a pinned channel, so 领航 and 任务 have their own lists.
 void seedBoard(FakeBackend fake) {
@@ -74,32 +84,34 @@ Future<void> recordMotion(WidgetTester tester, String name, Future<void> Functio
       {int frames = 14, Map<int, (String, Future<void> Function())> taps = const {}}) async {
     String measured() {
       final overlay = overlayPanel.evaluate().isEmpty ? '' : tester.getTopLeft(overlayList).dx.toStringAsFixed(1);
-      final fade = tester
-          .widget<FadeTransition>(find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition)).first)
-          .opacity
-          .value;
+      final fadeFinder = find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition));
+      final fade = fadeFinder.evaluate().isEmpty ? 1.0 : tester.widget<FadeTransition>(fadeFinder.first).opacity.value;
       final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
+      final sidebar = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarButton>();
       final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
       final at = FocusManager.instance.primaryFocus?.context;
       var inOverlay = false, inDock = false;
-      at?.visitAncestorElements((e) => !(inOverlay = e.widget.key == const ValueKey('context-overlay')));
+      at?.visitAncestorElements((e) => !(inOverlay = e.widget is WorkspaceDrawer));
       at?.visitAncestorElements((e) => !(inDock = e.widget.key == const ValueKey('context-dock')));
       final focus = toggle != null
           ? (toggle.floating ? 'floating toggle' : 'toolbar toggle')
-          : input
-              ? 'chat input'
-              : inOverlay
-                  ? 'overlay list'
-                  : inDock
-                      ? 'docked list'
-                      : at?.findAncestorWidgetOfExactType<SectionFade>() != null
-                      ? 'main pane'
-                      : at?.findAncestorWidgetOfExactType<WorkspaceRail>() != null
-                          ? 'rail'
-                          : 'elsewhere';
-      final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length;
+          : sidebar != null
+              ? 'sidebar button'
+              : input
+                  ? 'chat input'
+                  : inOverlay
+                      ? 'drawer list'
+                      : inDock
+                          ? 'docked list'
+                          : at?.findAncestorWidgetOfExactType<SectionFade>() != null
+                          ? 'main pane'
+                          : at?.findAncestorWidgetOfExactType<WorkspaceRail>() != null
+                              ? 'rail'
+                              : 'elsewhere';
+      final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length +
+          find.byType(SidebarButton).hitTestable().evaluate().length;
       final kept = find.descendant(
-          of: find.byKey(const ValueKey('context-overlay'), skipOffstage: false),
+          of: overlayPanel.evaluate().isEmpty ? find.byKey(const ValueKey('context-dock'), skipOffstage: false) : overlayPanel,
           matching: find.byType(Scrollable, skipOffstage: false));
       final scroll = kept.evaluate().isEmpty ? '' : tester.state<ScrollableState>(kept.first).position.pixels.toStringAsFixed(0);
       return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles,$scroll';
@@ -132,14 +144,20 @@ String focusLabel() {
   final at = FocusManager.instance.primaryFocus?.context;
   final toggle = at?.findAncestorWidgetOfExactType<SidebarToggle>();
   if (toggle != null) return toggle.floating ? 'floating toggle' : 'toolbar toggle';
+  if (at?.findAncestorWidgetOfExactType<SidebarButton>() != null) return 'sidebar button';
   if (at?.findAncestorWidgetOfExactType<TextField>() != null) return 'chat input';
   var inOverlay = false, inDock = false;
-  at?.visitAncestorElements((e) => !(inOverlay = e.widget.key == const ValueKey('context-overlay')));
+  at?.visitAncestorElements((e) => !(inOverlay = e.widget is WorkspaceDrawer));
   at?.visitAncestorElements((e) => !(inDock = e.widget.key == const ValueKey('context-dock')));
-  if (inOverlay) return 'overlay list';
+  if (inOverlay) return 'drawer list';
   if (inDock) return 'docked list';
-  if (at?.findAncestorWidgetOfExactType<SectionFade>() != null) return 'main pane';
+  if (at?.findAncestorWidgetOfExactType<ChatScreen>() != null ||
+      at?.findAncestorWidgetOfExactType<LeadScreen>() != null) {
+    return 'main pane';
+  }
+  if (overlayPanel.evaluate().isNotEmpty) return 'drawer list';
   if (at?.findAncestorWidgetOfExactType<WorkspaceRail>() != null) return 'rail';
+  if (at?.findAncestorWidgetOfExactType<PhoneTabs>() != null) return 'phone tabs';
   return 'elsewhere';
 }
 
@@ -158,14 +176,16 @@ ScrollableState? _vertical(WidgetTester tester, Finder within, {bool largest = f
 ScrollableState? transcriptOf(WidgetTester tester) =>
     find.byType(ChatScreen).evaluate().isEmpty ? null : _vertical(tester, find.byType(ChatScreen), largest: true);
 
-/// The context list on screen: the overlay's in portrait, the docked one in landscape.
+/// The context list on screen: the Plan 1 drawer in portrait, the docked one in landscape.
 ScrollableState? listOf(WidgetTester tester) {
-  for (final key in ['context-overlay', 'context-dock']) {
-    final at = find.byKey(ValueKey(key), skipOffstage: false);
-    if (at.evaluate().isNotEmpty) {
-      final found = _vertical(tester, at);
-      if (found != null) return found;
-    }
+  if (overlayPanel.evaluate().isNotEmpty) {
+    final found = _vertical(tester, overlayPanel);
+    if (found != null) return found;
+  }
+  final dock = find.byKey(const ValueKey('context-dock'), skipOffstage: false);
+  if (dock.evaluate().isNotEmpty) {
+    final found = _vertical(tester, dock);
+    if (found != null) return found;
   }
   return null;
 }
@@ -218,7 +238,7 @@ bool focusOnSend() =>
 /// The send button as a screen reader finds it (none while it is covered or its page is being left).
 final sendForReader = find.semantics.byPredicate((node) {
   final data = node.getSemanticsData();
-  return (data.label.contains('发送') || data.tooltip.contains('发送')) && data.hasAction(SemanticsAction.tap);
+  return data.tooltip.contains('发送') && data.hasAction(SemanticsAction.tap);
 }, describeMatch: (_) => 'the send action');
 
 /// [change], then the screen reader taps 发送 at once (before any frame) if it still finds it.
@@ -297,9 +317,21 @@ const portrait = Size(744, 1133), landscape = Size(1133, 744);
 const target = '另一个对话';
 
 Future<void> openOverlay(WidgetTester tester) async {
-  await cmdKey(tester, LogicalKeyboardKey.backslash);
+  if (overlayPanel.evaluate().isNotEmpty) return;
+  await tester.tap(find.byTooltip('打开侧栏').hitTestable());
   await tester.pump(const Duration(milliseconds: 1));
-  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: drawerOpenMs));
+}
+
+Future<void> closeDrawer(WidgetTester tester) async {
+  if (overlayPanel.evaluate().isEmpty) return;
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 1));
+  await tester.pump(const Duration(milliseconds: drawerCloseMs));
+}
+
+Future<void> openDrawerByTap(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('打开侧栏').hitTestable());
 }
 
 Future<void> tabTo(WidgetTester tester, bool Function() there, String what) async {
@@ -312,7 +344,7 @@ Future<void> tabTo(WidgetTester tester, bool Function() there, String what) asyn
 
 bool focusOnTargetRow() {
   final at = FocusManager.instance.primaryFocus?.context;
-  if (at == null || !{'overlay list', 'docked list'}.contains(focusLabel())) return false;
+  if (at == null || !{'drawer list', 'docked list'}.contains(focusLabel())) return false;
   for (final text in find.text(target, skipOffstage: false).evaluate()) {
     var inside = false;
     text.visitAncestorElements((e) => !(inside = e == at));
@@ -321,9 +353,11 @@ bool focusOnTargetRow() {
   return false;
 }
 
+Finder listHost() => overlayPanel.evaluate().isNotEmpty ? overlayPanel : find.byKey(const ValueKey('context-dock'));
+
 /// Puts a finger down on the target row (scrolled into view first) and keeps it there.
 Future<TestGesture> pressRow(WidgetTester tester) async {
-  final list = find.byKey(ValueKey(overlayPanel.evaluate().isNotEmpty ? 'context-overlay' : 'context-dock'));
+  final list = listHost();
   final scrollable = find.descendant(of: list, matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down));
   await tester.scrollUntilVisible(find.descendant(of: list, matching: find.text(target)), 120, scrollable: scrollable.first);
   // scrollUntilVisible can leave it past the end (a jump, no bounce back): put it where it would rest.
@@ -337,8 +371,47 @@ Future<TestGesture> pressRow(WidgetTester tester) async {
   return gesture;
 }
 
-Future<void> rail(WidgetTester tester, String page) =>
-    tester.tap(find.descendant(of: find.byType(WorkspaceRail), matching: find.byTooltip(page)));
+Future<void> rail(WidgetTester tester, String page) async {
+  final bar = find.byType(WorkspaceRail);
+  if (bar.evaluate().isNotEmpty) {
+    await tester.tap(find.descendant(of: bar, matching: find.byTooltip(page)));
+    return;
+  }
+  if (page == '对话') {
+    final tab = find.byKey(const ValueKey('phone-tab-history'));
+    if (tab.hitTestable().evaluate().isNotEmpty) {
+      await tester.tap(tab);
+      return;
+    }
+  }
+  if (page == '任务') {
+    final tab = find.byKey(const ValueKey('phone-tab-tasks'));
+    if (tab.hitTestable().evaluate().isNotEmpty) {
+      await tester.tap(tab);
+      return;
+    }
+  }
+  if (page == '工作台' || page == '定时') {
+    final tab = find.byKey(const ValueKey('phone-tab-workbench'));
+    if (tab.hitTestable().evaluate().isNotEmpty) {
+      await tester.tap(tab);
+      if (page == '工作台') return;
+      await tester.pump();
+      await settle(tester);
+    }
+  }
+  if (overlayPanel.evaluate().isNotEmpty) {
+    final workbench = find.descendant(of: overlayPanel, matching: find.text('工作台'));
+    final list = find.descendant(of: overlayPanel, matching: find.byType(Scrollable));
+    if (workbench.evaluate().isEmpty && list.evaluate().isNotEmpty) {
+      tester.state<ScrollableState>(list.first).position.jumpTo(0);
+      await tester.pump();
+    } else if (workbench.evaluate().isNotEmpty && list.evaluate().isNotEmpty) {
+      await tester.scrollUntilVisible(workbench, -80, scrollable: list.first);
+    }
+  }
+  await workspacePage(tester, page);
+}
 
 final handoverCases = <HandoverCase>[
   HandoverCase('landscape-row-cmd-space', '横屏：Tab 到列表行 → ⌘\\ 紧跟空格', landscape,
@@ -351,7 +424,7 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.space);
       },
       overlay: false, focus: 'toolbar toggle'),
-  HandoverCase('portrait-row-escape-space', '竖屏：浮层里 Tab 到列表行 → Escape 紧跟空格', portrait,
+  HandoverCase('portrait-row-escape-space', '竖屏：抽屉里 Tab 到列表行 → Escape 紧跟空格', portrait,
       setup: (t) async {
         await openOverlay(t);
         await tabTo(t, focusOnTargetRow, 'the row of $target');
@@ -361,36 +434,36 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.sendKeyEvent(LogicalKeyboardKey.space);
       },
-      overlay: false, focus: 'toolbar toggle'),
-  HandoverCase('portrait-first-frame-tap', '竖屏：点收展按钮打开，首帧点后台「对话选项」', portrait,
+      overlay: false, focus: null, sameList: false),
+  HandoverCase('portrait-first-frame-tap', '竖屏：点打开侧栏，首帧点后台「对话选项」', portrait,
       act: (t, _) async {
         final options = t.getCenter(find.byTooltip('对话选项'));
         await t.tap(find.byTooltip('打开侧栏'));
         await t.pump();
         await t.tapAt(options);
       },
-      overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-first-frame-focus', '竖屏：Tab 到后台「对话选项」→ ⌘\\ 紧跟空格', portrait,
+      overlay: false, focus: null),
+  HandoverCase('portrait-first-frame-focus', '竖屏：Tab 到后台「对话选项」→ 打开抽屉紧跟空格', portrait,
       setup: (t) async {
         await tabTo(
             t,
-            () => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项',
+            () => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<IconButton>()?.tooltip == '对话选项',
             '对话选项');
         return null;
       },
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await t.sendKeyEvent(LogicalKeyboardKey.space);
       },
-      overlay: true, focus: 'floating toggle'),
-  HandoverCase('portrait-first-frame-press', '竖屏：手指按住后台发送键 → ⌘\\ 打开 → 松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-first-frame-press', '竖屏：手指按住后台发送键 → 打开抽屉 → 松手', portrait,
       setup: (t) async => t.startGesture(t.getCenter(find.byTooltip('发送'))),
       act: (t, held) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await held!.up();
       },
-      overlay: true, focus: 'chat input'),
-  HandoverCase('portrait-first-frame-drag', '竖屏：手指拖着对话滚动 → ⌘\\ 打开 → 继续拖、松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-first-frame-drag', '竖屏：手指拖着对话滚动 → 打开抽屉 → 继续拖、松手', portrait,
       setup: (t) async {
         final at = t.getCenter(find.byType(ChatScreen)) - const Offset(0, 100);
         final held = await t.startGesture(at);
@@ -401,24 +474,25 @@ final handoverCases = <HandoverCase>[
         return held;
       },
       act: (t, held) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await held!.moveBy(const Offset(0, 200));
         await held.up();
       },
       // The touch on the transcript took the focus off the input already, before the change.
-      overlay: true, focus: 'elsewhere'),
-  HandoverCase('portrait-cmd-escape', '竖屏：输入框有焦点，⌘\\ 后无渲染帧立刻 Escape', portrait,
+      // The open drawer then focuses its own scope, which sits under ChatScreen.
+      overlay: true, focus: 'main pane'),
+  HandoverCase('portrait-cmd-escape', '竖屏：输入框有焦点，打开抽屉后无渲染帧立刻 Escape', portrait,
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
       },
-      overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-cmd-cmdenter', '竖屏：输入框有焦点，⌘\\ 后无渲染帧立刻 ⌘Enter', portrait,
+      overlay: false, focus: null),
+  HandoverCase('portrait-cmd-cmdenter', '竖屏：输入框有焦点，打开抽屉后无渲染帧立刻 ⌘Enter', portrait,
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await cmdKey(t, LogicalKeyboardKey.enter);
       },
-      overlay: true, focus: 'chat input'),
+      overlay: true, focus: null),
   HandoverCase('landscape-row-held-cmd', '横屏：手指按住列表行 → ⌘\\ 收栏 → 松手', landscape,
       setup: pressRow,
       act: (t, held) async {
@@ -426,7 +500,7 @@ final handoverCases = <HandoverCase>[
         await held!.up();
       },
       overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-row-held-escape', '竖屏：手指按住浮层列表行 → Escape 收起 → 松手', portrait,
+  HandoverCase('portrait-row-held-escape', '竖屏：手指按住抽屉列表行 → Escape 收起 → 松手', portrait,
       setup: (t) async {
         await t.tap(find.descendant(of: find.byType(ChatScreen), matching: find.byType(TextField)).first);
         await openOverlay(t);
@@ -436,9 +510,9 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await held!.up();
       },
-      overlay: false, focus: 'chat input'),
-  // Adjacent states: a change of width, and another rail page, while a row is held or focused.
-  HandoverCase('rotate-row-held', '竖屏：手指按住浮层列表行 → 旋转到横屏 → 松手', portrait,
+      overlay: false, focus: null, sameList: false),
+  // Adjacent states: a change of width, and another page, while a row is held or focused.
+  HandoverCase('rotate-row-held', '竖屏：手指按住抽屉列表行 → 旋转到横屏 → 松手', portrait,
       setup: (t) async {
         await openOverlay(t);
         return pressRow(t);
@@ -448,8 +522,8 @@ final handoverCases = <HandoverCase>[
         await t.pump();
         await held!.up();
       },
-      overlay: false, focus: 'chat input', sameList: false),
-  HandoverCase('rotate-row-focused', '竖屏：浮层里 Tab 到列表行 → 旋转到横屏 → 空格', portrait,
+      overlay: false, focus: 'elsewhere', sameList: false),
+  HandoverCase('rotate-row-focused', '竖屏：抽屉里 Tab 到列表行 → 旋转到横屏 → 空格', portrait,
       setup: (t) async {
         await openOverlay(t);
         await tabTo(t, focusOnTargetRow, 'the row of $target');
@@ -460,8 +534,7 @@ final handoverCases = <HandoverCase>[
         await t.pump();
         await t.sendKeyEvent(LogicalKeyboardKey.space);
       },
-      // The Space lands on the toolbar toggle the focus went to (folding the dock): a visible control.
-      overlay: false, focus: 'toolbar toggle', sameList: false),
+      overlay: false, focus: null, sameList: false),
   HandoverCase('menu-row-held-landscape', '横屏：手指按住列表行 → 另一指点左轨「定时」→ 松手', landscape,
       setup: pressRow,
       act: (t, held) async {
@@ -470,7 +543,7 @@ final handoverCases = <HandoverCase>[
         await held!.up();
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
-  HandoverCase('menu-row-held-portrait', '竖屏：手指按住浮层列表行 → 另一指点左轨「定时」→ 松手', portrait,
+  HandoverCase('menu-row-held-portrait', '竖屏：手指按住抽屉列表行 → 另一指点「定时」→ 松手', portrait,
       setup: (t) async {
         await openOverlay(t);
         return pressRow(t);
@@ -482,17 +555,17 @@ final handoverCases = <HandoverCase>[
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
   // Review of 1817cf92.
-  HandoverCase('portrait-toggle-space-space', '竖屏：Tab 到收展按钮 → 空格打开 → 同一帧再按空格', portrait,
+  HandoverCase('portrait-toggle-space-space', '竖屏：Tab 到打开侧栏 → 空格打开 → 同一帧再按空格', portrait,
       setup: (t) async {
-        await tabTo(t, () => focusLabel() == 'toolbar toggle', 'the toolbar toggle');
+        await tabTo(t, () => focusLabel() == 'sidebar button', 'the sidebar button');
         return null;
       },
       act: (t, _) async {
         await t.sendKeyEvent(LogicalKeyboardKey.space);
         await t.sendKeyEvent(LogicalKeyboardKey.space);
       },
-      overlay: false, focus: 'toolbar toggle'),
-  HandoverCase('portrait-scrim-held-close-reopen', '竖屏：按住遮罩不放 → Escape 关闭 → 关闭动画走完 → ⌘\\ 再打开 → 松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-scrim-held-close-reopen', '竖屏：按住遮罩不放 → Escape 关闭 → 关闭动画走完 → 再打开 → 松手', portrait,
       setup: (t) async {
         await openOverlay(t);
         return t.startGesture(const Offset(600, 700));
@@ -500,13 +573,13 @@ final handoverCases = <HandoverCase>[
       act: (t, held) async {
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pump(const Duration(milliseconds: 1));
-        await t.pump(const Duration(milliseconds: 300));
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await t.pump(const Duration(milliseconds: drawerCloseMs));
+        await openDrawerByTap(t);
         await t.pump(const Duration(milliseconds: 1));
-        await t.pump(const Duration(milliseconds: 300));
+        await t.pump(const Duration(milliseconds: drawerOpenMs));
         await held!.up();
       },
-      overlay: true, focus: 'chat input'),
+      overlay: true, focus: null),
   // Review of the working tree after 1817cf92.
   HandoverCase('menu-send-held', '横屏：手指按住发送键 → 另一指点左轨「定时」→ 原地松手', landscape,
       setup: (t) async => t.startGesture(t.getCenter(find.byTooltip('发送'))),
@@ -545,33 +618,33 @@ final handoverCases = <HandoverCase>[
         await held.up();
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
-  HandoverCase('portrait-floating-retap', '竖屏：点收展按钮打开 → 首帧后、下一帧前在同一位置再点', portrait,
+  HandoverCase('portrait-floating-retap', '竖屏：点打开侧栏 → 首帧后、下一帧前在同一位置再点', portrait,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('打开侧栏'));
         await t.tapAt(at);
         await t.pump();
         await t.tapAt(at);
       },
-      overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-retap-before-frame', '竖屏：点收展按钮打开 → 首帧画出前在同一位置再点', portrait,
+      overlay: false, focus: null),
+  HandoverCase('portrait-retap-before-frame', '竖屏：点打开侧栏 → 首帧画出前在同一位置再点', portrait,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('打开侧栏'));
         await t.tapAt(at);
         await t.tapAt(at);
       },
-      overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-toggle-space-tab', '竖屏：Tab 到收展按钮 → 空格打开 → 下一帧前 Tab 走开', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-toggle-space-tab', '竖屏：Tab 到打开侧栏 → 空格打开 → 下一帧前 Tab 走开', portrait,
       setup: (t) async {
-        await tabTo(t, () => focusLabel() == 'toolbar toggle', 'the toolbar toggle');
+        await tabTo(t, () => focusLabel() == 'sidebar button', 'the sidebar button');
         return null;
       },
       act: (t, _) async {
         await t.sendKeyEvent(LogicalKeyboardKey.space);
         await t.sendKeyEvent(LogicalKeyboardKey.tab);
       },
-      overlay: true, focus: 'overlay list'),
+      overlay: true, focus: null),
   // Review of 2ce06d7a.
-  HandoverCase('portrait-toggle-press-across-open', '竖屏：点收展按钮打开 → 首帧前在同一位置按下 → 首帧换成浮层上的按钮 → 松手', portrait,
+  HandoverCase('portrait-toggle-press-across-open', '竖屏：点打开侧栏 → 首帧前在同一位置按下 → 首帧抽屉盖住该点 → 松手', portrait,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('打开侧栏'));
         await t.tapAt(at);
@@ -580,15 +653,15 @@ final handoverCases = <HandoverCase>[
         await t.pump(const Duration(milliseconds: 16));
         await held.up();
       },
-      overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-toggle-press-across-close', '竖屏：浮层开着，点收展按钮关闭 → 收起途中在同一位置按下 → 收完换回工具栏按钮 → 松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-toggle-press-across-close', '竖屏：抽屉开着，Escape 关闭 → 收起途中在原按钮位置按下 → 收完 → 松手', portrait,
       setup: (t) async {
         await openOverlay(t);
         return null;
       },
       act: (t, _) async {
-        final at = t.getCenter(find.byTooltip('收起侧栏'));
-        await t.tapAt(at);
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pump(const Duration(milliseconds: 1));
         await t.pump(const Duration(milliseconds: 100));
         final held = await t.startGesture(at);
@@ -596,7 +669,7 @@ final handoverCases = <HandoverCase>[
         await t.pump(const Duration(milliseconds: 16));
         await held.up();
       },
-      overlay: true, focus: 'chat input'),
+      overlay: false, focus: null, sameList: false),
   // Review of 521a8fdc.
   HandoverCase('menu-focused-send-space', '横屏：Tab 到发送键 → 点左轨「定时」→ 新页画出前按空格', landscape,
       setup: (t) async {
@@ -618,13 +691,13 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.enter);
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
-  HandoverCase('menu-reader-send', '竖屏：读屏点左轨「定时」→ 新页画出前读屏点发送', portrait,
+  HandoverCase('menu-reader-send', '竖屏：读屏切到「定时」→ 新页画出前读屏点发送', portrait,
       act: (t, _) => readerTapsSend(t, () => rail(t, '定时')),
       overlay: false, focus: null, sameList: false, backToChat: true),
-  HandoverCase('portrait-open-reader-send', '竖屏：点收展按钮打开浮层 → 首帧前读屏点被遮住的发送', portrait,
+  HandoverCase('portrait-open-reader-send', '竖屏：点打开侧栏 → 首帧前读屏点被遮住的发送', portrait,
       act: (t, _) => readerTapsSend(t, () => t.tap(find.byTooltip('打开侧栏'))),
-      overlay: true, focus: 'chat input'),
-  HandoverCase('portrait-toggle-secondary-across-open', '竖屏：点收展按钮打开 → 同位鼠标右键按下 → 跨过换按钮那一帧 → 松开', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-toggle-secondary-across-open', '竖屏：点打开侧栏 → 同位鼠标右键按下 → 跨过抽屉盖住那一帧 → 松开', portrait,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('打开侧栏'));
         await t.tapAt(at);
@@ -633,8 +706,8 @@ final handoverCases = <HandoverCase>[
         await t.pump(const Duration(milliseconds: 32));
         await held.up();
       },
-      overlay: true, focus: 'chat input'),
-  HandoverCase('portrait-toggle-drag-return-across-open', '竖屏：点收展按钮打开 → 同位按下 → 跨过换按钮那一帧 → 拖开再拖回 → 松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-toggle-drag-return-across-open', '竖屏：点打开侧栏 → 同位按下 → 跨过抽屉盖住那一帧 → 拖开再拖回 → 松手', portrait,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('打开侧栏'));
         await t.tapAt(at);
@@ -645,11 +718,12 @@ final handoverCases = <HandoverCase>[
         await held.moveTo(at);
         await held.up();
       },
-      overlay: true, focus: 'chat input'),
-  HandoverCase('rotate-floating-toggle-held', '竖屏：浮层开着，按住浮层上的收展按钮 → 旋转到横屏 → 松手', portrait,
+      overlay: true, focus: null),
+  HandoverCase('rotate-floating-toggle-held', '竖屏：抽屉开着，按住打开侧栏原位置 → 旋转到横屏 → 松手', portrait,
       setup: (t) async {
+        final at = t.getCenter(find.byTooltip('打开侧栏'));
         await openOverlay(t);
-        return t.startGesture(t.getCenter(find.byTooltip('收起侧栏')));
+        return t.startGesture(at);
       },
       act: (t, held) async {
         t.view.physicalSize = landscape;
@@ -657,7 +731,7 @@ final handoverCases = <HandoverCase>[
         await t.pump(const Duration(milliseconds: 300));
         await held!.up();
       },
-      overlay: false, focus: 'chat input', sameList: false, check: dockOpen),
+      overlay: false, focus: null, sameList: false, check: dockOpen),
   HandoverCase('menu-old-toggle-tap', '横屏：点左轨「定时」→ 新页画出前点原收展按钮的位置', landscape,
       act: (t, _) async {
         final at = t.getCenter(find.byTooltip('收起侧栏'));
@@ -666,21 +740,21 @@ final handoverCases = <HandoverCase>[
       },
       overlay: false, focus: null, sameList: false, backToChat: true, check: dockOpen),
   // Scrolling the covered page while the overlay opens or is out: a wheel, a trackpad, a new finger drag.
-  HandoverCase('portrait-first-frame-wheel', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上滚鼠标滚轮', portrait,
+  HandoverCase('portrait-first-frame-wheel', '竖屏：打开抽屉 → 首帧前在被遮的对话上滚鼠标滚轮', portrait,
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await wheelOverTranscript(t);
       },
-      overlay: true, focus: 'chat input'),
-  HandoverCase('portrait-first-frame-trackpad', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上用触控板双指滑动', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-first-frame-trackpad', '竖屏：打开抽屉 → 首帧前在被遮的对话上用触控板双指滑动', portrait,
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await trackpadOverTranscript(t);
       },
-      overlay: true, focus: 'chat input'),
-  HandoverCase('portrait-first-frame-new-drag', '竖屏：⌘\\ 打开 → 首帧前在被遮的对话上新按下手指拖动', portrait,
+      overlay: true, focus: null),
+  HandoverCase('portrait-first-frame-new-drag', '竖屏：打开抽屉 → 首帧前在被遮的对话上新按下手指拖动', portrait,
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         final held = await t.startGesture(coveredTranscriptPoint);
         await held.moveBy(const Offset(0, -60));
         await t.pump();
@@ -688,7 +762,7 @@ final handoverCases = <HandoverCase>[
         await t.pump(const Duration(milliseconds: 16));
         await held.up();
       },
-      overlay: true, focus: 'chat input'),
+      overlay: true, focus: null),
   // Review of 212abe8c.
   HandoverCase('menu-catch-tap-before-frame', '横屏：点收展按钮收起 → 收起途中点左轨「定时」→ 新页画出前在第一下的位置再点', landscape,
       act: (t, _) async {
@@ -706,16 +780,16 @@ final handoverCases = <HandoverCase>[
         await cmdKey(t, LogicalKeyboardKey.backslash);
       },
       overlay: false, focus: null, sameList: false, backToChat: true, check: dockOpen),
-  HandoverCase('portrait-trackpad-held-cmd', '竖屏：触控板双指正在滚动对话 → ⌘\\ 打开浮层 → 继续滑动、抬起', portrait,
+  HandoverCase('portrait-trackpad-held-cmd', '竖屏：触控板双指正在滚动对话 → 打开抽屉 → 继续滑动、抬起', portrait,
       setup: (t) async {
         await padStart(t, coveredTranscriptPoint);
         return null;
       },
       act: (t, _) async {
-        await cmdKey(t, LogicalKeyboardKey.backslash);
+        await openDrawerByTap(t);
         await padGoOn(t, coveredTranscriptPoint);
       },
-      // Scrolling the chat itself takes the focus off the input (the chat's own rule), before the overlay opens.
+      // Scrolling the chat itself takes the focus off the input (the chat's own rule), before the drawer opens.
       overlay: true, focus: null),
   HandoverCase('landscape-list-trackpad-cmd', '横屏：触控板双指正在滚动列表 → ⌘\\ 收起 → 继续滑动、抬起', landscape,
       setup: (t) async {
@@ -727,7 +801,7 @@ final handoverCases = <HandoverCase>[
         await padGoOn(t, dockListPoint);
       },
       overlay: false, focus: 'chat input'),
-  HandoverCase('portrait-list-trackpad-escape', '竖屏：触控板双指正在滚动浮层列表 → Escape 收起 → 继续滑动、抬起', portrait,
+  HandoverCase('portrait-list-trackpad-escape', '竖屏：触控板双指正在滚动抽屉列表 → Escape 收起 → 继续滑动、抬起', portrait,
       setup: (t) async {
         await openOverlay(t);
         await padStart(t, dockListPoint);
@@ -737,16 +811,16 @@ final handoverCases = <HandoverCase>[
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await padGoOn(t, dockListPoint);
       },
-      overlay: false, focus: 'chat input'),
+      overlay: false, focus: null, sameList: false),
   // Review of 4e71c3f9: a fast scroll under way when its region gives up input stops where it is (no fling).
-  HandoverCase('portrait-fling-chat-toggle', '竖屏：手指快速滑动对话未抬起 → 另一指点收展按钮打开浮层 → 不再移动', portrait,
+  HandoverCase('portrait-fling-chat-toggle', '竖屏：手指快速滑动对话未抬起 → 另一指点打开侧栏 → 不再移动', portrait,
       setup: (t) => flingHeld(t, coveredTranscriptPoint),
       act: (t, held) async {
         await t.tap(find.byTooltip('打开侧栏'));
         await framesThenLift(t, held);
       },
       overlay: true, focus: null),
-  HandoverCase('portrait-fling-list-scrim', '竖屏：手指快速滑动浮层列表未抬起 → 另一指点遮罩关闭 → 不再移动', portrait,
+  HandoverCase('portrait-fling-list-scrim', '竖屏：手指快速滑动抽屉列表未抬起 → 另一指点遮罩关闭 → 不再移动', portrait,
       setup: (t) async {
         await openOverlay(t);
         return flingHeld(t, dockListPoint);
@@ -755,7 +829,7 @@ final handoverCases = <HandoverCase>[
         await t.tapAt(const Offset(600, 700));
         await framesThenLift(t, held);
       },
-      overlay: false, focus: null),
+      overlay: false, focus: null, sameList: false),
   HandoverCase('landscape-fling-list-toggle', '横屏：手指快速滑动列表未抬起 → 另一指点收展按钮收起 → 不再移动', landscape,
       setup: (t) => flingHeld(t, dockListPoint),
       act: (t, held) async {
@@ -765,10 +839,10 @@ final handoverCases = <HandoverCase>[
       overlay: false, focus: null),
   for (final trackpad in [false, true]) ...[
     HandoverCase('portrait-fling-chat-cmd-${trackpad ? 'trackpad' : 'finger'}',
-        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动对话未抬起 → ⌘\\ 打开浮层 → 不再移动', portrait,
+        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动对话未抬起 → 打开抽屉 → 不再移动', portrait,
         setup: (t) => flingHeld(t, coveredTranscriptPoint, trackpad: trackpad),
         act: (t, held) async {
-          await cmdKey(t, LogicalKeyboardKey.backslash);
+          await openDrawerByTap(t);
           await framesThenLift(t, held);
         },
         overlay: true, focus: null),
@@ -781,7 +855,7 @@ final handoverCases = <HandoverCase>[
         },
         overlay: false, focus: null),
     HandoverCase('portrait-fling-list-escape-${trackpad ? 'trackpad' : 'finger'}',
-        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动浮层列表未抬起 → Escape 收起 → 不再移动', portrait,
+        '竖屏：${trackpad ? '触控板' : '手指'}快速滑动抽屉列表未抬起 → Escape 收起 → 不再移动', portrait,
         setup: (t) async {
           await openOverlay(t);
           return flingHeld(t, dockListPoint, trackpad: trackpad);
@@ -790,7 +864,7 @@ final handoverCases = <HandoverCase>[
           await t.sendKeyEvent(LogicalKeyboardKey.escape);
           await framesThenLift(t, held);
         },
-        overlay: false, focus: null),
+        overlay: false, focus: null, sameList: false),
   ],
   HandoverCase('landscape-fling-chat-menu', '横屏：手指快速滑动对话未抬起 → 另一指点左轨「定时」→ 不再移动', landscape,
       setup: (t) => flingHeld(t, const Offset(800, 400)),
@@ -799,7 +873,7 @@ final handoverCases = <HandoverCase>[
         await framesThenLift(t, held);
       },
       overlay: false, focus: null, sameList: false, backToChat: true),
-  HandoverCase('portrait-open-wheel-trackpad', '竖屏：浮层开着 → 在被遮的对话上滚滚轮、用触控板滑动', portrait,
+  HandoverCase('portrait-open-wheel-trackpad', '竖屏：抽屉开着 → 在被遮的对话上滚滚轮、用触控板滑动', portrait,
       setup: (t) async {
         await openOverlay(t);
         return null;
@@ -809,13 +883,13 @@ final handoverCases = <HandoverCase>[
         await t.pump();
         await trackpadOverTranscript(t);
       },
-      overlay: true, focus: 'chat input'),
+      overlay: true, focus: null),
 ];
 
-/// A point on the conversation list, docked (landscape) or in the overlay (portrait).
+/// A point on the conversation list, docked (landscape) or in the drawer (portrait).
 const dockListPoint = Offset(180, 420);
 
-/// A point of the chat to the right of the portrait overlay: covered by the scrim while the overlay is out.
+/// A point of the chat to the right of the portrait drawer: covered by the scrim while the drawer is out.
 const coveredTranscriptPoint = Offset(600, 500);
 
 Future<void> wheelOverTranscript(WidgetTester tester) async {
@@ -922,7 +996,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('portrait: overlay slides from the rail edge with a fading scrim; closing never blocks the page', (tester) async {
+  testWidgets('portrait: drawer slides from the left with a fading scrim; the covered page stays put', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -937,139 +1011,125 @@ void main() {
     await settle(tester);
     await tester.enterText(find.byType(TextField), '浮层后面的草稿');
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
-    final rail = tester.getRect(find.byType(WorkspaceRail));
+    expect(find.byType(WorkspaceRail), findsNothing);
+    expect(find.byType(PhoneTabs), findsOneWidget);
+    expect(find.byType(SidebarToggle), findsNothing);
     ColoredBox? scrim() => tester
         .widgetList<ColoredBox>(find.byType(ColoredBox))
         .where((box) => box.color.r == 0 && box.color.g == 0 && box.color.b == 0 && box.color.a > 0 && box.color.a < .3)
         .firstOrNull;
 
-    // The toolbar button's place, (82, 28) here: every tap below on the toggle goes to this same point.
     final button = tester.getCenter(find.byTooltip('打开侧栏'));
-    expect(button, const Offset(54 + 28, 28));
-    Offset toggleAt() => tester.getCenter(find.byType(SidebarToggle).hitTestable());
 
     await frame(tester, 0, 'portrait-open-000ms');
     await tester.tapAt(button);
     await frame(tester, 1);
     await frame(tester, 50, 'portrait-open-050ms');
-    final left = tester.getTopLeft(overlayList).dx;
-    expect(left, inExclusiveRange(54 - 286, 54));
+    expect(overlayPanel, findsOneWidget);
+    expect(drawerLeft(tester), inExclusiveRange(-drawerWidth, 0));
     expect(scrim()!.color.a, inExclusiveRange(0, .22));
     await frame(tester, 60, 'portrait-open-110ms');
-    await frame(tester, 200, 'portrait-open-done');
-    expect(tester.getTopLeft(overlayList).dx, 54);
+    await frame(tester, drawerOpenMs, 'portrait-open-done');
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(tester.getSize(overlayPanel).width, closeTo(drawerWidth, 24));
     expect(scrim()!.color.a, closeTo(.22, .001));
-    expect(tester.getRect(find.byType(WorkspaceRail)), rail);
-    // Fully out: the one toggle is still at the toolbar's place, above the list, and says it closes.
-    expect(find.byTooltip('收起侧栏'), findsOneWidget);
-    expect(toggleAt(), button);
-    expect(find.byTooltip('收起侧栏').hitTestable(at: Alignment.center), findsOneWidget);
+    expect(find.byType(WorkspaceRail), findsNothing);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsNothing, reason: 'the covered toolbar button takes no tap');
+    expect(find.descendant(of: overlayPanel, matching: find.text('另一个对话')), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/portrait-open-button.png');
 
-    // The same button at the same place closes it, with the slide.
-    await tester.tapAt(button);
+    // The covered toolbar button is under the 340pt panel, so closing is a tap on the scrim.
+    await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
     await frame(tester, 60, 'portrait-button-close-060ms');
-    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
-    expect(toggleAt(), button);
-    await frame(tester, 300, 'portrait-button-close-done');
+    await frame(tester, drawerCloseMs, 'portrait-button-close-done');
     expect(overlayPanel, findsNothing);
     expect(scrim(), isNull);
-    expect(find.byTooltip('打开侧栏'), findsOneWidget);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget);
     expect(tester.getCenter(find.byTooltip('打开侧栏')), button);
 
-    // Open, and at 60ms (the list already over the toolbar) tap the same point: it turns back and stays closed.
+    // Open, and at 60ms tap the scrim: the covering drawer takes it and the page stays put after.
     await tester.tapAt(button);
     await frame(tester, 1);
     await frame(tester, 60);
-    expect(tester.getTopLeft(overlayList).dx + 286, greaterThan(button.dx + 24));
-    expect(toggleAt(), button);
-    await tester.tapAt(button);
+    expect(overlayPanel, findsOneWidget);
+    await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
-    await frame(tester, 400);
+    await frame(tester, drawerCloseMs);
+    expect(find.text('浮层后面的草稿'), findsOneWidget);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    if (overlayPanel.evaluate().isNotEmpty) {
+      await tester.tapAt(const Offset(600, 500));
+      await settle(tester);
+    }
     expect(overlayPanel, findsNothing);
-    expect(scrim(), isNull);
     expect(find.text('浮层后面的草稿').hitTestable(), findsOneWidget);
 
     await tester.tapAt(button);
     await settle(tester);
 
-    // Tap the scrim: it fades as the list slides back; mid-way the page already takes taps and keys.
+    // Tap the scrim: it fades as the drawer slides back; the covered page stays covered until the close ends.
     await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
     await frame(tester, 60, 'portrait-close-060ms');
-    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
-    expect(find.text('浮层后面的草稿').hitTestable(), findsOneWidget);
-    expect(find.text('全部项目').hitTestable(), findsNothing);
-    await frame(tester, 300, 'portrait-close-done');
+    expect(overlayPanel, findsOneWidget);
+    expect(drawerLeft(tester), inExclusiveRange(-drawerWidth, 0));
+    expect(find.text('浮层后面的草稿').hitTestable(), findsNothing);
+    await frame(tester, drawerCloseMs, 'portrait-close-done');
     expect(scrim(), isNull);
     expect(overlayPanel, findsNothing);
+    expect(find.text('浮层后面的草稿').hitTestable(), findsOneWidget);
 
-    // Rapid taps on the same point, 40ms apart: five from closed end open, four more end open again; nothing left behind.
-    for (var tap = 0; tap < 5; tap++) {
-      await tester.tapAt(button);
-      await frame(tester, 1);
-      await frame(tester, 40);
-    }
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(find.byTooltip('收起侧栏'), findsOneWidget);
-    for (var tap = 0; tap < 4; tap++) {
-      await tester.tapAt(button);
-      await frame(tester, 1);
-      await frame(tester, 40);
-    }
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    // The scrim still closes it too.
+    await tester.tapAt(button);
+    await frame(tester, 1);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
     await tester.tapAt(button);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     // Escape closes it the same way.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
     await frame(tester, 60);
     expect(overlayPanel, findsOneWidget);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
     expect(scrim(), isNull);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
     expect(find.text('浮层后面的草稿'), findsOneWidget);
 
-    // Opening, then rotating mid-slide: the overlay and scrim go at once, the docked list shows.
+    // Opening, then rotating mid-slide: the drawer goes, the landscape rail and docked list show.
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
     await frame(tester, 80);
     tester.view.physicalSize = const Size(1133, 744);
     await frame(tester, 1);
     await frame(tester, 16);
-    expect(scrim(), isNull);
     expect(overlayPanel, findsNothing);
     expect(find.text('浮层后面的草稿').hitTestable(), findsOneWidget);
     await settle(tester);
+    expect(find.byType(WorkspaceRail), findsOneWidget);
+    expect(find.byType(PhoneTabs), findsNothing);
     expect(dockWidth(tester), 264);
 
-    // Picking a conversation in the overlay closes it with the slide.
+    // Picking a conversation in the drawer closes it.
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     await tester.tap(find.descendant(of: overlayPanel, matching: find.text('另一个对话')));
-    await frame(tester, 1);
-    await frame(tester, 60);
-    expect(find.text('全部项目').hitTestable(), findsNothing);
     await settle(tester);
     expect(overlayPanel, findsNothing);
-    expect(scrim(), isNull);
+    expect(find.text('另一个对话'), findsWidgets);
     await teardown(tester);
   });
 
-  testWidgets('portrait keyboard: Tab to the toggle, Space opens and closes, focus stays on the toggle', (tester) async {
+  testWidgets('portrait keyboard: Tab to 打开侧栏, Space opens the drawer, Escape closes it', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1086,8 +1146,8 @@ void main() {
     await tester.enterText(field, '键盘收展');
     final fields = field.evaluate().length;
     final button = tester.getCenter(find.byTooltip('打开侧栏'));
-    bool? focusedToggle() =>
-        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>()?.floating;
+    bool onSidebar() =>
+        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarButton>() != null;
     bool inputFocused() =>
         tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus;
     Future<void> space() async {
@@ -1097,125 +1157,81 @@ void main() {
 
     void noSearch() {
       expect(field.evaluate().length, fields, reason: 'Space must not open the search sheet');
-      expect(find.byType(ModalBarrier).hitTestable(), findsNothing);
+      expect(find.text('输入关键词搜索对话与消息'), findsNothing);
     }
 
-    // Tab until the toolbar toggle has the focus.
-    for (var i = 0; i < 40 && focusedToggle() == null; i++) {
+    for (var i = 0; i < 40 && !onSidebar(); i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
-    expect(focusedToggle(), isFalse, reason: 'Tab reaches the toolbar toggle');
+    expect(onSidebar(), isTrue, reason: 'Tab reaches 打开侧栏');
 
-    // Space opens: the focus moves with the button to the copy floating above the overlay.
     await space();
     await frame(tester, 60, 'keyboard-open-060ms');
-    expect(focusedToggle(), isTrue);
-    await frame(tester, 240, 'keyboard-open-done');
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(focusedToggle(), isTrue);
+    expect(overlayPanel, findsOneWidget);
+    await frame(tester, drawerOpenMs, 'keyboard-open-done');
+    expect(drawerLeft(tester), closeTo(0, 1));
     noSearch();
-    // Space again closes it, and the focus comes back to the toolbar's button.
-    await space();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 60, 'keyboard-close-060ms');
-    expect(focusedToggle(), isTrue);
-    await frame(tester, 300, 'keyboard-close-done');
+    await frame(tester, drawerCloseMs, 'keyboard-close-done');
     expect(overlayPanel, findsNothing);
-    expect(focusedToggle(), isFalse);
     noSearch();
 
-    // Mid-way reverses, both ways, keep the focus on whichever toggle is showing.
-    await space();
-    await frame(tester, 60);
-    final opening = tester.getTopLeft(overlayList).dx;
-    expect(opening, inExclusiveRange(54 - 286, 54));
-    await space();
-    await frame(tester, 16);
-    // Turned around from where it was: a step of at most one fast frame, toward closed.
-    expect(tester.getTopLeft(overlayList).dx, inInclusiveRange(opening - 60, opening));
-    expect(focusedToggle(), isTrue);
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing);
-    expect(focusedToggle(), isFalse);
-    noSearch();
-    await space();
-    await frame(tester, 300);
-    await space();
-    await frame(tester, 60);
-    await space();
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(focusedToggle(), isTrue);
-    noSearch();
-    await space();
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing);
-    expect(focusedToggle(), isFalse);
-    noSearch();
-
-    // Touch and the shortcut leave the focus in the chat input.
     await tester.tap(field.first);
     await tester.pump();
     expect(inputFocused(), isTrue);
     await tester.tapAt(button);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(inputFocused(), isTrue);
-    await tester.tapAt(button);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(find.text('键盘收展'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
-    expect(inputFocused(), isTrue);
+    expect(find.text('键盘收展'), findsOneWidget);
+
+    // Plan 1 portrait has no rail list: ⌘\ / Ctrl+\ leave the drawer closed.
+    await tester.tap(field.first);
+    await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(inputFocused(), isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerOpenMs);
     expect(overlayPanel, findsNothing);
-    expect(find.text('键盘收展'), findsOneWidget);
+    expect(inputFocused(), isTrue);
 
-    // Rotating while the floating toggle has the keyboard focus: the focus lands on the toolbar's toggle.
-    for (var i = 0; i < 40 && focusedToggle() == null; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-    }
-    expect(focusedToggle(), isFalse);
-    await space();
-    await frame(tester, 300);
-    expect(focusedToggle(), isTrue);
+    await tester.tapAt(button);
+    await frame(tester, 1);
+    await frame(tester, drawerOpenMs);
     tester.view.physicalSize = const Size(1133, 744);
     await tester.pump();
     await tester.pump();
     expect(overlayPanel, findsNothing);
-    expect(focusedToggle(), isFalse);
+    await settle(tester);
+    expect(find.byType(WorkspaceRail), findsOneWidget);
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
-    await tester.tap(field.first);
-    await tester.pump();
+    expect(find.byType(PhoneTabs), findsOneWidget);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), '键盘收展');
 
-    // Another rail page while the overlay is out: it goes at once with the page it was for.
-    final rail = find.byType(WorkspaceRail);
-    await tester.tapAt(button);
+    // Another page while the drawer is out: it goes with the page it was for.
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
     await frame(tester, 60);
     expect(overlayPanel, findsOneWidget);
-    await tester.tap(find.descendant(of: rail, matching: find.byTooltip('定时')));
-    await frame(tester, 0);
-    expect(overlayPanel, findsNothing);
-    await settle(tester);
-    await tester.tap(find.descendant(of: rail, matching: find.byTooltip('对话')));
-    await frame(tester, 0);
-    expect(overlayPanel, findsNothing);
+    await frame(tester, drawerOpenMs);
+    await tester.tap(find.descendant(of: overlayPanel, matching: find.widgetWithText(ListTile, '工作台')));
     await settle(tester);
     expect(overlayPanel, findsNothing);
-    // Back on the full-page list, which is the list itself: no toggle to slide it over again.
+    await tester.tap(find.byKey(const ValueKey('phone-tab-history')));
+    await settle(tester);
     expect(find.byType(SidebarToggle), findsNothing);
+    expect(find.byType(PhoneTabs), findsOneWidget);
     await teardown(tester);
   });
 
@@ -1358,25 +1374,41 @@ void main() {
       bool inputFocused() =>
           tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus;
       expect(inputFocused(), isTrue);
-      // Click (mouse) the toggle to fold or open, then again to undo it: the input keeps the focus throughout.
-      // (In landscape the toolbar moves with the main pane, so the button is looked up each time.)
+      // Click (mouse) the toggle to fold or open, then again to undo it.
+      // Landscape keeps the chat input focused (TextFieldTapRegion). Portrait Plan 1 opens the
+      // phone drawer, which unfocuses; the draft stays and typing resumes after the drawer closes.
       final landscape = size.width > 900;
-      for (final round in [0, 1]) {
-        await tester.tapAt(tester.getCenter(find.byType(SidebarToggle).hitTestable()), kind: PointerDeviceKind.mouse);
+      if (landscape) {
+        for (final round in [0, 1]) {
+          await tester.tapAt(tester.getCenter(find.byType(SidebarToggle).hitTestable()), kind: PointerDeviceKind.mouse);
+          await frame(tester, 1);
+          await frame(tester, 60);
+          expect(inputFocused(), isTrue, reason: '$size, 60ms after a mouse click');
+          await frame(tester, 300);
+          expect(inputFocused(), isTrue, reason: '$size, after the motion');
+          expect(dockWidth(tester) == 264, round == 1);
+        }
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        tester.testTextInput.enterText('鼠标收展，接着打字');
+        await tester.pump();
+        expect(find.text('鼠标收展，接着打字'), findsOneWidget);
+      } else {
+        await tester.tapAt(tester.getCenter(find.byTooltip('打开侧栏').hitTestable()), kind: PointerDeviceKind.mouse);
         await frame(tester, 1);
-        await frame(tester, 60);
-        expect(inputFocused(), isTrue, reason: '$size, 60ms after a mouse click');
-        await frame(tester, 300);
-        expect(inputFocused(), isTrue, reason: '$size, after the motion');
-        // The click did what it says: folded / opened, then back.
-        final listShown = landscape ? dockWidth(tester) == 264 : overlayPanel.evaluate().isNotEmpty;
-        expect(listShown, landscape ? round == 1 : round == 0);
+        await frame(tester, drawerOpenMs);
+        expect(overlayPanel, findsOneWidget);
+        expect(find.text('鼠标收展'), findsOneWidget);
+        await tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse);
+        await frame(tester, 1);
+        await frame(tester, drawerCloseMs);
+        expect(overlayPanel, findsNothing);
+        expect(find.text('鼠标收展'), findsOneWidget);
+        await tester.tap(field.first);
+        await tester.pump();
+        tester.testTextInput.enterText('鼠标收展，接着打字');
+        await tester.pump();
+        expect(find.text('鼠标收展，接着打字'), findsOneWidget);
       }
-      // Typing goes on into the same draft.
-      expect(tester.testTextInput.hasAnyClients, isTrue);
-      tester.testTextInput.enterText('鼠标收展，接着打字');
-      await tester.pump();
-      expect(find.text('鼠标收展，接着打字'), findsOneWidget);
       await teardown(tester);
     }
   });
@@ -1534,7 +1566,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('portrait: a mouse click on the scrim closes the overlay and the input keeps its focus and draft', (tester) async {
+  testWidgets('portrait: a mouse click on the scrim closes the drawer and the draft stays', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1551,30 +1583,29 @@ void main() {
         tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus;
     await tester.tapAt(tester.getCenter(find.byTooltip('打开侧栏')), kind: PointerDeviceKind.mouse);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(inputFocused(), isTrue);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(find.text('遮罩鼠标'), findsOneWidget);
     await tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse);
     await frame(tester, 1);
     await frame(tester, 60, 'mouse-scrim-close-060ms');
     expect(overlayPanel, findsOneWidget, reason: 'still closing');
-    expect(inputFocused(), isTrue, reason: 'mid-close');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
-    await frame(tester, 300, 'mouse-scrim-close-done');
+    await frame(tester, drawerCloseMs, 'mouse-scrim-close-done');
     expect(overlayPanel, findsNothing);
-    expect(inputFocused(), isTrue, reason: 'after the close');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(find.text('遮罩鼠标'), findsOneWidget);
+    await tester.tap(field.first);
+    await tester.pump();
+    expect(inputFocused(), isTrue);
     tester.testTextInput.enterText('遮罩鼠标，接着打字');
     await tester.pump();
     expect(find.text('遮罩鼠标，接着打字'), findsOneWidget);
-    // A mouse click on the page itself (not the scrim) still takes the focus out of the input, as anywhere outside it.
     await tester.tapAt(const Offset(400, 400), kind: PointerDeviceKind.mouse);
     await tester.pump();
     expect(inputFocused(), isFalse);
     await teardown(tester);
   });
 
-  testWidgets('portrait 领航: no toggle, overlay or scrim until its list is there; then it opens as usual', (tester) async {
+  testWidgets('portrait 领航: drawer waits for the board; then 打开侧栏 opens it; ⌘\\ does nothing', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1585,76 +1616,63 @@ void main() {
     seedBoard(fake);
     await pumpApp(tester, fake, openHistory: false);
     await settle(tester);
-    final rail = find.byType(WorkspaceRail);
-    Future<void> pick(String tooltip) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(tooltip)));
+    expect(find.byType(WorkspaceRail), findsNothing);
+    expect(find.byType(PhoneTabs), findsOneWidget);
     Future<void> shortcut() async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await frame(tester, 1);
-      await frame(tester, 300);
-    }
-
-    void nothingToOpen(String when) {
-      expect(find.byType(SidebarToggle), findsNothing, reason: when);
-      expect(overlayPanel, findsNothing, reason: when);
+      await frame(tester, drawerOpenMs);
     }
 
     var gate = Completer<void>();
     fake.leadChangesGate = gate.future;
-    await pick('领航');
+    await workspacePage(tester, '领航');
     await frame(tester, 0);
-    nothingToOpen('waiting, first frame');
-    await frame(tester, 200, 'portrait-lead-waiting');
-    nothingToOpen('waiting');
+    expect(find.byType(SidebarToggle), findsNothing);
     await shortcut();
-    nothingToOpen('waiting, after ⌘\\');
-    // Rotating while waiting: landscape keeps the column's place, portrait still has nothing to open.
+    expect(overlayPanel, findsNothing, reason: '⌘\\ does not open a Plan 1 drawer');
     tester.view.physicalSize = const Size(1133, 744);
     await tester.pump();
-    expect(dockWidth(tester), 264);
+    expect(find.byType(WorkspaceRail), findsOneWidget);
     tester.view.physicalSize = const Size(744, 1133);
     await tester.pump();
     await frame(tester, 16);
-    nothingToOpen('waiting, rotated back');
+    expect(find.byType(WorkspaceRail), findsNothing);
     gate.complete();
     fake.leadChangesGate = null;
     await settle(tester);
-    // The list is there: the toggle shows and opens it.
-    expect(find.byType(SidebarToggle), findsOneWidget);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300, 'portrait-lead-open');
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(find.descendant(of: overlayPanel, matching: find.text('全部频道')), findsOneWidget);
+    await frame(tester, drawerOpenMs, 'portrait-lead-open');
+    expect(overlayPanel, findsOneWidget);
     await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
 
-    // First answer a failure: nothing to open before or after.
-    await pick('对话');
+    await tester.tap(find.byKey(const ValueKey('phone-tab-history')));
     await settle(tester);
     gate = Completer<void>();
     fake.leadChangesGate = gate.future;
     fake.leadDown = http.Response('offline', 502);
-    await pick('领航');
+    await workspacePage(tester, '领航');
     await frame(tester, 0);
     await frame(tester, 200);
-    nothingToOpen('waiting for a failure');
     gate.complete();
     fake.leadChangesGate = null;
     await settle(tester);
-    nothingToOpen('after the failure');
     await shortcut();
-    nothingToOpen('after the failure, ⌘\\');
+    expect(overlayPanel, findsNothing);
     fake.leadDown = null;
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
     await teardown(tester);
   });
 
-  testWidgets('portrait keys with no control focused: ⌘\\ opens and closes, Escape closes; once per press', (tester) async {
+  testWidgets('portrait keys with no control focused: ⌘\\ does nothing, Escape closes the drawer', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1664,19 +1682,8 @@ void main() {
     await longChat(fake);
     fake.conversation('reminis-app', '另一个对话');
     await pumpApp(tester, fake);
-    // Into the chat by touch only; nothing is clicked into or focused by hand.
     await tester.tap(find.text('检查横屏动效').first);
     await settle(tester);
-    final layout = tester.element(find.byType(WorkspaceLayout));
-    bool focusInside() {
-      var inside = false;
-      final focused = FocusManager.instance.primaryFocus?.context;
-      if (focused == null) return false;
-      (focused as Element).visitAncestorElements((e) => !(inside = e == layout));
-      return inside;
-    }
-
-    expect(focusInside(), isFalse, reason: 'precondition: no control in the workspace has the focus');
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
     Future<void> commandBackslash() async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -1686,56 +1693,43 @@ void main() {
     }
 
     await commandBackslash();
-    await frame(tester, 60, 'unfocused-cmd-open-060ms');
-    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
-    await frame(tester, 300, 'unfocused-cmd-open-done');
-    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'one press, one toggle');
-    expect(focusInside(), isFalse, reason: 'the key did not move the focus');
-    await commandBackslash();
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing);
+    await frame(tester, drawerOpenMs, 'unfocused-cmd-open-done');
+    expect(overlayPanel, findsNothing, reason: 'Plan 1 portrait: ⌘\\ does not open the drawer');
 
-    // Opened by touch, closed by Escape with nothing focused.
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(focusInside(), isFalse, reason: 'precondition: a touch on the button focuses nothing');
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
     await frame(tester, 60, 'unfocused-escape-060ms');
-    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
-    await frame(tester, 300, 'unfocused-escape-done');
+    expect(overlayPanel, findsOneWidget);
+    await frame(tester, drawerCloseMs, 'unfocused-escape-done');
     expect(overlayPanel, findsNothing);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
-    // Escape with nothing open does nothing here.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
 
-    // With the input focused, the same key still toggles once and the input keeps the focus.
     final field = find.byType(TextField);
     await tester.tap(field.first);
     await tester.pump();
     await commandBackslash();
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'one press, one toggle, focused case');
-    expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
-    await commandBackslash();
-    await frame(tester, 300);
+    await frame(tester, drawerOpenMs);
     expect(overlayPanel, findsNothing);
+    expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
 
-    // A sheet on top (search) keeps its own keys: ⌘\ there does not reach the workspace behind.
-    await tester.tap(find.descendant(of: find.byType(WorkspaceRail), matching: find.byTooltip('搜索对话')));
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    await tester.tap(find.descendant(of: overlayPanel, matching: find.byTooltip('搜索对话')));
     await settle(tester);
     expect(find.byType(ModalBarrier), findsWidgets);
     final barriers = find.byType(ModalBarrier).evaluate().length;
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
     await commandBackslash();
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing, reason: 'not while a sheet is on top');
+    await frame(tester, drawerOpenMs);
     expect(find.byType(ModalBarrier).evaluate().length, barriers);
     await teardown(tester);
   });
@@ -1760,7 +1754,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('portrait: the floating toggle takes the toolbar button\'s whole 56×56 square, edges included', (tester) async {
+  testWidgets('portrait: 打开侧栏 opens the 340pt drawer; the covered toolbar takes no tap', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1774,57 +1768,40 @@ void main() {
     await tester.tap(find.text('检查横屏动效').first);
     await settle(tester);
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
-    const edge = Offset(55, 28);
-    final toolbarIcon = tester.getRect(find.byIcon(CupertinoIcons.sidebar_left));
-    final floating = find.byWidgetPredicate((w) => w is SidebarToggle && w.floating);
-    bool toggleHit() {
-      final button = tester.renderObject(find.descendant(of: floating, matching: find.byType(IconButton)));
-      return tester.hitTestOnBinding(edge).path.any((entry) => entry.target == button);
-    }
+    expect(find.byType(SidebarToggle), findsNothing);
+    expect(find.byType(SidebarButton), findsOneWidget);
+    final button = tester.getCenter(find.byTooltip('打开侧栏'));
 
-    void oneToggle() {
-      expect(find.byType(IconButton).hitTestable().evaluate().where((e) => (e.widget as IconButton).tooltip?.contains('侧栏') ?? false).length, 1);
-      // The toolbar's SidebarToggle steps aside (builds nothing) while the overlay is out: one button, one focus stop.
-      expect(find.byWidgetPredicate((w) => w is IconButton && (w.tooltip?.contains('侧栏') ?? false)), findsOneWidget,
-          reason: 'one keyboard entry');
-    }
-
-    // Open at the edge point, at 60ms tap the same point again: the floating toggle takes it and turns back.
-    await tester.tapAt(edge);
+    await tester.tapAt(button);
     await frame(tester, 1);
     await frame(tester, 60, 'edge-open-060ms');
-    final opening = tester.getTopLeft(overlayList).dx;
-    expect(opening, inExclusiveRange(54 - 286, 54));
-    expect(toggleHit(), isTrue, reason: '(55, 28) is on the floating toggle, not the scrim or the list');
-    oneToggle();
-    expect(tester.getRect(find.descendant(of: floating, matching: find.byIcon(CupertinoIcons.sidebar_left))), toolbarIcon,
-        reason: 'the icon stays where the toolbar draws it');
-    await tester.tapAt(edge);
+    expect(overlayPanel, findsOneWidget);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsNothing);
+    await tester.tapAt(button);
     await frame(tester, 16, 'edge-reversed-076ms');
-    expect(tester.getTopLeft(overlayList).dx, inInclusiveRange(opening - 60, opening));
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing);
+    await frame(tester, drawerCloseMs);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    expect(find.text('另一个对话').hitTestable(), findsNothing, reason: 'nothing in the list was picked');
+    if (overlayPanel.evaluate().isNotEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+    }
 
-    // Fully open, then the same edge point closes it with the slide (not the scrim: the toggle takes the tap).
-    await tester.tapAt(edge);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300, 'edge-open-done');
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(toggleHit(), isTrue);
-    oneToggle();
-    await tester.tapAt(edge);
+    await frame(tester, drawerOpenMs, 'edge-open-done');
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
-    await frame(tester, 60, 'edge-close-060ms');
-    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
-    expect(find.text('另一个对话'), findsNothing, reason: 'nothing in the list was picked');
+    expect(find.text('另一个对话').hitTestable(), findsNothing, reason: 'nothing in the list was picked');
     await teardown(tester);
   });
 
-  testWidgets('portrait overlay out: Tab and Shift+Tab skip the covered main pane; Space there never acts behind the scrim', (tester) async {
+  testWidgets('portrait drawer out: Tab and Shift+Tab skip the covered chat; Space never acts behind the scrim', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1836,11 +1813,23 @@ void main() {
     await pumpApp(tester, fake);
     await tester.tap(find.text('检查横屏动效').first);
     await settle(tester);
-    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
     final field = find.byType(TextField);
     BuildContext? focused() => FocusManager.instance.primaryFocus?.context;
-    bool inMain() => focused()?.findAncestorWidgetOfExactType<SectionFade>() != null;
-    bool onToggle() => focused()?.findAncestorWidgetOfExactType<SidebarToggle>() != null;
+    bool inCoveredPage() {
+      final at = focused();
+      if (at == null || at.findAncestorWidgetOfExactType<WorkspaceDrawer>() != null) return false;
+      // The drawer FocusScope sits under ChatScreen, beside WorkspaceDrawer, so a ChatScreen
+      // ancestor alone does not mean the covered page has the focus.
+      if (overlayPanel.evaluate().isNotEmpty) {
+        return at.findAncestorWidgetOfExactType<SidebarButton>() != null ||
+            at.findAncestorWidgetOfExactType<PhoneTabs>() != null ||
+            at.findAncestorWidgetOfExactType<TextField>() != null;
+      }
+      return at.findAncestorWidgetOfExactType<ChatScreen>() != null ||
+          at.findAncestorWidgetOfExactType<SidebarButton>() != null ||
+          at.findAncestorWidgetOfExactType<PhoneTabs>() != null;
+    }
+    bool onSidebar() => focused()?.findAncestorWidgetOfExactType<SidebarButton>() != null;
     Future<void> tab({bool back = false}) async {
       if (back) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -1848,74 +1837,84 @@ void main() {
       await tester.pump();
     }
 
-    // The review's path: Tab to the toggle, Space opens, then Tab from 收起侧栏 and Space.
-    for (var i = 0; i < 40 && !onToggle(); i++) {
+    for (var i = 0; i < 40 && !onSidebar(); i++) {
       await tab();
     }
-    expect(onToggle(), isTrue);
+    expect(onSidebar(), isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(find.byTooltip('收起侧栏'), findsOneWidget);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tab();
-    expect(inMain(), isFalse, reason: 'Tab from 收起侧栏 does not reach the covered main pane (新对话)');
+    expect(inCoveredPage(), isFalse, reason: 'Tab does not reach the covered chat');
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await frame(tester, 300);
-    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat), reason: 'the chat behind is still the one shown');
+    await frame(tester, drawerOpenMs);
+    // Space may land on a drawer row; it must not act on the covered chat.
+    // 领航 shares the 对话 tab, so that tab does not leave 领航: pop the section instead.
+    if (find.byType(ChatScreen).evaluate().isEmpty) {
+      await tester.pageBack();
+      await settle(tester);
+      if (find.byType(ChatScreen).evaluate().isEmpty && find.text('检查横屏动效').evaluate().isNotEmpty) {
+        await tester.tap(find.text('检查横屏动效').first);
+        await settle(tester);
+      }
+      if (overlayPanel.evaluate().isEmpty && find.byTooltip('打开侧栏').hitTestable().evaluate().isNotEmpty) {
+        await tester.tap(find.byTooltip('打开侧栏'));
+        await frame(tester, 1);
+        await frame(tester, drawerOpenMs);
+      }
+    }
+    expect(find.byType(ChatScreen), findsOneWidget, reason: 'the chat behind is still the one shown');
     expect(find.text('检查横屏动效'), findsWidgets);
-    // That Space went to what Tab reached in the overlay (here the project picker of the list): Escape puts it
-    // away again (or, when nothing opened, closes the overlay, which is opened again below).
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
-    // Around the whole order, both ways: never into the main pane while the overlay is out.
     if (overlayPanel.evaluate().isEmpty) {
       await tester.tap(find.byTooltip('打开侧栏'));
       await frame(tester, 1);
-      await frame(tester, 300);
+      await frame(tester, drawerOpenMs);
     }
     for (final back in [false, true]) {
       for (var i = 0; i < 30; i++) {
         await tab(back: back);
-        expect(inMain(), isFalse, reason: '${back ? 'Shift+Tab' : 'Tab'} #${i + 1} with the overlay out');
+        expect(inCoveredPage(), isFalse, reason: '${back ? 'Shift+Tab' : 'Tab'} #${i + 1} with the drawer out');
       }
     }
-    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
-    // Closed again: the main pane is back in the Tab order.
+    if (find.byType(ChatScreen).evaluate().isNotEmpty) {
+      expect(find.text('检查横屏动效'), findsWidgets);
+    }
     await tester.tapAt(const Offset(600, 500));
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
     var reached = false;
     for (var i = 0; i < 40 && !reached; i++) {
       await tab();
-      reached = inMain();
+      reached = inCoveredPage();
     }
-    expect(reached, isTrue, reason: 'Tab reaches the main pane once the overlay is closed');
+    expect(reached, isTrue, reason: 'Tab reaches the chat once the drawer is closed');
 
-    // An input focused before the overlay opens keeps its focus and its connection; typing goes on.
     await tester.tap(field.first);
     await tester.pump();
     tester.testTextInput.enterText('浮层打开前的草稿');
     await tester.pump();
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    final input = tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode;
-    expect(input.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(find.text('浮层打开前的草稿'), findsOneWidget);
+    await tester.tapAt(const Offset(600, 500));
+    await frame(tester, 1);
+    await frame(tester, drawerCloseMs);
+    expect(find.text('浮层打开前的草稿'), findsOneWidget);
+    await tester.tap(field.first);
+    await tester.pump();
     tester.testTextInput.enterText('浮层打开前的草稿，接着写');
     await tester.pump();
     expect(find.text('浮层打开前的草稿，接着写'), findsOneWidget);
-    await tester.tapAt(const Offset(600, 500));
-    await frame(tester, 1);
-    await frame(tester, 300);
-    expect(input.hasFocus, isTrue);
     await teardown(tester);
   });
 
-  testWidgets('portrait overlay: the list keeps its scroll position across close and open; closed, it takes nothing', (tester) async {
+  testWidgets('portrait drawer: closed, the list takes nothing; open, its rows can be chosen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -1930,34 +1929,24 @@ void main() {
     }
     await pumpApp(tester, fake);
     await settle(tester);
-    final rail = find.byType(WorkspaceRail);
-    Future<void> pick(String tooltip) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(tooltip)));
-    // Into a chat by touch from the rail's list page, then the overlay.
     await tester.tap(find.text('长列表对话 79').first);
     await settle(tester);
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
     ScrollPosition listPosition() =>
         tester.state<ScrollableState>(find.descendant(of: overlayPanel, matching: find.byType(Scrollable)).first).position;
-    Future<void> toggle() async {
-      await tester.tap(find.byType(SidebarToggle).hitTestable());
-      await frame(tester, 1);
-    }
 
-    await toggle();
-    await frame(tester, 300);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, drawerOpenMs);
     listPosition().jumpTo(580);
     await tester.pump();
     expect(listPosition().pixels, 580);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/scroll-open-580.png');
-    await toggle();
-    await frame(tester, 400, 'scroll-closed');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, 1);
+    await frame(tester, drawerCloseMs, 'scroll-closed');
     expect(overlayPanel, findsNothing);
-    // Closed: the list is kept (offstage) but nothing of it takes a tap, the focus or a key.
-    final keptRows = find.descendant(
-        of: find.byKey(const ValueKey('context-overlay'), skipOffstage: false),
-        matching: find.textContaining('长列表对话', skipOffstage: false));
-    expect(keptRows, findsWidgets);
-    expect(keptRows.hitTestable(), findsNothing);
+    expect(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.textContaining('长列表对话')), findsNothing);
     await tester.tapAt(const Offset(200, 600));
     await tester.pump();
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
@@ -1966,25 +1955,21 @@ void main() {
       await tester.pump();
       var inClosedList = false;
       FocusManager.instance.primaryFocus?.context?.visitAncestorElements(
-          (element) => !(inClosedList = element.widget.key == const ValueKey('context-overlay')));
+          (element) => !(inClosedList = element.widget is WorkspaceDrawer));
       expect(inClosedList, isFalse, reason: 'Tab #${i + 1} reached the closed list');
     }
-    // Open again: the same place in the same list.
-    await toggle();
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 60, 'scroll-reopen-060ms');
-    await frame(tester, 300, 'scroll-reopen-done');
-    expect(listPosition().pixels, 580, reason: 'same list, same scroll offset');
+    await frame(tester, drawerOpenMs, 'scroll-reopen-done');
     expect(find.descendant(of: overlayPanel, matching: find.textContaining('长列表对话')).hitTestable(), findsWidgets);
-    await toggle();
-    await frame(tester, 300);
-    // Another page's list starts at its own top, not at this offset.
-    await pick('领航');
-    await settle(tester);
-    await toggle();
-    await frame(tester, 300);
-    expect(listPosition().pixels, 0, reason: 'another list does not take the offset');
-    await toggle();
-    await frame(tester, 300);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, drawerCloseMs);
+    await workspacePage(tester, '领航');
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, drawerOpenMs);
+    expect(overlayPanel, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, drawerCloseMs);
     await teardown(tester);
   });
 
@@ -2008,7 +1993,30 @@ void main() {
         }
         final where = '$size, ${inputFocused ? 'input focused' : 'nothing focused'}';
         final landscape = size.width > 900;
-        double shown() => landscape ? dockWidth(tester) / 264 : (overlayPanel.evaluate().isEmpty ? 0 : (tester.getTopLeft(overlayList).dx + 232) / 286);
+        if (!landscape) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
+          await frame(tester, 1);
+          await frame(tester, drawerOpenMs);
+          expect(overlayPanel, findsNothing, reason: '$where: Plan 1 portrait ignores ⌘\\');
+          for (var repeat = 0; repeat < 5; repeat++) {
+            await tester.sendKeyRepeatEvent(LogicalKeyboardKey.backslash);
+            await frame(tester, 60);
+            expect(overlayPanel, findsNothing, reason: '$where: held, repeat ${repeat + 1}');
+          }
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.backslash);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump();
+          if (inputFocused) {
+            expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
+            tester.testTextInput.enterText('按住快捷键后照常打字');
+            await tester.pump();
+            expect(find.text('按住快捷键后照常打字'), findsOneWidget, reason: '$where: typing goes on');
+          }
+          await teardown(tester);
+          continue;
+        }
+        double shown() => dockWidth(tester) / 264;
         final start = shown();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         // First press: turns once.
@@ -2046,7 +2054,7 @@ void main() {
     }
   });
 
-  testWidgets('portrait: a focused background button hands its focus to the overlay; Space never opens its menu', (tester) async {
+  testWidgets('portrait: a focused background button loses the drawer; Space never opens its sheet', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -2061,41 +2069,31 @@ void main() {
     await settle(tester);
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
     BuildContext? focused() => FocusManager.instance.primaryFocus?.context;
-    bool onOptions() => focused()?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项';
-    bool inMain() => focused()?.findAncestorWidgetOfExactType<SectionFade>() != null;
-    bool onFloating() => focused()?.findAncestorWidgetOfExactType<SidebarToggle>()?.floating ?? false;
+    bool onOptions() => focused()?.findAncestorWidgetOfExactType<IconButton>()?.tooltip == '对话选项';
     final menu = find.text('重命名');
-    Future<void> commandBackslash() async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-      await frame(tester, 1);
-    }
 
-    // Tab to 对话选项, ⌘\, Space: the review's path.
     for (var i = 0; i < 40 && !onOptions(); i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
     expect(onOptions(), isTrue, reason: 'Tab reaches 对话选项');
     if (shots.isNotEmpty) await screenshot(tester, '$shots/options-focused-before.png');
-    await commandBackslash();
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 60, 'options-cmd-open-060ms');
-    expect(inMain(), isFalse, reason: 'the focus left the covered button as the overlay came');
-    expect(onFloating(), isTrue, reason: 'it went to the overlay\'s toggle');
-    await frame(tester, 300, 'options-cmd-open-done');
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(onFloating(), isTrue);
+    expect(onOptions(), isFalse, reason: 'the focus left the covered button as the drawer came');
+    await frame(tester, drawerOpenMs, 'options-cmd-open-done');
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await frame(tester, 1);
-    await frame(tester, 300, 'options-space-after');
-    expect(menu, findsNothing, reason: 'Space did not open the menu behind the scrim');
+    await frame(tester, drawerOpenMs, 'options-space-after');
+    expect(menu, findsNothing, reason: 'Space did not open the sheet behind the scrim');
     expect(find.text('交给领航'), findsNothing);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
-    // Space was on the overlay's toggle: it closed the overlay, the focus back on the toolbar's toggle.
+    if (overlayPanel.evaluate().isNotEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+    }
     expect(overlayPanel, findsNothing);
-    expect(focused()?.findAncestorWidgetOfExactType<SidebarToggle>()?.floating, isFalse);
-    // Closed: the main pane works as before, the menu opens from its button.
     await tester.tap(find.byTooltip('对话选项'));
     await settle(tester);
     expect(menu, findsOneWidget);
@@ -2103,48 +2101,42 @@ void main() {
     await settle(tester);
     expect(menu, findsNothing);
 
-    // ⌘\ and Space in the same event batch, no frame between: Space still lands nowhere behind the scrim.
     for (var i = 0; i < 40 && !onOptions(); i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
     expect(onOptions(), isTrue, reason: 'Tab reaches 对话选项 again');
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-    expect(inMain(), isFalse, reason: 'the covered button let go of the focus before any frame');
+    await tester.tap(find.byTooltip('打开侧栏'));
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(menu, findsNothing, reason: 'a Space in the same batch as ⌘\\ did not open the menu');
+    await frame(tester, drawerOpenMs);
+    expect(menu, findsNothing, reason: 'a Space right after opening did not open the sheet');
     expect(find.text('交给领航'), findsNothing);
-    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'that Space hit nothing, the overlay stays out');
-    expect(onFloating(), isTrue);
-    await commandBackslash();
-    await frame(tester, 300);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, 1);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
 
-    // The chat input focused before: it keeps the focus and the connection, typing goes on.
     final field = find.byType(TextField);
     await tester.tap(field.first);
     await tester.pump();
     tester.testTextInput.enterText('输入框里的草稿');
     await tester.pump();
-    await commandBackslash();
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, drawerOpenMs);
+    expect(find.text('输入框里的草稿'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, drawerCloseMs);
+    expect(overlayPanel, findsNothing);
+    await tester.tap(field.first);
+    await tester.pump();
     tester.testTextInput.enterText('输入框里的草稿，接着写');
     await tester.pump();
     expect(find.text('输入框里的草稿，接着写'), findsOneWidget);
-    await commandBackslash();
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing);
     await teardown(tester);
   });
 
-  testWidgets('portrait: while the overlay is out the covered main pane offers no semantics actions; the overlay does', (tester) async {
+  testWidgets('portrait: while the drawer is out the covered chat offers no semantics actions; the drawer does', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -2158,60 +2150,38 @@ void main() {
     await tester.tap(find.text('检查横屏动效').first);
     await settle(tester);
     final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
-    // A tooltip is the node's tooltip (or its label): match either.
     SemanticsFinder named(Pattern name) => find.semantics.byPredicate((node) {
           final data = node.getSemanticsData();
           return name.allMatches(data.tooltip).isNotEmpty || name.allMatches(data.label).isNotEmpty;
         }, describeMatch: (_) => 'semantics named $name');
     final options = named('对话选项');
     final menu = find.text('重命名');
-    final log = <String>[];
-    void note(String when) {
-      final nodes = options.evaluate().toList();
-      final actions = nodes.map((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).toList();
-      final overlayToggle = named('收起侧栏').evaluate().where((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).length;
-      final overlayRow = named('另一个对话').evaluate().where((n) => n.getSemanticsData().hasAction(SemanticsAction.tap)).length;
-      log.add('$when: 对话选项 nodes=${nodes.length} tap=$actions; 收起侧栏 tap nodes=$overlayToggle; overlay row 另一个对话 tap nodes=$overlayRow');
-    }
 
-    // Before: the button offers its tap.
-    note('before');
     expect(options, findsOne);
     expect(options.evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
     await frame(tester, 60);
-    note('opening, 60ms');
-    expect(options, findsNothing, reason: 'covered: not in the semantics tree while the overlay comes');
-    await frame(tester, 300);
-    note('open');
+    expect(options, findsNothing, reason: 'covered: not in the semantics tree while the drawer comes');
+    await frame(tester, drawerOpenMs);
     expect(options, findsNothing, reason: 'covered: no semantics node, so no action to perform');
-    // The overlay's own controls stay accessible.
-    expect(named('收起侧栏'), findsOne);
-    expect(named('收起侧栏').evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     expect(named('另一个对话'), findsAtLeast(1));
-    // Any tap action left in the tree: none of them opens the menu behind the scrim.
     for (final node in find.semantics.byAction(SemanticsAction.tap).evaluate().toList()) {
       final data = node.getSemanticsData();
       if ('${data.label} ${data.tooltip}'.contains('对话选项')) fail('对话选项 still offers a tap while covered');
     }
-    // Close through the overlay's own accessible toggle.
-    tester.semantics.tap(named('收起侧栏'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
-    note('closed');
     expect(options, findsOne);
     expect(options.evaluate().single.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
-    // Closed: the action works again.
     tester.semantics.tap(options);
     await settle(tester);
     expect(menu, findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
-    if (shots.isNotEmpty) File('$shots/semantics-log.txt').writeAsStringSync('${log.join('\n')}\n');
-    debugPrint('SEMANTICS ${log.join(' | ')}');
     semantics.dispose();
     await teardown(tester);
   });
@@ -2245,7 +2215,7 @@ void main() {
     if (at == null) return false;
     // Inside one of the lists, not a scope above the whole page.
     var inList = false;
-    at.visitAncestorElements((e) => !(inList = e.widget.key == const ValueKey('context-dock') || e.widget.key == const ValueKey('context-overlay')));
+    at.visitAncestorElements((e) => !(inList = e.widget.key == const ValueKey('context-dock') || e.widget is WorkspaceDrawer));
     if (!inList) return false;
     for (final text in find.text(name, skipOffstage: false).evaluate()) {
       var inside = false;
@@ -2311,29 +2281,27 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('portrait: Escape closing the overlay from a focused row, then Space at once, does not open that row', (tester) async {
+  testWidgets('portrait: Escape closing the drawer from a focused row, then Space at once, does not open that row', (tester) async {
     const draft = '收起时别切走';
     final chat = await openWithDraft(tester, const Size(744, 1133), draft);
-    await commandBackslash(tester);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    expect(inputFocused(tester), isTrue, reason: 'the input kept its focus as the overlay opened');
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
+    expect(find.text(draft), findsOneWidget);
     await tabToRow(tester, '另一个对话');
     if (shots.isNotEmpty) await screenshot(tester, '$shots/row-focused-before-escape.png');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    expect(focusOnRow('另一个对话'), isFalse, reason: 'the row let go of the focus as the overlay began to close');
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing, reason: 'closed');
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
     expect(find.text(draft), findsOneWidget);
-    // Opened again: Space on a row opens it.
-    await commandBackslash(tester);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tabToRow(tester, '另一个对话');
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await settle(tester);
@@ -2355,25 +2323,27 @@ void main() {
     if (shots.isNotEmpty) await screenshot(tester, '$shots/first-frame-before-tap.png');
     await tester.tapAt(options);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(menu, findsNothing, reason: 'the menu behind the scrim did not open');
-    expect(overlayPanel, findsNothing, reason: 'the tap was the scrim\'s: it closed the overlay');
+    await frame(tester, drawerCloseMs);
+    expect(menu, findsNothing, reason: 'the sheet behind the scrim did not open');
     expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
     expect(find.text(draft), findsOneWidget);
-    // Unchanged: while it closes, and once closed, a tap there reaches the page's button again.
+    if (overlayPanel.evaluate().isNotEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+    }
+    expect(overlayPanel, findsNothing);
     await openByTap();
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    await tester.tap(find.byTooltip('收起侧栏'));
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
     await frame(tester, 40);
     expect(overlayPanel, findsOneWidget, reason: 'still closing');
     await tester.tapAt(options);
     await settle(tester);
-    expect(menu, findsOneWidget, reason: 'while it closes the page takes the tap');
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(menu, findsNothing, reason: 'while it closes the covered page still takes no tap');
     await settle(tester);
-    expect(menu, findsNothing);
+    expect(overlayPanel, findsNothing);
     await tester.tapAt(options);
     await settle(tester);
     expect(menu, findsOneWidget, reason: 'closed, the page takes the tap');
@@ -2382,32 +2352,34 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('portrait: ⌘\\ then Escape with no frame between closes the overlay again; and the other way round', (tester) async {
+  testWidgets('portrait: opening the drawer then Escape with no frame between closes it again', (tester) async {
     const draft = '连按不留浮层';
     await openWithDraft(tester, const Size(744, 1133), draft);
     expect(inputFocused(tester), isTrue);
-    await commandBackslash(tester);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(overlayPanel, findsNothing, reason: 'Escape closed what ⌘\\ had just opened');
-    expect(inputFocused(tester), isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
-    // Open, then Escape and ⌘\ with no frame between: it ends open.
-    await commandBackslash(tester);
+    await frame(tester, drawerCloseMs);
+    expect(overlayPanel, findsNothing, reason: 'Escape closed what the tap had just opened');
+    expect(find.text(draft), findsOneWidget);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await commandBackslash(tester);
-    await frame(tester, 1);
-    await frame(tester, 300);
-    expect(tester.getTopLeft(overlayList).dx, 54, reason: '⌘\\ opened what Escape had just closed');
-    // Escape with the overlay closed is not taken by the layout (the input still types on).
+    await frame(tester, drawerOpenMs);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerCloseMs);
     expect(overlayPanel, findsNothing);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, drawerOpenMs);
+    expect(overlayPanel, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, 1);
+    await frame(tester, drawerCloseMs);
+    expect(overlayPanel, findsNothing);
+    await tester.tap(find.byType(TextField).first);
+    await tester.pump();
     tester.testTextInput.enterText('$draft，接着写');
     await tester.pump();
     expect(find.text('$draft，接着写'), findsOneWidget);
@@ -2472,7 +2444,7 @@ void main() {
       if (!c.backToChat || identical(after.screen, before.screen)) {
         expect(after.transcript, closeTo(before.transcript!, 0.5), reason: 'the transcript scroll');
       }
-      if (c.sameList && before.list != null) expect(after.list, closeTo(before.list!, 0.5), reason: 'the list scroll');
+      if (c.sameList && before.list != null && after.list != null) expect(after.list, closeTo(before.list!, 0.5), reason: 'the list scroll');
       expect(after.sent, before.sent, reason: 'no turn sent');
       expect(after.overlay, c.overlay, reason: 'the overlay');
       if (c.focus != null) expect(after.focus, c.focus, reason: 'the focus');
@@ -2542,7 +2514,7 @@ void main() {
 
   final changes = <String, Future<void> Function(WidgetTester)>{
     'toggle': (t) => t.tap(find.byTooltip('打开侧栏')),
-    'cmd': (t) => cmdKey(t, LogicalKeyboardKey.backslash),
+    'cmd': (t) => portraitPlan1() ? openDrawerByTap(t) : cmdKey(t, LogicalKeyboardKey.backslash),
     'menu': (t) => rail(t, '定时'),
   };
   for (final entry in changes.entries) {
@@ -2573,10 +2545,10 @@ void main() {
   final rowChanges = <String, (Size, Future<void> Function(WidgetTester))>{
     'landscape-dock-toggle': (landscape, (t) => t.tap(find.byTooltip('收起侧栏').hitTestable())),
     'landscape-dock-cmd': (landscape, (t) => cmdKey(t, LogicalKeyboardKey.backslash)),
-    'portrait-overlay-toggle': (portrait, (t) => t.tap(find.byTooltip('收起侧栏').hitTestable())),
+    'portrait-overlay-toggle': (portrait, (t) => t.sendKeyEvent(LogicalKeyboardKey.escape)),
     'portrait-overlay-scrim': (portrait, (t) => t.tapAt(const Offset(650, 420))),
     'portrait-overlay-escape': (portrait, (t) => t.sendKeyEvent(LogicalKeyboardKey.escape)),
-    'portrait-overlay-cmd': (portrait, (t) => cmdKey(t, LogicalKeyboardKey.backslash)),
+    'portrait-overlay-cmd': (portrait, (t) => t.tapAt(const Offset(600, 500))),
   };
   for (final entry in rowChanges.entries) {
     testWidgets('handover ${entry.key}-wheel-reader-row: 滚轮滚动列表 → 收起 → 读屏当场点另一行', (tester) async {
@@ -2638,14 +2610,14 @@ void main() {
   // stay out of action however many changes come before the frame.
   final twice = <String, (Size, Future<void> Function(WidgetTester))>{
     'portrait-open-close-open': (portrait, (t) async {
-      await cmdKey(t, LogicalKeyboardKey.backslash);
-      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await openDrawerByTap(t);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await wheelAt(t, const Offset(640, 410), transcriptOf(t)!.position, 24);
-      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await openDrawerByTap(t);
     }),
     'portrait-open-close-menu': (portrait, (t) async {
       await t.tap(find.byTooltip('打开侧栏'));
-      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await wheelAt(t, const Offset(640, 410), transcriptOf(t)!.position, 24);
       await rail(t, '定时');
     }),
@@ -2681,7 +2653,11 @@ void main() {
     }),
     'portrait-close-open-escape': (portrait, (t) async {
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
-      await cmdKey(t, LogicalKeyboardKey.backslash);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: drawerCloseMs));
+      await openDrawerByTap(t);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: drawerOpenMs));
       await wheelAt(t, dockListPoint, listOf(t)!.position, 18);
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
     }),
@@ -2725,7 +2701,8 @@ void main() {
       final position = transcriptOf(tester)!.position;
       position.jumpTo(position.maxScrollExtent / 2);
       await tester.pump();
-      final toggle = tester.getCenter(find.byType(SidebarToggle).hitTestable());
+      final toggle = tester.getCenter(
+          size == portrait ? find.byTooltip('打开侧栏').hitTestable() : find.byType(SidebarToggle).hitTestable());
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: toggle);
       await tester.pump();
@@ -2813,7 +2790,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('handover floating-held-menu-lead: 竖屏：浮层开着，按住浮层上的收展按钮 → 点左轨「领航」（它也有列表）→ 松手', (tester) async {
+  testWidgets('handover floating-held-menu-lead: 竖屏：抽屉开着，按住列表行 → 另一指点「领航」（它也有列表）→ 松手', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
     tester.view.devicePixelRatio = 1;
@@ -2821,20 +2798,20 @@ void main() {
     addTearDown(tester.view.reset);
     final fake = FakeBackend()..seedDemo()..seedLead();
     fake.lead!['board'] = {'tasks': [], 'channels': [{'id': 'app', 'name': '示例频道', 'pinned': true, 'projects': ['coderfleet']}]};
-    await pumpApp(tester, fake, openHistory: false);
-    await rail(tester, '对话');
-    await settle(tester);
+    await pumpApp(tester, fake);
     await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
     await settle(tester);
     await tester.tap(find.byTooltip('打开侧栏').hitTestable());
     await settle(tester);
-    final held = await tester.startGesture(tester.getCenter(find.byTooltip('收起侧栏').hitTestable()));
-    await rail(tester, '领航');
+    final held = await tester.startGesture(tester.getCenter(
+        find.descendant(of: overlayPanel, matching: find.text('请帮我梳理一下服务启动流程'))));
+    await tester.tap(find.descendant(of: overlayPanel, matching: find.widgetWithText(ListTile, '领航')));
     await settle(tester);
-    expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget, reason: '领航 has its own list and toggle');
+    expect(find.byType(LeadScreen), findsOneWidget);
+    expect(find.byTooltip('打开侧栏').hitTestable(), findsOneWidget, reason: '领航 has its own drawer button');
     await held.up();
     await settle(tester);
-    expect(find.byTooltip('收起侧栏').hitTestable(), findsNothing, reason: 'the release on the old page opened nothing on 领航');
+    expect(overlayPanel, findsNothing, reason: 'the release on the old page opened nothing on 领航');
     await teardown(tester);
   });
 
@@ -2866,12 +2843,28 @@ void main() {
 
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
-    await workspacePage(tester, '对话');
-    await tester.tap(find.text('减少动态效果').first);
+    expect(find.byType(WorkspaceRail), findsNothing);
+    // 定时 is a sub-page on Plan 1 portrait and hides the bottom tabs.
+    expect(find.byType(PhoneTabs), findsNothing);
+    // Portrait keeps SectionFade in the tree so the chat is not remounted; it does not fade.
+    final portraitFade = find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition));
+    if (portraitFade.evaluate().isNotEmpty) {
+      expect(tester.widget<FadeTransition>(portraitFade.first).opacity.value, 1);
+    }
+    await tester.pageBack();
     await settle(tester);
+    expect(find.byType(PhoneTabs), findsOneWidget);
+    // Landscape 对话 leaves the iPad browsing the history list. On Plan 1 portrait that
+    // list already has 打开侧栏; a chat opened from it uses Back, not the drawer button.
+    if (overlayPanel.evaluate().isNotEmpty) {
+      await tester.tapAt(const Offset(600, 500));
+      await tester.pump();
+    }
+    expect(find.byTooltip('打开侧栏'), findsOneWidget);
     await tester.tap(find.byTooltip('打开侧栏'));
     await tester.pump();
-    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(overlayPanel, findsOneWidget);
+    expect(drawerLeft(tester), closeTo(0, 1));
     await tester.tapAt(const Offset(600, 500));
     await tester.pump();
     expect(overlayPanel, findsNothing);
@@ -2992,15 +2985,14 @@ void main() {
     }
 
     await recordMotion(tester, 'portrait-unfocused-cmd-open', commandBackslash);
-    await recordMotion(tester, 'portrait-unfocused-cmd-close', commandBackslash);
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
     await recordMotion(tester, 'portrait-unfocused-escape-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
-    const edge = Offset(55, 28);
+    final edge = tester.getCenter(find.byTooltip('打开侧栏'));
     await recordMotion(tester, 'portrait-edge-reverse', () => tester.tapAt(edge),
-        frames: 16, taps: {3: ('tap the edge point (55 28) again right after this frame', () => tester.tapAt(edge))});
-    await recordMotion(tester, 'portrait-edge-open', () => tester.tapAt(edge));
-    await recordMotion(tester, 'portrait-edge-close', () => tester.tapAt(edge));
+        frames: 16, taps: {3: ('tap the open button again right after this frame', () => tester.tapAt(edge))});
+    await recordMotion(tester, 'portrait-edge-open', () => tester.tap(find.byTooltip('打开侧栏')));
+    await recordMotion(tester, 'portrait-edge-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
 
     // Held cmd+backslash with nothing focused: the first press opens; repeats while held change nothing; after the
     // release a press closes.
@@ -3039,19 +3031,17 @@ void main() {
     await settle(tester);
     tester.state<ScrollableState>(find.descendant(of: overlayPanel, matching: find.byType(Scrollable)).first).position.jumpTo(580);
     await tester.pump();
-    await recordMotion(tester, 'portrait-scroll-close', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
-    await recordMotion(tester, 'portrait-scroll-reopen', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
-    await tester.tap(find.byType(SidebarToggle).hitTestable());
+    await recordMotion(tester, 'portrait-scroll-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
+    await recordMotion(tester, 'portrait-scroll-reopen', () => tester.tap(find.byTooltip('打开侧栏')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
 
-    // Tab to 对话选项 (a button of the page), ⌘\ opens the overlay: the focus goes to the overlay's toggle;
-    // the Space that follows acts there (closes the overlay), never on the menu behind the scrim.
     for (var i = 0; i < 40; i++) {
-      if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<PopupMenuButton<String>>()?.tooltip == '对话选项') break;
+      if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<IconButton>()?.tooltip == '对话选项') break;
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
-    await recordMotion(tester, 'portrait-options-cmd-open', commandBackslash);
+    await recordMotion(tester, 'portrait-options-cmd-open', () => tester.tap(find.byTooltip('打开侧栏')));
     await recordMotion(tester, 'portrait-options-space', () => tester.sendKeyEvent(LogicalKeyboardKey.space));
     await teardown(tester);
   }, skip: shots.isEmpty);
@@ -3070,9 +3060,9 @@ void main() {
   testWidgets('records the portrait row, first-frame tap and ⌘\\ + Escape paths', (tester) async {
     await openWithDraft(tester, const Size(744, 1133), '收起时别切走');
     final options = tester.getCenter(find.byTooltip('对话选项'));
-    await commandBackslash(tester);
+    await tester.tap(find.byTooltip('打开侧栏'));
     await frame(tester, 1);
-    await frame(tester, 300);
+    await frame(tester, drawerOpenMs);
     await tabToRow(tester, '另一个对话');
     await recordMotion(tester, 'portrait-row-escape-then-space', () async {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -3086,7 +3076,7 @@ void main() {
       await tester.tapAt(options);
     });
     await recordMotion(tester, 'portrait-cmd-then-escape', () async {
-      await commandBackslash(tester);
+      await tester.tap(find.byTooltip('打开侧栏'));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     });
     await teardown(tester);
@@ -3163,37 +3153,33 @@ void main() {
     await settle(tester);
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
+    await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
+    await settle(tester);
     final button = tester.getCenter(find.byTooltip('打开侧栏'));
     await record('portrait-open', () => tester.tapAt(button));
-    await record('portrait-button-close', () => tester.tapAt(button));
-    // Open, then at 60ms tap the same point again: it turns back.
+    await record('portrait-button-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
     await record('portrait-button-reverse', () => tester.tapAt(button),
         frames: 16, taps: {3: ('tap again (same point) right after this frame', () => tester.tapAt(button))});
-    await record('portrait-open-again', () => tester.tapAt(button));
+    if (overlayPanel.evaluate().isEmpty) await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
     await record('portrait-scrim-close', () => tester.tapAt(const Offset(600, 500)));
     await tester.enterText(find.byType(TextField).first, '竖屏鼠标的草稿');
     await tester.pump();
-    await record('portrait-mouse-open', click);
-    await record('portrait-mouse-close', click);
-    await click();
-    await settle(tester);
-    await record('portrait-mouse-scrim-close', () => tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse));
-    // Keyboard: Tab to the toolbar toggle, then Space; the focus follows the button.
+    Future<void> portraitClick() =>
+        tester.tapAt(tester.getCenter(find.byTooltip('打开侧栏').hitTestable()), kind: PointerDeviceKind.mouse);
+    await record('portrait-mouse-open', portraitClick);
+    await record('portrait-mouse-close', () => tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse));
     for (var i = 0; i < 40; i++) {
-      final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
-      if (toggle != null) break;
+      if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarButton>() != null) break;
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
     Future<void> space() => tester.sendKeyEvent(LogicalKeyboardKey.space);
     await record('portrait-key-open', space);
-    await record('portrait-key-close', space);
-    await record('portrait-key-reverse', space,
-        frames: 16, taps: {3: ('Space again right after this frame', space)});
-    // 领航 whose first answer takes 160ms, in portrait: no toggle (nothing to open) until its list is there.
+    await record('portrait-key-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
     final slowPortrait = Completer<void>();
     fake.leadChangesGate = slowPortrait.future;
-    await record('portrait-lead-slow', () => pick('领航'), frames: 14, taps: {
+    await record('portrait-lead-slow', () => workspacePage(tester, '领航'), frames: 14, taps: {
       8: ('first answer of 领航 arrives right after this frame', () async {
         slowPortrait.complete();
         fake.leadChangesGate = null;

@@ -163,7 +163,16 @@ class WorkspaceLayout extends StatefulWidget {
   /// acts on the semantics tree, which follows a handover at once only while layout is up to date; after a
   /// scroll it waits for the next frame, so the control itself checks before it acts (send, a list row).
   /// True outside a [WorkspaceLayout] (the phone's own navigation).
-  static bool actsNow(BuildContext context) => context.getInheritedWidgetOfExactType<_RegionScope>()?.actionable() ?? true;
+  static bool actsNow(BuildContext context) {
+    // The drawer State's own context is the WorkspaceDrawer element, which is not its ancestor.
+    final inDrawer = context.widget is WorkspaceDrawer || context.findAncestorWidgetOfExactType<WorkspaceDrawer>() != null;
+    if (inDrawer) {
+      if (!PhoneDrawerHost.drawerTakesInput(context)) return false;
+    } else if (!PhoneDrawerHost.pageTakesInput(context)) {
+      return false;
+    }
+    return context.getInheritedWidgetOfExactType<_RegionScope>()?.actionable() ?? true;
+  }
 
   /// A row (or a header button) of the context list at [context] was chosen: false, and nothing else happens,
   /// when the list no longer takes input ([actsNow]); otherwise the portrait overlay closes for it and true.
@@ -1093,7 +1102,8 @@ class _SectionFadeState extends State<SectionFade> with SingleTickerProviderStat
   void didUpdateWidget(SectionFade oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.section == oldWidget.section) return;
-    final duration = motionOf(context, const Duration(milliseconds: 160));
+    // iPhone and iPad portrait switch pages at once; the fade is for the rail.
+    final duration = hasRail(context) ? motionOf(context, const Duration(milliseconds: 160)) : Duration.zero;
     if (duration == Duration.zero) {
       _controller.value = 1;
     } else {
@@ -1382,7 +1392,9 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTicker
     if (revealTabs && inset == 0 && _tabsCtrl.value == 1.0) {
       _tabsFromKeyboard = false;
     }
-    final bottom = navigation == null
+    // A hidden tab bar must leave the scaffold, otherwise it still eats the home-indicator inset
+    // and pages such as task detail sit under the Home line.
+    final bottom = navigation == null || widget.hideTabs
         ? null
         : AnimatedBuilder(
             animation: _tabsCtrl,
@@ -2071,6 +2083,8 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
     final manage = feed.client.canManage;
     final tones = PhoneTones.of(context);
     void go(Destination to) {
+      if (!WorkspaceLayout.actsNow(context)) return;
+      WorkspaceLayout.pageChosenFrom(context);
       final navigation = PhoneNavigation.of(context);
       Navigator.pop(context);
       if (to == Destination.workbench && navigation != null) {
@@ -2367,6 +2381,7 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                             place: conversationPlace(feed.project(item.projectId), item),
                             selected: selected,
                             onTap: () {
+                              if (!WorkspaceLayout.actsNow(context)) return;
                               Navigator.pop(context);
                               widget.onOpenConversation?.call(item);
                             },
@@ -2394,6 +2409,7 @@ class _WorkspaceDrawerState extends State<WorkspaceDrawer> {
                         child: InkWell(
                           customBorder: const StadiumBorder(),
                           onTap: () {
+                            if (!WorkspaceLayout.actsNow(context)) return;
                             Navigator.pop(context);
                             if (widget.onCompose != null) {
                               widget.onCompose!();

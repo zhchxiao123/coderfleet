@@ -62,6 +62,7 @@ class LiquidGlassTrack extends StatefulWidget {
     this.swellScaleY = 0.14,
     this.restingShadow,
     this.covered = false,
+    this.reselect = false,
     this.itemKeys,
     this.itemLabels,
   });
@@ -75,6 +76,9 @@ class LiquidGlassTrack extends StatefulWidget {
   final double swellScaleY;
   final List<BoxShadow>? restingShadow;
   final bool covered;
+
+  /// A tap on the current slot still reports [onSelected]. 领航 sits on 对话, so that tap leaves it.
+  final bool reselect;
   final List<Key?>? itemKeys;
   final List<String?>? itemLabels;
 
@@ -225,6 +229,8 @@ class _LiquidGlassTrackState extends State<LiquidGlassTrack> with SingleTickerPr
     if (target != widget.selectedIndex) {
       HapticFeedback.selectionClick();
       widget.onSelected(target);
+    } else if (widget.reselect) {
+      widget.onSelected(target);
     }
     _wake();
     setState(() {});
@@ -251,6 +257,8 @@ class _LiquidGlassTrackState extends State<LiquidGlassTrack> with SingleTickerPr
     _hoveredIndex = null;
     if (index != widget.selectedIndex) {
       HapticFeedback.selectionClick();
+      widget.onSelected(index);
+    } else if (widget.reselect) {
       widget.onSelected(index);
     }
     _wake();

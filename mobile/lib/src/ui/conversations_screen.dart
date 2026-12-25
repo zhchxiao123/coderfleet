@@ -826,6 +826,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _phoneTab(Destination page) {
     final current = feed;
     if (current == null || page == _railState.value.active) return;
+    WorkspaceLayout.pageChosenFrom(context);
     FocusScope.of(context).unfocus();
     _cancelRestore();
     final section = _section;
@@ -1597,12 +1598,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final content = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
       valueListenable: _railState,
       child: mainStack,
-      builder: (_, st, child) =>
+      builder: (context, st, child) =>
           PhoneNavigation(
             active: st.active,
             select: _phoneTab,
             pending: st.board?.tasks.any((task) => task.needsDecision || task.status == 'wait') ?? false,
             leadVisible: section is LeadScreen,
+            // Page fade is for the rail; iPhone and iPad portrait keep an immediate switch.
             child: SectionFade(section: _pageOf(st.active), child: child!),
           ),
     );

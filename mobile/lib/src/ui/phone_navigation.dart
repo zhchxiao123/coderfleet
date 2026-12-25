@@ -72,6 +72,7 @@ class PhoneTabs extends StatelessWidget {
             height: 44,
             swellScaleY: 0.16,
             covered: covered,
+            reselect: navigation.leadVisible,
             restingColor: tones.dark
                 ? Colors.white.withValues(alpha: .14)
                 : const Color(0xFF161821).withValues(alpha: .075),

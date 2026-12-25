@@ -105,6 +105,14 @@ Future<void> workspacePage(WidgetTester tester, String name) async {
       await settle(tester);
       return;
     }
+    final workbench = find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('工作台'));
+    if (workbench.evaluate().isEmpty) {
+      final list = find.descendant(of: find.byType(WorkspaceDrawer), matching: find.byType(Scrollable));
+      if (list.evaluate().isNotEmpty) {
+        tester.state<ScrollableState>(list.first).position.jumpTo(0);
+        await settle(tester);
+      }
+    }
     await tester.tap(find.descendant(of: find.byType(WorkspaceDrawer), matching: find.text('工作台')).first);
     await settle(tester);
     final tool = find.text(name);

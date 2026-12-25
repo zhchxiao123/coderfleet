@@ -618,7 +618,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (widget.onCompose != null && !dockSidebar(context))
         IconButton(tooltip: '新对话', icon: Icon(ios || rail ? CupertinoIcons.square_pencil : Icons.edit_square), onPressed: widget.onCompose),
       if (!rail)
-        IconButton(tooltip: '对话选项', onPressed: () => _phoneOptions(task != null || widget.conversation?.taskTitle.isNotEmpty == true),
+        IconButton(tooltip: '对话选项', onPressed: () {
+          if (!WorkspaceLayout.actsNow(context)) return;
+          _phoneOptions(task != null || widget.conversation?.taskTitle.isNotEmpty == true);
+        },
           icon: Icon(ios ? CupertinoIcons.ellipsis : Icons.more_vert))
       else if (conversationId != null || (ios && (models.isNotEmpty || !manualOnly || accountType != 'droid')))
         PopupMenuButton<String>(tooltip: '对话选项',

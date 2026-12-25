@@ -41,6 +41,8 @@ void main() {
       await tester.drag(find.byType(ListView).last, const Offset(0, 900));
       await settle(tester, 2);
       await screenshot(tester, '$out/$name-4-chat-markdown.png');
+      await tester.tap(find.text('查阅 1 个文件 · 1 次搜索 · 1 个子任务'));
+      await settle(tester, 2);
       await tester.tap(find.text('listen'));
       await settle(tester, 4);
       await screenshot(tester, '$out/$name-5-tool.png');
