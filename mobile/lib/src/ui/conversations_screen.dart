@@ -1000,11 +1000,41 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   Future<void> _editBackend(Profile profile) async {
-    if (profile.ssh != null) {
-      if (await confirmAction(context, profile.name, '${profile.destination}\n从手机移除 SSH 连接与凭据？服务器和项目会保留。', action:'从手机上移除')) {
-        if (mounted && profile.id == widget.state.current?.id) _returnToChat();
-        await widget.state.remove(profile);
+    final nameInput = TextEditingController(text: profile.name);
+    String? takenName() {
+      final name = nameInput.text.trim();
+      if (name.isEmpty) {
+        showMessage(context, '请填写机器名称');
+        return null;
       }
+      return name.length > 100 ? name.substring(0, 100) : name;
+    }
+    if (profile.ssh != null) {
+      final saved = await showAdaptiveSheet<String>(context: context, isScrollControlled: true, useSafeArea: true, builder: (sheet) {
+        final palette = sheet.palette;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + (hasRail(sheet) ? 0 : MediaQuery.viewInsetsOf(sheet).bottom)),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('修改名称', style: Theme.of(sheet).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text('只改这台手机上显示的名称，不会改那台机器自己的主机名。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+              const SizedBox(height: 8),
+              TextField(controller: nameInput, maxLength: 100, decoration: const InputDecoration(labelText: '机器名称')),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: () { final name = takenName(); if (name != null) Navigator.pop(sheet, name); }, child: const Text('保存')),
+              TextButton(onPressed: () async {
+                final ok = await confirmAction(sheet, profile.name, '${profile.destination}\n从手机移除 SSH 连接与凭据？服务器和项目会保留。', action: '从手机上移除', danger: true);
+                if (!ok || !sheet.mounted) return;
+                Navigator.pop(sheet);
+                if (mounted && profile.id == widget.state.current?.id) _returnToChat();
+                await widget.state.remove(profile);
+              }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
+            ]),
+          ),
+        );
+      });
+      if (saved != null && mounted) await widget.state.update(profile.copyWith(name: saved));
       return;
     }
     final addresses = [...profile.addresses];
@@ -1025,15 +1055,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         return false;
       }
     }
-    final saved = await showAdaptiveSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
+    final saved = await showAdaptiveSheet<String>(context: context, isScrollControlled: true, useSafeArea: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
       final palette = sheet.palette;
       return SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + (hasRail(sheet) ? 0 : MediaQuery.viewInsetsOf(sheet).bottom)),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(profile.name, style: Theme.of(sheet).textTheme.titleMedium),
+            TextField(controller: nameInput, maxLength: 100, decoration: const InputDecoration(labelText: '机器名称')),
             const SizedBox(height: 4),
-            Text('先试最上面的，不通就自动换下一个；用着的时候网络变了也会自动换。按住拖动可以调整顺序。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+            Text('只改这台手机上显示的名称。下面是连接地址：先试最上面的，不通就自动换下一个；用着的时候网络变了也会自动换。按住拖动可以调整顺序。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
             const SizedBox(height: 8),
             ReorderableListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), buildDefaultDragHandles: true, onReorderItem: (from, to) => setSheet(() {
               addresses.insert(to, addresses.removeAt(from));
@@ -1052,11 +1082,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             ]),
             const SizedBox(height: 16),
             // Typed but not yet added: saving takes it too, so a filled field is never dropped (as on the desktop).
-            FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
+            FilledButton(onPressed: () {
+              final name = takenName();
+              if (name != null && take()) { Navigator.pop(sheet, name); } else { setSheet(() {}); }
+            }, child: const Text('保存')),
             TextButton(onPressed: () async {
               final ok = await confirmAction(sheet, '移除后端', '从手机移除 ${profile.name}？服务器和项目会保留。', action: '移除', danger: true);
               if (!ok || !sheet.mounted) return;
-              Navigator.pop(sheet, false);
+              Navigator.pop(sheet);
               if (mounted && profile.id == widget.state.current?.id) _returnToChat();
               await widget.state.remove(profile);
             }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
@@ -1064,9 +1097,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         ),
       );
     }));
-    if (saved == true && mounted) {
-      if (profile.id == widget.state.current?.id) _returnToChat();
-      await widget.state.update(profile.copyWith(addresses: addresses));
+    if (saved != null && mounted) {
+      final addressesChanged = addresses.length != profile.addresses.length || addresses.indexed.any((item) => item.$2 != profile.addresses[item.$1]);
+      if (addressesChanged && profile.id == widget.state.current?.id) _returnToChat();
+      await widget.state.update(profile.copyWith(name: saved, addresses: addresses));
     }
   }
 

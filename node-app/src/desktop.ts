@@ -65,6 +65,13 @@ function backendUrl(value: string): string {
   return url.href.replace(/\/+$/, '');
 }
 
+/** Display name of a saved connection: trimmed, at most 100 characters. Not the machine's hostname. */
+function backendName(value: unknown): string {
+  const name = text(value).trim().slice(0, 100);
+  if (!name) throw new Error('请填写机器名称');
+  return name;
+}
+
 function publicProfiles(): Record<string, unknown>[] {
   return profiles.map(({ id, name, kind, url, ssh, version, urls }) => ({ id, name, kind, url: linked.current(id) ?? url, host: ssh?.host, version, linked: Boolean(urls), ...(urls ? { urls } : {}) }));
 }
@@ -304,7 +311,8 @@ async function addLink(value: string): Promise<string> {
     if (!response.ok || !token) throw new Error(text(result.error) || '那台电脑没有接受这个链接（HTTP ' + response.status + '）');
     const existing = profiles.find(profile => profile.urls?.some(item => link.urls.includes(item)));
     const id = existing?.id ?? randomUUID();
-    profiles = [...profiles.filter(profile => profile.id !== id), { id, kind: 'remote', name: link.name, url, urls: linkedUrls([...link.urls, ...(existing?.urls ?? [])]), encryptedToken: encryptToken(token) }];
+    // A name this App already saved (including one the user changed) stays; the link's name is only for a new connection.
+    profiles = [...profiles.filter(profile => profile.id !== id), { id, kind: 'remote', name: existing?.name || link.name, url, urls: linkedUrls([...link.urls, ...(existing?.urls ?? [])]), encryptedToken: encryptToken(token) }];
     linked.use(id, url);
     persist();
     return id;
@@ -442,6 +450,15 @@ function register(): void {
     // The order just saved decides at the next connect, not the address that answered last.
     linked.forget(profile.id);
     profiles = profiles.map(item => item.id === profile.id ? { ...item, urls, url: urls[0]! } : item);
+    persist();
+    return publicProfiles();
+  });
+  // The name this App shows for a saved connection. Addresses, tokens and the live connection stay as they are.
+  ipcMain.handle('backends:rename', (event, id: unknown, value: unknown) => {
+    guard(event);
+    const profile = findProfile(id);
+    const name = backendName(value);
+    profiles = profiles.map(item => item.id === profile.id ? { ...item, name } : item);
     persist();
     return publicProfiles();
   });

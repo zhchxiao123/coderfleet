@@ -547,6 +547,7 @@
             }) } }, CF.icon('restart', 13), '重启') : null,
             (() => {
               const more = h('button.btn.ghost.icon.small', { title: '更多', 'aria-label': profile.name + ' 更多操作', on: { click: () => CF.menu(more, [
+                CF.transport.rename ? { label: '修改名称…', icon: 'edit', run: async () => { if (await CF.editBackendName(profile)) await CF.app.refreshProfiles(); } } : null,
                 profile.kind === 'ssh' ? { label: '重启 / 重新安装后端', icon: 'restart', run: () => reinstall(profile, more) } : null,
                 profile.linked && CF.transport.setUrls ? { label: '连接地址…', icon: 'link', run: async () => { if (await CF.editBackendUrls(profile)) await CF.app.loadProfiles(backendId); } } : null,
                 { label: '移除连接', icon: 'trash', danger: true, run: async () => {

@@ -124,6 +124,12 @@
       if (!chosen) { CF.state.backendId = ''; return showWelcome(); }
       await connect(chosen.id);
     },
+    /** Reloads the saved connections and redraws, without reconnecting: a display name changed. */
+    async refreshProfiles() {
+      CF.state.profiles = await CF.transport.list();
+      renderSidebar();
+      renderMain();
+    },
   };
 
   function connectionLost(error) {

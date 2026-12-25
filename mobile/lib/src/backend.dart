@@ -208,7 +208,7 @@ class BackendClient {
     return _call(method, path, body: body, timeout: const Duration(seconds: 90));
   }
 
-  final Profile profile;
+  Profile profile;
   final http.Client _http;
   final Duration probeTimeout;
   String? _base;
