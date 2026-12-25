@@ -1298,11 +1298,12 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTicker
   // Only editors on this page count, not text selection or an overlaid route.
   FocusNode? _editor;
   bool _keyboard = false;
+  bool _tabsFromKeyboard = false;
   late final _tabsCtrl = AnimationController(
     vsync: this,
     value: 1.0,
-    duration: const Duration(milliseconds: 260),
-    reverseDuration: const Duration(milliseconds: 190),
+    duration: const Duration(milliseconds: 200),
+    reverseDuration: const Duration(milliseconds: 180),
   );
   bool _tabsTarget = true;
 
@@ -1319,16 +1320,16 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTicker
     super.dispose();
   }
 
-  void _syncTabs(bool show, {required bool still}) {
+  void _syncTabs(bool reveal, {required bool still}) {
     if (still) {
-      _tabsTarget = show;
-      final target = show ? 1.0 : 0.0;
+      _tabsTarget = reveal;
+      final target = reveal ? 1.0 : 0.0;
       if (_tabsCtrl.value != target) _tabsCtrl.value = target;
       return;
     }
-    if (show == _tabsTarget) return;
-    _tabsTarget = show;
-    if (show) {
+    if (reveal == _tabsTarget) return;
+    _tabsTarget = reveal;
+    if (reveal) {
       unawaited(_tabsCtrl.forward());
     } else {
       unawaited(_tabsCtrl.reverse());
@@ -1367,38 +1368,57 @@ class _WorkspaceScaffoldState extends State<WorkspaceScaffold> with SingleTicker
     final navigation = hasRail(context) ? null : PhoneNavigation.of(context);
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final still = MediaQuery.disableAnimationsOf(context);
-    // Codex-style smooth handoff: hide immediately on editor focus; start gliding
-    // back in as the keyboard descends past the lower 120pt so the composer lands
-    // directly on the rising tab bar with no double-bounce.
-    final showTabs = navigation != null && !widget.hideTabs && _editor == null && inset < 120;
-    _syncTabs(showTabs, still: still);
+    if (inset > 0) _tabsFromKeyboard = true;
+    // Zero-bounce handoff with the soft keyboard:
+    // - On focus: fade tabs out immediately while holding full layout height for
+    //   the first ~100ms so the composer never dips down before the keyboard rises.
+    // - On unfocus while soft keyboard descends: immediately reserve full tab
+    //   height under the keyboard (max(inset, tabHeight) == inset) so the composer
+    //   stops cleanly on top of the tabs with zero overshoot or bounce-back, then
+    //   fade the tabs in place once the keyboard clears the lower 120pt.
+    final wantTabs = navigation != null && !widget.hideTabs && _editor == null;
+    final revealTabs = wantTabs && inset < 120;
+    _syncTabs(revealTabs, still: still);
+    if (revealTabs && inset == 0 && _tabsCtrl.value == 1.0) {
+      _tabsFromKeyboard = false;
+    }
     final bottom = navigation == null
         ? null
         : AnimatedBuilder(
             animation: _tabsCtrl,
             builder: (_, _) {
               final raw = _tabsCtrl.value;
-              if (raw == 0 && !showTabs) return const SizedBox.shrink();
-              final curve = _tabsTarget
-                  ? const Cubic(0.22, 1.0, 0.36, 1.0)
-                  : Curves.easeOutCubic;
-              final t = still ? (showTabs ? 1.0 : 0.0) : curve.transform(raw);
-              final fade = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+              if (!wantTabs && raw == 0) return const SizedBox.shrink();
+              final double fade;
+              final double heightFactor;
+              if (still) {
+                fade = revealTabs ? 1.0 : 0.0;
+                heightFactor = wantTabs ? 1.0 : 0.0;
+              } else if (wantTabs) {
+                final t = Curves.easeOutCubic.transform(raw);
+                fade = t;
+                // Reserve full height during soft-keyboard dismiss so the composer
+                // never overshoots below the tabs and bounces back up.
+                heightFactor = _tabsFromKeyboard ? 1.0 : t;
+              } else {
+                // Hiding: fade out first (1.0 -> 0.45) while keeping full height so
+                // a rising soft keyboard lifts the composer monotonically; only
+                // collapse height in the tail (0.45 -> 0.0) for hardware keyboards.
+                fade = Curves.easeOut.transform(((raw - 0.45) / 0.55).clamp(0.0, 1.0));
+                heightFactor = Curves.easeOutCubic.transform((raw / 0.45).clamp(0.0, 1.0));
+              }
               return IgnorePointer(
-                ignoring: !showTabs,
+                ignoring: !revealTabs,
                 child: ClipRect(
-                  clipBehavior: t < 1.0 ? Clip.hardEdge : Clip.none,
+                  clipBehavior: heightFactor < 1.0 ? Clip.hardEdge : Clip.none,
                   child: Align(
                     alignment: Alignment.topCenter,
-                    heightFactor: t,
+                    heightFactor: heightFactor,
                     child: Opacity(
                       opacity: fade,
-                      child: Transform.translate(
-                        offset: Offset(0, (1 - t) * 14),
-                        child: Transform.scale(
-                          scale: 0.94 + 0.06 * t,
-                          child: PhoneTabs(navigation: navigation),
-                        ),
+                      child: Transform.scale(
+                        scale: 0.95 + 0.05 * fade,
+                        child: PhoneTabs(navigation: navigation),
                       ),
                     ),
                   ),

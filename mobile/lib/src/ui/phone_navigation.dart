@@ -70,7 +70,7 @@ class PhoneTabs extends StatelessWidget {
             count: tabs.length,
             selectedIndex: page,
             height: 44,
-            swellScaleY: 0.22,
+            swellScaleY: 0.16,
             covered: covered,
             restingColor: tones.dark
                 ? Colors.white.withValues(alpha: .14)
@@ -197,14 +197,15 @@ class PhoneTabs extends StatelessWidget {
       ),
     );
     if (!ios) return ColoredBox(color: tones.nav, child: tabsArea);
-    // Floating 52pt frosted glass capsule sitting cleanly above the home indicator
+    // Frameless 48pt pure-icon bar sitting cleanly above the home indicator
     // (safe area 34pt on iPhone portrait -> 22pt; 20-21pt on iPad/landscape -> 20pt).
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final baseBottom = safeBottom > 0 ? max(20.0, safeBottom - 12.0) : 8.0;
-    return Padding(
+    final floating = Padding(
       padding: EdgeInsets.only(bottom: baseBottom),
       child: tabsArea,
     );
+    return PhoneBottomVeil(strong: true, child: floating);
   }
 }
 

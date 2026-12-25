@@ -466,31 +466,16 @@ Future<T?> showGlassMenu<T>({
   );
 }
 
-/// Floating iOS 26-style frosted glass capsule for the scrubbable bottom tab bar.
-/// Places [Glass] behind [child] in an unclipped [Stack] so the inner liquid lens
-/// can swell past the capsule rim during press/scrub while respecting [covered],
-/// Reduce Transparency, and High Contrast.
+/// Container for the frameless, scrubbable iOS bottom navigation bar.
+/// Keeps [covered] so tests and overlays observe when native glass yields to Flutter.
 class IosTabGlass extends StatelessWidget {
   const IosTabGlass({super.key, required this.covered, required this.child});
   final bool covered;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Stack(
-    clipBehavior: Clip.none,
-    children: [
-      Positioned.fill(
-        child: Glass(
-          radius: 26,
-          capsule: true,
-          covered: covered,
-          child: const SizedBox.expand(),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.all(4),
-        child: child,
-      ),
-    ],
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+    child: child,
   );
 }

@@ -50,19 +50,19 @@ Finder tab(String name) => switch (name) {
 
 void main() {
   const phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
-  testWidgets('iPhone tabs float in a 52pt glass capsule above home indicator and yield to overlays', (tester) async {
+  testWidgets('iPhone tabs are frameless 48pt icons above home indicator and yield to overlays', (tester) async {
     final fake = FakeBackend()..seedDemo();
     seedLeadScenario(fake);
     await boot(tester, fake);
     final glass = find.byType(IosTabGlass);
     final bounds = tester.getRect(glass);
     expect(bounds.bottom, 844 - 22);
-    expect(bounds.height, 52);
+    expect(bounds.height, 48);
     expect(bounds.width, 228);
     for (final (name, label) in [('history', '对话'), ('tasks', '任务'), ('workbench', '工作台')]) {
       final target = tester.getRect(find.byKey(ValueKey('phone-tab-$name')));
       expect(target.height, greaterThanOrEqualTo(44));
-      expect(target.center.dy, 844 - 48);
+      expect(target.center.dy, 844 - 46);
       expect(find.descendant(of: glass, matching: find.bySemanticsLabel(label)), findsOneWidget);
     }
     expect(tester.widget<IosTabGlass>(glass).covered, isFalse);
@@ -77,9 +77,8 @@ void main() {
     reduceTransparency.value = true;
     await settle(tester, 2);
     expect(tester.getRect(glass), bounds);
-    final blurs = find.descendant(of: glass, matching: find.byType(BackdropFilter)).evaluate();
-    expect(blurs, isNotEmpty);
-    expect(blurs.every((element) => !(element.widget as BackdropFilter).enabled), isTrue);
+    expect(find.descendant(of: glass, matching: find.byType(BackdropFilter)).evaluate()
+        .every((element) => !(element.widget as BackdropFilter).enabled), isTrue);
     // iPad / landscape home-indicator inset (20pt) still keeps the tabs clear of the bar.
     tester.view.padding = const FakeViewPadding(top: 40, bottom: 40);
     await settle(tester, 2);
@@ -109,6 +108,51 @@ void main() {
     expect(find.text('仅对话'), findsOneWidget);
     await tap(tester, tab('任务'));
     expect(find.byTooltip('新任务'), findsOneWidget);
+    await teardown(tester);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+  testWidgets('iPhone soft keyboard open and close never dip or bounce the composer', (tester) async {
+    final fake = FakeBackend()..seedDemo();
+    seedLeadScenario(fake);
+    await boot(tester, fake);
+    await tap(tester, find.byTooltip('打开侧栏'));
+    await tap(tester, find.text('请帮我梳理一下服务启动流程').first);
+    final attach = find.byTooltip('添加附件');
+    final restBottom = tester.getRect(attach).bottom;
+    final restLeft = tester.getRect(attach).left;
+
+    // 1. Focus composer: tabs fade first while holding layout height so the
+    //    composer never dips downward before the soft keyboard rises.
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getRect(attach).bottom, lessThanOrEqualTo(restBottom + 0.5));
+      expect(tester.getRect(attach).left, moreOrLessEquals(restLeft, epsilon: 0.5));
+    }
+    // Keyboard rises to 336pt (672px @ dpr=2).
+    for (final kb in [160.0, 360.0, 560.0, 672.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: kb);
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(tester.getRect(attach).bottom, lessThanOrEqualTo(restBottom + 0.5));
+      expect(tester.getRect(attach).left, moreOrLessEquals(restLeft, epsilon: 0.5));
+    }
+    await settle(tester, 3);
+    expect(find.byType(PhoneTabs), findsNothing);
+
+    // 2. Dismiss keyboard: unfocus while keyboard slides down 336pt -> 0.
+    //    The composer must never overshoot below restBottom and bounce back up.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    for (final kb in [560.0, 400.0, 220.0, 140.0, 80.0, 30.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: kb);
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(tester.getRect(attach).bottom, lessThanOrEqualTo(restBottom + 0.5));
+      expect(tester.getRect(attach).left, moreOrLessEquals(restLeft, epsilon: 0.5));
+    }
+    await settle(tester, 3);
+    expect(find.byType(PhoneTabs), findsOneWidget);
+    expect(tester.getRect(attach).bottom, moreOrLessEquals(restBottom, epsilon: 0.5));
     await teardown(tester);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 

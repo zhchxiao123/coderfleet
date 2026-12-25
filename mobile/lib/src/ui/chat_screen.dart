@@ -1125,17 +1125,17 @@ class _EarlierState extends State<_Earlier> {
 /// The controls sit inside the surface, above the home gesture area.
 EdgeInsets composerPadding(BuildContext context, {bool chat = false}) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+  final ios = iosGlass(context);
+  final phoneChat = chat && !hasRail(context) && PhoneNavigation.of(context) != null;
+  final side = phoneChat ? (ios ? 14.0 : 12.0) : 10.0;
   // The workspace tabs own the home indicator inset while shown.
   if (!hasRail(context) && !keyboard && PhoneNavigation.of(context) != null) {
-    final ios = iosGlass(context);
-    if (!chat) return EdgeInsets.fromLTRB(10, 4, 10, ios ? 4 : 10);
-    final side = ios ? 14.0 : 12.0;
     return EdgeInsets.fromLTRB(side, 4, side, ios ? 4 : 10);
   }
   final safe = MediaQuery.paddingOf(context).bottom;
-  final compact = chat && iosGlass(context) && safe >= 30;
+  final compact = chat && ios && safe >= 30;
   final bottom = compact ? safe - 10 : safe;
-  return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : bottom > 0 ? bottom : 6);
+  return EdgeInsets.fromLTRB(side, 4, side, keyboard ? 4 : bottom > 0 ? bottom : 6);
 }
 
 /// The turns between a search hit's and the later ones, not fetched yet: a tap fetches the next page of them.
